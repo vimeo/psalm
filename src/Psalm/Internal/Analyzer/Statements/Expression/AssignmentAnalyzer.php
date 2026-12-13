@@ -2157,6 +2157,7 @@ final class AssignmentAnalyzer
                         $referenced_type,
                         false,
                         [$rhs_var_id],
+                        $referenced_type,
                     );
                 }
 
@@ -2684,6 +2685,14 @@ final class AssignmentAnalyzer
                         null,
                     );
                 }
+
+                if ($codebase->properties->hasStorage($property_id)) {
+                    $by_ref_out_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                        $codebase,
+                        $by_ref_out_type,
+                        $codebase->properties->getStorage($property_id)->signature_type,
+                    );
+                }
             }
         }
 
@@ -2742,7 +2751,10 @@ final class AssignmentAnalyzer
             $var_not_in_scope = false;
 
             if (!$by_ref_type->hasMixed() && $constrain_type) {
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($by_ref_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $by_ref_type,
+                    declared_type: ($context->byref_constraints[$var_id] ?? null)?->declared_type,
+                );
             }
 
             if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
@@ -3137,7 +3149,7 @@ final class AssignmentAnalyzer
             && !$assign_value_atomic_type instanceof TKeyedArray
             && !$assign_value_type->hasArrayAccessInterface($codebase)
         ) {
-            if ($assign_value_type->hasArray()) {
+            if ($assign_value_type->hasArray() || $assign_value_type->hasMixed()) {
                 if ($assign_value_atomic_type instanceof TFalse && $assign_value_type->ignore_falsable_issues) {
                     // do nothing
                 } else {

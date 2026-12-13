@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -367,7 +368,11 @@ final class ArgumentAnalyzer
             return $arg->name === null;
         }
 
-        foreach ($arg_value_type?->getAtomicTypes() ?? [] as $atomic_type) {
+        if (!$arg_value_type) {
+            return false;
+        }
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray
                 && ($atomic_type->is_list || !$atomic_type->fallback_params)
             ) {
@@ -495,6 +500,10 @@ final class ArgumentAnalyzer
             $class_generic_params,
             $template_result,
         );
+
+        if ($arg->unpack) {
+            $arg_value_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type);
+        }
 
         if ($template_result && $template_result->template_types) {
             $arg_type_param = $arg_value_type;
@@ -794,19 +803,7 @@ final class ArgumentAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
-        // a template param is as iterable as its bound
-        $unpacked_atomic_types = $arg_value_type->getAtomicTypes();
-
-        while ($unpacked_atomic_type = array_shift($unpacked_atomic_types)) {
-            if ($unpacked_atomic_type instanceof TTemplateParam) {
-                $unpacked_atomic_types = [
-                    ...$unpacked_atomic_types,
-                    ...$unpacked_atomic_type->as->getAtomicTypes(),
-                ];
-
-                continue;
-            }
-
+        foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
             if (!$unpacked_atomic_type instanceof TClassStringMap
                 && !$unpacked_atomic_type instanceof TMixed
                 && !$unpacked_atomic_type->isIterable($codebase)
@@ -1167,9 +1164,10 @@ final class ArgumentAnalyzer
 
     /**
      * A sealed shape with integer keys that is not a list passes its values in the order of the shape, whatever the
-     * keys are, as the list of them. A shape with an optional item is left as it is.
+     * keys are, as the list of them. Optional items after the required ones are taken to be left out from the end, as
+     * those of a list are; one before a required item leaves its position to the items after it.
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getPositionalShape(
         TKeyedArray|TArray|TClassStringMap $array,
@@ -1178,12 +1176,47 @@ final class ArgumentAnalyzer
             || $array->is_list
             || $array->fallback_params
             || !array_all(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
-            || !array_all($array->properties, static fn(Union $property): bool => !$property->possibly_undefined)
         ) {
             return $array;
         }
 
-        return TKeyedArray::make(array_values($array->properties), null, null, true);
+        $properties = array_values($array->properties);
+        $required_count = 0;
+        $optional_before_required = false;
+
+        foreach ($properties as $offset => $property) {
+            if (!$property->possibly_undefined) {
+                $optional_before_required = $optional_before_required || $offset > $required_count;
+                $required_count++;
+            }
+        }
+
+        if (!$optional_before_required) {
+            return TKeyedArray::make($properties, null, null, true);
+        }
+
+        $positional_properties = $properties;
+
+        foreach ($properties as $position => $positional_property) {
+            $required_before = 0;
+
+            // an item after the position is at it when enough of the optional items before the item are left out
+            foreach ($properties as $offset => $property) {
+                if ($offset > $position && $required_before <= $position) {
+                    $positional_property = Type::combineUnionTypes($positional_property, $property);
+                }
+
+                if (!$property->possibly_undefined) {
+                    $required_before++;
+                }
+            }
+
+            $positional_properties[$position] = $positional_property->setPossiblyUndefined(
+                $position >= $required_count,
+            );
+        }
+
+        return TKeyedArray::make($positional_properties, null, null, true);
     }
 
     /**

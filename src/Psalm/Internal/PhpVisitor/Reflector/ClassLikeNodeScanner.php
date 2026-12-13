@@ -29,6 +29,7 @@ use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
@@ -1891,6 +1892,26 @@ final class ClassLikeNodeScanner
                 $fq_classlike_name,
             );
 
+            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
+            $parser_const_type = $stmt->type;
+            $signature_type = $parser_const_type === null ? null : TypeHintResolver::resolve(
+                $parser_const_type,
+                new CodeLocation($this->file_scanner, $parser_const_type),
+                $this->codebase,
+                $this->file_storage,
+                $storage,
+                $this->aliases,
+                $this->codebase->analysis_php_version_id,
+            );
+
+            if ($inferred_type) {
+                $inferred_type = InstancePropertyAssignmentAnalyzer::getStoredType(
+                    $this->codebase,
+                    $inferred_type,
+                    $signature_type,
+                );
+            }
+
             $type_location = null;
             if ($var_comment && $var_comment->type !== null) {
                 $const_type = $var_comment->type;
@@ -1955,8 +1976,6 @@ final class ClassLikeNodeScanner
                     $const_type = Type::getMixed();
                 }
             }
-            /** @var Identifier|IntersectionType|Name|NullableType|UnionType|null $parser_const_type */
-            $parser_const_type = $stmt->type;
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(
                 $const_type,
                 $inferred_type,
@@ -1981,15 +2000,7 @@ final class ClassLikeNodeScanner
                 $suppressed_issues,
                 $description,
                 $since_php_version_id,
-                $parser_const_type === null ? null : TypeHintResolver::resolve(
-                    $parser_const_type,
-                    new CodeLocation($this->file_scanner, $parser_const_type),
-                    $this->codebase,
-                    $this->file_storage,
-                    $storage,
-                    $this->aliases,
-                    $this->codebase->analysis_php_version_id,
-                ),
+                $signature_type,
                 $taint_source_types,
                 $this->getValueConstants($const->value, $fq_classlike_name, $storage->parent_class),
             );

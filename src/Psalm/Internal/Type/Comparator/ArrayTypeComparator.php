@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\TypeVisitor\ClassStringMapTemplateRenamer;
 use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -80,6 +81,19 @@ final class ArrayTypeComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        if ($input_type_part instanceof TClassStringMap
+            && $container_type_part instanceof TClassStringMap
+            && $input_type_part->param_name !== $container_type_part->param_name
+        ) {
+            return self::isMapWithOtherNameContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         $all_types_contain = true;
 
         // an array whose values can't exist is empty, whatever its keys
@@ -253,6 +267,39 @@ final class ArrayTypeComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * Compares two class-string-maps whose templates have different names
+     */
+    private static function isMapWithOtherNameContainedBy(
+        Codebase $codebase,
+        TClassStringMap $input,
+        TClassStringMap $container,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        // a name no map inside these can declare: it would otherwise hide the template, or be taken for it
+        $shared_name = $input->param_name . '=' . $container->param_name;
+
+        $is_contained = self::isContainedBy(
+            $codebase,
+            ClassStringMapTemplateRenamer::rename($input, $shared_name),
+            ClassStringMapTemplateRenamer::rename($container, $shared_name),
+            $allow_interface_equality,
+            $atomic_comparison_result,
+        );
+
+        // the bounds outlive the comparison, and issues print them
+        foreach ($atomic_comparison_result->type_variable_lower_bounds ?? [] as [$_, $bound]) {
+            $bound->type = ClassStringMapTemplateRenamer::renameIn($bound->type, $shared_name, $input->param_name);
+        }
+
+        foreach ($atomic_comparison_result->type_variable_upper_bounds ?? [] as [$_, $bound]) {
+            $bound->type = ClassStringMapTemplateRenamer::renameIn($bound->type, $shared_name, $container->param_name);
+        }
+
+        return $is_contained;
     }
 
     /**
