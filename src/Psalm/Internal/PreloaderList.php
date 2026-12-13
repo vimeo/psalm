@@ -1139,6 +1139,7 @@ final class PreloaderList {
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseXor::class,
+        \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedComparison::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedConcatOp::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedDivisionOp::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedMultiplicationOp::class,

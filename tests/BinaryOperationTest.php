@@ -2861,6 +2861,94 @@ final class BinaryOperationTest extends TestCase
                     '$quiet===' => 'false',
                 ],
             ],
+            'comparisonOfConstantsOfAnotherClassInAConstantExpression' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const CURRENT = 3;
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_VERBOSE = Levels::CURRENT > 2;
+                        public const IS_QUIET = Levels::CURRENT <= 2;
+                        public const IS_A = Levels::NAME === "a";
+                        public const CHAINED = self::IS_VERBOSE === true;
+                    }
+
+                    final class Late {
+                        public const IS_HIGH = Behind::LEVEL >= 10;
+                    }
+
+                    final class Behind {
+                        public const LEVEL = 10;
+                    }
+
+                    $verbose = Settings::IS_VERBOSE;
+                    $quiet = Settings::IS_QUIET;
+                    $is_a = Settings::IS_A;
+                    $chained = Settings::CHAINED;
+                    $high = Late::IS_HIGH;',
+                'assertions' => [
+                    '$verbose===' => 'true',
+                    '$quiet===' => 'false',
+                    '$is_a===' => 'true',
+                    '$chained===' => 'true',
+                    '$high===' => 'true',
+                ],
+            ],
+            'comparisonOfABuiltinConstantOfAnotherClassInAConstantExpression' => [
+                'code' => '<?php
+                    abstract class Levels {
+                        public const CURRENT = PHP_INT_SIZE;
+                        public const LIMIT = 4;
+                    }
+
+                    final class Settings {
+                        public const IS_VERBOSE = Levels::CURRENT > 2;
+                        public const IS_BIG = Levels::LIMIT > 2;
+                    }
+
+                    $verbose = Settings::IS_VERBOSE;
+                    $big = Settings::IS_BIG;',
+                'assertions' => [
+                    '$verbose===' => 'true',
+                    '$big===' => 'true',
+                ],
+            ],
+            'comparisonOfAStringConstantOfAnotherClassBeforePhp8' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_ZERO = Levels::NAME == 0;
+                    }
+
+                    $is_zero = Settings::IS_ZERO;',
+                'assertions' => [
+                    '$is_zero===' => 'true',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'comparisonOfAStringConstantOfAnotherClassSincePhp8' => [
+                'code' => '<?php
+                    final class Levels {
+                        public const NAME = "a";
+                    }
+
+                    final class Settings {
+                        public const IS_ZERO = Levels::NAME == 0;
+                    }
+
+                    $is_zero = Settings::IS_ZERO;',
+                'assertions' => [
+                    '$is_zero===' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'comparisonOfAValueThatIsNotAlwaysTheLiteralIsABool' => [
                 'code' => '<?php
                     class Base {

@@ -227,7 +227,7 @@ final class BinaryOpAnalyzer
             $statements_analyzer->node_data->setType(
                 $stmt,
                 self::getComparisonType(
-                    $stmt,
+                    $stmt::class,
                     $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->left),
                     $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->right),
                     $statements_analyzer->getCodebase()->analysis_php_version_id,
@@ -255,7 +255,7 @@ final class BinaryOpAnalyzer
                 $context->inside_conditional
                     ? Type::getBool()
                     : self::getComparisonType(
-                        $stmt,
+                        $stmt::class,
                         $stmt_left_type,
                         $stmt_right_type,
                         $statements_analyzer->getCodebase()->analysis_php_version_id,
@@ -374,15 +374,16 @@ final class BinaryOpAnalyzer
     /**
      * The type of a comparison: a literal when it gives the same result for all the values of its operands
      *
+     * @param class-string<PhpParser\Node\Expr\BinaryOp> $operator
      * @psalm-pure
      */
     public static function getComparisonType(
-        PhpParser\Node\Expr\BinaryOp $stmt,
+        string $operator,
         ?Union $left_type,
         ?Union $right_type,
         int $analysis_php_version_id,
     ): Union {
-        $unknown_type = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship
+        $unknown_type = $operator === PhpParser\Node\Expr\BinaryOp\Spaceship::class
             ? new Union([new TLiteralInt(-1), new TLiteralInt(0), new TLiteralInt(1)])
             : Type::getBool();
         $left_values = self::getKnownValues($left_type);
@@ -401,7 +402,7 @@ final class BinaryOpAnalyzer
 
         foreach ($left_values as $left_value) {
             foreach ($right_values as $right_value) {
-                $pair_result = self::compareValues($stmt, $left_value, $right_value, $analysis_php_version_id);
+                $pair_result = self::compareValues($operator, $left_value, $right_value, $analysis_php_version_id);
 
                 if ($pair_result === null || ($result !== null && $pair_result !== $result)) {
                     return $unknown_type;
@@ -459,20 +460,21 @@ final class BinaryOpAnalyzer
     }
 
     /**
+     * @param class-string<PhpParser\Node\Expr\BinaryOp> $operator
      * @return bool|int|null null when the result is not known for the analysed PHP version
      * @psalm-pure
      */
     private static function compareValues(
-        PhpParser\Node\Expr\BinaryOp $stmt,
+        string $operator,
         int|float|string|bool|null $left,
         int|float|string|bool|null $right,
         int $analysis_php_version_id,
     ): bool|int|null {
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+        if ($operator === PhpParser\Node\Expr\BinaryOp\Identical::class) {
             return $left === $right;
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical) {
+        if ($operator === PhpParser\Node\Expr\BinaryOp\NotIdentical::class) {
             return $left !== $right;
         }
 
@@ -492,13 +494,13 @@ final class BinaryOpAnalyzer
         }
 
         return match (true) {
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal => $left == $right,
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual => $left != $right,
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater => $left > $right,
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual => $left >= $right,
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller => $left < $right,
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual => $left <= $right,
-            $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship => $left <=> $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Equal::class => $left == $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\NotEqual::class => $left != $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Greater::class => $left > $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\GreaterOrEqual::class => $left >= $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Smaller::class => $left < $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\SmallerOrEqual::class => $left <= $right,
+            $operator === PhpParser\Node\Expr\BinaryOp\Spaceship::class => $left <=> $right,
             default => null,
         };
     }
