@@ -15,13 +15,16 @@ use Psalm\Type\Union;
 
 use function array_key_first;
 use function count;
+use function strlen;
 use function strtolower;
+use function substr;
 
 /**
  * The command of proc_open() and Amp\Process\Process::start(): a string is run by the shell, so it is a shell sink
  * whole. A list is run without it, each element an argument the program gets as it is, so only the program, the first
- * element, is a sink: that of a list is under 0, that of an array of a single known key under it; the first of any
- * other array may be under any key (a shape doesn't tell the order of its keys), so all its values are sinks.
+ * element, and what an interpreter runs (see InterpreterArguments) are sinks: the program of a list is under 0, that
+ * of an array of a single known key under it; the first of any other array may be under any key (a shape doesn't tell
+ * the order of its keys), so all its values are sinks.
  *
  * @internal
  */
@@ -59,60 +62,81 @@ final class ShellCommandTaints
             return;
         }
 
-        $sink = DataFlowNode::getForAssignment('shell command of ' . $cased_function_id, $arg_location)
-            ->setTaints(TaintKind::INPUT_SHELL);
-        $graph->addSink($sink);
-
-        $paths = [];
+        $paths = $unpacked ? ['arg' => TaintKind::INPUT_SHELL] : [];
         foreach ($unpacked ? [] : $input_type->getAtomicTypes() as $atomic) {
-            $path = self::getPath($atomic);
-            if ($path !== null) {
-                $paths[$path] = true;
+            foreach (self::getPaths($atomic) as $path => $taints) {
+                $paths[$path] = ($paths[$path] ?? 0) | $taints;
             }
         }
 
-        if ($unpacked) {
-            $paths['arg'] = true;
-        }
+        // the flows into the whole command, or into any value of it, are also those into each of its elements
+        $covering_path = isset($paths['arg']) ? 'arg' : 'arrayvalue-fetch';
+        $covered_taints = $paths[$covering_path] ?? 0;
 
-        foreach ($paths as $path => $_) {
-            $graph->addPath($argument_node, $sink, $path);
+        foreach ([
+            TaintKind::INPUT_SHELL => 'shell command of ',
+            TaintKind::INPUT_EVAL => 'code run by the command of ',
+        ] as $taint => $label) {
+            foreach ($paths as $path => $taints) {
+                if (($taints & $taint) === 0
+                    || ($path !== $covering_path && ($covered_taints & $taint) !== 0)
+                ) {
+                    continue;
+                }
+
+                // a sink for each path: two nodes have only one path between them
+                $element = match ($path) {
+                    'arg' => '',
+                    'arrayvalue-fetch' => '[*]',
+                    default => '[' . substr($path, strlen('arrayvalue-fetch-')) . ']',
+                };
+                $sink = DataFlowNode::getForAssignment($label . $cased_function_id . $element, $arg_location)
+                    ->setTaints($taint);
+                $graph->addSink($sink);
+                $graph->addPath($argument_node, $sink, $path);
+            }
         }
     }
 
     /**
-     * The path the part of a command of type $atomic that the shell or the program runs takes to the sink; null if the
-     * type tells it is a literal
+     * The paths the parts of a command of type $atomic that are run take to the sinks, with the taints of these; none
+     * for those the type tells are literals
      *
+     * @return array<string, int>
      * @psalm-mutation-free
      */
-    private static function getPath(Atomic $atomic): ?string
+    private static function getPaths(Atomic $atomic): array
     {
         if ($atomic instanceof TKeyedArray) {
             // the program of a list is under 0; a shape doesn't tell the order of its keys, unless it has only one
             if ($atomic->is_list) {
                 $program = $atomic->properties[0] ?? null;
+                $paths = [];
 
-                // what the flows don't tell apart, the type may: a program pushed first isn't under a known key
-                if ($program !== null && !$program->possibly_undefined && $program->allStringLiterals()) {
-                    return null;
+                foreach (InterpreterArguments::getSinks($atomic) as $offset => $taints) {
+                    $paths["arrayvalue-fetch-'" . $offset . "'"] = $taints;
                 }
 
-                return "arrayvalue-fetch-'0'";
+                // what the flows don't tell apart, the type may: a program pushed first isn't under a known key
+                if ($program === null || $program->possibly_undefined || !$program->allStringLiterals()) {
+                    $paths["arrayvalue-fetch-'0'"] = TaintKind::INPUT_SHELL;
+                }
+
+                return $paths;
             }
 
             if ($atomic->isSealed() && count($atomic->properties) === 1) {
-                return "arrayvalue-fetch-'" . array_key_first($atomic->properties) . "'";
+                return ["arrayvalue-fetch-'" . array_key_first($atomic->properties) . "'" => TaintKind::INPUT_SHELL];
             }
 
-            return 'arrayvalue-fetch';
+            return ['arrayvalue-fetch' => TaintKind::INPUT_SHELL];
         }
 
         if ($atomic instanceof TArray) {
-            return 'arrayvalue-fetch';
+            return ['arrayvalue-fetch' => TaintKind::INPUT_SHELL];
         }
 
         // a string, or what isn't known to be an array
-        return 'arg';
+        return ['arg' => TaintKind::INPUT_SHELL];
     }
 }
