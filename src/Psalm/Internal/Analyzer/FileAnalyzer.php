@@ -546,7 +546,12 @@ class FileAnalyzer extends SourceAnalyzer
     ): void {
         $memo_key = $from_project_analyzer
             ? null
-            : MethodMutationMemo::getKey($this->project_analyzer->getCodebase(), $method_id, $this_context);
+            : MethodMutationMemo::getKey(
+                $this->project_analyzer->getCodebase(),
+                $method_id,
+                $this_context,
+                $this->getRootFilePath(),
+            );
 
         if ($memo_key === null) {
             $this->collectMethodMutations($method_id, $this_context, $from_project_analyzer);
@@ -577,7 +582,6 @@ class FileAnalyzer extends SourceAnalyzer
             $this_context,
             $vars_before,
             $possibly_before,
-            $this->getRootFilePath(),
         );
     }
 

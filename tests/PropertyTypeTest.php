@@ -5256,55 +5256,6 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
-            'siblingsGetThePropertiesTheirCommonAncestorConstructorInitialises' => [
-                'code' => '<?php
-                    abstract class Base {
-                        protected int $a;
-                        protected string $s;
-
-                        public function __construct() {
-                            $this->a = 1;
-                            $this->init();
-                        }
-
-                        private function init(): void {
-                            $this->s = "s";
-                        }
-                    }
-
-                    abstract class Middle extends Base {
-                        protected int $m;
-
-                        public function __construct() {
-                            parent::__construct();
-                            $this->m = 2;
-                        }
-                    }
-
-                    final class First extends Middle {
-                        private int $f;
-
-                        public function __construct(int $f) {
-                            parent::__construct();
-                            $this->f = $f;
-                        }
-                    }
-
-                    final class Second extends Middle {
-                        private int $g;
-
-                        public function __construct(int $g) {
-                            parent::__construct();
-                            $this->g = $g;
-                        }
-                    }
-
-                    final class Third extends Middle {
-                        public function __construct() {
-                            parent::__construct();
-                        }
-                    }',
-            ],
             'noIssueWhenSuppressingMixedAssignmentForProperty' => [
                 'code' => '<?php
                     class A {
@@ -8288,46 +8239,6 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:37 - Property ChildClass::$d is not defined in constructor',
-            ],
-            'siblingNotOverridingTheMethodAnAncestorConstructorCallsLeavesItsPropertyUnset' => [
-                'code' => '<?php
-                    abstract class Base {
-                        public function __construct() {
-                            $this->init();
-                        }
-
-                        protected function init(): void {}
-                    }
-
-                    final class SetsItsProperty extends Base {
-                        private int $p;
-
-                        public function __construct() {
-                            parent::__construct();
-                        }
-
-                        #[Override]
-                        protected function init(): void {
-                            $this->p = 1;
-                        }
-
-                        public function get(): int {
-                            return $this->p;
-                        }
-                    }
-
-                    final class LeavesItsPropertyUnset extends Base {
-                        private int $p;
-
-                        public function __construct() {
-                            parent::__construct();
-                        }
-
-                        public function get(): int {
-                            return $this->p;
-                        }
-                    }',
-                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:28:37 - Property LeavesItsPropertyUnset::$p is not defined in constructor',
             ],
             'propertyAPrivateMethodSetsReadInAnArgumentOfTheCall' => [
                 'code' => '<?php

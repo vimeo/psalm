@@ -7,6 +7,7 @@ namespace Psalm\Internal\Analyzer;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
@@ -36,11 +37,22 @@ use function substr;
  * gave, for the other classes that run it with the same input.
  *
  * Each class checks what its constructor initialises by analysing the constructors of its ancestors with `$this` of
- * its own class: the subclasses of a base class all analyse the same constructor again. The analysis depends on
- * `$this` only through the members it looks up by name, as long as `$this` itself never escapes (passed, returned,
- * compared, `static::`...): a class whose members of all those names resolve to the same declarations gets the same
- * result and raises the same issues, which are added again. An analysis that escapes `$this`, or gives a type or an
- * issue naming a class between the method's class and `$this`, or an issue in the file of `$this`, is not remembered.
+ * its own class: the subclasses of a base class all analyse the same constructor again. What differs between two
+ * such analyses, and how it is handled:
+ * - the members the bodies look up by name, on any object or through `static::`, and the magic methods: the entry
+ *   holds what each resolves to on the class of `$this` (getFingerprint()), with the `$this->` properties the
+ *   assertions of those methods name;
+ * - `$this` as a value (passed, returned, compared, `instanceof static`, `get_class()`...): not remembered;
+ * - the templates (a generic `$this`), pseudo members and mixins of the class of `$this`: refused, but the template
+ *   arguments it gives its ancestors are part of the fingerprint;
+ * - types and issues naming the class of `$this` or a class between it and the method's class: not remembered;
+ * - the `$this->` variables of the caller (the input): part of the entry, but for the properties only the class of
+ *   `$this` has and that nothing named reads;
+ * - the calling method, a constructor of the class of `$this`, which code use graph edges start from: refused when
+ *   the graph records edges;
+ * - the root file, whose functions and constants the bodies see: refused when it declares any;
+ * - plugins, which see `$this`: refused when there are any.
+ * The issues the analysis raises are added again on reuse.
  *
  * @internal
  * @psalm-type Names = array{
@@ -90,7 +102,7 @@ final class MethodMutationMemo
     private static ?WeakMap $names = null;
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clear(): void
     {
@@ -102,11 +114,23 @@ final class MethodMutationMemo
     /**
      * The key of the call, null when its analysis can't be remembered
      */
-    public static function getKey(Codebase $codebase, MethodIdentifier $method_id, Context $this_context): ?string
-    {
-        if ($codebase->diff_methods
+    public static function getKey(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        Context $this_context,
+        string $root_file_path,
+    ): ?string {
+        $root_file_storage = $codebase->file_storage_provider->get($root_file_path);
+
+        if ($codebase->code_use_graph->recordsEdges()
             || $codebase->language_server
             || $codebase->alter_code
+            || $codebase->config->getPluginClasses()
+            || $codebase->config->plugin_paths
+            || $root_file_storage->declaring_function_ids
+            || $root_file_storage->functions
+            || $root_file_storage->declaring_constants
+            || $root_file_storage->constants
             || $this_context->self === null
             || IssueBuffer::isRecording()
             || self::getThisStorage($codebase, $this_context) === null
@@ -213,7 +237,6 @@ final class MethodMutationMemo
         Context $this_context,
         array $vars_before,
         array $possibly_before,
-        string $root_file_path,
     ): void {
         $recording = array_pop(self::$recordings);
 
@@ -243,6 +266,30 @@ final class MethodMutationMemo
             return;
         }
 
+        // what the assertions of the methods, theirs or inherited, say about `$this` reads the properties they name
+        $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
+
+        foreach ($recording['methods'] as $method_name => $_) {
+            $declaring_method_id = $this_storage->declaring_method_ids[$method_name] ?? null;
+
+            if ($declaring_method_id === null) {
+                continue;
+            }
+
+            $method_storage = $codebase->methods->getStorage($declaring_method_id);
+
+            foreach ([
+                ...$assertions_resolver->resolve($method_storage, $this_storage),
+                ...$assertions_resolver->resolveIfTrue($method_storage, $this_storage),
+                ...$assertions_resolver->resolveIfFalse($method_storage, $this_storage),
+            ] as $assertion) {
+                if (is_string($assertion->var_id) && str_starts_with($assertion->var_id, '$this->')) {
+                    $rest = substr($assertion->var_id, 7);
+                    $recording['properties'][substr($rest, 0, strcspn($rest, '-['))] = true;
+                }
+            }
+        }
+
         $known_properties = self::getKnownProperties($codebase, $this_context);
 
         $input = self::getInputSignature($vars_before, $possibly_before, $known_properties, $recording['properties']);
@@ -263,9 +310,9 @@ final class MethodMutationMemo
             }
         }
 
-        // another `$this` raises the same issues, unless they are in the file of its class or name it
+        // another `$this` raises the same issues, unless they name it
         foreach ($recording['issues'] as [$issue]) {
-            if ($issue->getFilePath() === $root_file_path || self::namesAny($issue->message, $own_class_names)) {
+            if (self::namesAny($issue->message, $own_class_names)) {
                 return;
             }
         }
@@ -608,8 +655,8 @@ final class MethodMutationMemo
     }
 
     /**
-     * The storage of the class of `$this`, null when `$this` holds more than a plain object of a class, or the class
-     * has members its declarations don't tell (pseudo members, mixins), or templates of its own
+     * The storage of the class of `$this`, null when `$this` holds more than a plain object of a class (a class with
+     * templates gives a generic one), or the class has members its declarations don't tell (pseudo members, mixins)
      */
     private static function getThisStorage(Codebase $codebase, Context $this_context): ?ClassLikeStorage
     {
@@ -627,8 +674,7 @@ final class MethodMutationMemo
 
         $storage = $codebase->classlike_storage_provider->get($this_atomic->value);
 
-        if ($storage->template_types
-            || $storage->pseudo_methods
+        if ($storage->pseudo_methods
             || $storage->pseudo_static_methods
             || $storage->pseudo_property_get_types
             || $storage->pseudo_property_set_types
