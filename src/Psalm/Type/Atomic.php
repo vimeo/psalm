@@ -362,6 +362,9 @@ abstract class Atomic implements TypeNode, Stringable
             case 'resource':
                 return $analysis_php_version_id !== null ? new TNamedObject($value) : new TResource();
 
+            case 'open-resource':
+                return new TResource();
+
             case 'resource (closed)':
             case 'closed-resource':
                 return new TClosedResource();
@@ -974,7 +977,10 @@ abstract class Atomic implements TypeNode, Stringable
 
         if ($this instanceof TNamedObject
             && $this->value !== 'SimpleXMLElement'
-            && $this->value !== 'SimpleXMLIterator') {
+            && $this->value !== 'SimpleXMLIterator'
+            // false when the number is 0
+            && $this->value !== 'BcMath\\Number'
+            && $this->value !== 'GMP') {
             return true;
         }
 

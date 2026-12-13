@@ -23,6 +23,7 @@ use function range;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_INT_MAX;
 use const SORT_STRING;
 
 final class BinaryOperationTest extends TestCase
@@ -779,6 +780,88 @@ final class BinaryOperationTest extends TestCase
         $this->assertLessThan(5_000_000_000, $nanoseconds);
     }
 
+    public function testArithmeticOfLiteralsGivingMoreResultsThanTheLiteralLimitGivesTheirRange(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 64)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 6400, 100)) . ' */
+                $b = $GLOBALS["b"];
+                /** @var ' . implode('|', range(-64, 0)) . ' */
+                $negative = $GLOBALS["negative"];
+                /** @var ' . implode('|', range(-6400, 0, 100)) . ' */
+                $negative_hundreds = $GLOBALS["negative_hundreds"];
+                /** @var ' . implode('|', range(-32, 32)) . ' */
+                $both_signs = $GLOBALS["both_signs"];
+
+                $sum = $a + $b;
+                $difference = $a - $b;
+                $product = $a * $b;
+                $negative_product = $negative * $b;
+                $product_of_negatives = $negative * $negative_hundreds;
+                $product_of_both_signs = $both_signs * $b;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame('int<0, 6464>', $context->vars_in_scope['$sum']->getId());
+        $this->assertSame('int<-6400, 64>', $context->vars_in_scope['$difference']->getId());
+        $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product']->getId());
+        $this->assertSame('int<-409600, 0>', $context->vars_in_scope['$negative_product']->getId());
+        $this->assertSame('int<0, 409600>', $context->vars_in_scope['$product_of_negatives']->getId());
+        $this->assertSame('int<-204800, 204800>', $context->vars_in_scope['$product_of_both_signs']->getId());
+    }
+
+    public function testArithmeticOfLiteralsKeepsUpToTheLiteralLimitOfResults(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', range(0, 255)) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 256)) . ' */
+                $b = $GLOBALS["b"];
+                /** @var 0|1|256 */
+                $c = $GLOBALS["c"];
+
+                $as_many_as_the_limit = $a + $c;
+                $one_more = $b + $c;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            implode('|', range(0, 511)),
+            self::sortedIntLiterals($context->vars_in_scope['$as_many_as_the_limit']),
+        );
+        $this->assertSame('int<0, 512>', $context->vars_in_scope['$one_more']->getId());
+    }
+
+    public function testArithmeticOfManyLiteralsPastTheBoundsOfAnIntKeepsTheFloat(): void
+    {
+        $near_the_max = array_map(static fn(int $step): int => PHP_INT_MAX - 30_000 + 1_000 * $step, range(0, 30));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @var ' . implode('|', $near_the_max) . ' */
+                $a = $GLOBALS["a"];
+                /** @var ' . implode('|', range(0, 256)) . ' */
+                $b = $GLOBALS["b"];
+
+                $sum = $a + $b;',
+        );
+
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertTrue($context->vars_in_scope['$sum']->hasFloat());
+    }
+
     public function testBitwiseOperationInALoopKeepsUpToTheLiteralLimit(): void
     {
         $this->addFile(
@@ -908,7 +991,7 @@ final class BinaryOperationTest extends TestCase
                     $overflow = $max + $a;',
                 'assertions' => [
                     '$plusRange===' => 'int<2, max>',
-                    '$minusRange===' => 'int<-3, max>',
+                    '$minusRange===' => '-3|-1|int<1, max>',
                     '$overflow===' => '2|4|float(9.223372036854776E+18)',
                 ],
             ],
@@ -922,11 +1005,11 @@ final class BinaryOperationTest extends TestCase
                     $nonNegative = $a + $b;
                     $withNegatives = $a - $b;',
                 'assertions' => [
-                    '$nonNegative===' => 'int<0, max>',
-                    '$withNegatives===' => 'literal-int',
+                    '$nonNegative===' => 'int<0, 899>',
+                    '$withNegatives===' => 'int<-870, 29>',
                 ],
             ],
-            'arithmeticOnUnionsOfLiteralsWidensByTheFirstResultsPastTheLiteralLimit' => [
+            'arithmeticOnUnionsOfLiteralsPastTheLiteralLimitIsTheRangeOfTheLiterals' => [
                 'code' => '<?php
                     /** @var ' . implode('|', [...range(1000, 1028), -5000]) . ' */
                     $a = $GLOBALS["a"];
@@ -935,7 +1018,7 @@ final class BinaryOperationTest extends TestCase
 
                     $difference = $a - $b;',
                 'assertions' => [
-                    '$difference===' => 'int<-5870, max>',
+                    '$difference===' => 'int<-5870, 1028>',
                 ],
             ],
             'concatOfAMixedAndAUnionOfStringLiterals' => [
@@ -1737,6 +1820,55 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'parentStaticPropertyTheClassRedeclaresIsTheOneOfTheClassItExtends' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public static function get(): int
+                        {
+                            parent::$count = 5;
+
+                            return Base::$count;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyTheClassDoesNotRedeclareIsTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static function viaSelf(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+
+                        public static function viaParent(): int
+                        {
+                            parent::$count = 5;
+
+                            return self::$count;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'staticPropertyGuardedByANullCheckIsNotNullAfterIt' => [
                 'code' => '<?php
                     interface Container {}
@@ -1768,6 +1900,36 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'interpolatedValuesThatConvertToStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template T as string
+                     * @param T $t
+                     */
+                    function show($t, int|float|string|bool|null $scalar): string {
+                        return "{$t} {$scalar}";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolatedTemplatesBoundByTypesThatConvertToStrings' => [
+                'code' => '<?php
+                    /**
+                     * @template TInt of int
+                     * @template TStringable of Stringable
+                     * @template T of TInt
+                     * @param TInt $i
+                     * @param TStringable $s
+                     * @param T $t
+                     */
+                    function show($i, $s, $t): string {
+                        return "{$i} {$s} {$t}";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'interpolatedStringWithAnIntIsNotALiteralUnion' => [
                 'code' => '<?php
                     /** @var "a"|"b" $lit */
@@ -1776,7 +1938,7 @@ final class BinaryOperationTest extends TestCase
                     $n = 5;
                     $g = "x$lit$n";',
                 'assertions' => [
-                    '$g===' => "non-falsy-string",
+                    '$g===' => "lowercase-string&non-falsy-string",
                 ],
             ],
             'interpolatedStringWithALiteralInt' => [
@@ -2105,6 +2267,241 @@ final class BinaryOperationTest extends TestCase
                     foo(-123.456 . 789);
                 ',
             ],
+            'concatenationWithANumericStringOrAFloatIsNotLowercase' => [
+                'code' => '<?php
+                    /** @var numeric-string $numeric */
+                    $numeric = "1E5";
+                    /** @var float $float */
+                    $float = 1.0E25;
+                    /** @var int $int */
+                    $int = 5;
+                    /** @var lowercase-string&numeric-string $lowercase_numeric */
+                    $lowercase_numeric = "1e5";
+
+                    $prefixed_numeric = "amount_" . $numeric;
+                    $suffixed_numeric = $numeric . "_amount";
+                    $prefixed_float = "x" . $float;
+                    $prefixed_int = "x" . $int;
+                    $prefixed_lowercase_numeric = "x" . $lowercase_numeric;
+                    $lowered = strtolower($prefixed_numeric);',
+                'assertions' => [
+                    '$prefixed_numeric===' => 'non-falsy-string',
+                    '$suffixed_numeric===' => 'non-falsy-string',
+                    '$prefixed_float===' => 'non-falsy-string',
+                    '$prefixed_int===' => 'lowercase-string&non-falsy-string',
+                    '$prefixed_lowercase_numeric===' => 'lowercase-string&non-falsy-string',
+                ],
+            ],
+            'interpolationAndConcatenationGiveTheSameType' => [
+                'code' => '<?php
+                    /**
+                     * @param lowercase-string $lower
+                     * @param non-empty-lowercase-string $some_lower
+                     * @param numeric-string $numeric
+                     * @param int<0, max> $digits
+                     * @param literal-string $literal
+                     * @param positive-int|non-falsy-string $truthy
+                     */
+                    function f(
+                        int $id,
+                        string $any,
+                        string $lower,
+                        string $some_lower,
+                        string $numeric,
+                        float $float,
+                        int $digits,
+                        string $literal,
+                        int|string $truthy,
+                    ): void {
+                        $int_interpolated = "user_$id";
+                        $int_concatenated = "user_" . $id;
+                        /** @psalm-check-type-exact $int_interpolated = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $int_concatenated = lowercase-string&non-falsy-string */
+
+                        $upper_interpolated = "User_$id";
+                        $upper_concatenated = "User_" . $id;
+                        /** @psalm-check-type-exact $upper_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $upper_concatenated = non-falsy-string */
+
+                        $any_interpolated = "user_$any";
+                        $any_concatenated = "user_" . $any;
+                        /** @psalm-check-type-exact $any_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $any_concatenated = non-falsy-string */
+
+                        $lowers_interpolated = "$lower$lower";
+                        $lowers_concatenated = $lower . $lower;
+                        /** @psalm-check-type-exact $lowers_interpolated = lowercase-string */
+                        /** @psalm-check-type-exact $lowers_concatenated = lowercase-string */
+
+                        $zero_interpolated = "0$lower";
+                        $zero_concatenated = "0" . $lower;
+                        /** @psalm-check-type-exact $zero_interpolated = non-empty-lowercase-string */
+                        /** @psalm-check-type-exact $zero_concatenated = non-empty-lowercase-string */
+
+                        $two_interpolated = "$some_lower$some_lower";
+                        $two_concatenated = $some_lower . $some_lower;
+                        /** @psalm-check-type-exact $two_interpolated = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $two_concatenated = lowercase-string&non-falsy-string */
+
+                        $numeric_interpolated = "x$numeric";
+                        $numeric_concatenated = "x" . $numeric;
+                        /** @psalm-check-type-exact $numeric_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $numeric_concatenated = non-falsy-string */
+
+                        $float_interpolated = "x$float";
+                        $float_concatenated = "x" . $float;
+                        /** @psalm-check-type-exact $float_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $float_concatenated = non-falsy-string */
+
+                        $digits_interpolated = "$id$digits";
+                        $digits_concatenated = $id . $digits;
+                        /** @psalm-check-type-exact $digits_interpolated = lowercase-string&non-falsy-string&numeric-string */
+                        /** @psalm-check-type-exact $digits_concatenated = lowercase-string&non-falsy-string&numeric-string */
+
+                        $spaced_interpolated = "5 $digits";
+                        $spaced_concatenated = "5 " . $digits;
+                        /** @psalm-check-type-exact $spaced_interpolated = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $spaced_concatenated = lowercase-string&non-falsy-string */
+
+                        $literal_interpolated = "x$literal";
+                        $literal_concatenated = "x" . $literal;
+                        /** @psalm-check-type-exact $literal_interpolated = non-empty-literal-string */
+                        /** @psalm-check-type-exact $literal_concatenated = non-empty-literal-string */
+
+                        $truthy_interpolated = "$truthy$any";
+                        $truthy_concatenated = $truthy . $any;
+                        /** @psalm-check-type-exact $truthy_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $truthy_concatenated = non-falsy-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolationAndConcatenationOfAnArrayKeyMayBeAnyString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @template TArray of array<array-key, array-key>
+                     * @param array-key $key
+                     * @param T $template
+                     * @param key-of<TArray> $key_of
+                     * @param value-of<TArray> $value_of
+                     * @param int<0, max> $digits
+                     */
+                    function f(
+                        int|string $key,
+                        int|string $template,
+                        int|string $key_of,
+                        int|string $value_of,
+                        string $any,
+                        int $digits,
+                    ): void {
+                        $key_prefixed_interpolated = "x$key";
+                        $key_prefixed_concatenated = "x" . $key;
+                        /** @psalm-check-type-exact $key_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $key_prefixed_concatenated = non-falsy-string */
+
+                        $key_suffixed_interpolated = "$key$any";
+                        $key_suffixed_concatenated = $key . $any;
+                        /** @psalm-check-type-exact $key_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $key_suffixed_concatenated = string */
+
+                        $key_digits_interpolated = "$key$digits";
+                        $key_digits_concatenated = $key . $digits;
+                        /** @psalm-check-type-exact $key_digits_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $key_digits_concatenated = non-empty-string */
+
+                        $template_prefixed_interpolated = "x$template";
+                        $template_prefixed_concatenated = "x" . $template;
+                        /** @psalm-check-type-exact $template_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $template_prefixed_concatenated = non-falsy-string */
+
+                        $template_suffixed_interpolated = "$template$any";
+                        $template_suffixed_concatenated = $template . $any;
+                        /** @psalm-check-type-exact $template_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $template_suffixed_concatenated = string */
+
+                        $template_digits_interpolated = "$template$digits";
+                        $template_digits_concatenated = $template . $digits;
+                        /** @psalm-check-type-exact $template_digits_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $template_digits_concatenated = non-empty-string */
+
+                        $key_of_prefixed_interpolated = "x$key_of";
+                        $key_of_prefixed_concatenated = "x" . $key_of;
+                        /** @psalm-check-type-exact $key_of_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $key_of_prefixed_concatenated = non-falsy-string */
+
+                        $key_of_suffixed_interpolated = "$key_of$any";
+                        $key_of_suffixed_concatenated = $key_of . $any;
+                        /** @psalm-check-type-exact $key_of_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $key_of_suffixed_concatenated = string */
+
+                        $value_of_prefixed_interpolated = "x$value_of";
+                        $value_of_prefixed_concatenated = "x" . $value_of;
+                        /** @psalm-check-type-exact $value_of_prefixed_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $value_of_prefixed_concatenated = non-falsy-string */
+
+                        $value_of_suffixed_interpolated = "$value_of$any";
+                        $value_of_suffixed_concatenated = $value_of . $any;
+                        /** @psalm-check-type-exact $value_of_suffixed_interpolated = string */
+                        /** @psalm-check-type-exact $value_of_suffixed_concatenated = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolationAndConcatenationOfAnObjectConvertingToAFalsyString' => [
+                'code' => '<?php
+                    final class Zero {
+                        /** @return numeric-string */
+                        public function __toString(): string {
+                            return "0";
+                        }
+                    }
+
+                    final class Name {
+                        /** @return non-falsy-string */
+                        public function __toString(): string {
+                            return "name";
+                        }
+                    }
+
+                    function f(Zero $zero, Name $name, string $any): void {
+                        $zero_interpolated = "$zero$any";
+                        $zero_concatenated = $zero . $any;
+                        /** @psalm-check-type-exact $zero_interpolated = non-empty-string */
+                        /** @psalm-check-type-exact $zero_concatenated = non-empty-string */
+
+                        $name_interpolated = "$name$any";
+                        $name_concatenated = $name . $any;
+                        /** @psalm-check-type-exact $name_interpolated = non-falsy-string */
+                        /** @psalm-check-type-exact $name_concatenated = non-falsy-string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ImplicitToStringCast'],
+            ],
+            'interpolationOfManyLiteralDigitsIsALiteral' => [
+                'code' => '<?php
+                    /**
+                     * @param int<0, 9> $a
+                     * @param int<0, 9> $b
+                     */
+                    function f(int $a, int $b): void {
+                        $digits = "$a$b";
+                        /** @psalm-check-type-exact $digits = non-empty-literal-string */
+                    }',
+            ],
+            'interpolationWithAnIntIsALowercaseString' => [
+                'code' => '<?php
+                    /** @param lowercase-string $s */
+                    function takesLower(string $s): void {
+                        echo $s;
+                    }
+
+                    function f(int $id): void {
+                        takesLower("user_$id");
+                    }',
+            ],
             'concatenateIntIsLowercase' => [
                 'code' => '<?php
                     /**
@@ -2347,6 +2744,24 @@ final class BinaryOperationTest extends TestCase
                     '$d' => 'bool',
                 ],
             ],
+            'xorOfOperandsOfAnyTypeIsABool' => [
+                'code' => '<?php
+                    function takesBool(bool $b): void {}
+
+                    function f(?string $email, ?string $phone, int $a, object $o): void {
+                        takesBool($email xor $phone);
+                        takesBool($a % 2 xor $o);
+                    }
+
+                    $s = rand(0, 1) ? "a" : null;
+                    $i = rand(0, 5);
+                    $one = ($s xor $i);
+                    $list = [($i xor 2)];',
+                'assertions' => [
+                    '$one===' => 'bool',
+                    '$list===' => 'list{bool}',
+                ],
+            ],
             'ternaryAssignment' => [
                 'code' => '<?php
                     rand(0, 1) ? $a = 1 : $a = 2;
@@ -2515,6 +2930,86 @@ final class BinaryOperationTest extends TestCase
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
             ],
+            'bitwiseNotOfAnIntRangeIsTheMirroredRange' => [
+                'code' => '<?php
+                    /**
+                     * @param positive-int $positive
+                     * @param int<0, 255> $byte
+                     * @param int<min, -1> $negative
+                     * @param int-mask<1, 2> $mask
+                     */
+                    function f(int $positive, int $byte, int $negative, int $mask, int $flags): void {
+                        $a = ~$positive;
+                        $b = ~$byte;
+                        $c = ~$negative;
+                        $d = ~$mask;
+                        $e = $flags & ~$positive;
+                        /** @psalm-check-type-exact $a = int<min, -2> */
+                        /** @psalm-check-type-exact $b = int<-256, -1> */
+                        /** @psalm-check-type-exact $c = int<0, max> */
+                        /** @psalm-check-type-exact $d = -4|-3|-2|-1 */
+                        /** @psalm-check-type-exact $e = int */
+                    }',
+            ],
+            'bitwiseNotOfAStringKeepsOnlyItsLength' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $digits
+                     * @param class-string $class
+                     * @param non-falsy-string $nonFalsy
+                     * @param non-empty-literal-string $literal
+                     * @param literal-int $literalInt
+                     */
+                    function f(string $digits, string $class, string $nonFalsy, string $s, string $literal, int $literalInt): void {
+                        $a = ~$digits;
+                        $b = ~$class;
+                        $c = ~$nonFalsy;
+                        $d = ~$s;
+                        $e = ~$literal;
+                        $f = ~$literalInt;
+                        /** @psalm-check-type-exact $a = non-empty-string */
+                        /** @psalm-check-type-exact $b = non-empty-string */
+                        /** @psalm-check-type-exact $c = non-empty-string */
+                        /** @psalm-check-type-exact $d = string */
+                        /** @psalm-check-type-exact $e = non-empty-literal-string */
+                        /** @psalm-check-type-exact $f = literal-int */
+                    }',
+            ],
+            'bitwiseNotOfATemplateOrANumberUsesItsType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of positive-int
+                     * @param T $t
+                     * @param numeric $n
+                     */
+                    function f(int $t, $n): void {
+                        $a = ~$t;
+                        $b = ~$n;
+                        /** @psalm-check-type-exact $a = int<min, -2> */
+                        /** @psalm-check-type-exact $b = int|non-empty-string */
+                    }',
+            ],
+            'bitwiseNotOfSeveralKindsCombinesTheirResults' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-string
+                     * @template K of array-key
+                     * @param numeric|string $n
+                     * @param array-key $k
+                     * @param T|string $t
+                     * @param K $key
+                     */
+                    function f($n, $k, $t, $key): void {
+                        $a = ~$n;
+                        $b = ~$k;
+                        $c = ~$t;
+                        $d = ~$key;
+                        /** @psalm-check-type-exact $a = int|string */
+                        /** @psalm-check-type-exact $b = int|string */
+                        /** @psalm-check-type-exact $c = string */
+                        /** @psalm-check-type-exact $d = int|string */
+                    }',
+            ],
             'decrementedStrings' => [
                 'code' => '<?php
                     $empty = "";
@@ -2641,8 +3136,8 @@ final class BinaryOperationTest extends TestCase
                         echo $positive, $negative, $two_ints, $one_int, $heredoc;
 
                         /** @psalm-check-type-exact $positive = non-falsy-string */
-                        /** @psalm-check-type-exact $negative = non-falsy-string */
-                        /** @psalm-check-type-exact $two_ints = non-falsy-string */
+                        /** @psalm-check-type-exact $negative = lowercase-string&non-falsy-string */
+                        /** @psalm-check-type-exact $two_ints = lowercase-string&non-falsy-string */
                         /** @psalm-check-type-exact $one_int = non-empty-string */
                         /** @psalm-check-type-exact $heredoc = non-falsy-string */
                     }',
@@ -2920,7 +3415,7 @@ final class BinaryOperationTest extends TestCase
                     function scope(array $a): int|float {
                         $offset = array_search("foo", $a);
                         if(is_numeric($offset)){
-                            return $offset++;
+                            return ++$offset;
                         }
                         else{
                             return 0;
@@ -2929,6 +3424,25 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'postIncrementOfAStringIsTheStringBeforeIt' => [
+                'code' => '<?php
+                    $s = "5";
+                    $old = $s++;',
+                'assertions' => [
+                    '$old===' => "'5'",
+                    '$s' => 'float|int',
+                ],
+            ],
+            'keyOfAnIncrementedStringItemIsEvaluatedOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = ["5", "6"];
+                    $a[$i++]++;',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => "list{float|int, '6'}",
+                ],
             ],
             'NumericStringIncrementLiteral' => [
                 'code' => '<?php
@@ -3056,7 +3570,7 @@ final class BinaryOperationTest extends TestCase
                         $i -= -2;
                     }',
                 'assertions' => [
-                    '$i' => 'int<0, max>',
+                    '$i===' => '0|int<2, max>',
                 ],
             ],
             'plusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3067,7 +3581,7 @@ final class BinaryOperationTest extends TestCase
                         $x += $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<0, max>',
+                    '$x===' => '0|int<2, max>',
                 ],
             ],
             'minusAssignOfAStableLiteralVariableInALoopStillWidens' => [
@@ -3078,7 +3592,7 @@ final class BinaryOperationTest extends TestCase
                         $x -= $s;
                     }',
                 'assertions' => [
-                    '$x' => 'int<min, 0>',
+                    '$x===' => '0|int<min, -2>',
                 ],
             ],
             'plusAssignOfAZeroOrOneInALoopKeepsTheLowerBound' => [
@@ -3282,6 +3796,52 @@ final class BinaryOperationTest extends TestCase
                     '$b===' => 'non-falsy-string',
                 ],
             ],
+            'concatNumberWithPossiblyEmptyStringMayBeZero' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var float $f */
+                    $f = 0.0;
+                    /** @var numeric-string $n */
+                    $n = "0";
+                    /** @var string $s */
+                    $s = "";
+
+                    $a = $i . $s;
+                    $b = $s . $i;
+                    $c = $f . $s;
+                    $d = $n . $s;
+                    $label = ($i . $s) ?: "none";',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'non-empty-string',
+                    '$d===' => 'non-empty-string',
+                    '$label===' => 'non-falsy-string',
+                ],
+            ],
+            'concatNonZeroNumberOrTwoNonEmptyPartsIsNonFalsy' => [
+                'code' => '<?php
+                    /** @var positive-int $p */
+                    $p = 1;
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $s */
+                    $s = "";
+                    /** @var non-empty-string $ne */
+                    $ne = "0";
+
+                    $a = $p . $s;
+                    $b = $s . $p;
+                    $c = $i . $ne;
+                    $d = $ne . $i;',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-falsy-string',
+                    '$c===' => 'non-falsy-string',
+                    '$d===' => 'non-falsy-string',
+                ],
+            ],
             'coalesceOnSeveralCallsOfOneExpressionKeepsTheirOwnTypes' => [
                 'code' => '<?php
                     function getInt(): ?int {
@@ -3324,6 +3884,29 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [
                     '$a===' => 'non-falsy-string',
                     '$b===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => ['MixedOperand'],
+            ],
+            'concatMixedWithAnIntOrAnArrayKey' => [
+                'code' => '<?php
+                    /** @var mixed $m */
+                    $m = 1;
+                    /** @var positive-int $p */
+                    $p = 1;
+                    /** @var int $i */
+                    $i = 1;
+                    /** @var array-key $k */
+                    $k = 1;
+
+                    $a = $m . $p;
+                    $b = $m . $i;
+                    $c = $m . $m;
+                    $d = $m . $k;',
+                'assertions' => [
+                    '$a===' => 'non-falsy-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'string',
+                    '$d===' => 'string',
                 ],
                 'ignored_issues' => ['MixedOperand'],
             ],
@@ -3524,9 +4107,9 @@ final class BinaryOperationTest extends TestCase
                     '$both===' => "'00'|'01'|'10'|'11'",
                     '$minus===' => "'a-1'|'a0'|'a1'|'b-1'|'b0'|'b1'",
                     '$fits===' => self::sortedLiteralUnion("'.", range(0, 62)),
-                    '$wide===' => 'non-empty-lowercase-string',
-                    '$open===' => 'non-empty-lowercase-string',
-                    '$all===' => 'non-empty-lowercase-string',
+                    '$wide===' => 'lowercase-string&non-falsy-string',
+                    '$open===' => 'lowercase-string&non-falsy-string',
+                    '$all===' => 'lowercase-string&non-falsy-string',
                 ],
             ],
             'invalidArrayOperations' => [
@@ -4050,6 +4633,101 @@ final class BinaryOperationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '7.4',
             ],
+            'parentStaticPropertyTheClassRedeclaresIsNotTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyOfATraitBothClassesUseIsNotTheSelfOne' => [
+                'code' => '<?php
+                    trait T
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    class Base
+                    {
+                        use T;
+                    }
+
+                    final class Child extends Base
+                    {
+                        use T;
+
+                        public static function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'parentStaticPropertyInheritedFromAGrandparentIsNotTheSelfOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle
+                    {
+                        public static ?int $count = null;
+
+                        public static function get(): int
+                        {
+                            self::$count = 5;
+
+                            return parent::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'selfStaticPropertyTheClassRedeclaresIsNotTheParentOne' => [
+                'code' => '<?php
+                    class Base
+                    {
+                        public static ?int $count = null;
+                    }
+
+                    final class Child extends Base
+                    {
+                        public static ?int $count = null;
+
+                        public function get(): int
+                        {
+                            parent::$count = 5;
+
+                            return self::$count;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'assignmentToStaticPropertyForgetsTheNarrowingOfAChildClassOne' => [
                 'code' => '<?php
                     class Base
@@ -4259,6 +4937,41 @@ final class BinaryOperationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'incrementOfANumericStringOffsetMakesItANumber' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, numeric-string> $a
+                     * @return array<string, numeric-string>
+                     */
+                    function bump(array $a): array {
+                        $a["k"]++;
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'incrementOfAStringPropertyAssignsANumber' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var numeric-string */
+                        public string $n = "1";
+
+                        public function bump(): void {
+                            $this->n++;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue',
+            ],
+            'postIncrementOfANumericStringIsNotANumber' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $next
+                     * @return int|float
+                     */
+                    function takeIdAsNumber(string $next) {
+                        return $next++;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'decrementingAnEmptyString' => [
                 'code' => '<?php
                     $a = "";
@@ -4344,6 +5057,15 @@ final class BinaryOperationTest extends TestCase
                     $f = 1.5;
                     echo ~$f;',
                 'error_message' => 'ImplicitFloatToIntCast',
+            ],
+            'bitwiseNotOfAScalarMayBeOfABool' => [
+                'code' => '<?php
+                    /** @param scalar $s */
+                    function f($s): void {
+                        echo ~$s;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:30 - Cannot negate a non-numeric non-string type bool',
             ],
             'bitwiseOrWithAFractionalLiteral' => [
                 'code' => '<?php
@@ -4496,6 +5218,99 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'MixedOperand',
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithoutToString' => [
+                'code' => '<?php
+                    final class Cart {}
+
+                    /** @param array<string, mixed> $row */
+                    function f(array $row, Cart $cart): string {
+                        return $row["label"] . $cart;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:48 - Cannot concatenate with a Cart',
+                'error_levels' => ['MixedOperand'],
+            ],
+            'interpolatedMixedValue' => [
+                'code' => '<?php
+                    function greet(mixed $name): string {
+                        return "hello {$name} world";
+                    }',
+                'error_message' => 'MixedOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:40 - Interpolated value cannot be mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'interpolatedMixedArrayItemInAHeredoc' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $row */
+                    function label(array $row): string {
+                        return <<<TXT
+                            label: {$row["label"]}
+                            TXT;
+                    }',
+                'error_message' => 'Interpolated value cannot be mixed',
+            ],
+            'interpolatedTemplateWithoutABound' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function show($value): string {
+                        return "value: $value";
+                    }',
+                'error_message' => 'Interpolated value cannot be a non-string template param',
+            ],
+            'interpolatedTemplateBoundByATemplateWithoutABound' => [
+                'code' => '<?php
+                    /**
+                     * @template U
+                     * @template T of U
+                     * @param T $t
+                     */
+                    function show($t): string {
+                        return "a{$t}";
+                    }',
+                'error_message' => 'MixedOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:35 - Interpolated value cannot be a non-string template param',
+            ],
+            'concatOfAnArrayAndAMixed' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $items
+                     */
+                    function f(array $items, mixed $label): string {
+                        return $items . $label;
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32 - Cannot concatenate with a list<string',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndNull' => [
+                'code' => '<?php
+                    function f(mixed $label): string {
+                        return $label . null;
+                    }',
+                'error_message' => 'NullOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:41 - Cannot concatenate with a null',
+                'error_levels' => ['MixedOperand'],
+                'php_version' => '8.0',
+            ],
+            'concatOfAMixedAndAnObjectWithAnImpureToStringInAPureFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 0;
+
+                        public function __toString(): string {
+                            $this->n++;
+                            return (string) $this->n;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function f(mixed $label, Counter $c): string {
+                        return $label . $c;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:41',
+                'error_levels' => ['MixedOperand'],
                 'php_version' => '8.0',
             ],
         ];

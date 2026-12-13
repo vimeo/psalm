@@ -18,6 +18,7 @@ use function file_put_contents;
 use function hash_file;
 use function is_file;
 use function ksort;
+use function preg_match;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
@@ -243,7 +244,13 @@ final class CallMapTest extends TestCase
         $expected = [];
         foreach ($callMaps as $file => $callMap) {
             foreach ($callMap as $key => $_) {
-                if (!isset($oldest[$key])) {
+                // a constructor the oldest callmap lists under its PHP 4 name (`finfo::finfo`) predates the callmaps
+                $old_style_constructor = preg_match('/^([^:]+)::__construct$/', $key, $matches) === 1
+                    ? $matches[1] . '::' . $matches[1]
+                    : null;
+                if (!isset($oldest[$key])
+                    && ($old_style_constructor === null || !isset($oldest[$old_style_constructor]))
+                ) {
                     $expected[$key] ??= (int) substr($file, 8, 2);
                 }
             }
@@ -281,9 +288,15 @@ final class CallMapTest extends TestCase
     #[Depends('testLoadCallMaps')]
     public function testTypesAreParsable(array $callMaps): void
     {
+        // the callmaps mostly repeat each other's types
+        $parsed = [];
         foreach ($callMaps as $callMap) {
             foreach ($callMap as $function => $signature) {
                 foreach (array_diff_key($signature, [-2 => true]) as $type) {
+                    if (isset($parsed[$type])) {
+                        continue;
+                    }
+                    $parsed[$type] = true;
                     self::assertStringIsParsableType($type, "Function " . $function . " in main CallMap contains invalid type declaration " . $type);
                 }
             }

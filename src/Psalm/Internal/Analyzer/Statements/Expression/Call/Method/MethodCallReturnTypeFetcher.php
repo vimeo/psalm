@@ -355,8 +355,8 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * Whether the exceptions of a class have an int code: those of `Exception`, `RuntimeException` and
-     * `PDOException` themselves can have another
+     * Whether the exceptions of a class have an int code: those of `Exception` and `RuntimeException` themselves, and
+     * of `PDOException` and its children, can have another
      *
      * @psalm-pure
      */
@@ -368,7 +368,8 @@ final class MethodCallReturnTypeFetcher
             && (
                 $codebase->classImplements($fq_class_name, Throwable::class)
                 || $codebase->interfaceExtends($fq_class_name, Throwable::class)
-            );
+            )
+            && !$codebase->classExtends($fq_class_name, PDOException::class);
     }
 
     /**
@@ -845,8 +846,6 @@ final class MethodCallReturnTypeFetcher
                 : ($var_id === null ? $statements_analyzer->node_data->getType($var_expr) : null);
 
             if ($method_storage->specialize_call && $receiver_type !== null) {
-                $parent_nodes = $receiver_type->parent_nodes;
-
                 $var_node = $var_id !== null
                     ? DataFlowNode::getForAssignment($var_id, new CodeLocation($statements_analyzer, $var_expr))
                     : null;
@@ -882,7 +881,7 @@ final class MethodCallReturnTypeFetcher
 
                     $taint_flow_graph->addNode($this_parent_node);
 
-                    foreach ($parent_nodes as $parent_node) {
+                    foreach ($receiver_type->parent_nodes as $parent_node) {
                         $taint_flow_graph->addPath(
                             $parent_node,
                             $this_parent_node,
@@ -1259,7 +1258,7 @@ final class MethodCallReturnTypeFetcher
             return null;
         }
 
-        $cased_method_id = $class_storage->name . '::' . (string) $method_storage->cased_name;
+        $cased_method_id = $class_storage->name . '::' . $codebase->methods->getCasedMethodName($method_id);
         $dispatch_node = DataFlowNode::getForReturnDispatch($cased_method_id);
 
         if ($taint_flow_graph->isEmptyDispatch($dispatch_node)) {

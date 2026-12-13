@@ -436,6 +436,9 @@ final class GlobalAnalyzer
 
         [$fq_class_name, $method_name] = $parts;
 
+        // a callee named through a class_alias is a method of the aliased class
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return null;
         }
