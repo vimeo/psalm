@@ -26,6 +26,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_all;
 use function array_diff;
 use function array_diff_key;
 use function array_filter;
@@ -636,7 +637,7 @@ final class TryAnalyzer
                 // an exception goes on from this finally to the one around it
                 if ($context->finally_scope !== null && !$finally_context->has_returned) {
                     foreach ($finally_context->vars_in_scope as $var_id => $type) {
-                        if (isset($context->finally_scope->assigned_var_ids[$var_id])
+                        if (isset($context->finally_scope->assigned_types[$var_id])
                             || $type !== ($old_context->vars_in_scope[$var_id] ?? null)
                         ) {
                             self::addTypeToFinally($context, $var_id, $type, $codebase);
@@ -711,21 +712,26 @@ final class TryAnalyzer
 
         // the statements nested in this one start from empty $context->assigned_var_ids
         foreach ($context->assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
-            $finally_scope->assigned_var_ids[$var_id] = true;
+            if (isset($context->vars_in_scope[$var_id])) {
+                $finally_scope->assigned_types[$var_id] = $context->vars_in_scope[$var_id];
+            }
         }
 
         if ((!$after_loop && $stmt instanceof PhpParser\Node\Stmt\Do_)
-            || !self::mayThrowOutsideNestedStatements($stmt)
+            || !self::mayThrowOutsideNestedStatements($stmt, $context)
         ) {
             return;
         }
 
-        foreach ($finally_scope->assigned_var_ids as $var_id => $_) {
-            if (isset($context->vars_in_scope[$var_id])) {
+        foreach ($finally_scope->assigned_types as $var_id => $assigned_type) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type !== null) {
                 self::addTypeToFinally(
                     $context,
                     $var_id,
-                    $context->vars_in_scope[$var_id],
+                    // a union keeps what a branch narrows mixed to next to it: `mixed|string`
+                    $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type,
                     $statements_analyzer->getCodebase(),
                 );
             }
@@ -777,7 +783,7 @@ final class TryAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function mayThrowOutsideNestedStatements(PhpParser\Node\Stmt $stmt): bool
+    private static function mayThrowOutsideNestedStatements(PhpParser\Node\Stmt $stmt, Context $context): bool
     {
         if ($stmt instanceof PhpParser\Node\Stmt\Nop
             || $stmt instanceof PhpParser\Node\Stmt\Block
@@ -804,8 +810,18 @@ final class TryAnalyzer
             $exprs = [...$stmt->init, ...$stmt->cond, ...$stmt->loop];
         } elseif ($stmt instanceof PhpParser\Node\Stmt\While_ || $stmt instanceof PhpParser\Node\Stmt\Do_) {
             $exprs = [$stmt->cond];
-        } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_
-            || $stmt instanceof PhpParser\Node\Stmt\Expression
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_) {
+            // an iterator may throw
+            if ($stmt->expr instanceof PhpParser\Node\Expr\Variable
+                && (!is_string($stmt->expr->name)
+                    || !isset($context->vars_in_scope['$' . $stmt->expr->name])
+                    || !$context->vars_in_scope['$' . $stmt->expr->name]->isArray())
+            ) {
+                return true;
+            }
+
+            $exprs = [$stmt->expr];
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Expression
             || $stmt instanceof PhpParser\Node\Stmt\Return_
         ) {
             $exprs = [$stmt->expr];
@@ -921,17 +937,29 @@ final class TryAnalyzer
         }
 
         if ($expr instanceof PhpParser\Node\Expr\Assign
-            || $expr instanceof PhpParser\Node\Expr\PreInc
+            || $expr instanceof PhpParser\Node\Expr\AssignOp\Coalesce
+        ) {
+            return $expr->var instanceof PhpParser\Node\Expr\Variable && self::cannotThrow($expr->expr);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\PreInc
             || $expr instanceof PhpParser\Node\Expr\PostInc
             || $expr instanceof PhpParser\Node\Expr\PreDec
             || $expr instanceof PhpParser\Node\Expr\PostDec
         ) {
-            return $expr->var instanceof PhpParser\Node\Expr\Variable
-                && (!$expr instanceof PhpParser\Node\Expr\Assign || self::cannotThrow($expr->expr));
+            return $expr->var instanceof PhpParser\Node\Expr\Variable;
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot || $expr instanceof PhpParser\Node\Expr\Empty_) {
             return self::cannotThrow($expr->expr);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Isset_) {
+            return array_all($expr->vars, self::cannotThrow(...));
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Ternary) {
+            return self::cannotThrow($expr->cond) && self::cannotThrow($expr->if) && self::cannotThrow($expr->else);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\UnaryMinus) {
@@ -941,6 +969,7 @@ final class TryAnalyzer
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Smaller

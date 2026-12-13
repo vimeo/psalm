@@ -12,11 +12,11 @@ use Psalm\Type\Union;
 final class FinallyScope
 {
     /**
-     * The variables assigned so far in the try and its catches
+     * The variables assigned so far in the try and its catches, with their type before a branch narrows it
      *
-     * @var array<string, true>
+     * @var array<string, Union>
      */
-    public array $assigned_var_ids = [];
+    public array $assigned_types = [];
 
     /**
      * @param array<string, Union> $vars_in_scope

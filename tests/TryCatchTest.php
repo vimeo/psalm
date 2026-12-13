@@ -817,6 +817,42 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'finallySeesTheValueOfALoopOverAVariableWhoseIteratorThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param Generator<int, int> $steps */
+                    function inTheLoop(Generator $steps): void {
+                        $step = "start";
+                        try {
+                            foreach ($steps as $_) {
+                                $step = "download";
+                            }
+                            $step = "done";
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+
+                    /** @param Generator<int, int> $steps */
+                    function beforeTheLoop(Generator $steps): void {
+                        $step = "start";
+                        $n = 0;
+                        try {
+                            $step = "download";
+                            foreach ($steps as $_) {
+                                $n++;
+                            }
+                            $step = "done";
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download $n failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'finallySeesTheValueOfANestedTryWhoseFinallyThrows' => [
                 'code' => <<<'PHP'
                     <?php
@@ -988,6 +1024,55 @@ final class TryCatchTest extends TestCase
                         }
                     }
                     PHP,
+            ],
+            'finallyDoesNotSeeAValueOverwrittenByATernaryOrACoalesce' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    /** @param array<string> $list */
+                    function f(?string $p, bool $c, array $list): void {
+                        $x = $y = $z = $last = "start";
+                        try {
+                            $x = $y = $last = null;
+                            $z = $p;
+                            $x = $p ?? "default";
+                            $y = $c ? "a" : "b";
+                            $z ??= "default";
+                            foreach ($list as $item) {
+                                $last = $item;
+                            }
+                            $last = isset($last) && !empty($list) ? $last : "none";
+                            mightThrow();
+                        } finally {
+                            echo strlen($x), strlen($y), strlen($z), strlen($last);
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesMixedWithoutWhatABranchNarrowsItTo' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    function f(string $json): void {
+                        $k = null;
+                        try {
+                            /** @var mixed */
+                            $k = json_decode($json);
+                            if (is_string($k)) {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } finally {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
             ],
             'variableAssignedInTryIsDefinedWhenTheCatchContinuesOrRethrows' => [
                 'code' => '<?php
