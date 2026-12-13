@@ -1542,6 +1542,45 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nullOfATemplateAssignedToAFloatPropertyIsRemovedByANullCheck' => [
+                'code' => '<?php
+                    final class Box {
+                        public ?float $value = null;
+                    }
+
+                    /**
+                     * @template T of int|null
+                     * @param T $v
+                     */
+                    function f(Box $box, ?int $v): float {
+                        $box->value = $v;
+
+                        return $box->value ?? 1.0;
+                    }',
+            ],
+            'intAssignedToAPropertyOfOneOfSeveralClassesIsConvertedForTheFloatOne' => [
+                'code' => '<?php
+                    final class FloatBox {
+                        /** @var float|ArrayObject<int, int> */
+                        public float|ArrayObject $value = 0.0;
+                    }
+
+                    final class IntBox {
+                        /** @var int|ArrayObject<int, int> */
+                        public int|ArrayObject $value = 0;
+                    }
+
+                    /** @param int|ArrayObject<int, int> $v */
+                    function f(FloatBox|IntBox $a, IntBox|FloatBox $b, int|ArrayObject $v): void {
+                        $a->value = $v;
+                        /** @psalm-check-type-exact $a->value = int|float|ArrayObject<int, int> */;
+                        $b->value = $v;
+                        /** @psalm-check-type-exact $b->value = int|float|ArrayObject<int, int> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'intWrittenToAFloatPropertyPassedByReferenceIsConvertedToFloat' => [
                 'code' => '<?php
                     final class Box {

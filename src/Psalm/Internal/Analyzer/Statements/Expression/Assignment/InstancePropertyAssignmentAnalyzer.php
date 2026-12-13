@@ -410,6 +410,7 @@ final class InstancePropertyAssignmentAnalyzer
             $context->include_location,
         );
 
+        $replacement_type = null;
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
             if ($assigned_property->through_set_hook) {
@@ -439,11 +440,16 @@ final class InstancePropertyAssignmentAnalyzer
 
             if ($type_match_found && $union_comparison_results->replacement_union_type) {
                 if ($var_id && $can_narrow_property) {
-                    $context->vars_in_scope[$var_id] = self::getStoredType(
+                    $replacement_type = Type::combineUnionTypes(
+                        $replacement_type,
+                        self::getStoredType(
+                            $codebase,
+                            $union_comparison_results->replacement_union_type,
+                            $assigned_property->native_type,
+                        ),
                         $codebase,
-                        $union_comparison_results->replacement_union_type,
-                        $assigned_property->native_type,
-                    )->setProperties([
+                    );
+                    $context->vars_in_scope[$var_id] = $replacement_type->setProperties([
                         'initialized_class' => ($context->vars_in_scope[$var_id] ?? null)?->initialized_class,
                     ]);
                 }
@@ -2186,10 +2192,19 @@ final class InstancePropertyAssignmentAnalyzer
                     $other_types[] = $atomic_type;
                 } else {
                     $floats = [...$floats, ...$bound_floats];
+                    $kept_bounds = [];
 
-                    // a value of the template that isn't an int is stored as it is
-                    if ($other_bounds !== []) {
-                        $other_types[] = $atomic_type->replaceAs(new Union($other_bounds));
+                    foreach ($other_bounds as $other_bound) {
+                        // a null check removes a plain null, but leaves a template of null
+                        if ($other_bound instanceof TNull) {
+                            $other_types[] = $other_bound;
+                        } else {
+                            $kept_bounds[] = $other_bound;
+                        }
+                    }
+
+                    if ($kept_bounds !== []) {
+                        $other_types[] = $atomic_type->replaceAs(new Union($kept_bounds));
                     }
                 }
             } else {
