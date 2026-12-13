@@ -1775,8 +1775,9 @@ function chunk_split(string $string, int $length = 76, string $separator= ''): s
  * @psalm-pure
  *
  * @psalm-flow ($string) -> return
+ * @psalm-ignore-falsable-return
  */
-function convert_uudecode(string $string): string
+function convert_uudecode(string $string): string|false
 {
 }
 
