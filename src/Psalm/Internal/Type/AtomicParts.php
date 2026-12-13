@@ -228,7 +228,8 @@ final class AtomicParts
 
     /**
      * The types of a union, with each iterable and callable replaced by the array and the other types it may be. Next
-     * to an array a callable stays whole: the items are known from that array.
+     * to an array a callable stays whole, so that the offsets of that array are not reported as missing from the
+     * callable.
      *
      * @param non-empty-array<string, Atomic> $types
      * @return non-empty-array<string, Atomic>
