@@ -797,7 +797,10 @@ function checkDirRegression(): int
                 "ext-fileinfo": "*",
                 "ext-foo": "*",
                 "ext-mbstring": "*",
+                "ext-mysqlnd": "*",
                 "ext-odbc": "*",
+                "ext-opcache": "*",
+                "ext-pdo_oci": "*",
                 "ext-PDO_SQLite": "*",
                 "ext-redis": "*",
                 "ext-zend-opcache": "*"

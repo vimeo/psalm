@@ -769,7 +769,8 @@ final class Config
 
     /**
      * A list of php extensions described in CallMap Psalm files, by their Composer name (without `ext-`),
-     * as opposite to stub files loaded by condition (see stubs/extensions dir).
+     * as opposite to stub files loaded by condition (see stubs/extensions dir): those of
+     * dictionaries/autogen/CallMapExtensions_*.php, and those that declare no symbol, like mysqlnd.
      *
      * @see https://www.php.net/manual/en/extensions.membership.php
      * @var list<non-empty-string>
@@ -816,10 +817,11 @@ final class Config
         'openssl',
         'pcntl',
         'pcre',
-        'PDO',
+        'pdo',
         'pdo_dblib',
         'pdo_firebird',
         'pdo_mysql',
+        'pdo_oci',
         'pdo_odbc',
         'pdo_pgsql',
         'pdo_sqlite',
