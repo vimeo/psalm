@@ -2564,7 +2564,8 @@ final class PropertyTypeTest extends TestCase
 
                     function f(B $b): void {
                         if (property_exists($b, "zz")) {
-                            print_r($b);
+                            /** @psalm-suppress ForbiddenCode */
+                            var_dump($b);
                             /** @psalm-suppress MixedArgument */
                             echo $b->zz;
                         }
@@ -2576,6 +2577,19 @@ final class PropertyTypeTest extends TestCase
                             $path = realpath($b);
                             /** @psalm-suppress MixedArgument */
                             echo $path, $b->zz;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function nothing(B $_b): int {
+                        return 1;
+                    }
+
+                    function h(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            forward_static_call("nothing", $b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
                         }
                     }',
             ],
@@ -11714,6 +11728,28 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceArrayReducePassesTheObjectToAClosureThatUnsetsTheProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            array_reduce(
+                                [1],
+                                function (B $c, int $_i): B {
+                                    /** @psalm-suppress UndefinedPropertyFetch */
+                                    unset($c->zz);
+                                    return $c;
+                                },
+                                $b,
+                            );
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - Instance property B::$zz is not defined',
             ],
             'issetDoesNotGuardTheAssignmentOnceAPropertyOfAnyNameIsUnset' => [
                 'code' => '<?php

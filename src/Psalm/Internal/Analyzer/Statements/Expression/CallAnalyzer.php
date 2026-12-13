@@ -372,7 +372,7 @@ abstract class CallAnalyzer
      * passes them to (see ParamPropertyMutationResolver)
      *
      * @param list<PhpParser\Node\Arg> $args
-     * @param CapabilitySet|null $capabilities what a native function may do, which its storage doesn't tell
+     * @param CapabilitySet|null $capabilities those of $function_storage if null
      */
     public static function forgetArgumentPropertiesWrittenByCallee(
         StatementsAnalyzer $statements_analyzer,

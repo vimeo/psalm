@@ -151,8 +151,9 @@ final class StubCallMapConformityTest extends TestCase
             (new ParserFactory())->createForNewestSupportedVersion()
                 ->parse((string) file_get_contents($file), new Collecting()) ?? [],
         );
-        /** @var array<string, list<int>> $sinks */
-        $sinks = array_change_key_case(require __DIR__ . '/../../../dictionaries/InternalTaintSinkMap.php');
+        /** @var array<string, list<int>> $sink_map */
+        $sink_map = require __DIR__ . '/../../../dictionaries/InternalTaintSinkMap.php';
+        $sinks = array_change_key_case($sink_map);
         $finder = new NodeFinder();
         $function_likes = [];
 
