@@ -20,57 +20,39 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
-use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMask;
 use Psalm\Type\Atomic\TIntMaskOf;
-use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
-use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
-use Psalm\Type\Atomic\TNonEmptyLowercaseString;
-use Psalm\Type\Atomic\TNonEmptyMixed;
-use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNonFalsyString;
-use Psalm\Type\Atomic\TNonspecificLiteralInt;
-use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TNumeric;
-use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
-use Psalm\Type\Atomic\TResource;
-use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TUnknownClassString;
@@ -102,41 +84,6 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeExpander
 {
-    /**
-     * Exact classes of the atomics no expansion changes. Subclasses that do expand (TClassString, TKeyOf, TIntMask,
-     * TCallableObject...) are matched by exact class, so they are not in it.
-     */
-    private const NEVER_EXPANDED = [
-        TString::class => true,
-        TNonEmptyString::class => true,
-        TNonFalsyString::class => true,
-        TLowercaseString::class => true,
-        TNonEmptyLowercaseString::class => true,
-        TNumericString::class => true,
-        TLiteralString::class => true,
-        TNonspecificLiteralString::class => true,
-        TInt::class => true,
-        TLiteralInt::class => true,
-        TIntRange::class => true,
-        TNonspecificLiteralInt::class => true,
-        TFloat::class => true,
-        TLiteralFloat::class => true,
-        TBool::class => true,
-        TTrue::class => true,
-        TFalse::class => true,
-        TNull::class => true,
-        TMixed::class => true,
-        TNonEmptyMixed::class => true,
-        TVoid::class => true,
-        TNever::class => true,
-        TArrayKey::class => true,
-        TNumeric::class => true,
-        TScalar::class => true,
-        TResource::class => true,
-        TClosedResource::class => true,
-        TObject::class => true,
-    ];
-
     /**
      * The unions whose types combining leaves as they are
      *
@@ -175,7 +122,7 @@ final class TypeExpander
         $changed = $int_mask_bits !== null;
 
         foreach ($return_type->getAtomicTypes() as $return_type_part) {
-            if (isset(self::NEVER_EXPANDED[$return_type_part::class])) {
+            if (isset(LeafTypes::LEAF_CLASSES[$return_type_part::class])) {
                 $new_return_type_parts[] = $return_type_part;
 
                 continue;
