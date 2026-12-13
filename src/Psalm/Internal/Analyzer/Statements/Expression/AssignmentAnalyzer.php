@@ -845,6 +845,7 @@ final class AssignmentAnalyzer
         ) {
             // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
+            $assign_value_type = $context->assignKeyOfList($extended_var_id, $assign_value_type);
         }
 
         if ($extended_var_id && isset($context->vars_in_scope[$extended_var_id])) {
@@ -2645,6 +2646,7 @@ final class AssignmentAnalyzer
 
         if ($var_id !== null) {
             $context->releaseKeysBoundToList($var_id);
+            $by_ref_out_type = $context->assignKeyOfList($var_id, $by_ref_out_type);
         }
 
         $codebase = $statements_analyzer->getCodebase();

@@ -576,6 +576,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $literal_type->min_bound,
                                     $assertion_type->value - 1,
+                                    dependent_list_key: $literal_type->dependent_list_key,
                                 ));
                             }
                             if ($assertion_type->value < PHP_INT_MAX
@@ -585,6 +586,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $assertion_type->value + 1,
                                     $literal_type->max_bound,
+                                    dependent_list_key: $literal_type->dependent_list_key,
                                 ));
                             }
                         }
