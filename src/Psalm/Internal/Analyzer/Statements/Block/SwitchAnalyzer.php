@@ -299,8 +299,8 @@ final class SwitchAnalyzer
             unset($context->vars_in_scope[$temporary_switch_var_id]);
         }
 
-        //a switch can't return in all options without a default
-        $context->has_returned = $all_options_returned && $has_default;
+        // a switch returns in every option only when a case always matches (a default, or every case of an enum)
+        $context->has_returned = $all_options_returned && $all_options_matched;
 
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;

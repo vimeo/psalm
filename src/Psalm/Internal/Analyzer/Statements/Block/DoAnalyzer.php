@@ -234,6 +234,18 @@ final class DoAnalyzer
             $is_only_left_by_break,
         );
 
+        // the body runs once, so it is not gone past when it always returns or throws, nor when the condition is
+        // always true and nothing leaves the loop
+        if (ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                ScopeAnalyzer::ACTION_END,
+            ]
+            || ($is_only_left_by_break
+                && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+                && !self::hasExitToTheLoop($stmt->stmts, 0))
+        ) {
+            $context->has_returned = true;
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($inner_loop_context);
         }
