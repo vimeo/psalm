@@ -1217,6 +1217,41 @@ final class TryCatchTest extends TestCase
                     }
                     PHP,
             ],
+            'finallySeesAnArrayItemUnknownBeforeTheTryThatTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function g(): void {}
+
+                    function f(): void {
+                        $a = [];
+                        try {
+                            $a["s"] = "download";
+                            g();
+                            $a["s"] = "done";
+                        } finally {
+                            if (isset($a["s"]) && $a["s"] === "download") {
+                                echo "failed";
+                            }
+                        }
+                    }
+
+                    /** @param array<string, int> $b */
+                    function known(array $b): void {
+                        try {
+                            $b["s"] = 1;
+                            g();
+                            $b["s"] = 2;
+                        } finally {
+                            if (isset($b["s"]) && $b["s"] === 1) {
+                                echo "failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'finallySeesAValueAReferenceArgumentOverwritesLater' => [
                 'code' => <<<'PHP'
                     <?php
