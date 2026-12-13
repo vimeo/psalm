@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -238,11 +239,11 @@ final class MethodCallReturnTypeFetcher
             ) {
                 $return_type_candidate = $method_storage->return_type;
 
-                $return_type_candidate = self::replaceTemplateTypes(
+                $return_type_candidate = self::replaceTemplateTypesOfCall(
                     $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
+                    $stmt,
                     $codebase,
                 );
             } else {
@@ -301,11 +302,11 @@ final class MethodCallReturnTypeFetcher
                     );
                 }
 
-                $return_type_candidate = self::replaceTemplateTypes(
+                $return_type_candidate = self::replaceTemplateTypesOfCall(
                     $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
+                    $stmt,
                     $codebase,
                 );
 
@@ -1576,6 +1577,45 @@ final class MethodCallReturnTypeFetcher
         } finally {
             IssueBuffer::setIssueGroup($issue_group);
         }
+    }
+
+    private static function replaceTemplateTypesOfCall(
+        Union $return_type,
+        TemplateResult $template_result,
+        MethodIdentifier $method_id,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Codebase $codebase,
+    ): Union {
+        return self::replaceTemplateTypes(
+            $return_type,
+            $template_result,
+            $method_id,
+            self::getPassedArgCount($codebase, $stmt, $method_id),
+            $codebase,
+        );
+    }
+
+    /**
+     * The value of `func_num_args()` in the method for a call
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getPassedArgCount(
+        Codebase $codebase,
+        PhpParser\Node\Expr\CallLike $call,
+        MethodIdentifier $method_id,
+    ): int {
+        if ($call->isFirstClassCallable()) {
+            return 0;
+        }
+
+        $args = $call->getArgs();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $params = $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)->params
+            : null;
+
+        return ($params !== null ? FunctionCallAnalyzer::getFuncNumArgs($args, $params) : null) ?? count($args);
     }
 
     /**
