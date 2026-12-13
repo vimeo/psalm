@@ -1194,6 +1194,13 @@ final class ArgTest extends TestCase
                         userFunction(1, ...$items);
                     }',
             ],
+            'unpackedUnionWithAnEmptyableArrayIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|array<int, int> $items */
+                    function fine(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+            ],
             'unpackedListBeyondTheDeclaredParametersFitsTheVariadic' => [
                 'code' => '<?php
                     function test(int $a, int $b, int ...$rest): void {
@@ -1431,6 +1438,14 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
             ],
+            'unpackedUnionOfNonEmptyArraysAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|non-empty-array<int, int> $items */
+                    function tooMany(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
             'argumentsAfterTheParametersWithAnUnpackedArrayAreTooManyArguments' => [
                 'code' => '<?php
                     function userFunction(int $a): void {}
@@ -1439,7 +1454,7 @@ final class ArgTest extends TestCase
                     function tooMany(array $items): void {
                         userFunction(1, 2, ...$items);
                     }',
-                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 3',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 2',
             ],
             'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
                 'code' => '<?php
