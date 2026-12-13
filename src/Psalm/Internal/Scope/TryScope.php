@@ -50,6 +50,9 @@ final class TryScope
      */
     public array $thrown_types = [];
 
+    /** an exception thrown in the body or a catch goes through the finally, which may assign the variables */
+    public bool $has_finally = false;
+
     /**
      * When the catches take every exception, what the variables hold where the body may throw: only a catch that does
      * not assign them leaves it to a finally

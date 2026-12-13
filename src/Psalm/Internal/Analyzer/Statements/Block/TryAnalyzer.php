@@ -95,6 +95,7 @@ final class TryAnalyzer
         $outer_try_scope = $context->try_scope;
         $try_scope = new TryScope($old_context);
         $try_scope->outer = $outer_try_scope;
+        $try_scope->has_finally = $stmt->finally !== null;
 
         /** @var int $catch_i */
         foreach ($stmt->catches as $catch_i => $catch) {
@@ -794,17 +795,20 @@ final class TryAnalyzer
     {
         for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
             // the catches of a try are analysed after its body: what its catch bodies throw goes to the tries around
-            if ($try_scope->catch_classes === []) {
-                continue;
+            if ($try_scope->catch_classes !== []) {
+                $try_scope->thrown_types[$var_id] = Type::combineUnionTypes(
+                    $try_scope->thrown_types[$var_id] ?? null,
+                    $type,
+                    $codebase,
+                );
+
+                if (TryScope::areCatchingEveryException($try_scope->catch_classes)) {
+                    return;
+                }
             }
 
-            $try_scope->thrown_types[$var_id] = Type::combineUnionTypes(
-                $try_scope->thrown_types[$var_id] ?? null,
-                $type,
-                $codebase,
-            );
-
-            if (TryScope::areCatchingEveryException($try_scope->catch_classes)) {
+            // what the finally assigns is not known where the exception is thrown
+            if ($try_scope->has_finally) {
                 return;
             }
         }
