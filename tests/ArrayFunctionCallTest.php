@@ -2210,6 +2210,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d===' => "list{string, ...<int|string>}",
                 ],
             ],
+            'arrayMergeOfTemplatedArrays' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list<list<int>>
+                     * @param T $lists
+                     * @return list<int>
+                     */
+                    function unpacked(array $lists): array {
+                        return array_merge(...$lists);
+                    }
+
+                    /**
+                     * @template T of list<int>
+                     * @param T $a
+                     * @param T $b
+                     * @return list<int>
+                     */
+                    function merged(array $a, array $b): array {
+                        return array_merge($a, $b);
+                    }',
+            ],
             'arrayMergeEmpty' => [
                 'code' => '<?php
 
