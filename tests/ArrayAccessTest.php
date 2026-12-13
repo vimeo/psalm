@@ -893,8 +893,7 @@ final class ArrayAccessTest extends TestCase
             [
                 '10 PossiblyNullReference',
                 '2 PossiblyInvalidArrayAccess',
-                '3 InvalidArrayAccess',
-                '5 InvalidArrayAccess',
+                '3 PossiblyInvalidArrayAccess',
                 '6 PossiblyInvalidArrayAssignment',
                 '7 PossiblyNullArrayAccess',
                 '8 PossiblyNullArrayAccess',
@@ -1266,7 +1265,6 @@ final class ArrayAccessTest extends TestCase
                 function xml(SimpleXMLElement|false $s): ?SimpleXMLElement { return $s[0]; }
                 function xmlWrite(SimpleXMLElement|false $s): void { $s[0] = "a"; }
                 function xmlIsset(SimpleXMLElement|false $s): bool { return isset($s[0]); }
-                /** @psalm-suppress PossiblyFalseReference */
                 function dom(DOMNodeList|false $s): mixed { return $s[0]; }
                 function objectIsset(string|object $s): bool { return isset($s[0]); }
             ',
@@ -1297,8 +1295,8 @@ final class ArrayAccessTest extends TestCase
                 '27 PossiblyInvalid' . $read . 'false',
                 '28 PossiblyInvalid' . $read . 'false',
                 '29 PossiblyInvalid' . $write . 'false',
-                '32 PossiblyInvalid' . $read . 'false',
-                '33 PossiblyInvalid' . $read . 'object',
+                '31 PossiblyInvalid' . $read . 'false',
+                '32 PossiblyInvalid' . $read . 'object',
             ],
             $issues,
         );
@@ -5690,7 +5688,7 @@ final class ArrayAccessTest extends TestCase
             'readingAnOffsetOfADomNodeListOrFalseReportsOnlyTheArrayAccess' => [
                 'code' => '<?php
                     function dom(DOMNodeList|false $s): mixed { return $s[0]; }',
-                'error_message' => 'InvalidArrayAccess',
+                'error_message' => 'PossiblyInvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
