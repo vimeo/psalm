@@ -33,8 +33,8 @@ use function substr;
  */
 final class ParamPropertyMutationResolver
 {
-    /** What a builtin writes of an object, which has no body telling which properties */
-    public const UNKNOWN_PROPERTY = ['{}' => true];
+    /** Stands for what a builtin writes of an object: it has no body telling which properties */
+    public const UNKNOWN_PROPERTY = '{}';
 
     /**
      * Of the file being analyzed ($resolved_file): a function called by name resolves to the declaration that file
@@ -137,7 +137,7 @@ final class ParamPropertyMutationResolver
 
                     $written = match (true) {
                         $arg === null => self::writesUnknownProperty($method_storage)
-                            ? self::UNKNOWN_PROPERTY
+                            ? [self::UNKNOWN_PROPERTY => true]
                             : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
@@ -154,13 +154,16 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * Whether the function is a builtin that changes the objects it is given, as `date_add()`
+     * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
+     * anything, as `class_exists()` through the autoloader, isn't known to change them.
      *
      * @psalm-external-mutation-free
      */
     public static function isBuiltinWritingItsArguments(string $function_id): bool
     {
-        return (ImpureFunctionsList::getCapabilities($function_id) & Capabilities::WRITE_PROPS) !== 0;
+        $capabilities = ImpureFunctionsList::getCapabilities($function_id);
+
+        return $capabilities !== Capabilities::ALL && ($capabilities & Capabilities::WRITE_PROPS) !== 0;
     }
 
     /**
@@ -246,7 +249,7 @@ final class ParamPropertyMutationResolver
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
             if ($arg !== null && self::isBuiltinWritingItsArguments($callee_id)) {
-                $mutations[$param_name] = self::mergeWrites($mutations[$param_name] ?? [], self::UNKNOWN_PROPERTY);
+                $mutations[$param_name][self::UNKNOWN_PROPERTY] = true;
                 continue;
             }
 
@@ -257,7 +260,7 @@ final class ParamPropertyMutationResolver
                     $arg === null => $callee_storage instanceof MethodStorage
                         ? self::mergeWrites(
                             self::writesUnknownProperty($callee_storage)
-                                ? self::UNKNOWN_PROPERTY
+                                ? [self::UNKNOWN_PROPERTY => true]
                                 : $callee_storage->this_property_mutations ?? [],
                             self::resolveOnce(
                                 $statements_analyzer,
