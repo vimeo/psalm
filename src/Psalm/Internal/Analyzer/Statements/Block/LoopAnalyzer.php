@@ -26,6 +26,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\Comparator\IntegerRangeComparator;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
+use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Storage\Assertion;
@@ -3177,7 +3178,8 @@ final class LoopAnalyzer
 
     /**
      * Types that read the same may still differ: closures made from different functions or methods do, and so do
-     * an empty array an unanalyzed include may have filled and what comes from a type variable
+     * an empty array an unanalyzed include may have filled, what comes from a type variable and arrays of different
+     * known sizes
      *
      * @psalm-pure
      */
@@ -3194,6 +3196,19 @@ final class LoopAnalyzer
             || $type->closure_state !== $other_type->closure_state
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
-            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable();
+            || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
+            || self::getKnownArraySizes($type) !== self::getKnownArraySizes($other_type);
+    }
+
+    /**
+     * @return list<array{int|null, int|null}>
+     * @psalm-pure
+     */
+    private static function getKnownArraySizes(Union $type): array
+    {
+        $collector = new KnownArraySizesCollector();
+        $collector->traverse($type);
+
+        return $collector->getSizes();
     }
 }

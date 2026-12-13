@@ -2000,6 +2000,73 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c' => 'non-empty-list<string>',
                 ],
             ],
+            'arrayValuesAndArrayKeysKeepTheCountedSize' => [
+                'code' => '<?php
+                    /** @var array<string, float> */
+                    $a = $_GET["a"];
+                    /** @var array<string, float> */
+                    $atLeast = $_GET["b"];
+                    /** @var array<string, float> */
+                    $big = $_GET["c"];
+
+                    assert(count($a) === 2);
+                    assert(count($atLeast) >= 2);
+                    assert(count($big) === 101);
+
+                    $values = array_values($a);
+                    $keys = array_keys($a);
+                    $reversed = array_values(array_reverse($a));
+                    $filtered_keys = array_keys($a, 1.5, true);
+                    $unpacked_keys = array_keys(...[$a, 1.5]);
+                    $values_at_least = array_values($atLeast);
+                    $big_values = array_values($big);
+                    $big_keys = array_keys($big);
+
+                    $a["k"] = 1.5;
+                    $values_after_write = array_values($a);
+                    array_pop($a);
+                    $values_after_pop = array_values($a);',
+                'assertions' => [
+                    '$values===' => 'list{float, float}',
+                    '$keys===' => 'list{string, string}',
+                    '$reversed===' => 'list{float, float}',
+                    '$filtered_keys===' => 'list<string>',
+                    '$unpacked_keys===' => 'list<string>',
+                    '$values_at_least===' => 'non-empty-list<float>',
+                    '$big_values===' => 'non-empty-list<float>',
+                    '$big_keys===' => 'non-empty-list<string>',
+                    '$values_after_write===' => 'non-empty-list<float>',
+                    '$values_after_pop===' => 'list<float>',
+                ],
+            ],
+            'arrayValuesOfACountedArrayIsATuple' => [
+                'code' => '<?php
+                    /** @param list{string, string} $pair */
+                    function takesPair(array $pair): void { echo $pair[0] . $pair[1]; }
+
+                    /** @param array<string, string> $v */
+                    function f(array $v): void {
+                        if (count($v) === 2) {
+                            takesPair(array_values($v));
+                        }
+                    }',
+            ],
+            'arraySpliceWithAnUnknownReplacementForgetsTheCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+
+                    array_splice($a, 0, 0, json_decode("1"));
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'arrayCombine' => [
                 'code' => '<?php
                     $c = array_combine(["a", "b", "c"], [1, 2, 3]);',
@@ -2852,6 +2919,23 @@ final class ArrayFunctionCallTest extends TestCase
                     if (2 < count($rightCount)) {
                         echo $rightCount[0];
                     }',
+            ],
+            'arraysOfAtLeastTwoItemsCombinedHaveNoExactCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) >= 2);
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 1, "y" => 2, "z" => 3];
+                    }
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
             ],
             'arrayEmptyArrayAfterCountLessThanOne' => [
                 'code' => '<?php
