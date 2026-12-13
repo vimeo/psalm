@@ -34,6 +34,7 @@ use function array_merge;
 use function array_values;
 use function in_array;
 use function is_string;
+use function strpbrk;
 use function strpos;
 use function strtolower;
 
@@ -81,7 +82,7 @@ final class TryAnalyzer
         }
 
         if ($stmt->finally) {
-            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope);
+            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->finally_scope);
         }
 
         $assigned_var_ids = $try_context->assigned_var_ids;
@@ -707,6 +708,50 @@ final class TryAnalyzer
         $context->has_returned = ($body_has_returned && $all_catches_leave) || $finally_has_returned;
 
         return null;
+    }
+
+    /**
+     * An exception the statement throws enters the finally of every try around it with what the variables hold before
+     * the statement, even if the body or the catch assigns them again later
+     */
+    public static function addTypesBeforeStatementToFinally(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt $stmt,
+        Context $context,
+    ): void {
+        if ($context->finally_scope === null
+            || $stmt instanceof PhpParser\Node\Stmt\Nop
+            || ($stmt instanceof PhpParser\Node\Stmt\Expression
+                && $stmt->expr instanceof PhpParser\Node\Expr\Assign
+                && $stmt->expr->var instanceof PhpParser\Node\Expr\Variable
+                && is_string($stmt->expr->var->name)
+                && self::cannotThrow($stmt->expr->expr))
+        ) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($context->assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type === null) {
+                continue;
+            }
+
+            for ($scope = $context->finally_scope; $scope !== null; $scope = $scope->outer) {
+                $finally_type = $scope->vars_in_scope[$var_id] ?? null;
+
+                if ($finally_type !== null) {
+                    if ($finally_type !== $type) {
+                        $scope->vars_in_scope[$var_id] = Type::combineUnionTypes($finally_type, $type, $codebase);
+                    }
+                } elseif (strpbrk($var_id, '[>:') === false) {
+                    // what a property or an item held before the try is not known: it may still hold it
+                    $scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
+                }
+            }
+        }
     }
 
     /**

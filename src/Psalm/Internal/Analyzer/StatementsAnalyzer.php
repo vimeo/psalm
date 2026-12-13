@@ -959,6 +959,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         }
 
+        TryAnalyzer::addTypesBeforeStatementToFinally($statements_analyzer, $stmt, $context);
+
         if ($stmt instanceof PhpParser\Node\Stmt\If_) {
             if (IfElseAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
                 return false;

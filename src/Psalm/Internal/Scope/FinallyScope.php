@@ -13,9 +13,12 @@ final class FinallyScope
 {
     /**
      * @param array<string, Union> $vars_in_scope
+     * @param ?FinallyScope $outer the finally an exception goes through after this one
      * @psalm-mutation-free
      */
-    public function __construct(public array $vars_in_scope)
-    {
+    public function __construct(
+        public array $vars_in_scope,
+        public readonly ?FinallyScope $outer = null,
+    ) {
     }
 }

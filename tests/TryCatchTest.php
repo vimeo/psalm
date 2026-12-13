@@ -583,6 +583,176 @@ final class TryCatchTest extends TestCase
                         return 0;
                     }',
             ],
+            'finallySeesAValueTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "install";
+                            install();
+                            $step = "done";
+                        } finally {
+                            /** @psalm-check-type-exact $step = "done"|"download"|"install"|"start" */
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAValueTheCatchOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            download();
+                        } catch (RuntimeException) {
+                            $step = "rollback";
+                            install();
+                            $step = "rolled back";
+                        } finally {
+                            if ($step === "rollback") {
+                                echo "The rollback failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAValueANestedTryWithAFinallyOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            try {
+                                $step = "download";
+                                download();
+                                $step = "install";
+                                install();
+                                $step = "done";
+                            } finally {
+                                echo "cleanup";
+                            }
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAnArrayBeforeAnItemIsAdded' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $done = ["start"];
+                        try {
+                            $done = [];
+                            download();
+                            $done[] = "download";
+                            install();
+                        } finally {
+                            if ($done === []) {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAValueAReferenceArgumentOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function read(?string &$out): void {
+                        $out = "read";
+                    }
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = null;
+                            download();
+                            read($step);
+                            $step = "done";
+                        } finally {
+                            if ($step === null) {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAPropertyValueTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    final class Upgrade {
+                        private string $step = "";
+
+                        public function run(): void {
+                            $this->step = "start";
+                            try {
+                                $this->step = "download";
+                                download();
+                                $this->step = "done";
+                            } finally {
+                                if ($this->step === "download") {
+                                    echo "The download failed";
+                                }
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAValueAssignedInABranchThatNeverEnds' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function fail(): never {
+                        throw new Exception();
+                    }
+
+                    function upgrade(bool $offline): void {
+                        $step = "start";
+                        try {
+                            if ($offline) {
+                                $step = "offline";
+                                fail();
+                            }
+                            $step = "done";
+                        } finally {
+                            if ($step === "offline") {
+                                echo "No network";
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'variableAssignedInTryIsDefinedWhenTheCatchContinuesOrRethrows' => [
                 'code' => '<?php
                     function getData(int $test): int {
@@ -1686,6 +1856,46 @@ final class TryCatchTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'finallyDoesNotSeeAValueOverwrittenBeforeAnythingThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            $step = "install";
+                            install();
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'finallySeesANullTheTryOverwritesLater' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+                    function install(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = null;
+                            download();
+                            $step = "done";
+                        } finally {
+                            echo strlen($step);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyNullArgument',
             ],
             'variableAssignedInTryIsPossiblyUndefinedWhenOneCatchPathFallsThrough' => [
                 'code' => '<?php
