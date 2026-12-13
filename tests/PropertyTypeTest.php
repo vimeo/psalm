@@ -5295,6 +5295,103 @@ final class PropertyTypeTest extends TestCase
                         public function bar() : int;
                     }',
             ],
+            'instanceofInterfaceInAParentConstructorOfAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            if ($this instanceof HasName) {
+                                $this->result = $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function size(): int {
+                            return $this->size;
+                        }
+                    }',
+            ],
+            'instanceofInterfaceInAParentConstructorOfAFinalClassThenCallableCheck' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            if ($this instanceof HasName && is_callable($this)) {
+                                $this->result = get_debug_type($this()) . $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function size(): int {
+                            return $this->size;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isAInterfaceInAGenericParentConstructorOfAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    /** @template T */
+                    class Command {
+                        /** @var T */
+                        protected $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            if (is_a($this, HasName::class)) {
+                                $this->value = $value;
+                                echo $this->name();
+                            } else {
+                                $this->value = $value;
+                            }
+                        }
+                    }
+
+                    /** @extends Command<int> */
+                    final class Plain extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct($size);
+                            $this->size = $size + $this->value;
+                        }
+
+                        public function size(): int {
+                            return $this->size;
+                        }
+                    }',
+            ],
             'abstractConstructorWithInstanceofClass' => [
                 'code' => '<?php
                     abstract class A {
@@ -11621,6 +11718,31 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:18',
+            ],
+            'setByAParentConstructorOnlyForTheChildrenImplementingAnInterface' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    abstract class Command {
+                        public function __construct() {
+                            if ($this instanceof HasName) {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:17',
             ],
             'notSetByATraitMethodCalledByItsAliasWhileTheClassOverridesTheName' => [
                 'code' => '<?php

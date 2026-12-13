@@ -925,6 +925,26 @@ final class TraitTest extends TestCase
                         }
                     }',
             ],
+            'instanceofInterfaceInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof HasName) {
+                                $this->result = $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+            ],
             'traitPropertiesTypedSelf' => [
                 'code' => '<?php
                     trait MyTrait {
