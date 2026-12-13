@@ -23,6 +23,7 @@ use function in_array;
 use function is_array;
 use function is_string;
 use function ksort;
+use function preg_match;
 use function str_contains;
 use function str_starts_with;
 use function strcspn;
@@ -42,18 +43,24 @@ use function substr;
  * issue naming a class between the method's class and `$this`, or an issue in the file of `$this`, is not remembered.
  *
  * @internal
+ * @psalm-type Names = array{
+ *     methods: array<string, true>,
+ *     properties: array<string, true>,
+ *     constants: array<string, true>
+ * }
  */
 final class MethodMutationMemo
 {
-    /** members PHP resolves on an object without naming them */
     private const MAX_ENTRIES_PER_KEY = 8;
 
+    /** members PHP resolves on an object without naming them */
     private const MAGIC_METHODS = ['__get', '__set', '__isset', '__unset', '__call', '__invoke', '__tostring'];
 
     /**
      * @var array<string, list<array{
      *     methods: array<string, true>,
      *     properties: array<string, true>,
+     *     constants: array<string, true>,
      *     fingerprint: string,
      *     input: string,
      *     vars: array<string, Union>,
@@ -67,13 +74,19 @@ final class MethodMutationMemo
      * @var list<array{
      *     methods: array<string, true>,
      *     properties: array<string, true>,
+     *     constants: array<string, true>,
      *     escaped: bool,
      *     issues: list<array{CodeIssue, array<string>, bool}>
      * }>
      */
     private static array $recordings = [];
 
-    /** @var ?WeakMap<PhpParser\Node\Stmt\ClassMethod, array{methods: array<string, true>, properties: array<string, true>}|null> */
+    /**
+     * @var ?WeakMap<
+     *     PhpParser\Node\Stmt\ClassMethod,
+     *     Names|null
+     * >
+     */
     private static ?WeakMap $names = null;
 
     /**
@@ -133,7 +146,7 @@ final class MethodMutationMemo
         $known_properties = self::getKnownProperties($codebase, $this_context);
 
         foreach (self::$entries[$key] as $entry) {
-            if (self::getFingerprint($this_storage, $entry['methods'], $entry['properties']) !== $entry['fingerprint']
+            if (self::getFingerprint($this_storage, $entry) !== $entry['fingerprint']
                 || self::getInputSignature(
                     $this_context->vars_in_scope,
                     $this_context->vars_possibly_in_scope,
@@ -162,6 +175,7 @@ final class MethodMutationMemo
             if ($recording !== null) {
                 $recording['methods'] += $entry['methods'];
                 $recording['properties'] += $entry['properties'];
+                $recording['constants'] += $entry['constants'];
                 self::$recordings[] = $recording;
             }
 
@@ -173,7 +187,13 @@ final class MethodMutationMemo
 
     public static function startRecording(): void
     {
-        self::$recordings[] = ['methods' => [], 'properties' => [], 'escaped' => false, 'issues' => []];
+        self::$recordings[] = [
+            'methods' => [],
+            'properties' => [],
+            'constants' => [],
+            'escaped' => false,
+            'issues' => [],
+        ];
     }
 
     public static function abandonRecording(): void
@@ -207,6 +227,7 @@ final class MethodMutationMemo
         if ($outer !== null) {
             $outer['methods'] += $recording['methods'];
             $outer['properties'] += $recording['properties'];
+            $outer['constants'] += $recording['constants'];
             $outer['escaped'] = $outer['escaped'] || $recording['escaped'];
             $outer['issues'] = [...$outer['issues'], ...$recording['issues']];
             self::$recordings[] = $outer;
@@ -284,7 +305,8 @@ final class MethodMutationMemo
         self::$entries[$key][] = [
             'methods' => $recording['methods'],
             'properties' => $recording['properties'],
-            'fingerprint' => self::getFingerprint($this_storage, $recording['methods'], $recording['properties']),
+            'constants' => $recording['constants'],
+            'fingerprint' => self::getFingerprint($this_storage, $recording),
             'input' => $input,
             'vars' => $vars,
             'possibly' => $possibly,
@@ -416,10 +438,9 @@ final class MethodMutationMemo
         self::$names ??= new WeakMap();
 
         if (!self::$names->offsetExists($stmt)) {
-            $methods = [];
-            $properties = [];
-            self::$names[$stmt] = self::collectNames($stmt->stmts ?? [], $methods, $properties)
-                ? ['methods' => $methods, 'properties' => $properties]
+            $names = ['methods' => [], 'properties' => [], 'constants' => []];
+            self::$names[$stmt] = self::collectNames($stmt->stmts ?? [], $names, self::returnsThis($stmt))
+                ? $names
                 : null;
         }
 
@@ -430,23 +451,44 @@ final class MethodMutationMemo
         } else {
             $recording['methods'] += $names['methods'];
             $recording['properties'] += $names['properties'];
+            $recording['constants'] += $names['constants'];
         }
 
         self::$recordings[] = $recording;
     }
 
     /**
-     * Collects the names of the methods and properties the nodes fetch or call on any object, false when `$this`
-     * is used otherwise, or a name is dynamic
-     *
-     * @param array<string, true> $methods
-     * @param array<string, true> $properties
+     * Whether `return $this;` is checked against a return type every class of `$this` has
      */
-    private static function collectNames(mixed $node, array &$methods, array &$properties): bool
+    private static function returnsThis(PhpParser\Node\Stmt\ClassMethod $stmt): bool
+    {
+        $return_type = $stmt->returnType instanceof PhpParser\Node\NullableType
+            ? $stmt->returnType->type
+            : $stmt->returnType;
+
+        if ($return_type instanceof PhpParser\Node\Name || $return_type instanceof PhpParser\Node\Identifier) {
+            return in_array($return_type->toLowerString(), ['static', 'self'], true);
+        }
+
+        $doc_comment = $stmt->getDocComment();
+
+        return $return_type === null
+            && $doc_comment !== null
+            && preg_match('/@(?:psalm-|phpstan-)?return\s+(?:static|self|\$this)(?:\s|\*)/', $doc_comment->getText());
+    }
+
+    /**
+     * Collects the names of the methods, properties and constants the nodes fetch or call on any object, and of the
+     * constants and members they reach through `static::`, false when `$this` is used otherwise, or a name is dynamic
+     *
+     * @param Names $names
+     * @param bool $returns_this whether the method can return `$this`
+     */
+    private static function collectNames(mixed $node, array &$names, bool $returns_this): bool
     {
         if (is_array($node)) {
             foreach ($node as $child) {
-                if (!self::collectNames($child, $methods, $properties)) {
+                if (!self::collectNames($child, $names, $returns_this)) {
                     return false;
                 }
             }
@@ -463,6 +505,13 @@ final class MethodMutationMemo
             return is_string($node->name) && $node->name !== 'this';
         }
 
+        if ($node instanceof PhpParser\Node\Stmt\Return_
+            && $node->expr instanceof PhpParser\Node\Expr\Variable
+            && $node->expr->name === 'this'
+        ) {
+            return $returns_this;
+        }
+
         if ($node instanceof PhpParser\Node\Expr\PropertyFetch
             || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             || $node instanceof PhpParser\Node\Expr\MethodCall
@@ -475,38 +524,50 @@ final class MethodMutationMemo
             if ($node instanceof PhpParser\Node\Expr\PropertyFetch
                 || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             ) {
-                $properties[$node->name->name] = true;
+                $names['properties'][$node->name->name] = true;
             } else {
-                $methods[strtolower($node->name->name)] = true;
+                $names['methods'][strtolower($node->name->name)] = true;
             }
 
             if (!$node->var instanceof PhpParser\Node\Expr\Variable || $node->var->name !== 'this') {
-                if (!self::collectNames($node->var, $methods, $properties)) {
+                if (!self::collectNames($node->var, $names, $returns_this)) {
                     return false;
                 }
             }
 
             return $node instanceof PhpParser\Node\Expr\PropertyFetch
                 || $node instanceof PhpParser\Node\Expr\NullsafePropertyFetch
-                || self::collectNames($node->args, $methods, $properties);
+                || self::collectNames($node->args, $names, $returns_this);
         }
 
-        // a class it names resolves the method (`parent::__construct()`), whatever `$this` is
-        if ($node instanceof PhpParser\Node\Expr\StaticCall) {
-            if (!$node->name instanceof PhpParser\Node\Identifier) {
+        if ($node instanceof PhpParser\Node\Expr\StaticCall
+            || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            || $node instanceof PhpParser\Node\Expr\ClassConstFetch
+        ) {
+            if (!$node->name instanceof PhpParser\Node\Identifier
+                && !$node->name instanceof PhpParser\Node\VarLikeIdentifier
+            ) {
                 return false;
             }
 
-            if (!$node->class instanceof PhpParser\Node\Name) {
-                $methods[strtolower($node->name->name)] = true;
+            $is_static = $node->class instanceof PhpParser\Node\Name && $node->class->toLowerString() === 'static';
+
+            // a class it names resolves the member (`parent::__construct()`), whatever `$this` is
+            if ($is_static || !$node->class instanceof PhpParser\Node\Name) {
+                if ($node instanceof PhpParser\Node\Expr\StaticCall) {
+                    $names['methods'][strtolower($node->name->name)] = true;
+                } elseif ($node instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
+                    $names['properties'][$node->name->name] = true;
+                } elseif ($node->name->name === 'class') {
+                    // the class of `$this`
+                    return !$is_static;
+                } else {
+                    $names['constants'][$node->name->name] = true;
+                }
             }
         }
 
-        if (($node instanceof PhpParser\Node\Expr\StaticCall
-                || $node instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                || $node instanceof PhpParser\Node\Expr\ClassConstFetch
-                || $node instanceof PhpParser\Node\Expr\New_
-                || $node instanceof PhpParser\Node\Expr\Instanceof_)
+        if (($node instanceof PhpParser\Node\Expr\New_ || $node instanceof PhpParser\Node\Expr\Instanceof_)
             && $node->class instanceof PhpParser\Node\Name
             && $node->class->toLowerString() === 'static'
         ) {
@@ -532,8 +593,13 @@ final class MethodMutationMemo
             return false;
         }
 
+        // a closure returns its own values
+        $returns_this = $returns_this
+            && !$node instanceof PhpParser\Node\Expr\Closure
+            && !$node instanceof PhpParser\Node\Expr\ArrowFunction;
+
         foreach ($node->getSubNodeNames() as $name) {
-            if (!self::collectNames($node->$name, $methods, $properties)) {
+            if (!self::collectNames($node->$name, $names, $returns_this)) {
                 return false;
             }
         }
@@ -579,17 +645,21 @@ final class MethodMutationMemo
     /**
      * What the names resolve to on the class of `$this`
      *
-     * @param array<string, true> $methods
-     * @param array<string, true> $properties
+     * @param Names $names
      */
-    private static function getFingerprint(ClassLikeStorage $storage, array $methods, array $properties): string
+    private static function getFingerprint(ClassLikeStorage $storage, array $names): string
     {
+        $methods = $names['methods'];
+        $properties = $names['properties'];
+        $constants = $names['constants'];
+
         foreach (self::MAGIC_METHODS as $magic_method) {
             $methods[$magic_method] = true;
         }
 
         ksort($methods);
         ksort($properties);
+        ksort($constants);
 
         $fingerprint = ($storage->final ? 'f' : '')
             . ($storage->sealed_properties ? 'p' : '')
@@ -603,6 +673,15 @@ final class MethodMutationMemo
         foreach ($properties as $property_name => $_) {
             $fingerprint .= ';$' . $property_name . '=' . ($storage->declaring_property_ids[$property_name] ?? '')
                 . '/' . ($storage->appearing_property_ids[$property_name] ?? '');
+        }
+
+        // an inherited constant has the declaration and the type of the one of the ancestor
+        foreach ($constants as $constant_name => $_) {
+            $constant = $storage->constants[$constant_name] ?? null;
+            $fingerprint .= ';::' . $constant_name . '=' . ($constant === null
+                ? ''
+                : ($constant->location?->file_path ?? '') . ':' . ($constant->location?->raw_file_start ?? '')
+                    . ':' . ($constant->type?->getId() ?? '') . ':' . ($constant->inferred_type?->getId() ?? ''));
         }
 
         return $fingerprint;
