@@ -7,17 +7,18 @@ namespace Psalm\Internal\Provider;
 use Error;
 use PhpParser;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function array_all;
 use function call_user_func_array;
+use function count;
 use function is_bool;
 use function is_finite;
 use function is_float;
@@ -75,9 +76,9 @@ final class LiteralCallEvaluator
 
         foreach ($event->getCallArgs() as $arg) {
             $type = $arg->name !== null ? null : $node_type_provider->getType($arg->value);
-            $value = $type === null ? null : self::getLiteralValue($type);
+            $known_values = BinaryOpAnalyzer::getKnownValues($type);
 
-            if ($type === null || $value === null) {
+            if ($type === null || count($known_values) !== 1) {
                 return null;
             }
 
@@ -86,7 +87,7 @@ final class LiteralCallEvaluator
                 return null;
             }
 
-            $values[] = $value;
+            $values[] = $known_values[0];
             $from_docblock = $from_docblock || $type->from_docblock;
         }
 
@@ -115,29 +116,9 @@ final class LiteralCallEvaluator
     }
 
     /**
-     * @psalm-pure
-     */
-    private static function getLiteralValue(Union $type): string|int|float|bool|null
-    {
-        if (!$type->isSingleAtomic()) {
-            return null;
-        }
-
-        $atomic_type = $type->getSingleAtomic();
-
-        // a literal class-string can be the name of a subclass
-        return match ($atomic_type::class) {
-            TLiteralString::class, TLiteralInt::class, TLiteralFloat::class => $atomic_type->value,
-            TTrue::class => true,
-            TFalse::class => false,
-            default => null,
-        };
-    }
-
-    /**
      * Whether the call returns the same value on the analysed PHP version, and not a string too long for a literal
      *
-     * @param list<string|int|float|bool> $values
+     * @param list<string|int|float|bool|null> $values
      */
     private static function isPredictable(FunctionReturnTypeProviderEvent $event, array $values): bool
     {
@@ -173,7 +154,7 @@ final class LiteralCallEvaluator
      * argument (`*`), can make a long string. A negative int
      * written as unsigned depends on the platform
      *
-     * @param list<string|int|float|bool> $values
+     * @param list<string|int|float|bool|null> $values
      * @psalm-pure
      */
     private static function isPredictableFormat(string $format, array $values): bool

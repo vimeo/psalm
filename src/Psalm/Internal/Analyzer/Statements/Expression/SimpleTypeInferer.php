@@ -35,7 +35,6 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
-use function assert;
 use function count;
 use function is_string;
 use function strtolower;
@@ -132,24 +131,13 @@ final class SimpleTypeInferer
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
             ) {
                 return Type::getBool();
             }
 
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
-                return null;
-            }
-
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
-                return BinaryOpAnalyzer::getSpaceshipType(
+            if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
+                return BinaryOpAnalyzer::getComparisonType(
+                    $stmt,
                     self::infer(
                         $codebase,
                         $nodes,
@@ -170,6 +158,10 @@ final class SimpleTypeInferer
                     ),
                     $codebase->analysis_php_version_id,
                 );
+            }
+
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+                return null;
             }
 
             $stmt_left_type = self::infer(
@@ -380,22 +372,23 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
+            $class_name = $stmt->class instanceof PhpParser\Node\Name ? $stmt->class->toString() : null;
+
             if ($stmt->class instanceof PhpParser\Node\Name
                 && $stmt->name instanceof PhpParser\Node\Identifier
-                && $stmt->class->getParts() !== ['static']
-                && $stmt->class->getParts() !== ['parent']
-                && ($stmt->class->getParts() !== ['self'] || $fq_classlike_name !== null)
+                && $class_name !== 'static'
+                && $class_name !== 'parent'
+                && ($class_name !== 'self' || $fq_classlike_name !== null)
             ) {
                 if (isset($existing_class_constants[$stmt->name->name])
                     && $existing_class_constants[$stmt->name->name]->type
                 ) {
-                    if ($stmt->class->getParts() === ['self']) {
+                    if ($class_name === 'self') {
                         return $existing_class_constants[$stmt->name->name]->type;
                     }
                 }
 
-                if ($stmt->class->getParts() === ['self']) {
-                    assert($fq_classlike_name !== null);
+                if ($class_name === 'self') {
                     $const_fq_class_name = $fq_classlike_name;
                 } else {
                     $const_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(

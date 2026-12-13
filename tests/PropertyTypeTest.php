@@ -2085,6 +2085,89 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfAValueThatIsNotAnObjectIsNotReportedInIssetEmptyAndCoalesce' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+                        public ?User $parent = null;
+                    }
+
+                    /** @param User|false $user */
+                    function viaIsset(User|bool $user): bool {
+                        return isset($user->name);
+                    }
+
+                    /** @param User|false $user */
+                    function viaCoalesce(User|bool $user): ?string {
+                        return $user->name ?? null;
+                    }
+
+                    /**
+                     * @param User|false $user
+                     * @psalm-suppress RiskyTruthyFalsyComparison
+                     */
+                    function viaEmpty(User|bool $user): bool {
+                        return empty($user->name);
+                    }
+
+                    /** @param User|string|int $user */
+                    function ofSeveralScalars(string|int|User $user): bool {
+                        return isset($user->name);
+                    }
+
+                    /** @param User|false $user */
+                    function nested(User|bool $user): bool {
+                        return isset($user->parent->name);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonNullablePropertyOfAValueThatMayNotBeAnObjectIsNullInIssetAndCoalesce' => [
+                'code' => '<?php
+                    final class A {
+                        public string $name = "";
+                    }
+
+                    /** @param A|false $a */
+                    function viaIsset(A|bool $a): string {
+                        if (isset($a->name)) {
+                            return $a->name;
+                        }
+
+                        return "x";
+                    }
+
+                    /** @param A|false $a */
+                    function viaNegatedIsset(A|bool $a): string {
+                        if (!isset($a->name)) {
+                            return "y";
+                        }
+
+                        return $a->name;
+                    }
+
+                    /** @param A|false $a */
+                    function viaCoalesce(A|bool $a): string|int {
+                        return $a->name ?? 5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'issetOfThePropertyOfAValueThatIsNeverAnObject' => [
+                'code' => '<?php
+                    function f(string $s): int {
+                        if (isset($s->x)) {
+                            return 1;
+                        }
+
+                        return 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'issetGuardsAMagicPropertyNamedByOneOfSeveralLiterals' => [
                 'code' => '<?php
                     /**
@@ -9839,6 +9922,20 @@ final class PropertyTypeTest extends TestCase
                     $a = "hello";
                     echo $a->foo;',
                 'error_message' => 'InvalidPropertyFetch',
+            ],
+            'propertyOfAValueThatMayNotBeAnObjectIsStillReportedOutsideIsset' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+                    }
+
+                    /** @param User|false $user */
+                    function name(User|bool $user): ?string {
+                        return $user->name;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'possiblyBadFetch' => [
                 'code' => '<?php

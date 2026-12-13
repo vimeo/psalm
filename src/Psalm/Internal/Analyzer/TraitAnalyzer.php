@@ -14,8 +14,6 @@ use Psalm\Context;
 use Psalm\Type;
 use Psalm\Type\Union;
 
-use function assert;
-
 /**
  * @internal
  */
@@ -98,7 +96,6 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
     public static function analyze(StatementsAnalyzer $statements_analyzer, Trait_ $stmt, Context $context): void
     {
-        assert($stmt->name !== null);
         $codebase = $statements_analyzer->getCodebase();
 
         $fq_trait_name = Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases());
