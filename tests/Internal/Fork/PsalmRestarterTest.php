@@ -11,10 +11,13 @@ use Symfony\Component\Process\Process;
 
 use function dirname;
 use function extension_loaded;
+use function file_get_contents;
+use function is_readable;
 use function trim;
 use function var_export;
 
 use const PHP_BINARY;
+use const PHP_OS_FAMILY;
 
 final class PsalmRestarterTest extends TestCase
 {
@@ -134,12 +137,78 @@ final class PsalmRestarterTest extends TestCase
         );
     }
 
+    public function testTheRestartedProcessUsesHugePages(): void
+    {
+        foreach (['/proc/sys/vm/nr_hugepages', '/proc/sys/vm/nr_overcommit_hugepages'] as $path) {
+            if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path) || trim((string) file_get_contents($path)) !== '0') {
+                $this->markTestSkipped('Huge pages are only used on Linux without a hugetlb pool');
+            }
+        }
+
+        $this->assertSame('"1"', self::getHugePagesVariableAfterRestart(false));
+    }
+
+    public function testTheRestartKeepsTheHugePagesSettingOfTheUser(): void
+    {
+        $this->assertSame('"0"', self::getHugePagesVariableAfterRestart('0'));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, ?string, ?string, bool}>
+     */
+    public static function provideHugePagesSystems(): iterable
+    {
+        yield 'Linux without a hugetlb pool' => ['Linux', '0', '0', true];
+        yield 'Linux with a hugetlb pool' => ['Linux', '64', '0', false];
+        yield 'Linux with a hugetlb pool that grows on demand' => ['Linux', '0', '64', false];
+        yield 'Linux with unreadable settings' => ['Linux', null, null, false];
+        yield 'macOS' => ['Darwin', null, null, false];
+        yield 'Windows' => ['Windows', null, null, false];
+    }
+
+    #[DataProvider('provideHugePagesSystems')]
+    public function testHugePagesAreOnlyUsedOnLinuxWithoutAHugetlbPool(
+        string $os_family,
+        ?string $pool_size,
+        ?string $pool_overcommit,
+        bool $expected,
+    ): void {
+        $arguments = var_export($os_family, true) . ', ' . var_export($pool_size, true) . ', '
+            . var_export($pool_overcommit, true);
+
+        $this->assertSame(
+            $expected ? 'true' : 'false',
+            self::runWithOpcacheSettings(
+                [],
+                "json_encode((fn(): bool => self::canUseHugePages($arguments))"
+                    . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\')))',
+            ),
+        );
+    }
+
+    /**
+     * @param string|false $value false removes the variable
+     */
+    private static function getHugePagesVariableAfterRestart(string|false $value): string
+    {
+        $command = '[PHP_BINARY, \'-r\', \'echo json_encode(getenv("USE_ZEND_ALLOC_HUGE_PAGES"));\']';
+
+        return self::runWithOpcacheSettings(
+            [],
+            "(function (): void { \$this->restart($command); })"
+                . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+            ['USE_ZEND_ALLOC_HUGE_PAGES' => $value],
+        );
+    }
+
     /**
      * Prints an expression in a PHP process with Psalm's opcache settings, changed by the given ones
      *
      * @param array<string, string> $settings
+     * @param array<string, string|false> $env
      */
-    private static function runWithOpcacheSettings(array $settings, string $expression): string
+    private static function runWithOpcacheSettings(array $settings, string $expression, array $env = []): string
     {
         $settings += [
             'enable' => '1',
@@ -163,7 +232,7 @@ final class PsalmRestarterTest extends TestCase
         }
 
         $autoload = var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true);
-        $process = new Process([PHP_BINARY, ...$options, '-r', "require $autoload; echo $expression;"]);
+        $process = new Process([PHP_BINARY, ...$options, '-r', "require $autoload; echo $expression;"], null, $env);
         $process->mustRun();
 
         return trim($process->getOutput());
