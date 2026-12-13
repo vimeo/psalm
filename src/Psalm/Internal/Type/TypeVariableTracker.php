@@ -393,17 +393,24 @@ final class TypeVariableTracker
         $relevant_lower_bounds = self::getRelevantBounds($lower_bounds);
 
         $content_lower_bounds = [];
+        $mirror_lower_bounds = [];
         foreach ($relevant_lower_bounds as $bound) {
-            if (!$bound->from_invariant_argument_mirror) {
+            if ($bound->from_invariant_argument_mirror) {
+                $mirror_lower_bounds[] = $bound;
+            } else {
                 $content_lower_bounds[] = $bound;
             }
         }
 
-        $lower_bounds_to_check = $content_lower_bounds ?: $relevant_lower_bounds;
-
         $has_issue = false;
 
-        foreach ($lower_bounds_to_check as $relevant_lower_bound) {
+        // what the variable holds is checked first, so that a requirement it breaks isn't reported again against the
+        // requirements it fits; if it fits them all, they must still fit each other (`Box<Animal>`, then `Box<Dog>`)
+        foreach ([...$content_lower_bounds, ...$mirror_lower_bounds] as $relevant_lower_bound) {
+            if ($has_issue && $content_lower_bounds && $relevant_lower_bound->from_invariant_argument_mirror) {
+                break;
+            }
+
             if ($relevant_lower_bound->from_constraint_fallback) {
                 // the constraint standing in for an argument that was
                 // rejected as invalid says nothing about the content, and
@@ -449,7 +456,8 @@ final class TypeVariableTracker
                     // there, as the issue the eager template model reported there
                     $lower_bound_is_later = $relevant_lower_bound->recorded_order > $upper_bound->recorded_order
                         && ($relevant_lower_bound->from_argument_value
-                            || $relevant_lower_bound->property_value_id !== null);
+                            || $relevant_lower_bound->property_value_id !== null
+                            || $relevant_lower_bound->from_invariant_argument_mirror);
 
                     if ($union_comparison_result->type_coerced_from_mixed) {
                         // a value that entered the variable as mixed (e.g. `new Box($mixed)`)
@@ -644,9 +652,9 @@ final class TypeVariableTracker
             . ' should be a subtype of ' . $upper_bound->type->getId();
 
         if ($lower_bound_is_later) {
-            $issue = $lower_bound->from_argument_value
-                ? new MixedArgumentTypeCoercion($message, $pos)
-                : new MixedPropertyTypeCoercion($message, $pos, (string) $lower_bound->property_value_id);
+            $issue = $lower_bound->property_value_id !== null
+                ? new MixedPropertyTypeCoercion($message, $pos, $lower_bound->property_value_id)
+                : new MixedArgumentTypeCoercion($message, $pos);
         } elseif ($upper_bound->from_argument_requirement) {
             $issue = new MixedArgumentTypeCoercion($message, $pos);
         } elseif ($upper_bound->from_return_requirement) {
