@@ -78,6 +78,36 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
+                'code' => '<?php
+                    $file = fopen("php://memory", "r+");
+                    if ($file === false) {
+                        exit;
+                    }
+                    $count = fscanf($file, "%d %d", $a, $b);
+                    $list = fscanf($file, "%d");',
+                'assertions' => [
+                    '$count===' => 'int',
+                    '$list===' => 'list<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'fscanfWithOutputVariablesReturnsTheCount' => [
+                'code' => '<?php
+                    $file = fopen("php://memory", "r+");
+                    if ($file === false) {
+                        exit;
+                    }
+                    $count = fscanf($file, "%d %d", $a, $b);
+                    $list = fscanf($file, "%d");',
+                'assertions' => [
+                    '$count===' => 'int',
+                    '$list===' => 'list<mixed>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
                 'code' => '<?php
                     /** @param array{a?: array-key, b: array-key} $arr */

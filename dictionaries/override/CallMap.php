@@ -12954,7 +12954,6 @@ return array (
     0 => 'list<mixed>|null',
     'stream' => 'resource',
     'format' => 'string',
-    '&...w vars=' => 'mixed',
   ),
   'fscanf\'1' => 
   array (
