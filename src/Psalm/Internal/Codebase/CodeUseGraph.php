@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Psalm\Internal\Analyzer\TraitMethodShare;
 use Closure;
 use LogicException;
 use Psalm\CodeLocation;
@@ -12,6 +13,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 
+use function func_get_args;
 use function array_diff_key;
 use function array_intersect_key;
 use function array_keys;
@@ -468,6 +470,10 @@ final class CodeUseGraph
      */
     public function addEdge(string $source_node, string $target_node, string $type = self::EDGE_USE): void
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        }
+
         if (!$this->recordsEdgeTo($target_node) || $source_node === $target_node) {
             return;
         }
@@ -585,8 +591,12 @@ final class CodeUseGraph
     /**
      * @psalm-external-mutation-free
      */
-    private function noteNodeFile(string $node_id, string $file_path): void
+    public function noteNodeFile(string $node_id, string $file_path): void
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        }
+
         if (isset($this->node_files[$node_id])) {
             return;
         }
@@ -678,6 +688,10 @@ final class CodeUseGraph
      */
     public function addMutationInfo(string $node_id, array $info): void
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        }
+
         $existing = $this->mutation_info[$node_id] ?? null;
 
         if ($existing !== null && $existing['fresh'] && !$info['fresh']) {
@@ -766,6 +780,10 @@ final class CodeUseGraph
      */
     public function markMutationInfoStale(string $node_id): void
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::CODE_USE, __FUNCTION__, func_get_args());
+        }
+
         if (isset($this->mutation_info[$node_id])) {
             $this->mutation_info[$node_id]['fresh'] = false;
         }

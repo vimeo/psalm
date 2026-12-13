@@ -2591,6 +2591,29 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $type_provider = new NodeDataProvider();
 
+        $share = $source instanceof TraitAnalyzer
+            && $analyzed_method_id->method_name === strtolower($stmt->name->name)
+            ? TraitMethodShare::begin(
+                $codebase,
+                $source,
+                $stmt,
+                $class_context,
+                $class_storage,
+                $method_analyzer->getCorrectlyCasedMethodId($class_context->self),
+                $actual_method_id,
+                $global_context,
+                $source->getRootFilePath(),
+            )
+            : false;
+
+        if ($share === null) {
+            if (!$method_already_analyzed) {
+                $codebase->analyzer->setAnalyzedMethod($included_file_path, $trait_safe_method_id);
+            }
+
+            return $method_analyzer;
+        }
+
         $method_analyzer->analyze(
             $method_context,
             $type_provider,
@@ -2613,6 +2636,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $actual_method_id,
                 $method_context,
             );
+        }
+
+        if ($share !== false) {
+            TraitMethodShare::end($codebase, $share);
         }
 
         if (!$method_already_analyzed

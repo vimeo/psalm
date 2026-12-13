@@ -1663,6 +1663,8 @@ final class ProjectAnalyzer
         callable $analyze,
         ?FileAnalyzer $calling_file_analyzer = null,
     ): void {
+        TraitMethodShare::markUnshareable();
+
         $file_analyzer = $this->getFileAnalyzerForClassLike($fq_class_name);
         $file_analyzer->setRootFilePath($root_file_path, $root_file_name);
 

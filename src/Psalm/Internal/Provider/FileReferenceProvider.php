@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Provider;
 
+use Psalm\Internal\Analyzer\TraitMethodShare;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
@@ -11,6 +12,7 @@ use Psalm\Internal\Codebase\Analyzer;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use UnexpectedValueException;
 
+use function func_get_args;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -148,6 +150,10 @@ final class FileReferenceProvider
         string $referencing_method_id,
         string $referencing_file_path,
     ): void {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::FILE_REFERENCES, __FUNCTION__, func_get_args());
+        }
+
         self::$method_param_uses[$method_id][$offset][$referencing_method_id] = $referencing_file_path;
     }
 

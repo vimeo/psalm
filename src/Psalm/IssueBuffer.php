@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use Psalm\Internal\Analyzer\TraitMethodShare;
 use Psalm\CodeLocation\Raw;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\FileAnalyzer;
@@ -48,6 +49,7 @@ use RuntimeException;
 use UnexpectedValueException;
 use WeakMap;
 
+use function func_get_args;
 use function array_filter;
 use function array_keys;
 use function array_merge;
@@ -422,6 +424,10 @@ final class IssueBuffer
      */
     public static function add(CodeIssue $e, bool $is_fixable = false): bool
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::ISSUES, __FUNCTION__, func_get_args());
+        }
+
         $config = Config::getInstance();
         $project_analyzer = ProjectAnalyzer::getInstance();
 

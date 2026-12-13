@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Psalm\Internal\Analyzer\TraitMethodShare;
 use Amp\NullCancellation;
 use InvalidArgumentException;
 use PhpParser;
@@ -49,6 +50,7 @@ use Psalm\Type\Union;
 use Throwable;
 use UnexpectedValueException;
 
+use function func_get_args;
 use function Amp\Future\await;
 use function array_filter;
 use function array_intersect_key;
@@ -1207,6 +1209,10 @@ final class Analyzer
      */
     public function addMixedMemberName(string $member_id, string $reference): void
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::ANALYZER, __FUNCTION__, func_get_args());
+        }
+
         $this->mixed_member_names[$member_id][$reference] = true;
     }
 
@@ -1752,6 +1758,10 @@ final class Analyzer
         int $offset,
         Union $type,
     ): void {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::ANALYZER, __FUNCTION__, func_get_args());
+        }
+
         $method_id_lc = strtolower((string) $declaring_method_id);
 
         if (!($this->param_type_inference_targets[$method_id_lc]
@@ -1833,6 +1843,10 @@ final class Analyzer
      */
     public function addMutableClass(string $fqcln, int $capabilities): void
     {
+        if (TraitMethodShare::$log !== null) {
+            TraitMethodShare::record(TraitMethodShare::ANALYZER, __FUNCTION__, func_get_args());
+        }
+
         $fqcln = strtolower($fqcln);
         $this->mutable_classes[$fqcln] = ($this->mutable_classes[$fqcln] ?? Capabilities::NONE) | $capabilities;
     }
