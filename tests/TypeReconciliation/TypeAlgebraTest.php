@@ -2258,6 +2258,28 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'boolvalIsTheConditionItself' => [
+                'code' => '<?php
+                    function f(?int $a): void {
+                        if (boolval($a)) {
+                            /** @psalm-check-type-exact $a = int */
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $a = 0|null */
+                            echo 1;
+                        }
+                    }',
+            ],
+            'boolvalOfAnUnpackedListSaysNothingOfTheList' => [
+                'code' => '<?php
+                    /** @param list<?int> $a */
+                    function f(array $a): void {
+                        if (boolval(...$a)) {
+                            /** @psalm-check-type-exact $a = list<int|null> */
+                            echo 1;
+                        }
+                    }',
+            ],
             'aLoopRetryingUntilTheVariableItAssignsIsNotNullIsLeftWithItNotNull' => [
                 'code' => '<?php
                     function load(): ?int {
