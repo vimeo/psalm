@@ -1502,6 +1502,121 @@ final class ClassTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'typeArgumentsOfAliasedParents' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface NewI { /** @return T */ public function i(): mixed; }
+                    /** @template T */
+                    interface NewParentI { /** @return T */ public function p(): mixed; }
+                    /** @template T */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    /** @template T */
+                    trait NewT { /** @return T */ abstract public function t(): mixed; }
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewParentI::class, OldParentI::class);
+                    class_alias(NewC::class, OldC::class);
+                    class_alias(NewT::class, OldT::class);
+
+                    /** @extends OldParentI<int> */
+                    interface ChildI extends OldParentI {}
+
+                    /**
+                     * @extends OldC<int>
+                     * @implements OldI<int>
+                     */
+                    abstract class A extends OldC implements OldI, ChildI {
+                        /** @use OldT<int> */
+                        use OldT;
+                    }
+
+                    /** @param OldI<int> $i */
+                    function takesI(OldI $i): int { return $i->i(); }
+                    /** @param OldC<int> $c */
+                    function takesC(OldC $c): int { return $c->c(); }
+                    function takesA(A $a): int {
+                        return takesI($a) + takesC($a) + $a->t() + $a->p();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'starTypeArgumentOfAnAliasedParent' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    class_alias(NewC::class, OldC::class);
+                    /** @extends OldC<*> */
+                    abstract class A extends OldC {}
+                    function takesA(A $a): int { return $a->c(); }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+                'php_version' => '8.0',
+            ],
+            'typeArgumentsOfAliasedParentsDeclaredWhereTheyNeverRun' => [
+                'code' => '<?php
+                    if (false) {
+                        /**
+                         * @template T
+                         * @extends NewI<T>
+                         */
+                        interface OldI extends NewI {}
+                        /** @template T */
+                        interface OldParentI {}
+                        /**
+                         * @template T
+                         * @extends NewC<T>
+                         */
+                        abstract class OldC extends NewC {}
+                        /** @template T */
+                        trait OldT {}
+                    }
+                    /** @template T */
+                    interface NewI { /** @return T */ public function i(): mixed; }
+                    /** @template T */
+                    interface NewParentI { /** @return T */ public function p(): mixed; }
+                    /** @template T */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    /** @template T */
+                    trait NewT { /** @return T */ abstract public function t(): mixed; }
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewParentI::class, OldParentI::class);
+                    class_alias(NewC::class, OldC::class);
+                    class_alias(NewT::class, OldT::class);
+
+                    /** @extends OldParentI<int> */
+                    interface ChildI extends OldParentI {}
+
+                    /**
+                     * @extends OldC<int>
+                     * @implements OldI<int>
+                     */
+                    abstract class A extends OldC implements OldI, ChildI {
+                        /** @use OldT<int> */
+                        use OldT;
+                    }
+
+                    /** @param OldI<int> $i */
+                    function takesI(OldI $i): int { return $i->i(); }
+                    /** @param OldC<int> $c */
+                    function takesC(OldC $c): int { return $c->c(); }
+                    function takesA(A $a): int {
+                        return takesI($a) + takesC($a) + $a->t() + $a->p();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'childOfAnAliasWhoseDeclarationThatNeverRunsIsFinal' => [
+                'code' => '<?php
+                    if (false) {
+                        final class OldName {}
+                    }
+                    class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    class Child extends OldName {}',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'classAliasInterfaceMethodCall' => [
                 'code' => '<?php
                     interface NewI {}
@@ -4171,6 +4286,56 @@ final class ClassTest extends TestCase
                     class Child extends OldName {}',
                 'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Class Lib\OldName is marked as deprecated',
                 'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsGenericDocblockType' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /**
+                         * @deprecated
+                         * @template T
+                         */
+                        interface OldI {}
+                    }
+                    /** @template T */
+                    interface NewI {}
+                    class_alias("Lib\NewI", "Lib\OldI");
+                    /** @param OldI<int> $_i */
+                    function f($_i): void {}',
+                'error_message' => 'DeprecatedInterface - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:32 - Interface Lib\OldI is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'childOfAnAliasOfAFinalClass' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {}
+                    }
+                    final class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    class Child extends OldName {}',
+                'error_message' => 'InvalidExtendClass',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'methodNotMatchingTheTypeArgumentOfAnAliasedParent' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class NewC { /** @return T */ abstract public function c(): mixed; }
+                    class_alias(NewC::class, OldC::class);
+                    /** @extends OldC<int> */
+                    class Child extends OldC {
+                        public function c(): string { return ""; }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'missingTypeArgumentOfAnAliasedParentInterface' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+                    interface Child extends OldI {}',
+                'error_message' => 'MissingTemplateParam',
             ],
             'interfaceAliasDeprecatedByTheDeclarationThatNeverRuns' => [
                 'code' => '<?php

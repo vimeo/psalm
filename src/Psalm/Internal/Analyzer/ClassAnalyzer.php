@@ -663,8 +663,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $this->fq_class_name,
                     );
 
-                    $fq_trait_name_lc = strtolower($fq_trait_name);
-
                     $this->checkTemplateParams(
                         $codebase,
                         $storage,
@@ -673,7 +671,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $this,
                             $trait,
                         ),
-                        $storage->template_type_uses_count[$fq_trait_name_lc] ?? 0,
+                        $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
                     );
 
                     foreach ($trait_node->stmts as $trait_stmt) {
@@ -2948,8 +2946,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $this->source->getAliases(),
             );
 
-            $fq_interface_name_lc = strtolower($fq_interface_name);
-
             if ($codebase->store_node_types) {
                 $codebase->analyzer->addNodeReference(
                     $this->getFilePath(),
@@ -3027,7 +3023,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $storage,
                 $interface_storage,
                 $code_location,
-                $storage->template_type_implements_count[$fq_interface_name_lc] ?? 0,
+                $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
             );
         }
 
@@ -3303,7 +3299,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         try {
-            $parent_class_storage = $codebase->classlike_storage_provider->get($parent_fq_class_name);
+            $parent_class_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($parent_fq_class_name),
+            );
 
             $code_location = new CodeLocation(
                 $this,
@@ -3346,7 +3344,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($parent_class_storage->deprecated) {
+            if ($parent_class_storage->deprecated
+                || $codebase->classlikes->isDeprecatedAlias($parent_fq_class_name)
+            ) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedClass(
                         'Class ' . $parent_fq_class_name . ' is marked as deprecated',
@@ -3433,7 +3433,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $storage,
                 $parent_class_storage,
                 $code_location,
-                $storage->template_type_extends_count[strtolower($parent_fq_class_name)] ?? 0,
+                $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,
             );
         } catch (InvalidArgumentException) {
             // do nothing
