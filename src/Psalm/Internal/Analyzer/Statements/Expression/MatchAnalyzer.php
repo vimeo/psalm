@@ -134,7 +134,7 @@ final class MatchAnalyzer
                 }
             } elseif ($stmt->cond instanceof PhpParser\Node\Expr\ClassConstFetch
                 && $stmt->cond->name instanceof PhpParser\Node\Identifier
-                && $stmt->cond->name->toString() === 'class'
+                && $stmt->cond->name->toLowerString() === 'class'
             ) {
                 // do nothing
             } elseif ($is_match_on_a_bool) {
