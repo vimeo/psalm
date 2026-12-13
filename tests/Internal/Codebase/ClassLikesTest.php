@@ -5,10 +5,24 @@ declare(strict_types=1);
 namespace Psalm\Tests\Internal\Codebase;
 
 use Override;
+use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Name;
+use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
+use PhpParser\ParserFactory;
 use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
+use Psalm\Issue\CodeIssue;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Tests\TestCase;
+use ReflectionClass;
+
+use function array_unique;
+use function array_values;
+use function file_get_contents;
+use function is_a;
+use function sort;
 
 use const PHP_VERSION_ID;
 
@@ -141,6 +155,34 @@ final class ClassLikesTest extends TestCase
         self::assertTrue($this->classlikes->interfaceHasCorrectCasing('Foo'));
         self::assertTrue($this->classlikes->traitExists('Bar'));
         self::assertFalse($this->classlikes->classExists('Bar'));
+    }
+
+    /**
+     * A run of some files keeps the baseline entries of these issues, so one that consolidateAnalyzedData() reports
+     * and the list lacks makes such a run report its entries as unused
+     */
+    public function testConsolidatedDataIssuesAreTheIssuesClassLikesReports(): void
+    {
+        $file_name = (string) (new ReflectionClass(ClassLikes::class))->getFileName();
+        $parser = (new ParserFactory())->createForNewestSupportedVersion();
+        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+            $parser->parse((string) file_get_contents($file_name)) ?? [],
+        );
+
+        $reported = [];
+
+        foreach ((new NodeFinder())->findInstanceOf($stmts, New_::class) as $new) {
+            if ($new->class instanceof Name && is_a($new->class->toString(), CodeIssue::class, true)) {
+                $reported[] = $new->class->toString();
+            }
+        }
+
+        $reported = array_values(array_unique($reported));
+        sort($reported);
+        $listed = ClassLikes::CONSOLIDATED_DATA_ISSUES;
+        sort($listed);
+
+        self::assertSame($listed, $reported);
     }
 
     public function testMatchingClassLikeNamesListsClassesThenInterfaces(): void

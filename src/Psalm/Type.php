@@ -821,6 +821,10 @@ abstract class Type
                 $combined_type->possibly_filled_by_include = true;
             }
 
+            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+                $combined_type->possibly_missing_offset = true;
+            }
+
             if ($type_1->had_template && $type_2->had_template) {
                 $combined_type->had_template = true;
             }
