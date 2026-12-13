@@ -236,7 +236,8 @@ final class Clause implements Stringable
                 if ($comparand !== null
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
-                        || str_starts_with($comparand, $var_id . '->'))
+                        || str_starts_with($comparand, $var_id . '->')
+                        || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
                 }

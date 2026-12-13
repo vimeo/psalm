@@ -2233,6 +2233,24 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyExistsGuardsTheAssignmentAfterATryWhoseCatchLeaves' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        try {
+                            if (!property_exists($b, "zz")) {
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException $_) {
+                            return;
+                        }
+
+                        $b->zz = "x";
+                    }',
+            ],
             'propertyExistsGuardsTheReadOfAnUndeclaredProperty' => [
                 'code' => '<?php
                     final class A {
@@ -10850,6 +10868,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - Instance property A::$yy is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentInACatchEnteredBeforeTheCheck' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        try {
+                            if (!property_exists($b, "zz")) {
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException $_) {
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - Instance property B::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheAssignmentAfterACatchThatGoesOn' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        try {
+                            if (!property_exists($b, "zz")) {
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException $_) {
+                        }
+
+                        $b->zz = "x";
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25 - Instance property B::$zz is not defined',
             ],
             'propertyExistsDoesNotGuardTheAssignmentOnceThePropertyIsUnset' => [
                 'code' => '<?php

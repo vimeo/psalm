@@ -286,6 +286,18 @@ class Reconciler
 
             foreach ($new_type_parts as $new_type_part_parts) {
                 foreach ($new_type_part_parts as $new_type_part_part) {
+                    if ($new_type_part_part instanceof IsIdentical
+                        && $new_type_part_part->comparand !== null
+                        && count($new_type_part_parts) === 1
+                        && ($contained_id = ExpressionIdentifier::getContainedId(
+                            $key,
+                            $new_type_part_part->comparand,
+                        )) !== null
+                    ) {
+                        $existing_types[$contained_id] = Type::getInt(false, Context::getLatestRemovalStamp());
+                        $changed_var_ids[$contained_id] = true;
+                    }
+
                     $asserts_offset_exists = $asserts_offset_exists
                         || (count($new_type_part_parts) === 1
                             && ($new_type_part_part instanceof IsIsset

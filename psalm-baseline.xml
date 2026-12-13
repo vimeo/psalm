@@ -651,7 +651,6 @@
     </ComplexMethod>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$method_name]]></code>
-      <code><![CDATA[$parts[1]]]></code>
       <code><![CDATA[explode('::', $cased_method_id)[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
@@ -747,9 +746,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallReturnTypeFetcher.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$method]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$function_storage->template_types]]></code>
       <code><![CDATA[$function_storage->template_types]]></code>
@@ -1118,9 +1114,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Cli/Refactor.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$identifier_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$last_arg]]></code>
       <code><![CDATA[!$last_arg]]></code>
@@ -1141,9 +1134,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Codebase/Analyzer.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$trait]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!strpos($changed_member, '&')]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1349,11 +1339,6 @@
       <code><![CDATA[assert(!empty($name_parts))]]></code>
       <code><![CDATA[assert(!empty($name_parts))]]></code>
     </RedundantCondition>
-  </file>
-  <file src="src/Psalm/Internal/ExecutionEnvironment/GitInfoCollector.php">
-    <PossiblyUndefinedArrayOffset>
-      <code><![CDATA[$url]]></code>
-    </PossiblyUndefinedArrayOffset>
   </file>
   <file src="src/Psalm/Internal/FileManipulation/ClassDocblockManipulator.php">
     <ImpureStaticProperty>
@@ -2095,8 +2080,6 @@
       <code><![CDATA[$class_strings]]></code>
     </InvalidArgument>
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$const_name]]></code>
-      <code><![CDATA[$const_name]]></code>
       <code><![CDATA[array_keys($template_type_map[$array_param_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$class_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$fq_classlike_name])[0]]]></code>
