@@ -227,6 +227,7 @@ final class IfConditionalAnalyzer
                 ...$outer_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
             ];
+            $if_context->releaseKeysReleasedWith($if_conditional_context->parent_remove_vars);
             $if_context->parent_remove_vars = [
                 ...$if_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
