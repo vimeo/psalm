@@ -860,12 +860,23 @@ final class LoopAnalyzer
             $statements_analyzer->getCodebase(),
         );
 
+        $left_by_breaks_or_an_iteration = [];
+
         if ($does_sometimes_break) {
             foreach ($loop_scope->possibly_redefined_loop_parent_vars as $var => $type) {
-                $loop_parent_context->vars_in_scope[$var] = Type::combineUnionTypes(
-                    $type,
-                    $loop_parent_context->vars_in_scope[$var],
-                );
+                $type_at_breaks = $is_do ? $loop_scope->getTypeAtBreaks($var) : null;
+
+                // the body of a do-while always runs: the loop is left with what the breaks or the end of an
+                // iteration leave, not with what the variable held before it or where an iteration starts
+                if ($type_at_breaks !== null) {
+                    $loop_parent_context->vars_in_scope[$var] = Type::combineUnionTypes($type, $type_at_breaks);
+                    $left_by_breaks_or_an_iteration[$var] = true;
+                } else {
+                    $loop_parent_context->vars_in_scope[$var] = Type::combineUnionTypes(
+                        $type,
+                        $loop_parent_context->vars_in_scope[$var],
+                    );
+                }
 
                 $loop_parent_context->possibly_assigned_var_ids[$var] = true;
             }
@@ -880,7 +891,9 @@ final class LoopAnalyzer
                 continue;
             }
 
-            if (self::differ($loop_context->vars_in_scope[$var_id], $type)) {
+            if (!isset($left_by_breaks_or_an_iteration[$var_id])
+                && self::differ($loop_context->vars_in_scope[$var_id], $type)
+            ) {
                 $loop_parent_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $loop_parent_context->vars_in_scope[$var_id],
                     $loop_context->vars_in_scope[$var_id],
@@ -967,7 +980,7 @@ final class LoopAnalyzer
             );
         }
 
-        if ($pre_conditions && $pre_condition_clauses && !$does_sometimes_break) {
+        if ($pre_conditions && $pre_condition_clauses && (!$does_sometimes_break || $left_by_breaks_or_an_iteration)) {
             // if the loop contains an assertion and there are no break statements, we can negate that assertion
             // and apply it to the current context
 
@@ -1023,20 +1036,52 @@ final class LoopAnalyzer
             }
 
             $negated_pre_condition_types = Algebra::getTruthsFromFormula($negated_pre_condition_clauses);
-            $loop_scope->exit_truths = $negated_pre_condition_types;
+
+            if (!$does_sometimes_break) {
+                $loop_scope->exit_truths = $negated_pre_condition_types;
+            }
 
             // a do-while is left after its body, where its condition is not yet assumed; a while or for loop is also
             // left before its body ever runs: the parent context holds the types of both ways out, but what the
             // condition writes holds what evaluating it left on either
+            $exit_context = $loop_parent_context;
+
+            // with a break, the loop is also left by the breaks: the types they leave are kept, and the condition's
+            // exit is the end of the body with the condition false
+            if ($does_sometimes_break) {
+                $exit_context = clone $loop_parent_context;
+
+                foreach ($left_by_breaks_or_an_iteration as $var_id => $_) {
+                    $end_of_body_type = ($inner_do_context ?? $continue_context)->vars_in_scope[$var_id] ?? null;
+
+                    if ($end_of_body_type !== null && isset($exit_context->vars_in_scope[$var_id])) {
+                        $exit_context->vars_in_scope[$var_id] = $end_of_body_type;
+                    }
+                }
+            }
+
             self::applyExitTruths(
                 $statements_analyzer,
                 $negated_pre_condition_types,
                 $is_do ? ($inner_do_context ?? $continue_context) : $loop_parent_context,
                 $is_do ? [] : $condition_written_var_ids,
                 $loop_scope->condition_always_written_var_ids,
-                $loop_parent_context,
-                new CodeLocation($statements_analyzer->getSource(), $pre_conditions[0]),
+                $exit_context,
+                $does_sometimes_break ? null : new CodeLocation($statements_analyzer->getSource(), $pre_conditions[0]),
             );
+
+            if ($does_sometimes_break) {
+                foreach ($left_by_breaks_or_an_iteration as $var_id => $_) {
+                    $type_at_breaks = $loop_scope->getTypeAtBreaks($var_id);
+
+                    if ($type_at_breaks !== null && isset($exit_context->vars_in_scope[$var_id])) {
+                        $loop_parent_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                            $type_at_breaks,
+                            $exit_context->vars_in_scope[$var_id],
+                        );
+                    }
+                }
+            }
 
             // a loop without a break is left once the condition is false, and then both operands of an `||` ran
             if (!$is_do) {

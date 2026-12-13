@@ -48,6 +48,39 @@ final class ExceptionCodeTest extends TestCase
             ',
             'assertions' => ['$code' => 'int|string'],
         ];
+        yield 'CustomPDOException' => [
+            'code' => '<?php
+                class StorageException extends \PDOException {}
+                final class DuplicateKeyException extends StorageException {}
+
+                /** @var StorageException $e */
+                $code = $e->getCode();
+                /** @var DuplicateKeyException $e */
+                $grandchild_code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int|string', '$grandchild_code' => 'int|string'],
+        ];
+        yield 'compareCodeOfCustomPDOExceptionWithSqlState' => [
+            'code' => '<?php
+                final class StorageException extends PDOException {}
+
+                function isDuplicate(StorageException $e): bool
+                {
+                    return $e->getCode() === "23000";
+                }
+            ',
+        ];
+        yield 'codeInsideCustomPDOException' => [
+            'code' => '<?php
+                class StorageException extends PDOException
+                {
+                    public function isDuplicate(): bool
+                    {
+                        return $this->getCode() === "23000";
+                    }
+                }
+            ',
+        ];
         yield 'CustomThrowable' => [
             'code' => '<?php
                 interface CustomThrowable extends \Throwable {}
