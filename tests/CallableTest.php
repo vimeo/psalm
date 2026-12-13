@@ -4698,6 +4698,31 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nativeFunctionWithSeveralSignaturesNamedByAStringFitsEachTime' => [
+                'code' => '<?php
+                    /** @param callable(string, array<string, string>):string $c */
+                    function takesCallable(callable $c): void {}
+                    takesCallable("strtr");
+                    takesCallable("strtr");
+                    takesCallable("\strtr");
+
+                    /** @param callable(string, array<string, string>):string|null $c */
+                    function takesNullableCallable(?callable $c): void {}
+                    takesNullableCallable("strtr");
+                    takesNullableCallable("strtr");
+                    takesNullableCallable("\strtr");
+
+                    echo strtr("a", "b", "c");
+                    takesCallable("strtr");
+                    takesNullableCallable("strtr");',
+            ],
+            'nativeFunctionNameGivenForAStringOrACallable' => [
+                'code' => '<?php
+                    /** @param callable(string, string):bool|string|null $c */
+                    function takesCallableOrString($c): void {}
+                    takesCallableOrString("is_string");
+                    takesCallableOrString("is_string");',
+            ],
             'setErrorHandlerTakesAHandlerReturningNothingBeforePhp8' => [
                 'code' => '<?php
                     set_error_handler(static function (int $_type, string $message): void {
@@ -7912,6 +7937,27 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'setErrorHandlerTakesNoNativeFunctionTakingFewerArguments' => [
+                'code' => '<?php
+                    set_error_handler("is_int");',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeFunctionNamedWithALeadingBackslashTakingFewerArgumentsThanANullableCallable' => [
+                'code' => '<?php
+                    /** @param callable(string, string):bool|null $c */
+                    function takesNullableCallable(?callable $c): void {}
+                    takesNullableCallable("\is_string");',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'nativeFunctionWithNoSignatureThatFits' => [
+                'code' => '<?php
+                    /** @param callable(string, list<int>):int|null $c */
+                    function takesNullableCallable(?callable $c): void {}
+                    takesNullableCallable("strtr");',
+                'error_message' => 'InvalidArgument',
             ],
             'callableMultipleParamsWithOptional' => [
                 'code' => '<?php

@@ -25,6 +25,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function is_string;
+use function ltrim;
 use function str_contains;
 use function strtolower;
 
@@ -403,11 +404,23 @@ final class HighOrderFunctionArgHandler
         $codebase = $statements_analyzer->getCodebase();
 
         if (!str_contains($literal->value, '::')) {
-            $function_id = strtolower($literal->value);
+            $function_id = strtolower(ltrim($literal->value, '\\'));
+
+            // a native function has no storage before its first use
+            if ($function_id === '' || !$codebase->functions->functionExists($statements_analyzer, $function_id)) {
+                return null;
+            }
+
+            $storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+
+            // which of its signatures is used depends on the callable expected
+            if ($codebase->functions->hasSeveralSignatures($function_id, $storage)) {
+                return null;
+            }
 
             return new HighOrderFunctionArgInfo(
                 HighOrderFunctionArgInfo::TYPE_STRING_CALLABLE,
-                $codebase->functions->getStorage($statements_analyzer, $function_id),
+                $storage,
                 callable_id: $function_id,
             );
         }
