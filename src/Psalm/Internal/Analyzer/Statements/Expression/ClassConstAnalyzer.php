@@ -294,6 +294,7 @@ final class ClassConstAnalyzer
                         $context,
                         $const_class_storage,
                         $const_class_storage->name,
+                        $stmt->class,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                         false,
                     );
@@ -854,6 +855,7 @@ final class ClassConstAnalyzer
             $context,
             $const_class_storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         )) {
             if ($const_storage?->deprecated) {

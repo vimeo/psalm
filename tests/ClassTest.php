@@ -1382,6 +1382,126 @@ final class ClassTest extends TestCase
                     class_alias(A::class, B::class);
                     B::$prop = 123;',
             ],
+            'classAliasOverADeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    namespace Lib;
+
+                    if (false) {
+                        class OldName {}
+                        interface OldI {}
+                        trait OldT {}
+                        enum OldE {}
+                    }
+
+                    class NewName {
+                        public const int C = 1;
+                        public static int $s = 1;
+                        public int $p = 1;
+                        public function get(): string { return "new!"; }
+                        public static function make(): int { return 1; }
+                    }
+                    interface NewI { public function i(): int; }
+                    trait NewT { public function t(): int { return 1; } }
+                    enum NewE { case A; }
+
+                    class_alias(NewName::class, OldName::class);
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewT::class, OldT::class);
+                    class_alias(NewE::class, OldE::class);
+
+                    class Child extends OldName {}
+                    class Impl implements OldI {
+                        use OldT;
+                        #[\Override]
+                        public function i(): int { return 1; }
+                    }
+
+                    function takesOld(OldName $o): OldName { return $o; }
+                    function takesInterface(OldI $i): int { return $i->i(); }
+
+                    $get = (new OldName())->get();
+                    $const = OldName::C;
+                    $static = OldName::$s;
+                    $call = OldName::make();
+                    $case = OldE::A->name;
+                    $inherited = (new Child())->get();
+                    $property = takesOld(new NewName())->p;
+                    $interface = takesInterface(new Impl());
+                    $trait = (new Impl())->t();',
+                'assertions' => [
+                    '$get' => 'string',
+                    '$const' => 'int',
+                    '$static' => 'int',
+                    '$call' => 'int',
+                    '$case' => 'string',
+                    '$inherited' => 'string',
+                    '$property' => 'int',
+                    '$interface' => 'int',
+                    '$trait' => 'int',
+                ],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.3',
+            ],
+            'membersOfADeclarationThatNeverRunsReplacedByAClassAlias' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {
+                            private int $count = 1;
+                            public function __construct(private string $name) {}
+                            public function describe(int $times): string {
+                                return $this->name . $this->count . $times . self::make()->describe(1);
+                            }
+                            public static function make(): self { return new self("a"); }
+                        }
+                        interface OldI { public function only(): int; }
+                        trait OldT { private int $n = 1; public function only(): int { return $this->n; } }
+                    }
+                    class NewName {}
+                    interface NewI {}
+                    trait NewT {}
+                    class_alias(NewName::class, OldName::class);
+                    class_alias(NewI::class, OldI::class);
+                    class_alias(NewT::class, OldT::class);
+
+                    class A extends OldName implements OldI { use OldT; }
+                    new OldName();
+                    new A();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
+            'classAliasBeforeTheDeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    class NewName {
+                        public function get(): string { return "new!"; }
+                    }
+                    class_alias(NewName::class, OldName::class);
+
+                    if (\FALSE) {
+                        class OldName {}
+                    }
+
+                    echo (new OldName())->get();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'declarationThatNeverRunsIsKeptWithoutAnAliasOfAKnownClass' => [
+                'code' => '<?php
+                    if (false) {
+                        class Generated {
+                            public function get(): string { return ""; }
+                        }
+                        class Optional {
+                            public function get(): string { return ""; }
+                        }
+                    }
+                    class_alias("Missing\Vendor", "Optional");
+
+                    echo (new Generated())->get();
+                    echo (new Optional())->get();',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'classAliasInterfaceMethodCall' => [
                 'code' => '<?php
                     interface NewI {}
@@ -3946,6 +4066,154 @@ final class ClassTest extends TestCase
                         if ($a === $b) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsNew' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    new OldName();',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:21 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsClassConstant' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    echo OldName::C;',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:26 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsClassName' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName {
+                        public static int $s = 1;
+                        public static function make(): int { return 1; }
+                    }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    echo OldName::class;',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:26 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsStaticCall' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName {
+                        public static int $s = 1;
+                        public static function make(): int { return 1; }
+                    }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function make(): int { return OldName::make(); }',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:51 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsStaticProperty' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName {
+                        public static int $s = 1;
+                        public static function make(): int { return 1; }
+                    }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function s(): int { return OldName::$s; }',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:48 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsParamType' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function f(OldName $_o): void {}',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsFullyQualifiedParamType' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    function f(\Lib\OldName $_o): void {}',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'aliasDeprecatedByTheDeclarationThatNeverRunsParent' => [
+                'code' => '<?php
+                    namespace Lib;
+                    if (false) {
+                        /** @deprecated */ class OldName {}
+                    }
+                    class NewName { public const C = 1; }
+                    class_alias("Lib\NewName", "Lib\OldName");
+                    class Child extends OldName {}',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41 - Class Lib\OldName is marked as deprecated',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'interfaceAliasDeprecatedByTheDeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ interface OldI {}
+                    }
+                    interface NewI {}
+                    class_alias("NewI", "OldI");
+                    class A implements OldI {}',
+                'error_message' => 'DeprecatedInterface',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'methodOfAnAliasedInterfaceNotImplemented' => [
+                'code' => '<?php
+                    if (false) {
+                        interface OldI {}
+                    }
+                    interface NewI { public function run(): int; }
+                    class_alias(NewI::class, OldI::class);
+                    class A implements OldI {}',
+                'error_message' => 'UnimplementedInterfaceMethod',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'bodyOfAClassImplementingAnAliasedInterface' => [
+                'code' => '<?php
+                    interface NewI {}
+                    class_alias(NewI::class, OldI::class);
+                    class A implements OldI {
+                        public function run(): int { return "a"; }
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['InvalidReturnType'],
+            ],
+            'traitAliasDeprecatedByTheDeclarationThatNeverRuns' => [
+                'code' => '<?php
+                    if (false) {
+                        /** @deprecated */ trait OldT {}
+                    }
+                    trait NewT {}
+                    class_alias("NewT", "OldT");
+                    class A { use OldT; }',
+                'error_message' => 'DeprecatedTrait',
+                'error_levels' => ['TypeDoesNotContainType'],
             ],
             'cannotOverrideFinalType' => [
                 'code' => '<?php

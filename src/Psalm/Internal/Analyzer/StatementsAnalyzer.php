@@ -760,7 +760,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
         Context $context,
         ?Context $global_context,
     ): ?bool {
-        if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
+        if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
+            && $stmt->name !== null
+            && $statements_analyzer->getCodebase()->classlikes->isReplacedByAlias(
+                Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases()),
+            )
+        ) {
+            // it never runs, and its name is the one of another class-like
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
             TraitAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
             self::analyzeNestedClassLike($statements_analyzer, $stmt, $global_context);

@@ -574,6 +574,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $this->if_chains[] = ['if' => $node, 'taken' => false, 'all_false' => true, 'certain' => false];
 
                 $this->enterBranch($node->cond, $node->elseifs[0] ?? $node->else ?? $node);
+
+                if ($node->cond instanceof Expr\ConstFetch && $node->cond->name->toLowerString() === 'false') {
+                    $this->addNeverDeclaredClassLikes($node->stmts);
+                }
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\ElseIf_ && !$this->skip_if_descendants) {
             $if_chain = end($this->if_chains);
@@ -1283,6 +1287,21 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         return null;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts the statements under an `if (false)`
+     */
+    private function addNeverDeclaredClassLikes(array $stmts): void
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
+                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
+                $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+            }
+        }
     }
 
     /**
