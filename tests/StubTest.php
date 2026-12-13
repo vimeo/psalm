@@ -2156,6 +2156,74 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, ?string}>
+     * @psalm-pure
+     */
+    public static function providerStubIgnoringPartOfAReturnType(): iterable
+    {
+        yield 'false of the stubbed method' => ['echo strlen((new Storage())->read());', null];
+        yield 'null of the stubbed method' => ['echo strlen((new Storage())->find());', null];
+        yield 'false of another method' => ['echo strlen((new Storage())->readRaw());', 'PossiblyFalseArgument'];
+        yield 'null of another method' => ['echo strlen((new Storage())->findRaw());', 'PossiblyNullArgument'];
+        yield 'false of a function' => ['echo strlen(readFunction());', 'PossiblyFalseArgument'];
+        yield 'null of a param' => [
+            'function length(?string $s): int { return strlen($s); }',
+            'PossiblyNullArgument',
+        ];
+    }
+
+    /**
+     * The methods and functions declaring the same type share its instance when the stub is scanned
+     */
+    #[DataProvider('providerStubIgnoringPartOfAReturnType')]
+    public function testStubIgnoringPartOfAReturnType(string $code, ?string $error): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/ignoring_return.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        // stubs only override classes declared outside the project directories
+        $file_path = (string) getcwd() . '/vendor/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Foo;
+
+                class Storage {
+                    public function read(): string|false { return getenv("a"); }
+                    public function find(): ?string { return $_GET ? "a" : null; }
+                    public function readRaw(): string|false { return getenv("a"); }
+                    public function findRaw(): ?string { return $_GET ? "a" : null; }
+                }
+
+                function readFunction(): string|false { return getenv("a"); }
+
+                ' . $code,
+        );
+
+        if ($error !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($error);
+        }
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testStubFileWithPartialClassDefinitionWithMoreMethods(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
