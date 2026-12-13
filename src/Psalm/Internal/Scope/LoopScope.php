@@ -265,6 +265,37 @@ final class LoopScope
     }
 
     /**
+     * The continues that lead to the next iteration, as Context::releaseKeysReleasedOn() takes them
+     *
+     * @return list<array{array<string, int>, array<string, Union>}>
+     * @psalm-mutation-free
+     */
+    public function getPathsToNextIteration(): array
+    {
+        return $this->vars_at_continues === null
+            ? []
+            : [[$this->parent_remove_vars_at_jumps, $this->vars_at_continues]];
+    }
+
+    /**
+     * The jumps and the end of the body that lead out of the loop, as Context::releaseKeysReleasedOn() takes them
+     *
+     * @return list<array{array<string, int>, array<string, Union>}>
+     * @psalm-mutation-free
+     */
+    public function getPathsOut(Context $continue_context): array
+    {
+        $paths = $this->getPathsToNextIteration();
+        $paths[] = [$continue_context->parent_remove_vars, $continue_context->vars_in_scope];
+
+        if ($this->vars_at_breaks !== null) {
+            $paths[] = [$this->parent_remove_vars_at_jumps, $this->vars_at_breaks];
+        }
+
+        return $paths;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     private function addParentRemoveVarsAtJump(Context $context): void

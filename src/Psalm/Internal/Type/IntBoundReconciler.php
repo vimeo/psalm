@@ -138,6 +138,7 @@ final class IntBoundReconciler extends Reconciler
                     $existing_var_type->addType(self::getNarrowedIntRange(
                         $is_min ? $narrowed_bound : $atomic_type->min_bound,
                         $is_min ? $atomic_type->max_bound : $narrowed_bound,
+                        $atomic_type->dependent_list_key,
                     ));
                 } elseif ($is_min ? $atomic_type->isLesserThan($bound) : $atomic_type->isGreaterThan($bound)) {
                     // if the range is beyond the bound, the type must be removed
@@ -197,11 +198,14 @@ final class IntBoundReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function getNarrowedIntRange(?int $min_bound, ?int $max_bound): TIntRange|TLiteralInt
-    {
+    private static function getNarrowedIntRange(
+        ?int $min_bound,
+        ?int $max_bound,
+        ?string $dependent_list_key,
+    ): TIntRange|TLiteralInt {
         return $min_bound !== null && $min_bound === $max_bound
             ? new TLiteralInt($min_bound)
-            : new TIntRange($min_bound, $max_bound);
+            : new TIntRange($min_bound, $max_bound, dependent_list_key: $dependent_list_key);
     }
 
     /**
