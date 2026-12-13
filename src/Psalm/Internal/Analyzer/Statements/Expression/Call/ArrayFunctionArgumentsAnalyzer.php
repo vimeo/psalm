@@ -776,6 +776,8 @@ final class ArrayFunctionArgumentsAnalyzer
                     : new TArray($array_type->type_params);
             }
         }
+        // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
+        $unknown_array_type = $array_arg_type?->isNever() ? Type::getNever() : Type::getArray();
         $offset_arg = $args[1]->value;
 
         if (ExpressionAnalyzer::analyze(
@@ -798,7 +800,7 @@ final class ArrayFunctionArgumentsAnalyzer
         if (!isset($args[2])) {
             $spliced_type = $offset_arg_is_zero
                 ? Type::getEmptyArray()
-                : ($array_type ? new Union([$array_type]) : Type::getArray());
+                : ($array_type ? new Union([$array_type]) : $unknown_array_type);
 
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
@@ -855,7 +857,7 @@ final class ArrayFunctionArgumentsAnalyzer
         if (!isset($args[3])) {
             $spliced_type = $cover_whole_arr
                 ? Type::getEmptyArray()
-                : ($array_type ? new Union([$array_type]) : Type::getArray());
+                : ($array_type ? new Union([$array_type]) : $unknown_array_type);
 
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
@@ -964,7 +966,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 false,
             );
         } else {
-            $default_array_type = Type::getArray();
+            $default_array_type = $unknown_array_type;
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
                 $array_arg,
