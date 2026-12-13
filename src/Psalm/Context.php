@@ -2873,6 +2873,19 @@ final class Context
     }
 
     /**
+     * Whether the class whose initialised properties are collected never runs the code, e.g. after `is_callable($this)`
+     * in the parent constructor of a final class without `__invoke()`
+     *
+     * @psalm-mutation-free
+     */
+    public function isUnreachableForThis(): bool
+    {
+        return $this->collect_initializations
+            && isset($this->vars_in_scope['$this'])
+            && $this->vars_in_scope['$this']->isNever();
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isPhantomClass(string $class_name): bool

@@ -174,6 +174,15 @@ final class NegatedAssertionReconciler extends Reconciler
         );
 
         if ($simple_negated_type) {
+            // `!is_callable($this)` for a class with `__invoke()`
+            if ($key === '$this'
+                && $simple_negated_type->isUnionEmpty()
+                && !$statements_analyzer->collects_initializations
+                && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)
+            ) {
+                return $original_var_type;
+            }
+
             return $simple_negated_type;
         }
 
@@ -435,7 +444,13 @@ final class NegatedAssertionReconciler extends Reconciler
             // code analysed for another class than its own (a trait, a constructor inherited by the analysed class)
             // can have branches that only that class never reaches
             if ($key === '$this' && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)) {
-                return $original_var_type;
+                // the branch initialises nothing of that class (see getThisOfAnotherClass()), unless it is the checked
+                // one: `is_subclass_of($this, self::class)` is false
+                return $statements_analyzer->collects_initializations
+                    && !($assertion instanceof IsNotAClass
+                        && isset($original_var_type->getAtomicTypes()[$assertion->type->getKey()]))
+                    ? Type::getNever()
+                    : $original_var_type;
             }
 
             if ($key && $code_location && !$is_equality) {
@@ -815,26 +830,5 @@ final class NegatedAssertionReconciler extends Reconciler
     private static function isLateStatic(?Atomic $type): bool
     {
         return $type instanceof TNamedObject && $type->is_static;
-    }
-
-    private static function isAnalysedForAnotherClass(
-        StatementsAnalyzer $statements_analyzer,
-        Union $this_type,
-    ): bool {
-        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer) {
-            return true;
-        }
-
-        $code_class = $statements_analyzer->getFQCLN();
-
-        foreach ($this_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TNamedObject
-                && ($code_class === null || strtolower($atomic_type->value) !== strtolower($code_class))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
