@@ -22,9 +22,13 @@ use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_slice;
+use function count;
 use function implode;
+use function min;
 use function str_starts_with;
 
 /**
@@ -161,6 +165,18 @@ final class ReturnTypeVariables
             ? $codebase->methods->getMethodParams($callee, $statements_analyzer)
             : $callee->params;
 
+        $args = $stmt instanceof PhpParser\Node\Expr\CallLike ? $stmt->getArgs() : [];
+
+        // what the callbacks of an unpacked argument take is not known
+        foreach ($args as $offset => $arg) {
+            if ($arg->unpack && self::isPartOfAnother($template, array_filter(array_map(
+                static fn(FunctionLikeParameter $param): ?Union => $param->type,
+                array_slice($params, min($offset, count($params) - 1)),
+            )))) {
+                return null;
+            }
+        }
+
         // `class-string<R>` names the type exactly
         if (NewAnalyzer::isTemplateBoundThroughClassString($params, $template->param_name)) {
             return null;
@@ -191,10 +207,7 @@ final class ReturnTypeVariables
             $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? $bounds,
             $codebase,
         );
-        $arg_upper_bound = isset($template_result->upper_bounds[$template->param_name][$template->defining_class])
-            && $stmt instanceof PhpParser\Node\Expr\CallLike
-                ? self::getUpperBound($statements_analyzer, $stmt, $params, $template, $template_result)
-                : null;
+        $arg_upper_bound = self::getUpperBound($statements_analyzer, $args, $params, $template, $template_result);
         $constraint = TemplateInferredTypeReplacer::replace($template->as, $template_result, $codebase);
 
         // the class of the object may accept more than the template does (`Collection<object>` for an `R of Animal`)
@@ -224,11 +237,12 @@ final class ReturnTypeVariables
      * What the arguments let the template take at most. The parameter of a closure was narrowed to what the other
      * arguments bound the template to, which doesn't limit it: `fn(Animal $a)` still takes any `Animal` after a `Dog`.
      *
+     * @param array<int, PhpParser\Node\Arg> $args
      * @param array<int, FunctionLikeParameter> $params
      */
     private static function getUpperBound(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\CallLike $stmt,
+        array $args,
         array $params,
         TTemplateParam $template,
         TemplateResult $template_result,
@@ -237,8 +251,8 @@ final class ReturnTypeVariables
         $template_result = clone $template_result;
         $template_result->upper_bounds = [];
 
-        foreach (ArgumentsAnalyzer::getArgsByParam($stmt->getArgs(), $params) as $offset => $arg) {
-            $param_type = $params[$offset]->type;
+        foreach ($args as $offset => $arg) {
+            $param_type = ByRefArgumentAnalyzer::getParam($params, $arg, $offset)?->type;
             $arg_type = $statements_analyzer->node_data->getType($arg->value);
 
             if (!$param_type || !$arg_type) {
@@ -248,7 +262,9 @@ final class ReturnTypeVariables
             $declared_types = [];
 
             foreach ($arg_type->getAtomicTypes() as $atomic_type) {
-                if (($atomic_type instanceof TClosure || $atomic_type instanceof TCallable) && $atomic_type->params) {
+                if (($atomic_type instanceof TClosure || $atomic_type instanceof TCallable)
+                    && $atomic_type->params !== null
+                ) {
                     $atomic_type = $atomic_type->replace(array_map(
                         static fn(FunctionLikeParameter $param): FunctionLikeParameter
                             => $param->type_inferred && $param->signature_type
