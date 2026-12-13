@@ -400,65 +400,6 @@ final class GeneratorTest extends TestCase
             [],
             true,
         ];
-        yield 'Fiber::suspend() forgets globals, even when properties are remembered after calls' => [
-            '<?php
-                /** @var ?string $last */
-                $last = null;
-
-                function load(): void {
-                    /** @var ?string $last */
-                    global $last;
-                    if ($last !== null) {
-                        return;
-                    }
-                    Fiber::suspend();
-                    if ($last !== null) {
-                        echo $last;
-                    }
-                }',
-            [],
-            true,
-        ];
-        yield 'yield forgets globals, even when properties are remembered after calls' => [
-            '<?php
-                /** @var ?string $last */
-                $last = null;
-
-                /** @return Generator<int, int, mixed, void> */
-                function load(): Generator {
-                    /** @var ?string $last */
-                    global $last;
-                    if ($last !== null) {
-                        return;
-                    }
-                    yield 1;
-                    if ($last !== null) {
-                        echo $last;
-                    }
-                }',
-            [],
-            true,
-        ];
-        yield 'yield from forgets globals, even when properties are remembered after calls' => [
-            '<?php
-                /** @var ?string $last */
-                $last = null;
-
-                /** @return Generator<int, int, mixed, void> */
-                function load(): Generator {
-                    /** @var ?string $last */
-                    global $last;
-                    if ($last !== null) {
-                        return;
-                    }
-                    yield from [1, 2];
-                    if ($last !== null) {
-                        echo $last;
-                    }
-                }',
-            [],
-            true,
-        ];
         yield 'a while condition calling something after its test of a property' => [
             '<?php
                 function tick(): bool { return (bool) rand(0, 1); }

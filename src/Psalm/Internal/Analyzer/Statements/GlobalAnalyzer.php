@@ -310,26 +310,9 @@ final class GlobalAnalyzer
             return;
         }
 
-        self::readWrittenGlobals(
-            $statements_analyzer,
-            $context,
-            self::getGlobalsWrittenBy($statements_analyzer, $storage),
-        );
-    }
-
-    /**
-     * What the globals of $written_globals this scope binds hold once other code may have written to them
-     *
-     * @param array<string, mixed> $written_globals
-     */
-    public static function readWrittenGlobals(
-        StatementsAnalyzer $statements_analyzer,
-        Context $context,
-        array $written_globals,
-    ): void {
         $analysis_php_version_id = $statements_analyzer->getCodebase()->analysis_php_version_id;
 
-        foreach ($written_globals as $var_id => $_) {
+        foreach (self::getGlobalsWrittenBy($statements_analyzer, $storage) as $var_id => $_) {
             if ((!$context->is_global && !isset($context->bound_globals[$var_id]))
                 || preg_match(self::VARIABLE_ID_PATTERN, $var_id) !== 1
                 || VariableFetchAnalyzer::isSuperGlobal($var_id)
