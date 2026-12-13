@@ -2812,6 +2812,52 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'extractInABranchThatLeavesTheIterationDefinesVariablesAfterTheLoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function afterBreak(array $vars): string {
+                        while (rand(0, 1)) {
+                            if (rand(0, 1)) {
+                                extract($vars, EXTR_SKIP);
+                                break;
+                            }
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function afterContinue(array $vars): string {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                extract($vars, EXTR_SKIP);
+                                continue;
+                            }
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+
+                    /** @param array<string, string> $vars */
+                    function afterSwitchContinue(array $vars, int $flag): string {
+                        foreach ([1, 2] as $_) {
+                            switch ($flag) {
+                                case 1:
+                                    extract($vars, EXTR_SKIP);
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                        }
+
+                        return isset($title) ? (string) $title : 'none';
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'extractSkipDefinesAVariableOfAPreviousIteration' => [
                 'code' => '<?php
                     function f(array $xs): void {
