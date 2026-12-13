@@ -1150,6 +1150,15 @@ final class ArrayFetchAnalyzer
                 $original_type = $type;
             }
 
+            // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
+            if ($type instanceof TObjectWithProperties) {
+                $type = array_find(
+                    $type->extra_types,
+                    static fn(Atomic $part): bool => $part instanceof TNamedObject
+                        && self::isIndexableObject($codebase, $part, !$in_assignment && !$context->inside_unset),
+                ) ?? $type;
+            }
+
             if ($type instanceof TNull) {
                 if ($array_type->ignore_nullable_issues) {
                     continue;
@@ -1262,15 +1271,6 @@ final class ArrayFetchAnalyzer
 
             if ($type instanceof TFalse && $array_type->ignore_falsable_issues) {
                 continue;
-            }
-
-            // the offsets of `object{a: int}&ArrayAccess` are those of the ArrayAccess
-            if ($type instanceof TObjectWithProperties) {
-                $type = array_find(
-                    $type->extra_types,
-                    static fn(Atomic $part): bool => $part instanceof TNamedObject
-                        && self::isIndexableObject($codebase, $part, !$in_assignment && !$context->inside_unset),
-                ) ?? $type;
             }
 
             if ($type instanceof TNamedObject
