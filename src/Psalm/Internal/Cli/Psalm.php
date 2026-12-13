@@ -92,6 +92,7 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const LC_CTYPE;
 use const PHP_EOL;
+use const PHP_INT_SIZE;
 use const PHP_URL_SCHEME;
 use const PHP_VERSION;
 use const STDERR;
@@ -218,7 +219,7 @@ final class Psalm
 
         self::validateCliArguments($args);
 
-        self::startPerformanceCollector($options, $given_option_names);
+        self::startPerformanceCollector($options, $given_option_names, $args);
 
         CliUtils::setMemoryLimit($options);
 
@@ -448,9 +449,18 @@ final class Psalm
 
     /**
      * @param list<string> $given_option_names
+     * @param array<int, string> $args
      */
-    private static function startPerformanceCollector(array $options, array $given_option_names): void
+    private static function startPerformanceCollector(array $options, array $given_option_names, array $args): void
     {
+        // getopt() drops an option given with an empty value
+        foreach (['debug-performance', 'profile'] as $name) {
+            if (in_array('--' . $name . '=', $args, true)) {
+                fwrite(STDERR, '--' . $name . '= needs a path: use --' . $name . '=PATH or no value' . PHP_EOL);
+                exit(1);
+            }
+        }
+
         if (isset($options['debug-performance'])) {
             if (isset($options['profile'])) {
                 fwrite(STDERR, 'Only one of --debug-performance and --profile can be given' . PHP_EOL);
@@ -473,8 +483,9 @@ final class Psalm
             exit(1);
         }
 
-        if ($path === '') {
-            fwrite(STDERR, '--' . $name . '= needs a path: use --' . $name . '=PATH or no value' . PHP_EOL);
+        // its nanosecond timestamps overflow a 32-bit int
+        if (PHP_INT_SIZE < 8) {
+            fwrite(STDERR, '--' . $name . ' needs a 64-bit PHP' . PHP_EOL);
             exit(1);
         }
 

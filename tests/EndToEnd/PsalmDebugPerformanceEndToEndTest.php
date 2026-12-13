@@ -295,6 +295,12 @@ final class PsalmDebugPerformanceEndToEndTest extends TestCase
 
         $this->assertSame(1, $both->getExitCode());
         $this->assertStringContainsString('Only one of --debug-performance and --profile', $both->getErrorOutput());
+
+        // getopt() would drop the option: the run would not be profiled
+        $empty = $this->runPsalmProcess(['--no-cache', '--profile=']);
+
+        $this->assertSame(1, $empty->getExitCode());
+        $this->assertStringContainsString('--profile= needs a path', $empty->getErrorOutput());
     }
 
     public function testWithoutAValuePrintsTheSummaryAndWritesNoFile(): void
