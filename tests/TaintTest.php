@@ -4855,6 +4855,27 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'dynamicPropertyOfASpecializedClassIsTrackedPerInstance' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    function show(Bag $bag): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        echo $bag->value;
+                    }
+
+                    $tainted = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $tainted->value = $_GET["input"];
+
+                    $safe = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $safe->value = "constant";
+
+                    show($safe);',
+            ],
             'dynamicPropertyIsNotTaintedByAnotherOne' => [
                 'code' => '<?php
                     #[AllowDynamicProperties]
@@ -13789,6 +13810,29 @@ final class TaintTest extends TestCase
                     $y = clone $x;
                     /** @psalm-suppress UndefinedPropertyFetch */
                     echo $y->dynamic;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedDynamicPropertyOfOneInstanceOfASpecializedClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    #[AllowDynamicProperties]
+                    final class Bag {}
+
+                    function show(Bag $bag): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        echo $bag->value;
+                    }
+
+                    $tainted = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $tainted->value = $_GET["input"];
+
+                    $safe = new Bag();
+                    /** @psalm-suppress UndefinedPropertyAssignment */
+                    $safe->value = "constant";
+
+                    show($safe);
+                    show($tainted);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedDynamicPropertyReadInAFunction' => [
