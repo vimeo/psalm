@@ -18,6 +18,7 @@ use function ltrim;
 use function max;
 use function preg_match;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -68,6 +69,16 @@ final class DataFlowNode implements Stringable
      * The prefix of the ids of the nodes of getForNarrowingAway(), followed by the taints they don't take
      */
     private const NARROWED_AWAY = 'narrowed away from taints ';
+
+    /**
+     * The prefix of the ids of the nodes of getForNarrowingToObject()
+     */
+    private const NARROWED_TO_OBJECT = 'narrowed to an object: ';
+
+    /**
+     * The suffix of the ids of the nodes of getForObjectArguments()
+     */
+    private const OBJECT_ARGUMENTS = ' given objects';
 
     /**
      * The prefix of the ids of the nodes of getForStackTrace()
@@ -408,6 +419,10 @@ final class DataFlowNode implements Stringable
      */
     public static function getFunctionLikeOfArgument(string $id): ?string
     {
+        if (str_ends_with($id, self::OBJECT_ARGUMENTS)) {
+            $id = substr($id, 0, -strlen(self::OBJECT_ARGUMENTS));
+        }
+
         $pos = strrpos($id, '#');
         $offset_length = $pos === false ? 0 : strspn($id, '0123456789', $pos + 1);
 
@@ -551,6 +566,22 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * What $node, the node of a parameter or of its variable in the body, holds where it is an object: what it gets from
+     * the arguments that may be one (see TaintFlowGraph::separateObjectArguments())
+     *
+     * @psalm-mutation-free
+     */
+    public static function getForObjectArguments(self $node): self
+    {
+        return self::make(
+            ($node->unspecialized_id ?? $node->id) . self::OBJECT_ARGUMENTS,
+            $node->label,
+            $node->code_location,
+            $node->specialization_key,
+        );
+    }
+
+    /**
      * Like {@see self::getForMethodArgument()} but resolves the (declaring) method storage from the
      * cased method id itself, via $methods, instead of requiring the caller to hold it. Returns null
      * when the id does not resolve to a stored method (a callable object, or a magic method with no
@@ -670,6 +701,14 @@ final class DataFlowNode implements Stringable
             return $node;
         }
 
+        if (str_starts_with($node->id, self::NARROWED_TO_OBJECT)) {
+            $base_id = substr($node->id, strlen(self::NARROWED_TO_OBJECT));
+
+            return self::getForNarrowingToObject(
+                self::getForNarrowingAway(self::make($base_id, $node->label, $node->code_location), $taints),
+            );
+        }
+
         $narrowed_node_id = $node->getNarrowedNodeId();
 
         if ($narrowed_node_id !== null) {
@@ -691,13 +730,32 @@ final class DataFlowNode implements Stringable
     }
 
     /**
-     * The id of the node this one narrows if it is one of getForNarrowingToScalar() or getForNarrowingAway(),
-     * else null.
+     * The node of a parameter of node $node narrowed to an object: what it is given that is none doesn't reach it (see
+     * TaintFlowGraph::separateObjectArguments()). Like the nodes of getForNarrowingToScalar(), it stands for $node when
+     * types compare their parent nodes (see getNarrowedNodeId()).
+     *
+     * @psalm-mutation-free
+     */
+    public static function getForNarrowingToObject(self $node): self
+    {
+        // $node's location is a function of its id, so of this id too: see the class invariant
+        return self::make(self::NARROWED_TO_OBJECT . $node->id, $node->label, $node->code_location);
+    }
+
+    /**
+     * The id of the node this one narrows if it is one of getForNarrowingToScalar(), getForNarrowingAway() or
+     * getForNarrowingToObject(), else null.
      *
      * @psalm-mutation-free
      */
     public function getNarrowedNodeId(): ?string
     {
+        if (str_starts_with($this->id, self::NARROWED_TO_OBJECT)) {
+            $base_id = substr($this->id, strlen(self::NARROWED_TO_OBJECT));
+
+            return self::make($base_id, $this->label, $this->code_location)->getNarrowedNodeId() ?? $base_id;
+        }
+
         if (str_starts_with($this->id, self::NARROWED_TO_SCALAR)) {
             return substr($this->id, strlen(self::NARROWED_TO_SCALAR));
         }

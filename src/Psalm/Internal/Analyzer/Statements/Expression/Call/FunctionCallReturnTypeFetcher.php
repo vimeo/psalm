@@ -1388,10 +1388,14 @@ final class FunctionCallReturnTypeFetcher
 
                 $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
-                $path_type = ArgumentAnalyzer::getArgumentPathType($arg_type, $param, $storage);
+                $takes_objects_and_others = ArgumentAnalyzer::mayTakeObjectsAndOthers($param);
 
                 foreach ($arg_type->parent_nodes as $parent_node) {
-                    $graph->addPath($parent_node, $param_node, $path_type);
+                    $graph->addPath($parent_node, $param_node, 'arg');
+
+                    if ($takes_objects_and_others) {
+                        $graph->addArgument($parent_node, $param_node, ArgumentAnalyzer::mayBeObject($arg_type));
+                    }
                 }
             }
         }

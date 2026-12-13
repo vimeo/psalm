@@ -26,7 +26,6 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
-use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -76,7 +75,6 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
-use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -2365,76 +2363,6 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * The type of the path from an argument of type $input_type into the node of the parameter $param of the function
-     * of $storage (see DataFlowGraph::NON_OBJECT_PATH_TYPE)
-     *
-     * @psalm-mutation-free
-     */
-    public static function getArgumentPathType(
-        Union $input_type,
-        FunctionLikeParameter $param,
-        ?FunctionLikeStorage $storage,
-    ): string {
-        if ($storage === null
-            || ($param->type !== null && $param->type->holdsNoObject())
-            || !self::takesNoObject($input_type, $param->type)
-        ) {
-            return 'arg';
-        }
-
-        foreach ($storage->params as $i => $candidate) {
-            if ($candidate->name === $param->name && isset($storage->return_source_params[$i])) {
-                // the value a declared flow returns may be an object holding the argument
-                return 'arg';
-            }
-        }
-
-        return DataFlowGraph::NON_OBJECT_PATH_TYPE;
-    }
-
-    /**
-     * Whether a parameter of type $param_type takes no object from an argument of type $input_type: the argument is
-     * no object, and holds none, or the parameter holds objects only as its whole value
-     *
-     * @psalm-pure
-     */
-    private static function takesNoObject(Union $input_type, ?Union $param_type): bool
-    {
-        if ($input_type->isFromTypeVariable()) {
-            return false;
-        }
-
-        foreach ($input_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof Scalar
-                && !$atomic_type instanceof TNull
-                && !$atomic_type instanceof TArray
-                && !$atomic_type instanceof TKeyedArray
-            ) {
-                return false;
-            }
-        }
-
-        if ($input_type->holdsNoObject()) {
-            return true;
-        }
-
-        if ($param_type === null) {
-            return false;
-        }
-
-        foreach ($param_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TNamedObject
-                && !$atomic_type instanceof TObject
-                && !(new Union([$atomic_type]))->holdsNoObject()
-            ) {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
      * @psalm-pure
      */
     private static function hasStringableObject(Union $type): bool
@@ -2942,19 +2870,10 @@ final class ArgumentAnalyzer
             $removed_taints,
         );
 
-        $argument_path_type = $taint_flow_graph
-            ? self::getArgumentPathType($input_type, $function_param, $function_storage)
-            : 'arg';
+        $may_be_object = $unpacked_argument_offset !== null || self::mayBeObject($input_type);
 
-        if ($taint_flow_graph && $argument_path_type !== 'arg') {
-            // replaces the path above: the parameter may also be given objects, which this argument is none of
-            $taint_flow_graph->addPath(
-                $argument_value_node,
-                $method_node,
-                $argument_path_type,
-                $added_taints,
-                $removed_taints,
-            );
+        if ($taint_flow_graph && !$in_call_map && self::mayTakeObjectsAndOthers($function_param)) {
+            $taint_flow_graph->addArgument($argument_value_node, $method_node, $may_be_object);
         }
 
         if ($taint_flow_graph) {
@@ -2998,14 +2917,15 @@ final class ArgumentAnalyzer
         if ($taint_flow_graph) {
             foreach ($dispatch_routes as [$dispatch_node, $element_type]) {
                 if ($element_type === null) {
-                    // the parameter of an override may hold the arrays of the argument
                     $taint_flow_graph->addPath(
                         $argument_value_node,
                         $dispatch_node,
-                        $input_type->holdsNoObject() ? $argument_path_type : 'arg',
+                        'arg',
                         $added_taints,
                         $removed_taints,
                     );
+                    // the parameter of an override may take more types
+                    $taint_flow_graph->addArgument($argument_value_node, $dispatch_node, $may_be_object);
 
                     continue;
                 }
@@ -3282,6 +3202,33 @@ final class ArgumentAnalyzer
 
         $taint_flow_graph->addNode($variadic_node);
         $taint_flow_graph->addPath($argument_node, $variadic_node, 'arg');
+    }
+
+    /**
+     * Whether a parameter may be given both objects and other values
+     *
+     * @psalm-mutation-free
+     */
+    public static function mayTakeObjectsAndOthers(FunctionLikeParameter $param): bool
+    {
+        return $param->type === null
+            || (!$param->type->holdsNoObject() && !FunctionCallAnalyzer::isOnlyObjects($param->type));
+    }
+
+    /**
+     * Whether an argument of type $type may be an object: an array isn't, whatever it holds
+     *
+     * @psalm-pure
+     */
+    public static function mayBeObject(Union $type): bool
+    {
+        return $type->isFromTypeVariable() || array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof Scalar
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TArray
+                && !$atomic instanceof TKeyedArray,
+        );
     }
 
     /**
