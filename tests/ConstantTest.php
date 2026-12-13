@@ -101,6 +101,29 @@ final class ConstantTest extends TestCase
         }
     }
 
+    public function testPasswordConstantsAreIntsBeforePhp74(): void
+    {
+        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $types = [
+            'PASSWORD_DEFAULT' => '1',
+            'PASSWORD_BCRYPT' => '1',
+            'PASSWORD_ARGON2I' => '2',
+            'PASSWORD_ARGON2ID' => '3',
+        ];
+
+        foreach ($types as $const_name => $type) {
+            // Argon2 is optional when building PHP
+            if (defined($const_name)) {
+                $this->assertSame(
+                    $type,
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    $const_name,
+                );
+            }
+        }
+    }
+
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
     {
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
