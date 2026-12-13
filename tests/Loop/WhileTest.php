@@ -2176,7 +2176,29 @@ final class WhileTest extends TestCase
                     $b = $a->parent;',
                 'assertions' => [
                     '$a' => 'A',
-                    '$b' => 'A|B',
+                    '$b' => 'B',
+                ],
+            ],
+            'lastNodeOfAList' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                    }
+
+                    function last(Node $node): Node {
+                        while ($node->next !== null) {
+                            $node = $node->next;
+                        }
+                        return $node;
+                    }
+
+                    $node = last(new Node());
+                    while ($node->next !== null) {
+                        $node = $node->next;
+                    }
+                    $next = $node->next;',
+                'assertions' => [
+                    '$next' => 'null',
                 ],
             ],
             'objectValueNullable' => [
