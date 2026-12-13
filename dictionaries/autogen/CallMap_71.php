@@ -20743,10 +20743,10 @@ return array (
     0 => 'mixed',
     -2 => 'none',
     'filename' => 'mixed',
+    'use_include_path=' => 'bool',
     'context=' => 'mixed',
     'offset=' => 'mixed',
     'maxlen=' => 'mixed',
-    'use_include_path=' => 'bool',
   ),
   'file_put_contents' => 
   array (

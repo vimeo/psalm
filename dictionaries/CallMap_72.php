@@ -27575,10 +27575,10 @@ return array (
   array (
     0 => 'false|string',
     'filename' => 'string',
+    'use_include_path=' => 'bool',
     'context=' => 'null|resource',
     'offset=' => 'int',
     'maxlen=' => 'int',
-    'use_include_path=' => 'bool',
     -2 => 'none',
   ),
   'file_put_contents' => 
@@ -60673,7 +60673,7 @@ return array (
   array (
     0 => 'bool',
     'attr' => 'int',
-    'symbol' => 'int',
+    'symbol' => 'string',
     -2 => 'none',
   ),
   'numberformatter::settextattribute' => 
@@ -60791,7 +60791,7 @@ return array (
     0 => 'bool',
     'nf' => 'NumberFormatter',
     'attr' => 'int',
-    'symbol' => 'int',
+    'symbol' => 'string',
     -2 => 'none',
   ),
   'numfmt_set_text_attribute' => 
@@ -61359,30 +61359,30 @@ return array (
   'oci_collection_append' => 
   array (
     0 => 'bool',
-    'collection' => 'string',
-    'value' => 'mixed',
+    'collection' => 'OCICollection',
+    'value' => 'string',
     -2 => 'none',
   ),
   'oci_collection_assign' => 
   array (
     0 => 'bool',
-    'collection_to' => 'object',
-    'collection_from' => 'mixed',
+    'collection_to' => 'OCICollection',
+    'collection_from' => 'OCICollection',
     -2 => 'none',
   ),
   'oci_collection_element_assign' => 
   array (
     0 => 'bool',
-    'collection' => 'int',
-    'index' => 'string',
-    'value' => 'mixed',
+    'collection' => 'OCICollection',
+    'index' => 'int',
+    'value' => 'string',
     -2 => 'none',
   ),
   'oci_collection_element_get' => 
   array (
     0 => 'string',
-    'collection' => 'int',
-    'index' => 'mixed',
+    'collection' => 'OCICollection',
+    'index' => 'int',
     -2 => 'none',
   ),
   'oci_collection_max' => 
@@ -61400,8 +61400,8 @@ return array (
   'oci_collection_trim' => 
   array (
     0 => 'bool',
-    'collection' => 'int',
-    'number' => 'mixed',
+    'collection' => 'OCICollection',
+    'number' => 'int',
     -2 => 'none',
   ),
   'oci_commit' => 
@@ -61576,8 +61576,8 @@ return array (
   'oci_lob_append' => 
   array (
     0 => 'bool',
-    'lob_descriptor_to' => 'object',
-    'lob_descriptor_from' => 'mixed',
+    'lob_descriptor_to' => 'OCILob',
+    'lob_descriptor_from' => 'OCILob',
     -2 => 'none',
   ),
   'oci_lob_close' => 
@@ -61601,32 +61601,32 @@ return array (
   'oci_lob_erase' => 
   array (
     0 => 'int',
-    'lob_descriptor' => 'int',
+    'lob_descriptor' => 'OCILob',
     'offset=' => 'int',
-    'length=' => 'mixed',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_export' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'string',
-    'filename' => 'int',
+    'lob_descriptor' => 'OCILob',
+    'filename' => 'string',
     'start=' => 'int',
-    'length=' => 'mixed',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_flush' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'int',
-    'flag=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'flag=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_import' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'string',
-    'filename' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'filename' => 'string',
     -2 => 'none',
   ),
   'oci_lob_is_equal' => 
@@ -61645,8 +61645,8 @@ return array (
   'oci_lob_read' => 
   array (
     0 => 'string',
-    'lob_descriptor' => 'int',
-    'length' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'length' => 'int',
     -2 => 'none',
   ),
   'oci_lob_rewind' => 
@@ -61658,17 +61658,17 @@ return array (
   'oci_lob_save' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'string',
-    'data' => 'int',
-    'offset=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'data' => 'string',
+    'offset=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_seek' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'int',
+    'lob_descriptor' => 'OCILob',
     'offset' => 'int',
-    'whence=' => 'mixed',
+    'whence=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_size' => 
@@ -61686,16 +61686,16 @@ return array (
   'oci_lob_truncate' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'int',
-    'length=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_write' => 
   array (
     0 => 'int',
-    'lob_descriptor' => 'string',
-    'string' => 'int',
-    'length=' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'string' => 'string',
+    'length=' => 'int',
     -2 => 'none',
   ),
   'oci_lob_write_temporary' => 
@@ -61905,7 +61905,7 @@ return array (
   'ocicollection::assign' => 
   array (
     0 => 'bool',
-    'from' => 'OCI_Collection',
+    'from' => 'OCICollection',
   ),
   'ocicollection::assignelem' => 
   array (
@@ -62337,8 +62337,8 @@ return array (
   'ocisetbufferinglob' => 
   array (
     0 => 'bool',
-    'lob_descriptor' => 'bool',
-    'mode' => 'mixed',
+    'lob_descriptor' => 'OCILob',
+    'mode' => 'bool',
     -2 => 'none',
   ),
   'ocisetprefetch' => 
