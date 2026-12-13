@@ -136,23 +136,40 @@ final class InterpreterArguments
             return null;
         }
 
-        $is_powershell = $name === 'powershell' || $name === 'pwsh';
+        if ($option === self::POWERSHELL_COMMAND && self::isPowerShellScript($list, $offset)) {
+            return null;
+        }
 
         for ($i = $offset; isset($list->properties[$i]); $i++) {
             if (self::mayMatch($list, $i, $option)) {
                 return $i + 1;
             }
-
-            if ($is_powershell
-                && self::mayMatch($list, $i, '~^(--?|/)f~i')
-                && self::mayMatch($list, $i + 1, '/\.ps1$/i')
-            ) {
-                return null;
-            }
         }
 
         // Windows PowerShell runs its arguments as a command without the option too
         return $name === 'powershell' ? $offset : null;
+    }
+
+    /**
+     * Whether PowerShell is given a script with -File, the next arguments being those of the script. After an argument
+     * that may be a command, -File is an option of it.
+     *
+     * @psalm-pure
+     */
+    private static function isPowerShellScript(TKeyedArray $list, int $offset): bool
+    {
+        while (self::mayMatch($list, $offset, '~^[-/]~')
+            && !self::mayMatch($list, $offset, self::POWERSHELL_COMMAND)
+        ) {
+            if (self::mayMatch($list, $offset, '~^(--?|/)f(i(le?)?)?$~i')) {
+                return true;
+            }
+
+            // -ExecutionPolicy, -WindowStyle and -WorkingDirectory are followed by a value
+            $offset += self::mayMatch($list, $offset, '~^(--?|/)(ep|ex|w)~i') ? 2 : 1;
+        }
+
+        return false;
     }
 
     /**
