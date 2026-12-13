@@ -65,7 +65,10 @@ final class UnaryPlusMinusAnalyzer
                 $stmt,
                 new Union(
                     $acceptable_types,
-                    ['from_calculation' => $stmt_expr_type->from_calculation || $may_overflow],
+                    [
+                        'from_calculation' => $stmt_expr_type->from_calculation || $may_overflow,
+                        'from_docblock' => $stmt_expr_type->from_docblock,
+                    ],
                 ),
             );
         }

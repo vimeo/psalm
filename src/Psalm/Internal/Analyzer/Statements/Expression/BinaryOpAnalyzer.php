@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\AndAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\NonComparisonOpAnalyzer;
@@ -207,11 +208,16 @@ final class BinaryOpAnalyzer
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
+            // the passes over a loop may not see every literal it gives a variable
+            $changes_in_loop = $context->inside_loop
+                && (ArithmeticOpAnalyzer::isChangeableByLoop($stmt->left, $context, false)
+                    || ArithmeticOpAnalyzer::isChangeableByLoop($stmt->right, $context, false));
+
             $statements_analyzer->node_data->setType(
                 $stmt,
                 self::getSpaceshipType(
-                    $statements_analyzer->node_data->getType($stmt->left),
-                    $statements_analyzer->node_data->getType($stmt->right),
+                    $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->left),
+                    $changes_in_loop ? null : $statements_analyzer->node_data->getType($stmt->right),
                     $statements_analyzer->getCodebase()->analysis_php_version_id,
                 ),
             );
@@ -336,24 +342,30 @@ final class BinaryOpAnalyzer
     /**
      * Two literal numbers, or two literal strings, have only one result
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function getSpaceshipType(?Union $left_type, ?Union $right_type, int $php_version_id): Union
     {
         $left = $left_type?->isSingleAtomic() === true ? $left_type->getSingleAtomic() : null;
         $right = $right_type?->isSingleAtomic() === true ? $right_type->getSingleAtomic() : null;
+        $result = null;
 
-        $are_numbers = ($left instanceof TLiteralInt || $left instanceof TLiteralFloat)
-            && ($right instanceof TLiteralInt || $right instanceof TLiteralFloat);
-        // before PHP 8.0 a string ending with whitespace is not numeric
-        $are_strings = $left !== null && $left::class === TLiteralString::class
-            && $right !== null && $right::class === TLiteralString::class
+        if (($left instanceof TLiteralInt || $left instanceof TLiteralFloat)
+            && ($right instanceof TLiteralInt || $right instanceof TLiteralFloat)
+        ) {
+            $result = $left->value <=> $right->value;
+        } elseif ($left instanceof TLiteralString && !$left instanceof TLiteralClassString
+            && $right instanceof TLiteralString && !$right instanceof TLiteralClassString
+            // before PHP 8.0 a string ending with whitespace is not numeric
             && ($php_version_id >= 8_00_00
-                || (preg_match('/\s$/D', $left->value) === 0 && preg_match('/\s$/D', $right->value) === 0));
+                || (preg_match('/\s$/D', $left->value) === 0 && preg_match('/\s$/D', $right->value) === 0))
+        ) {
+            $result = $left->value <=> $right->value;
+        }
 
-        if ($are_numbers || $are_strings) {
+        if ($result !== null) {
             return new Union(
-                [new TLiteralInt($left->value <=> $right->value)],
+                [new TLiteralInt($result)],
                 ['from_docblock' => $left_type?->from_docblock === true || $right_type?->from_docblock === true],
             );
         }

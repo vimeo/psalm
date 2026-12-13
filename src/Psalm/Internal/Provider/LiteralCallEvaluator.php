@@ -2,14 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Psalm\Internal\Provider\ReturnTypeProvider;
+namespace Psalm\Internal\Provider;
 
 use Error;
-use Override;
 use PhpParser;
-use PhpParser\NodeFinder;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
-use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -18,7 +16,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
-use function array_any;
+use function array_all;
 use function call_user_func_array;
 use function is_bool;
 use function is_finite;
@@ -33,49 +31,45 @@ use function strlen;
  *
  * @internal
  */
-final class LiteralArgumentsReturnTypeProvider implements FunctionReturnTypeProviderInterface
+final class LiteralCallEvaluator
 {
     /**
      * Only functions whose result depends neither on the locale nor on the PHP version or platform running Psalm. Those
      * depending on the analysed version or able to return a long string are checked in isPredictable().
      *
      * sprintf() and version_compare() have their own provider, which calls evaluate().
-     *
-     * @return array<lowercase-string>
+     */
+    private const FUNCTIONS = [
+        'abs' => true,
+        'bin2hex' => true,
+        'ceil' => true,
+        'decbin' => true,
+        'dechex' => true,
+        'decoct' => true,
+        'floor' => true,
+        'intdiv' => true,
+        'lcfirst' => true,
+        'sqrt' => true,
+        'str_pad' => true,
+        'str_repeat' => true,
+        'strrev' => true,
+        'substr' => true,
+        'ucfirst' => true,
+        'ucwords' => true,
+    ];
+
+    /**
      * @psalm-pure
      */
-    #[Override]
-    public static function getFunctionIds(): array
+    public static function has(string $function_id): bool
     {
-        return [
-            'abs',
-            'bin2hex',
-            'ceil',
-            'decbin',
-            'dechex',
-            'decoct',
-            'floor',
-            'intdiv',
-            'lcfirst',
-            'sqrt',
-            'str_pad',
-            'str_repeat',
-            'strrev',
-            'substr',
-            'ucfirst',
-            'ucwords',
-        ];
-    }
-
-    #[Override]
-    public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
-    {
-        return self::evaluate($event);
+        return isset(self::FUNCTIONS[$function_id]);
     }
 
     public static function evaluate(FunctionReturnTypeProviderEvent $event): ?Union
     {
         $node_type_provider = $event->getStatementsSource()->getNodeTypeProvider();
+        $context = $event->getContext();
         $values = [];
         $from_docblock = false;
 
@@ -84,6 +78,11 @@ final class LiteralArgumentsReturnTypeProvider implements FunctionReturnTypeProv
             $value = $type === null ? null : self::getLiteralValue($type);
 
             if ($type === null || $value === null) {
+                return null;
+            }
+
+            // the passes over a loop may not see every literal it gives a variable
+            if ($context->inside_loop && ArithmeticOpAnalyzer::isChangeableByLoop($arg->value, $context, false)) {
                 return null;
             }
 
@@ -106,7 +105,8 @@ final class LiteralArgumentsReturnTypeProvider implements FunctionReturnTypeProv
         $atomic_type = match (true) {
             is_string($result) => Type::getAtomicStringFromLiteral($result),
             is_int($result) => new TLiteralInt($result),
-            is_float($result) => is_finite($result) ? new TLiteralFloat($result) : null,
+            // `-0.0 === 0.0`, but they are different literals
+            is_float($result) => is_finite($result) && (string) $result !== '-0' ? new TLiteralFloat($result) : null,
             is_bool($result) => $result ? new TTrue() : new TFalse(),
             default => null,
         };
@@ -115,7 +115,7 @@ final class LiteralArgumentsReturnTypeProvider implements FunctionReturnTypeProv
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getLiteralValue(Union $type): string|int|float|bool|null
     {
@@ -158,13 +158,9 @@ final class LiteralArgumentsReturnTypeProvider implements FunctionReturnTypeProv
             'substr' => $php_version_id >= 8_00_00,
             'sprintf' => is_string($first) && self::isPredictableFormat($first, $values),
             // the version in a constant is the one installed here, and the code can support others
-            'version_compare' => !array_any(
+            'version_compare' => array_all(
                 $event->getCallArgs(),
-                static fn(PhpParser\Node\Arg $arg): bool => (new NodeFinder())->findFirst(
-                    $arg,
-                    static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\ConstFetch
-                        || $node instanceof PhpParser\Node\Expr\ClassConstFetch,
-                ) !== null,
+                static fn(PhpParser\Node\Arg $arg): bool => $arg->value instanceof PhpParser\Node\Scalar\String_,
             ),
             default => true,
         };

@@ -55,7 +55,6 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ImplodeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\InArrayReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\IniGetReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\IteratorToArrayReturnTypeProvider;
-use Psalm\Internal\Provider\ReturnTypeProvider\LiteralArgumentsReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MbInternalEncodingReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MbStrtolowerReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\MinMaxReturnTypeProvider;
@@ -165,7 +164,6 @@ final class FunctionReturnTypeProvider
         $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
         $this->registerClass(IniGetReturnTypeProvider::class);
-        $this->registerClass(LiteralArgumentsReturnTypeProvider::class);
     }
 
     /**
@@ -198,7 +196,9 @@ final class FunctionReturnTypeProvider
      */
     public function has(string $function_id): bool
     {
-        return isset(self::$handlers[strtolower($function_id)]);
+        $function_id = strtolower($function_id);
+
+        return isset(self::$handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
     }
 
     /**
@@ -213,14 +213,15 @@ final class FunctionReturnTypeProvider
     ): ?Union {
         $function_id = strtolower($function_id);
 
+        $event = new FunctionReturnTypeProviderEvent(
+            $statements_source,
+            $function_id,
+            $stmt,
+            $context,
+            $code_location,
+        );
+
         foreach (self::$handlers[$function_id] ?? [] as $function_handler) {
-            $event = new FunctionReturnTypeProviderEvent(
-                $statements_source,
-                $function_id,
-                $stmt,
-                $context,
-                $code_location,
-            );
             $return_type = $function_handler($event);
 
             if ($return_type) {
@@ -228,7 +229,8 @@ final class FunctionReturnTypeProvider
             }
         }
 
-        return null;
+        // after the plugins, which can give these functions another return type
+        return LiteralCallEvaluator::has($function_id) ? LiteralCallEvaluator::evaluate($event) : null;
     }
 
     /**
