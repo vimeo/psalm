@@ -3108,12 +3108,15 @@ final class AssignmentAnalyzer
                 return $item_type;
             }
 
-            IssueBuffer::maybeAdd(
+            $item_type = $item_type->setPossiblyUndefined(false);
+
+            // like a direct read of the key, a missing one gives null unless the issue is suppressed
+            return IssueBuffer::accepts(
                 new PossiblyUndefinedArrayOffset('Possibly undefined array key', $location),
                 $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return $item_type->setPossiblyUndefined(false);
+            )
+                ? $item_type->getBuilder()->addType(new TNull)->freeze()
+                : $item_type;
         }
 
         $item_type = null;
@@ -3772,15 +3775,18 @@ final class AssignmentAnalyzer
                         );
 
                         if ($value_type->possibly_undefined) {
-                            IssueBuffer::maybeAdd(
+                            $value_type = $value_type->setPossiblyUndefined(false);
+
+                            // like a direct read of the key, a missing one gives null unless the issue is suppressed
+                            if (IssueBuffer::accepts(
                                 new PossiblyUndefinedArrayOffset(
                                     'Possibly undefined array key',
                                     new CodeLocation($statements_analyzer->getSource(), $var),
                                 ),
                                 $statements_analyzer->getSuppressedIssues(),
-                            );
-
-                            $value_type = $value_type->setPossiblyUndefined(false);
+                            )) {
+                                $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
+                            }
                         } else {
                             $can_be_empty = false;
                         }
