@@ -608,6 +608,23 @@ final class CacheTest extends TestCase
         self::assertNull($cache->getItem(self::KEY, 'the hash'));
     }
 
+    /** A warm run takes what each library stub declares from the index of the run before, if the stubs are the same */
+    public function testLibraryStubIndexIsReadForTheSameStubs(): void
+    {
+        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get']]];
+        $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash of the stubs', $index);
+
+        // A fresh instance, so the in-memory cache cannot mask a bad disk read
+        $provider = $this->newParserCacheProvider();
+        self::assertSame($index, $provider->loadLibraryStubIndex('/stubs', 'hash of the stubs'));
+        self::assertNull($provider->loadLibraryStubIndex('/stubs', 'hash of other stubs'));
+        self::assertNull($provider->loadLibraryStubIndex('/other/stubs', 'hash of the stubs'));
+        self::assertNull(
+            (new ParserCacheProvider($this->newConfig(), '', CacheMode::Memory))
+                ->loadLibraryStubIndex('/stubs', 'hash of the stubs'),
+        );
+    }
+
     public function testMissesRaiseNoWarning(): void
     {
         $cache = $this->newCache();
