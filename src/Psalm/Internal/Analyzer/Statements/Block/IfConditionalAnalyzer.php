@@ -741,9 +741,7 @@ final class IfConditionalAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && !($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical)
-                && !($stmt instanceof PhpParser\Node\Expr\BooleanNot)) {
+            } elseif (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
                 ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
             }
         }
