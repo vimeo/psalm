@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -2868,6 +2869,16 @@ final class ArgumentAnalyzer
         );
 
         if ($taint_flow_graph) {
+            ShellCommandTaints::addArgumentSink(
+                $taint_flow_graph,
+                $cased_method_id,
+                $function_param,
+                $input_type,
+                $argument_value_node,
+                $arg_location,
+                $unpacked_argument_offset !== null,
+            );
+
             self::addArgumentArraySinks(
                 $codebase,
                 $taint_flow_graph,
