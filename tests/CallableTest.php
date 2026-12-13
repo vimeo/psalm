@@ -238,6 +238,72 @@ final class CallableTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'privateMethodCallableOfAParentConstructorAnalysedForAChild' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        /** @var array<string> */
+                        protected array $fields;
+
+                        /** @param array<string> $fields */
+                        public function __construct(array $fields)
+                        {
+                            $this->fields = array_filter($fields, [$this, "isShown"]);
+                            usort($this->fields, [$this, "compare"]);
+                        }
+
+                        private function isShown(string $field): bool
+                        {
+                            return $field !== "";
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                        private int $size;
+
+                        /** @param array<string> $fields */
+                        public function __construct(array $fields)
+                        {
+                            parent::__construct($fields);
+
+                            $this->size = count($this->fields);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodCallableOfASubclassObjectInTheClassThatDeclaresIt' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        /** @var array<string> */
+                        protected array $fields = [];
+
+                        public function sort(FormDisplay $other): void
+                        {
+                            usort($this->fields, [$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'isCallableKeepsALiteralNamingAUserFunction' => [
                 'code' => '<?php
                     function handle(int $x): int { return $x; }
@@ -6580,6 +6646,74 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'privateMethodCallableOfAParentFromOutsideItsClass' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                    }
+
+                    function sortBy(FormDisplay $display): void
+                    {
+                        $fields = ["b", "a"];
+                        usort($fields, [$display, "compare"]);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:40',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodCallableOfAParentInAChild' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                        public function sort(): void
+                        {
+                            $fields = ["b", "a"];
+                            usort($fields, [$this, "compare"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:44',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'missingMethodCallableOfASubclassObjectInTheClassThatDeclaresPrivateOnes' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function sort(FormDisplay $other): void
+                        {
+                            $fields = ["b", "a"];
+                            usort($fields, [$other, "nope"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display
+                    {
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:44',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'isCallableOnALiteralNamingNoFunctionIsNeverTrue' => [
                 'code' => '<?php
                     function handle(): void {}
