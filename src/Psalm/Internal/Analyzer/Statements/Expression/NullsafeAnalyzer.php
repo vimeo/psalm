@@ -377,8 +377,8 @@ final class NullsafeAnalyzer
             $stmt->var->getAttributes(),
         );
 
-        // an item read by isset(), empty() and `??` is null where the array doesn't have it, which the item that its
-        // id names is not: whether it is set is checked, as isset() does
+        // isset(), empty() and `??` read a missing array item as null, which the item's own type doesn't include, so
+        // the receiver is checked with isset() instead of against null
         $null_comparison = $context->inside_isset
             && $tmp_var === $stmt->var
             && $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
