@@ -1111,6 +1111,26 @@ final class ArrayFunctionArgumentsAnalyzer
                 $context->removeDescendents($var_id, $array_type);
                 $context->vars_in_scope[$var_id] = $array_type;
                 $context->possibly_assigned_var_ids[$var_id] = true;
+
+                if ($arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    // the array holding the item has to hold what the call left in it
+                    $node_data = $statements_analyzer->node_data;
+                    $operands = ArrayAssignmentAnalyzer::getOperands($arg->value);
+                    $node_data->markEvaluated($operands);
+
+                    try {
+                        ArrayAssignmentAnalyzer::analyze(
+                            $statements_analyzer,
+                            $arg->value,
+                            $context,
+                            null,
+                            $array_type,
+                            true,
+                        );
+                    } finally {
+                        $node_data->unmarkEvaluated($operands);
+                    }
+                }
             }
         }
     }

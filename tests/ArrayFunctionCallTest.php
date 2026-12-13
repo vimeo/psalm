@@ -1193,6 +1193,34 @@ final class ArrayFunctionCallTest extends TestCase
                         }
                     }',
             ],
+            'arrayPopAndShiftOfAnItemOfAShapeUpdateTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $l = ["q" => [1, 2]];
+                    array_pop($l["q"]);
+                    $m = $l;
+                    $q = $m["q"];
+
+                    $s = ["q" => [1, 2]];
+                    array_shift($s["q"]);
+                    $t = $s;
+                    $u = $t["q"];
+
+                    $n = ["q" => [1, 2]];
+                    while (rand(0, 1)) {
+                        array_pop($n["q"]);
+                    }
+                    $r = $n["q"];
+
+                    $a = ["x" => ["y" => [1, 2, 3]]];
+                    array_pop($a["x"]["y"]);
+                    $b = $a["x"]["y"];',
+                'assertions' => [
+                    '$q===' => 'list{1}',
+                    '$u===' => 'list{2}',
+                    '$r===' => 'list{0?: 1|2, 1?: 1|2, ...<1|2>}',
+                    '$b===' => 'list{1, 2}',
+                ],
+            ],
             'arrayPopOfAListWithAnOptionalLastItem' => [
                 'code' => <<<'PHP'
                     <?php
