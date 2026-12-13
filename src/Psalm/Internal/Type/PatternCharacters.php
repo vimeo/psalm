@@ -614,7 +614,7 @@ final class PatternCharacters
                 return null;
             }
 
-            $this->offset += strlen($matches[0] ?? '');
+            $this->offset += strlen($matches[0]);
             $min_repeats = (int) ($matches[1] ?? 0);
         } else {
             return 1;

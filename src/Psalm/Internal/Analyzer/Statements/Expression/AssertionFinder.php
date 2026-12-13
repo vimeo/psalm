@@ -2122,9 +2122,7 @@ final class AssertionFinder
      */
     public static function splitArgumentOffsetVarId(string $var_id): ?array
     {
-        if (preg_match('/^(\d+):(\w+)(\[.+)$/', $var_id, $matches) !== 1
-            || !isset($matches[1], $matches[2], $matches[3])
-        ) {
+        if (preg_match('/^(\d+):(\w+)(\[.+)$/', $var_id, $matches) !== 1) {
             return null;
         }
 
@@ -4518,11 +4516,16 @@ final class AssertionFinder
         }
 
         $matches_var_id = ExpressionIdentifier::getExtendedVarId($matches_arg->value, $this_class_name, $source);
-        $matches = $matches_var_id === null ? null : PatternGroups::getMatches($pattern);
+
+        if ($matches_var_id === null) {
+            return [];
+        }
+
+        $matches = PatternGroups::getMatches($pattern);
 
         return $matches === null
             ? []
-            : [$matches_var_id => [[$negated ? new IsNotType($matches) : new IsType($matches)]]];
+            : [$matches_var_id => [[self::withPolarity(new IsType($matches), $negated)]]];
     }
 
     /**
@@ -5972,9 +5975,7 @@ final class AssertionFinder
         ?string $this_class_name,
         FileSource $source,
     ): ?string {
-        if (preg_match('/^(\d+):(\w+)\[(\d+):(\w+)]$/', $var_id, $matches) !== 1
-            || !isset($matches[1], $matches[2], $matches[3], $matches[4])
-        ) {
+        if (preg_match('/^(\d+):(\w+)\[(\d+):(\w+)]$/', $var_id, $matches) !== 1) {
             return null;
         }
 

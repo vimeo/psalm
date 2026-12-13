@@ -360,7 +360,7 @@ final class CrashReport
     {
         return $url !== null
             && preg_match('~^(?:https?://|git@)github\.com[/:]([\w.-]+/[\w.-]+?)(?:\.git)?(?:[/?#]|$)~', $url, $matches)
-                ? $matches[1] ?? null
+                ? $matches[1]
                 : null;
     }
 
