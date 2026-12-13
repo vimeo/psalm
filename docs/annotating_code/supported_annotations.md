@@ -535,6 +535,16 @@ echo $b->s;
 $b->s = "boo"; // disallowed
 ```
 
+A static property has no constructor, so the annotation is reported there:
+
+```php
+<?php
+class C {
+  /** @readonly */
+  public static int $n = 0; // InvalidDocblock
+}
+```
+
 ### Purity and capabilities
 
 Psalm tracks the side effects a function, method or closure may have as a set of capabilities:

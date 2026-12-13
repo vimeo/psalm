@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
-use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Any;
+use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsGreaterThan;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
+use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsLessThan;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
+use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
@@ -126,6 +130,10 @@ final class Algebra
     public static function simplifyCNF(array $clauses): array
     {
         $clause_count = count($clauses);
+
+        if ($clause_count < 2) {
+            return $clauses;
+        }
 
         if ($clause_count > self::MAX_COMBINATIONS) {
             Perf\Collector::cap('algebra.simplify_cnf.too_many_clauses');
@@ -248,10 +256,17 @@ final class Algebra
             }
 
             $only_possibilities = $clause_a->possibilities[$clause_var];
-            $only_type = $only_possibilities[array_key_first($only_possibilities)];
-            $negated_clause_type = $only_type->getNegation();
+            $only_key = array_key_first($only_possibilities);
+            $only_type = $only_possibilities[$only_key];
 
-            $negated_clause_type_string = (string)$negated_clause_type;
+            // the key is the string of the assertion: for the commonest ones, that of the negation follows from it
+            $negated_clause_type_string = match (true) {
+                $only_type instanceof IsType, $only_type instanceof IsIdentical, $only_type instanceof Falsy
+                    => '!' . $only_key,
+                $only_type instanceof IsNotType, $only_type instanceof IsNotIdentical, $only_type instanceof Truthy
+                    => substr($only_key, 1),
+                default => (string) $only_type->getNegation(),
+            };
             $remove_negation = isset($present_possibilities[$clause_var][$negated_clause_type_string]);
 
             // a variable that is an object, a scalar, an array, an iterable, a callable or a resource is not null
