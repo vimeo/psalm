@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scope;
 
+use Psalm\Context;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Union;
 
@@ -16,10 +17,10 @@ use Psalm\Type\Union;
 final class TryScope
 {
     /**
-     * What each throw in the body assigned, with the type of the exception: a catch sees only the throws it
-     * can take
+     * What the variables changed since the start of the body hold at each throw in it, with the type of the exception:
+     * a catch sees only the throws it can take
      *
-     * @var list<array{type: ?Union, nodes: array<string, array<string, DataFlowNode>>}>
+     * @var list<array{type: ?Union, vars_in_scope: array<string, Union>}>
      */
     public array $throws = [];
 
@@ -64,4 +65,13 @@ final class TryScope
      * The try the body of this one is in
      */
     public ?TryScope $outer = null;
+
+    /**
+     * @param Context $context_before the state the body starts from
+     * @psalm-mutation-free
+     */
+    public function __construct(
+        public readonly Context $context_before,
+    ) {
+    }
 }

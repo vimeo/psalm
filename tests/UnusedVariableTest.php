@@ -1483,6 +1483,25 @@ final class UnusedVariableTest extends TestCase
                         return -1;
                     }',
             ],
+            'variableABranchThatThrowsAssignsIsUsedInTheCatch' => [
+                'code' => '<?php
+                    function import(string $path): string
+                    {
+                        try {
+                            if (!is_file($path)) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+                'php_version' => '8.0',
+            ],
             'tryCatchWithUseInIf' => [
                 'code' => '<?php
                     function example_string() : string {

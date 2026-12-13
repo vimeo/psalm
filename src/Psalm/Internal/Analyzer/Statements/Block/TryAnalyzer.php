@@ -34,6 +34,7 @@ use function array_merge;
 use function array_values;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function strpos;
 use function strtolower;
 
@@ -89,7 +90,7 @@ final class TryAnalyzer
 
         $was_inside_try = $context->inside_try;
         $outer_try_scope = $context->try_scope;
-        $try_scope = new TryScope();
+        $try_scope = new TryScope($old_context);
         $try_scope->outer = $outer_try_scope;
 
         /** @var int $catch_i */
@@ -225,7 +226,10 @@ final class TryAnalyzer
         // catches take it from their own throws (above), not from the types the try context is built from
         foreach ($try_scope->post_try_parent_nodes as $try_var_id => $try_parent_nodes) {
             if ($outer_try_scope !== null) {
-                $outer_try_scope->throws[] = ['type' => null, 'nodes' => [$try_var_id => $try_parent_nodes]];
+                $outer_try_scope->overwritten_parent_nodes[$try_var_id] = [
+                    ...($outer_try_scope->overwritten_parent_nodes[$try_var_id] ?? []),
+                    ...$try_parent_nodes,
+                ];
             }
 
             if (isset($context->vars_in_scope[$try_var_id])) {
@@ -260,12 +264,17 @@ final class TryAnalyzer
                         continue;
                     }
 
-                    foreach ($throw['nodes'] as $try_var_id => $try_parent_nodes) {
+                    foreach ($throw['vars_in_scope'] as $try_var_id => $type) {
                         if (isset($catch_context->vars_in_scope[$try_var_id])) {
-                            $catch_context->vars_in_scope[$try_var_id] = $catch_context->vars_in_scope[$try_var_id]
-                                ->setParentNodes(
-                                    $catch_context->vars_in_scope[$try_var_id]->parent_nodes + $try_parent_nodes,
-                                );
+                            $catch_context->vars_in_scope[$try_var_id] = Type::combineUnionTypes(
+                                $catch_context->vars_in_scope[$try_var_id],
+                                $type,
+                                $codebase,
+                            );
+                        } elseif (preg_match('/^\$\w+$/', $try_var_id) === 1) {
+                            // the other ones (properties, array items) have a type without being in scope
+                            $catch_context->vars_in_scope[$try_var_id] = $type;
+                            $catch_context->vars_possibly_in_scope[$try_var_id] = true;
                         }
                     }
 

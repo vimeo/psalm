@@ -583,6 +583,197 @@ final class TryCatchTest extends TestCase
                         return 0;
                     }',
             ],
+            'catchSeesWhatABranchThatThrowsAssigned' => [
+                'code' => '<?php
+                    function import(bool $missing): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchAssignedBeforeANestedOneThrows' => [
+                'code' => '<?php
+                    function import(bool $missing, bool $fatal): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+
+                                if ($fatal) {
+                                    throw new RuntimeException();
+                                }
+
+                                return;
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchThatCallsANeverFunctionAssigned' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void
+                    {
+                        throw new RuntimeException();
+                    }
+
+                    function import(bool $missing): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                fail();
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchThatCallsANeverMethodAssigned' => [
+                'code' => '<?php
+                    final class Failure
+                    {
+                        /** @return never */
+                        public function raise(): void
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(bool $missing, Failure $failure): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                $failure->raise();
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchThatCallsANeverStaticMethodAssigned' => [
+                'code' => '<?php
+                    final class Failure
+                    {
+                        /** @return never */
+                        public static function raise(): void
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    function import(bool $missing): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                Failure::raise();
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'catchSeesWhatABranchThatThrowsAssignedToAProperty' => [
+                'code' => '<?php
+                    final class Importer
+                    {
+                        public ?string $reason = null;
+
+                        public function import(bool $missing): void
+                        {
+                            $this->reason = null;
+
+                            try {
+                                if ($missing) {
+                                    $this->reason = "missing file";
+                                    throw new RuntimeException();
+                                }
+                            } catch (RuntimeException $e) {
+                                /** @psalm-check-type-exact $this->reason = "missing file"|null */
+                                echo $e->getMessage();
+                            }
+                        }
+                    }',
+            ],
+            'outerCatchSeesWhatABranchAssignedWhenTheInnerCatchMayNotTakeTheException' => [
+                'code' => '<?php
+                    function import(bool $missing, Exception $exception): void
+                    {
+                        $reason = null;
+
+                        try {
+                            try {
+                                if ($missing) {
+                                    $reason = "missing file";
+                                    throw $exception;
+                                }
+                            } catch (LogicException $e) {
+                                return;
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = "missing file"|null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
+            'variableABranchThatThrowsAssignedIsSeenAfterTheTry' => [
+                'code' => '<?php
+                    function import(bool $missing): string
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException $e) {
+                        }
+
+                        return $reason === null ? "imported" : $reason;
+                    }',
+            ],
+            'catchDoesNotSeeWhatABranchAssignedBeforeAnExceptionItCannotTake' => [
+                'code' => '<?php
+                    function import(bool $missing): void
+                    {
+                        $reason = null;
+
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw new LogicException();
+                            }
+                        } catch (RuntimeException $e) {
+                            /** @psalm-check-type-exact $reason = null */
+                            echo $e->getMessage();
+                        }
+                    }',
+            ],
             'variableAssignedInTryIsDefinedWhenTheCatchContinuesOrRethrows' => [
                 'code' => '<?php
                     function getData(int $test): int {
@@ -1649,6 +1840,81 @@ final class TryCatchTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'variableOnlyABranchThatThrowsAssignsIsPossiblyUndefinedInTheCatch' => [
+                'code' => '<?php
+                    function import(string $path): string
+                    {
+                        try {
+                            if (!is_file($path)) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException $e) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'variableAssignedInASwitchCaseThatThrowsIsPossiblyUndefinedInTheCatch' => [
+                'code' => '<?php
+                    function import(string $type): string
+                    {
+                        try {
+                            switch ($type) {
+                                case "xml":
+                                    $reason = "unsupported";
+                                    throw new RuntimeException();
+                                case "json":
+                                    break;
+                            }
+                        } catch (RuntimeException $e) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:36',
+            ],
+            'variableABranchAssignsBeforeAnExceptionTheCatchCannotTakeIsUndefinedThere' => [
+                'code' => '<?php
+                    function import(bool $missing): string
+                    {
+                        try {
+                            if ($missing) {
+                                $reason = "missing file";
+                                throw new LogicException();
+                            }
+                        } catch (RuntimeException $e) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'variableABranchAssignsBeforeAnExceptionTheInnerCatchTakesIsUndefinedInTheOuterCatch' => [
+                'code' => '<?php
+                    function import(bool $missing): string
+                    {
+                        try {
+                            try {
+                                if ($missing) {
+                                    $reason = "missing file";
+                                    throw new LogicException();
+                                }
+                            } catch (LogicException $e) {
+                                return "";
+                            }
+                        } catch (RuntimeException $e) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36',
             ],
             'variableNotAssignedByEveryCaseOfASwitchInTry' => [
                 'code' => '<?php
