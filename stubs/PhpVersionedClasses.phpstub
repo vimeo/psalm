@@ -162,7 +162,7 @@ namespace {
     }
 
     /**
-     * @template-covariant T of UnitEnum
+     * @template-covariant T of UnitEnum = UnitEnum
      * @extends ReflectionClass<T>
      * @psalm-immutable
      * @since 8.1
