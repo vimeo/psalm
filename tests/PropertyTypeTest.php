@@ -5392,6 +5392,140 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'initialisedByAParentConstructorUnlessTheClassIsCallable' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            if (!is_callable($this)) {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'initialisedByAParentConstructorThatReturnsWhenTheClassIsCallable' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            if (is_callable($this)) {
+                                return;
+                            }
+
+                            $this->setUp();
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'initialisedByAParentConstructorInTheElseOfACheckTheClassNeverPasses' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            if (is_callable($this)) {
+                                echo "callable";
+                            } else {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'initialisedByAParentConstructorAroundAnElseifTheClassNeverPasses' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            if (rand(0, 1) === 1) {
+                                $this->setUp();
+                            } elseif (is_callable($this)) {
+                                echo "callable";
+                            } else {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'initialisedByAParentConstructorInTheIfWhoseElseTheClassNeverReaches' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            if (!is_callable($this)) {
+                                $this->setUp();
+                            } else {
+                                echo "callable";
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'initialisedByAParentConstructorUnlessTheClassImplementsAnInterface' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    abstract class Command {
+                        public function __construct() {
+                            if (!$this instanceof HasName) {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
             'abstractConstructorWithInstanceofClass' => [
                 'code' => '<?php
                     abstract class A {
