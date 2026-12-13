@@ -85,7 +85,7 @@ final class FunctionCallTest extends TestCase
                             $state,
                             "m",
                             "",
-                            SODIUM_CRYPTO_SECRETSTREAM_XCHACHA20POLY1305_TAG_FINAL,
+                            3,
                         );
                     }',
                 'assertions' => [],
