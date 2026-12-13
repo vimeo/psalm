@@ -260,6 +260,7 @@ final class CloneAnalyzer
 
             if ($clone_type_part instanceof TMixed) {
                 $mixed_clone = true;
+                $possibly_valid = true;
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {

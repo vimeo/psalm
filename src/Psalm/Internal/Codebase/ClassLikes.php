@@ -2544,12 +2544,14 @@ final class ClassLikes
                         );
                     }
 
-                    // psalter removes an unused private constructor under the UnusedMethod name
+                    // psalter never removes a private constructor: without it `new` works outside the class
                     self::reportOrRemoveUnused(
                         $issue,
                         $method_storage->suppressed_issues,
                         $method_storage->stmt_location,
-                        !$declaring_classlike_storage->is_trait && !$has_variable_calls,
+                        !$declaring_classlike_storage->is_trait
+                            && !$has_variable_calls
+                            && $method_name !== '__construct',
                         'UnusedMethod',
                     );
                 }

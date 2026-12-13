@@ -229,7 +229,7 @@ return array (
     ),
     'reflectionobject::getreflectionconstant' => 
     array (
-      0 => 'ReflectionClassConstant',
+      0 => 'ReflectionClassConstant|false',
       'name' => 'string',
     ),
     'reflectionobject::getreflectionconstants' => 
@@ -1276,14 +1276,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
         '...params=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
       ),
@@ -1292,14 +1292,14 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
         '...params=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
       ),
