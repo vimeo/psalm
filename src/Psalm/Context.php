@@ -2807,7 +2807,6 @@ final class Context
      *
      * @param array<string, Union> $vars_in_scope_after the variables left after the branch
      * @param array<string, mixed> $assigned_var_ids
-     * @psalm-external-mutation-free
      */
     public function forgetWhatAssignmentsMadeStale(array $vars_in_scope_after, array $assigned_var_ids): void
     {
