@@ -26,7 +26,6 @@ use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
-use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -197,27 +196,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
             );
-        }
-
-        if ($assertion instanceof NotInArray) {
-            if (SimpleAssertionReconciler::getTypeInArray($codebase, $existing_var_type, $assertion->type) === null) {
-                if ($key && $code_location) {
-                    self::triggerIssueForImpossible(
-                        $existing_var_type,
-                        $existing_var_type->getId(),
-                        $key,
-                        $assertion,
-                        true,
-                        $negated,
-                        $code_location,
-                        $suppressed_issues,
-                    );
-                }
-
-                $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
-            }
-
-            return $existing_var_type;
         }
 
         if ($assertion instanceof Falsy || $assertion instanceof Empty_) {

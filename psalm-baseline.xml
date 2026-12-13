@@ -371,10 +371,6 @@
     <ComplexMethod>
       <code><![CDATA[checkIteratorType]]></code>
     </ComplexMethod>
-    <ConflictingReferenceConstraint>
-      <code><![CDATA[if (AtomicTypeComparator::isContainedBy(]]></code>
-      <code><![CDATA[if (AtomicTypeComparator::isContainedBy(]]></code>
-    </ConflictingReferenceConstraint>
     <ImplicitToStringCast>
       <code><![CDATA[$iterator_type]]></code>
       <code><![CDATA[$iterator_type]]></code>
@@ -820,7 +816,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$error_method_id]]></code>
-      <code><![CDATA[$error_method_id]]></code>
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$result->invalid_method_call_types[0]]]></code>
@@ -1012,11 +1007,6 @@
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/IncDecExpressionAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1246,10 +1236,8 @@
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map_callables]]></code>
-      <code><![CDATA[self::$loaded_php_major_version]]></code>
-      <code><![CDATA[self::$loaded_php_major_version]]></code>
-      <code><![CDATA[self::$loaded_php_minor_version]]></code>
-      <code><![CDATA[self::$loaded_php_minor_version]]></code>
+      <code><![CDATA[self::$loaded_php_version]]></code>
+      <code><![CDATA[self::$loaded_php_version]]></code>
       <code><![CDATA[self::$taint_sink_map]]></code>
     </ImpureStaticProperty>
   </file>
@@ -1266,7 +1254,6 @@
       <code><![CDATA[!$extends]]></code>
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$found_generic_params]]></code>
-      <code><![CDATA[$old_method_id]]></code>
       <code><![CDATA[$source_file_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2012,7 +1999,6 @@
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$calling_method_id]]></code>
-      <code><![CDATA[$container_type_part->params]]></code>
       <code><![CDATA[$file_name]]></code>
       <code><![CDATA[$file_name]]></code>
       <code><![CDATA[$member_id]]></code>
@@ -2062,7 +2048,6 @@
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$count]]></code>
-      <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>

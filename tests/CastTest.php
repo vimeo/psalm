@@ -341,7 +341,7 @@ final class CastTest extends TestCase
                     $five = strval(5);
                     /** @psalm-check-type-exact $five = \'5\' */
                     $concatenated = "id $int";
-                    /** @psalm-check-type-exact $concatenated = non-falsy-string */
+                    /** @psalm-check-type-exact $concatenated = lowercase-string&non-falsy-string */
                 }
             ',
         ];
@@ -900,6 +900,52 @@ final class CastTest extends TestCase
             'error_message' => 'NoValue - src' . DIRECTORY_SEPARATOR
                 . 'somefile.php:5:42 - All possible types for this argument were invalidated',
             'error_levels' => ['DocblockTypeContradiction'],
+        ];
+        yield 'objectOrFalseCastToIntIsPossiblyInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(false|Failure $value): int {
+                    return (int) $value;
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:34 - Failure cannot be cast to int',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'objectOrIntCastToFloatIsPossiblyInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(int|Failure $value): float {
+                    return (float) $value;
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:36 - Failure cannot be cast to float',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'objectOrStringPassedToIntvalIsPossiblyInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(string|Failure $value): int {
+                    return intval($value);
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:35 - Failure cannot be cast to int',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'objectCastToIntIsInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(Failure $value): int {
+                    return (int) $value;
+                }',
+            'error_message' => 'InvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:34 - Failure cannot be cast to int',
         ];
         yield 'arrayInterpolatedWithAPrefixIsInvalid' => [
             'code' => '<?php

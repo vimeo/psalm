@@ -12,6 +12,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
@@ -414,7 +415,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed
+     * PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed. Only the
+     * docblocks that suppress issues are passed.
      *
      * @param list<PhpParser\Node\Arg> $args
      */
@@ -423,8 +425,9 @@ final class ArgumentsAnalyzer
         foreach ($args as $arg) {
             $arg_docblock = $arg->getDocComment();
 
-            if ($arg_docblock !== null) {
+            if ($arg_docblock !== null && str_contains($arg_docblock->getText(), 'psalm-suppress')) {
                 $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
+                ExpressionAnalyzer::$has_argument_docblocks = true;
             }
         }
     }
@@ -764,11 +767,15 @@ final class ArgumentsAnalyzer
      * has elements. Null for what is not known.
      *
      * @return array{list<int|string>|null, int|null}
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
     {
         $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+
+        if ($unpacked_type) {
+            $unpacked_type = ArrayAnalyzer::getUnpackedType($statements_analyzer->getCodebase(), $unpacked_type);
+        }
 
         if (!$unpacked_type
             || !$unpacked_type->isSingleAtomic()
@@ -2457,17 +2464,16 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $args,
                 ) === false) {
-                    return;
+                    continue;
                 }
             }
 
             $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
             // the docblock in front of the argument also covers what the check of the argument reports
-            $argument_suppressed_issues = ExpressionAnalyzer::addDocblockSuppressions(
-                $statements_analyzer,
-                $arg->value,
-            );
+            $argument_suppressed_issues = ExpressionAnalyzer::$has_argument_docblocks
+                ? ExpressionAnalyzer::addDocblockSuppressions($statements_analyzer, $arg->value)
+                : [];
 
             foreach ($arg_function_params[$argument_offset] as $param_offset => $function_param) {
                 ArgumentAnalyzer::checkArgumentMatches(
@@ -2513,7 +2519,7 @@ final class ArgumentsAnalyzer
 
         // the type of these by-ref params names templates that later arguments bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
-            if (self::handlePossiblyMatchingByRefParam(
+            self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
                 $codebase,
                 (string) $method_id,
@@ -2530,9 +2536,7 @@ final class ArgumentsAnalyzer
                 $code_location,
                 $specialize_taint,
                 $args,
-            ) === false) {
-                return;
-            }
+            );
         }
 
         if ($statements_analyzer->taint_flow_graph
@@ -3989,6 +3993,10 @@ final class ArgumentsAnalyzer
                     // if we're unpacking, we try to unset the exact number of params, if we can't we give up and return
                     if ($arg->unpack) {
                         $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
+
+                        if ($arg_value_type) {
+                            $arg_value_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type);
+                        }
 
                         if (!$arg_value_type || !$arg_value_type->hasArray()) {
                             $may_be_passed = true;
