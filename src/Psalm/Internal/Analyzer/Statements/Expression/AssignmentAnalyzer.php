@@ -2945,6 +2945,13 @@ final class AssignmentAnalyzer
             );
 
             if ($offset_get_type && !$offset_get_type->isMixed()) {
+                // the null of a stub that says it is not meant to be handled (ArrayAccess) is no value of an item
+                if ($offset_get_type->ignore_nullable_issues && $offset_get_type->isNullable()) {
+                    $offset_get_type = $offset_get_type->getBuilder();
+                    $offset_get_type->removeType('null');
+                    $offset_get_type = $offset_get_type->freeze();
+                }
+
                 return $offset_get_type;
             }
 
