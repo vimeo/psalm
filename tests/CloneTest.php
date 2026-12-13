@@ -304,6 +304,31 @@ final class CloneTest extends TestCase
                     clone $a;',
                 'error_message' => 'PossiblyInvalidClone',
             ],
+            'possiblyInvalidMixedOrFalseClone' => [
+                'code' => '<?php
+                    function copyOf(mixed $user, bool $forbidden): void {
+                        if ($forbidden) {
+                            $user = false;
+                        }
+
+                        clone $user;
+                    }',
+                'error_message' => 'PossiblyInvalidClone',
+                'error_levels' => ['MixedClone'],
+                'php_version' => '8.0',
+            ],
+            'possiblyInvalidUnboundedTemplateOrFalseClone' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T|false $a
+                     */
+                    function foo($a): void {
+                        clone $a;
+                    }',
+                'error_message' => 'PossiblyInvalidClone',
+                'error_levels' => ['MixedClone'],
+            ],
             'invalidMixedClone' => [
                 'code' => '<?php
                     /** @var mixed $a */
