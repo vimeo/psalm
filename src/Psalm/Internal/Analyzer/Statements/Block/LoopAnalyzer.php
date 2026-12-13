@@ -400,9 +400,21 @@ final class LoopAnalyzer
                     $continue_context->releaseKeysBoundToList($var_id);
                 }
 
-                $continue_context->releaseKeysReleasedWith($loop_scope->parent_remove_vars_at_jumps);
+                $parent_remove_vars_before_pass = $pre_loop_context->parent_remove_vars;
+                $paths_to_next_iteration = $loop_scope->vars_at_continues !== null
+                    ? [[$loop_scope->parent_remove_vars_at_jumps, $loop_scope->vars_at_continues]]
+                    : [];
 
-                if ($pre_loop_context->releaseKeysReleasedWith($continue_context->parent_remove_vars)) {
+                $continue_context->releaseKeysReleasedOn(
+                    $continue_context->list_key_bound_lists,
+                    $paths_to_next_iteration,
+                    $parent_remove_vars_before_pass,
+                );
+
+                if ($pre_loop_context->releaseKeysReleasedOn(
+                    $continue_context->list_key_bound_lists,
+                    [[$continue_context->parent_remove_vars, $continue_context->vars_in_scope]],
+                )) {
                     $has_changes = true;
                 }
 
@@ -1140,6 +1152,15 @@ final class LoopAnalyzer
             );
         }
 
+        $paths_out = [[$continue_context->parent_remove_vars, $continue_context->vars_in_scope]];
+
+        foreach ([$loop_scope->vars_at_breaks, $loop_scope->vars_at_continues] as $vars_at_jumps) {
+            if ($vars_at_jumps !== null) {
+                $paths_out[] = [$loop_scope->parent_remove_vars_at_jumps, $vars_at_jumps];
+            }
+        }
+
+        $loop_parent_context->releaseKeysReleasedOn($continue_context->list_key_bound_lists, $paths_out);
         $loop_parent_context->removeClausesOfVarsChangedIn($loop_context);
         $loop_parent_context->removeClausesOfVarsChangedIn($continue_context);
         // a break or continue out of a nested scope that does not end in the loop body, such as a switch case left

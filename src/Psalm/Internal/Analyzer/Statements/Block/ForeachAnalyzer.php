@@ -445,13 +445,7 @@ final class ForeachAnalyzer
 
         self::trackKeyAndValueNodes($stmt, $iterator_type, $foreach_marker, $foreach_context);
 
-        $loop_scope = new LoopScope($foreach_context, $context);
-        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
-
-        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
-            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
-
-        $loop_scope->protected_var_ids = $context->protected_var_ids;
+        $loop_scope = self::getLoopScope($statements_analyzer, $stmt, $foreach_context, $context);
 
         $stmt->setAttribute('alwaysEntered', $iterator_type !== null && $always_non_empty_array);
 
@@ -524,6 +518,21 @@ final class ForeachAnalyzer
         }
 
         return null;
+    }
+
+    private static function getLoopScope(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $foreach_context,
+        Context $context,
+    ): LoopScope {
+        $loop_scope = new LoopScope($foreach_context, $context);
+        $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
+        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
+        $loop_scope->protected_var_ids = $context->protected_var_ids;
+
+        return $loop_scope;
     }
 
     /**
