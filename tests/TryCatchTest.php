@@ -20,6 +20,58 @@ final class TryCatchTest extends TestCase
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
 
+    public function testThrowOfAClassThatDoesNotExistIsOnlyReportedAsUndefined(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function rethrow(): void {
+                    try {
+                        echo 1;
+                    } catch (Vendor\MissingException $e) {
+                        throw $e;
+                    }
+                }
+
+                function rethrowOneOfSeveral(): void {
+                    try {
+                        echo 1;
+                    } catch (Vendor\MissingException | Exception $e) {
+                        throw $e;
+                    }
+                }
+
+                function throwNew(): void {
+                    throw new Vendor\MissingException();
+                }
+
+                final class NotThrowable {}
+
+                function notThrowable(NotThrowable $e): void {
+                    throw $e;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedClass 5:30',
+                'UndefinedClass 13:30',
+                'UndefinedClass 19:31',
+                'InvalidThrow 25:21',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testANullCheckKeepsAVariableOfATryPossiblyUndefinedFromTheTry(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
