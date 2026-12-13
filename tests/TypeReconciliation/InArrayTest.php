@@ -288,6 +288,33 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'notInAShapeHoldingTrue' => [
+                'code' => '<?php
+                    /** @param array{true, int} $list */
+                    function f(bool $field, array $list): void {
+                        if (!in_array($field, $list, true)) {
+                            /** @psalm-check-type-exact $field = false */;
+                        } else {
+                            /** @psalm-check-type-exact $field = true */;
+                        }
+                    }',
+            ],
+            'templateNotInAShapeNarrowsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of \'a\'|\'b\'|\'c\'|null
+                     * @param T $field
+                     * @param array{\'a\', null, int} $list
+                     * @return \'a\'|\'b\'|\'c\'
+                     */
+                    function f(?string $field, array $list): string {
+                        if (in_array($field, $list, true)) {
+                            return \'a\';
+                        }
+
+                        return $field;
+                    }',
+            ],
             'notInAnOpenShapeWithALiteralValue' => [
                 'code' => '<?php
                     /**

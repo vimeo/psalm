@@ -54,6 +54,7 @@ final class NotInArray extends Assertion
     {
         return $assertion instanceof InArray
             && $this->type->getId() === $assertion->type->getId()
+            && $this->always_held?->getId() === $assertion->always_held?->getId()
             && $this->haystack === $assertion->haystack;
     }
 }

@@ -510,7 +510,7 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         if ($is_redundant || $result_type->isUnionEmpty() || $result_type->isNever()) {
-            if ($key && $code_location) {
+            if ($key !== null && $code_location !== null) {
                 self::triggerIssueForImpossible(
                     $existing_var_type,
                     $old_var_type_string,
