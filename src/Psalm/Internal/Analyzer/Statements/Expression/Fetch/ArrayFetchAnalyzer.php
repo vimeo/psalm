@@ -3562,13 +3562,27 @@ final class ArrayFetchAnalyzer
             $type,
         );
 
-        return $class_template_params !== null
-            ? TemplateInferredTypeReplacer::replace(
+        if ($class_template_params !== null) {
+            $return_type = TemplateInferredTypeReplacer::replace(
                 $return_type,
                 new TemplateResult([], $class_template_params),
                 $codebase,
-            )
-            : $return_type;
+            );
+        }
+
+        $receiver_storage = $codebase->classlike_storage_provider->get($type->value);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $return_type,
+            $self_class,
+            $type,
+            $codebase->classlike_storage_provider->get($self_class ?? $type->value)->parent_class,
+            true,
+            false,
+            $receiver_storage->final,
+            true,
+        );
     }
 
     /**

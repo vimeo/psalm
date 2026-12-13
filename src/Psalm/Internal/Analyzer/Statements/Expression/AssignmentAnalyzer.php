@@ -2918,51 +2918,45 @@ final class AssignmentAnalyzer
     }
 
     /**
-     * The type of an item destructured from an ArrayAccess object, which offsetGet() gives: the values of its
-     * ArrayAccess parameters, else the return type of its offsetGet(), else what it gives when traversed.
+     * The type of an item destructured from an ArrayAccess object, which offsetGet() gives: the return type of its
+     * offsetGet(), else the values of its ArrayAccess parameters
      */
     private static function getArrayAccessItemType(
         StatementsAnalyzer $statements_analyzer,
         Atomic $atomic_type,
         Codebase $codebase,
     ): Union {
+        if (!$atomic_type instanceof TNamedObject) {
+            return Type::getMixed();
+        }
+
         $array_access_value_type = null;
 
         // of the part of an intersection that has offsetGet()
-        if ($atomic_type instanceof TNamedObject) {
-            foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
-                if (!$part instanceof TNamedObject) {
-                    continue;
-                }
+        foreach ([$atomic_type, ...$atomic_type->getIntersectionTypes()] as $part) {
+            if (!$part instanceof TNamedObject) {
+                continue;
+            }
 
-                $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
-                    ?? $array_access_value_type;
+            $offset_get_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                $codebase,
+                $part,
+                $statements_analyzer,
+            );
 
-                if ($array_access_value_type && !$array_access_value_type->isMixed()) {
-                    return $array_access_value_type;
-                }
+            if ($offset_get_type && !$offset_get_type->isMixed()) {
+                return $offset_get_type;
+            }
 
-                $offset_get_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
-                    $codebase,
-                    $part,
-                    $statements_analyzer,
-                );
+            $array_access_value_type = ForeachAnalyzer::getArrayAccessValueType($part, $codebase)
+                ?? $array_access_value_type;
 
-                if ($offset_get_type && !$offset_get_type->isMixed()) {
-                    return $offset_get_type;
-                }
+            if ($array_access_value_type && !$array_access_value_type->isMixed()) {
+                return $array_access_value_type;
             }
         }
 
-        $key_type = null;
-        $value_type = null;
-
-        ForeachAnalyzer::getKeyValueParamsForTraversableObject($atomic_type, $codebase, $key_type, $value_type);
-
-        return $value_type
-            ?? $array_access_value_type
-            ?? ForeachAnalyzer::getArrayAccessValueType($atomic_type, $codebase)
-            ?? Type::getMixed();
+        return $array_access_value_type ?? Type::getMixed();
     }
 
     /**
