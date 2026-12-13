@@ -2198,7 +2198,7 @@ final class EnumTest extends TestCase
                 'code' => '<?php
                     enum Bar: string
                     {
-                        case Foo = \PHP_BINARY;
+                        case Foo = \PHP_VERSION_ID;
                     }
                 ',
                 'error_message' => 'InvalidEnumCaseValue',
@@ -2209,7 +2209,7 @@ final class EnumTest extends TestCase
                 'code' => '<?php
                     enum Bar: int
                     {
-                        case Foo = \PHP_VERSION_ID;
+                        case Foo = \PHP_BINARY;
                     }
                 ',
                 'error_message' => 'InvalidEnumCaseValue',
