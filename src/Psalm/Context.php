@@ -27,6 +27,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -35,6 +36,7 @@ use ReflectionReference;
 use RuntimeException;
 
 use function array_any;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
@@ -55,6 +57,7 @@ use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function serialize;
@@ -514,6 +517,14 @@ final class Context
 
     public ?FinallyScope $finally_scope = null;
 
+    /**
+     * The variables assigned so far in a try with a finally, with their type before the current branch narrows it
+     *
+     * @internal
+     * @var array<string, Union>
+     */
+    public array $types_assigned_in_try = [];
+
     /** whether the statements are in a finally block of the function-like they are in, or of the file */
     public bool $inside_finally = false;
 
@@ -582,11 +593,11 @@ final class Context
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
-     * of the type the last such write gave the array. A later write under the key combines with it while the item
-     * stays known and the array keeps that type.
+     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
+     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
      *
      * @internal
-     * @var array<string, array{Union, string}>
+     * @var array<string, array{Union, string, string, array<string, int>}>
      */
     public array $arrays_before_item_writes = [];
 
@@ -1538,6 +1549,84 @@ final class Context
     }
 
     /**
+     * The stamp of the latest change of a variable in any scope: what is recorded with it holds as long as
+     * $parent_remove_vars has no later stamp for a variable it depends on
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function getLatestRemovalStamp(): int
+    {
+        return self::$clause_removal_count;
+    }
+
+    /**
+     * Whether an isset() or a property_exists() that holds here found the undeclared property (see
+     * ExpressionIdentifier::getFoundPropertyId()), and neither its object nor the variable that names it changed
+     * since, nor was the property unset: here or, as $parent_remove_vars tells, in a scope nested in this one
+     *
+     * @psalm-mutation-free
+     */
+    public function hasFoundProperty(string $property_var_id): bool
+    {
+        $found_id = ExpressionIdentifier::getFoundPropertyId($property_var_id);
+
+        if (!isset($this->vars_in_scope[$found_id])) {
+            return false;
+        }
+
+        // the stamp of the check, the oldest one when the branches that reach here each made their own
+        $found_at = null;
+
+        foreach ($this->vars_in_scope[$found_id]->getAtomicTypes() as $stamp) {
+            if (!$stamp instanceof TLiteralInt) {
+                return false;
+            }
+
+            $found_at = $found_at === null ? $stamp->value : min($found_at, $stamp->value);
+        }
+
+        // an unset() of the property, or of one of the same object when the name of either is in a variable
+        // (`$o->{$p}`): it may have been this one
+        $divider = (int) strrpos($property_var_id, '->');
+        $unset_prefix = '#unset ' . substr($property_var_id, 0, $divider + 2);
+        $name = substr($property_var_id, $divider + 2);
+
+        foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
+            if ($changed_at <= $found_at) {
+                continue;
+            }
+
+            if ($changed_var_id === '#unset *') {
+                return false;
+            }
+
+            if (str_starts_with($changed_var_id, $unset_prefix)) {
+                $unset_name = substr($changed_var_id, strlen($unset_prefix));
+
+                if ($unset_name === $name || $unset_name[0] === '{' || $name[0] === '{') {
+                    return false;
+                }
+            } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The property was unset: `#unset <property id>` is a stamp in $parent_remove_vars, which the scopes around
+     * this one get as they get the stamps of the variables it changed, so that hasFoundProperty() no longer holds
+     * in them either
+     */
+    public function forgetFoundProperty(string $property_var_id): void
+    {
+        if (str_contains($property_var_id, '->')) {
+            $this->parent_remove_vars['#unset ' . $property_var_id] = ++self::$clause_removal_count;
+        }
+    }
+
+    /**
      * The variables bound to it by reference, which change with it
      *
      * @return list<string>
@@ -1562,6 +1651,39 @@ final class Context
         }
 
         return $bound_var_ids;
+    }
+
+    /**
+     * Whether the item (`$a[$k]`) is still the one the last write recorded in $arrays_before_item_writes wrote to: it
+     * is known since, or neither it nor its key was stamped in $parent_remove_vars. The write in progress stamps the
+     * array too. Assigning the array or the key drops the record, see removeDescendents()
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isItemOfItsLastWrite(string $item_var_id): bool
+    {
+        if (!isset($this->arrays_before_item_writes[$item_var_id])) {
+            return false;
+        }
+
+        if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
+            return true;
+        }
+
+        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
+
+        foreach ($this->parent_remove_vars as $var_id => $stamp) {
+            if (($stamps[$var_id] ?? null) !== $stamp
+                && ($var_id === $item_var_id
+                    || (!str_starts_with($item_var_id, $var_id)
+                        && ExpressionIdentifier::dependsOnVar($item_var_id, $var_id)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function removeVarFromConflictingClauses(
@@ -1797,6 +1919,13 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
+                // the nested scope may have written to other items of the array
+                foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+                    if ($array_var_id === $var_id) {
+                        unset($this->arrays_before_item_writes[$item_var_id]);
+                    }
+                }
+
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } elseif ($statements_analyzer) {
@@ -1848,6 +1977,55 @@ final class Context
                 $this->removeVarFromConflictingClauses($var_id);
             }
         }
+    }
+
+    /**
+     * Calculates the negations of the clauses, as filterClauses() does with those it keeps: the ones it keeps from now
+     * on are the same objects, which getClausesForNextOperand() tells from the new ones
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function calculateClauseNegations(): void
+    {
+        foreach ($this->clauses as $i => $clause) {
+            $this->clauses[$i] = $clause->calculateNegation();
+        }
+    }
+
+    /**
+     * The clauses of this context without those of $previous_clauses about a variable changed since
+     * $previous_remove_vars: inside a condition they are only marked as changed (see removeClausesOfVarsChangedIn()),
+     * but they don't hold for the operand evaluated next. calculateClauseNegations() is called before the clauses are
+     * taken.
+     *
+     * @param list<Clause> $previous_clauses
+     * @param array<string, int> $previous_remove_vars
+     * @return list<Clause>
+     */
+    public function getClausesForNextOperand(array $previous_clauses, array $previous_remove_vars): array
+    {
+        $changed_vars = array_diff_assoc($this->parent_remove_vars, $previous_remove_vars);
+
+        if ($changed_vars === []) {
+            return $this->clauses;
+        }
+
+        $clauses = [];
+
+        foreach ($this->clauses as $clause) {
+            // an equal clause that isn't the same object was added by an assignment, about the new value
+            if (in_array($clause, $previous_clauses, true)) {
+                foreach ($changed_vars as $var_id => $_) {
+                    if (self::filterClauses($var_id, [$clause]) === []) {
+                        continue 2;
+                    }
+                }
+            }
+
+            $clauses[] = $clause;
+        }
+
+        return $clauses;
     }
 
     /**
@@ -1931,6 +2109,16 @@ final class Context
                 : $new_type,
             $statements_analyzer,
         );
+
+        foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)
+                // another item of the array, which may be written through a reference
+                || (str_starts_with($remove_var_id, $array_var_id . '[')
+                    && !str_starts_with($remove_var_id, $item_var_id))
+            ) {
+                unset($this->arrays_before_item_writes[$item_var_id]);
+            }
+        }
 
         $removed_any = false;
 
@@ -2179,6 +2367,12 @@ final class Context
 
         if (!$forget_properties && !$forget_statics) {
             return;
+        }
+
+        if ($forget_properties) {
+            // what isset() or property_exists() found is the result of a call too: the callee may unset the property
+            $this->parent_remove_vars['#unset ' . ($object_var_id === null ? '*' : $object_var_id . '->{}')]
+                = ++self::$clause_removal_count;
         }
 
         $property_prefix = $object_var_id === null ? null : $object_var_id . '->';
