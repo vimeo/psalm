@@ -2388,6 +2388,19 @@ final class LoopAnalyzer
                         $continue_context->vars_in_scope[$var] = Type::combineUnionTypes($type, $at_continues);
                     }
                 }
+
+                // no iteration goes on from the end of a body that returns or throws
+                if ($continue_context->has_returned && !$loop_scope->iterations_are_closure_calls) {
+                    foreach ($loop_scope->vars_at_continues as $var => $at_continues) {
+                        // writing to a variable bound to another one there (`$a = &$b; return;`) changes both
+                        if ((self::isLoopVar($var) || !$at_continues->possibly_undefined)
+                            && !isset($continue_context->references_in_scope[$var])
+                            && !in_array($var, $continue_context->references_in_scope, true)
+                        ) {
+                            $continue_context->vars_in_scope[$var] = $at_continues;
+                        }
+                    }
+                }
             }
         }
 

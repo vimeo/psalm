@@ -12,8 +12,10 @@ namespace {
 
     const ZSTD_COMPRESS_LEVEL_DEFAULT = 3;
 
+    /** @var int<1, max> */
     const ZSTD_VERSION_NUMBER = 10507;
 
+    /** @var non-empty-string */
     const ZSTD_VERSION_TEXT = '1.5.7';
 
     /** @psalm-pure */
