@@ -5022,6 +5022,188 @@ final class FunctionCallTest extends TestCase
                     '$matches===' => 'array<array-key, list{null, -1}|list{string, int<0, max>}>',
                 ],
             ],
+            'pregMatchGroupsOfALiteralPattern' => [
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function firstGroup(string $s): string {
+                        if (preg_match("/([a-z]+)/", $s, $matches)) {
+                            return $matches[1];
+                        }
+
+                        return "none";
+                    }
+
+                    $s = (string) getenv("S");
+
+                    preg_match("/(a)/", $s, $all) === 1 || exit;
+                    preg_match("/(a*)-(b|)(c?)(d{0,2})(\\b)/", $s, $empty) || exit;
+                    preg_match("/a?/", $s, $nothing) || exit;
+                    preg_match("/(a)?(b)/", $s, $optionalFirst) || exit;
+                    preg_match("/(a)(b)?(c)*/", $s, $optionalLast) || exit;
+                    preg_match("/(a)|(b)/", $s, $alternatives) || exit;
+                    preg_match("/(?:(a)(b)|(c)(d)?(e)?)|(a)(f)/", $s, $groupInEachAlternative) || exit;
+                    preg_match("/(a)|b/", $s, $alternativeWithoutGroup) || exit;
+                    preg_match("{(a{2})}", $s, $delimiters) || exit;
+                    preg_match("/(?<!(a))(?<=(b))(?i)(?>(c))(?i-s:(d))/", $s, $groupKinds) || exit;
+                    preg_match("/(?:(a)|b)+(c){0}(d)/", $s, $nested) || exit;
+                    preg_match("/(?<year>\d+)-(?P<month>\d*)(?\'day\'x)?/", $s, $named) || exit;
+                    preg_match("/(?=(a))(?!(b))(c)/", $s, $lookaround) || exit;
+                    preg_match("~([]()]+)([^]]*)\((?#(x)([[:alpha:](]+)~", $s, $notGroups) || exit;
+                    preg_match("/ (a) # (b)
+                        (c) [#(] /x", $s, $extended) || exit;
+                    preg_match("/(é?)(\x{41}?)(\\\\101?)/u", $s, $multibyte) || exit;
+                    preg_match("/(a)\\\\1(\\\\1)/", $s, $reference) || exit;
+                    preg_match("/(a)/", $s, $offset, 0, 3) || exit;
+                    preg_match(subject: $s, matches: $namedArgs, pattern: "/(a)/") || exit;',
+                'assertions' => [
+                    '$all===' => 'list{non-empty-string, non-empty-string}',
+                    '$empty===' => 'list{non-empty-string, string, string, string, string, string}',
+                    '$nothing===' => 'list{string}',
+                    '$optionalFirst===' => 'list{non-empty-string, string, non-empty-string}',
+                    '$optionalLast===' => 'list{0: non-empty-string, 1: non-empty-string, 2?: string, 3?: non-empty-string}',
+                    '$alternatives===' => 'list{0: non-empty-string, 1: string, 2?: non-empty-string}',
+                    '$groupInEachAlternative===' => 'list{0: non-empty-string, 1: string, 2: string, 3?: string, 4?: string, 5?: string, 6?: string, 7?: non-empty-string}',
+                    '$alternativeWithoutGroup===' => 'list{0: non-empty-string, 1?: non-empty-string}',
+                    '$delimiters===' => 'list{non-empty-string, non-empty-string}',
+                    '$groupKinds===' => 'list{non-empty-string, string, non-empty-string, non-empty-string, non-empty-string}',
+                    '$nested===' => 'list{non-empty-string, string, string, non-empty-string}',
+                    '$named===' => 'array{0: non-empty-string, 1: non-empty-string, 2: string, 3?: non-empty-string, day?: non-empty-string, month: string, year: non-empty-string}',
+                    '$lookaround===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
+                    '$notGroups===' => 'list{non-empty-string, non-empty-string, string, non-empty-string}',
+                    '$extended===' => 'list{non-empty-string, non-empty-string, non-empty-string}',
+                    '$multibyte===' => 'list{string, string, string, string}',
+                    '$reference===' => 'list{non-empty-string, non-empty-string, string}',
+                    '$offset===' => 'list{non-empty-string, non-empty-string}',
+                    '$namedArgs===' => 'list{non-empty-string, non-empty-string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'pregMatchGroupsOfAPatternPsalmCannotTell' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+                    $flags = $s === "" ? PREG_UNMATCHED_AS_NULL : 0;
+
+                    preg_match("/" . $s . "(a)/", $s, $dynamic) || exit;
+                    preg_match("/(a)/", $s, $withFlags, $flags) || exit;
+                    preg_match("/(?|(a)|(b))/", $s, $branchReset) || exit;
+                    preg_match("/(?(?=a)(a)|(b))/", $s, $condition) || exit;
+                    preg_match("/(a)(*ACCEPT)(b)/", $s, $verb) || exit;
+                    preg_match("/a\K(b)/", $s, $startReset) || exit;
+                    preg_match("/(a)(?1)/", $s, $subroutine) || exit;
+                    preg_match("/\Q(\E(a)/", $s, $quoted) || exit;
+                    preg_match("/(?x) (a) #(b)/", $s, $inlineExtended) || exit;
+                    preg_match("/(a{,3})/", $s, $ambiguousQuantifier) || exit;
+                    preg_match("/(?J)(?<x>a)(?<x>b)/", $s, $sameName) || exit;
+                    preg_match("/(a)/n", $s, $notCapturing) || exit;
+                    preg_match("/(a/", $s, $invalid) || exit;
+                    preg_match("/(a)/", $s, $comparedToZero) > -1 || exit;
+                    $result = preg_match("/(a)/", $s, $mayNotMatch);',
+                'assertions' => [
+                    '$dynamic===' => 'array<array-key, string>',
+                    '$withFlags===' => 'array<array-key, null|string>',
+                    '$branchReset===' => 'array<array-key, string>',
+                    '$condition===' => 'array<array-key, string>',
+                    '$verb===' => 'array<array-key, string>',
+                    '$startReset===' => 'array<array-key, string>',
+                    '$subroutine===' => 'array<array-key, string>',
+                    '$quoted===' => 'array<array-key, string>',
+                    '$inlineExtended===' => 'array<array-key, string>',
+                    '$ambiguousQuantifier===' => 'array<array-key, string>',
+                    '$sameName===' => 'array<array-key, string>',
+                    '$notCapturing===' => 'array<array-key, string>',
+                    '$invalid===' => 'array<array-key, string>',
+                    '$comparedToZero===' => 'array<array-key, string>',
+                    '$mayNotMatch===' => 'array<array-key, string>',
+                ],
+            ],
+            'pregMatchGroupsInAnAndWhoseVariableWasAssignedBefore' => [
+                'code' => '<?php
+                    /** @param non-empty-string $s */
+                    function accepts(string $s): bool {
+                        return $s !== "x";
+                    }
+
+                    function emptyArray(string $s): bool {
+                        $m = [];
+
+                        return preg_match("/a:([a-z]+)/", $s, $m) === 1 && accepts($m[1]);
+                    }
+
+                    function null(string $s): bool {
+                        $m = null;
+
+                        return preg_match("/a:([a-z]+)/", $s, $m) && accepts($m[1]);
+                    }
+
+                    function otherShape(string $s): bool {
+                        preg_match("/(a)(b)(c)/", $s, $m) === 1 || exit;
+                        $result = preg_match("/a:([a-z]+)/", $s, $m) === 1 && accepts($m[1]);
+
+                        return $result;
+                    }
+
+                    function nested(?string $s): bool {
+                        $m = [];
+
+                        return $s !== null && preg_match("/a:([a-z]+)/", $s, $m) === 1 && accepts($m[1]);
+                    }
+
+                    function subject(string $m): bool {
+                        return preg_match("/a:([a-z]+)/", $m, $m) === 1 && accepts($m[1]);
+                    }',
+            ],
+            'byRefArgumentInANestedAndReplacesTheEmptyArray' => [
+                'code' => '<?php
+                    /** @param non-empty-string $pattern */
+                    function f(?string $s, string $pattern): bool {
+                        $m = [];
+
+                        return $s !== null && preg_match($pattern, $s, $m) === 1 && strlen($m[1]) > 1;
+                    }',
+            ],
+            'pregMatchGroupsAreThoseOfTheLastPatternMatched' => [
+                'code' => '<?php
+                    /** @return list{non-empty-string, non-empty-string} */
+                    function both(string $s): array {
+                        if (preg_match("/(a)(b)/", $s, $m) && preg_match("/(c)/", $s, $m)) {
+                            return $m;
+                        }
+                        if (!preg_match("/(?<x>a)/", $s, $m) || !preg_match("/(c)/", $s, $m)) {
+                            return ["", ""] === $m ? ["a", "a"] : ["b", "b"];
+                        }
+
+                        return $m;
+                    }
+
+                    /** @return list{0: non-empty-string, 1: non-empty-string, 2?: non-empty-string} */
+                    function either(string $s): array {
+                        if (preg_match("/(a)(b)/", $s, $m) || preg_match("/(c)/", $s, $m)) {
+                            return $m;
+                        }
+                        if (!preg_match("/(d)(e)/", $s, $m) && !preg_match("/(f)/", $s, $m)) {
+                            return ["a", "a"];
+                        }
+
+                        return $m;
+                    }
+
+                    /** @return non-empty-string */
+                    function sameShapeTwice(string $s): string {
+                        if (preg_match("/(a)/", $s, $m)) {
+                            return $m[1];
+                        } elseif (preg_match("/(b)/", $s, $m) === 1) {
+                            return $m[1];
+                        }
+                        if (!preg_match("/(c)/", $s, $m)) {
+                            if (!preg_match("/(d)/", $s, $m)) {
+                                return "none";
+                            }
+                        }
+
+                        return $m[1];
+                    }',
+            ],
             'pregReplaceCallback' => [
                 'code' => '<?php
                     function foo(string $s) : string {

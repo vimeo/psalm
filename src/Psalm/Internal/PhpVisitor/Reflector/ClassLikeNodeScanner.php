@@ -1723,9 +1723,7 @@ final class ClassLikeNodeScanner
 
         $since = trim((string) reset($comments->tags['since']));
 
-        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)
-            && isset($matches[1], $matches[2])
-        ) {
+        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)) {
             return (int) $matches[1] * 10_000 + (int) $matches[2] * 100;
         }
 

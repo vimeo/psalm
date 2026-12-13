@@ -1248,6 +1248,7 @@ final class PreloaderList {
         \Psalm\Internal\Type\ParseTree\UnionTree::class,
         \Psalm\Internal\Type\ParseTree\Value::class,
         \Psalm\Internal\Type\PatternCharacters::class,
+        \Psalm\Internal\Type\PatternGroups::class,
         \Psalm\Internal\Type\PurityArguments::class,
         \Psalm\Internal\Type\PurityWildcard::class,
         \Psalm\Internal\Type\PurityWildcardPaths::class,

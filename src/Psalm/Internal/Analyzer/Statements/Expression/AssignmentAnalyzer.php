@@ -2855,7 +2855,8 @@ final class AssignmentAnalyzer
                     );
                 }
 
-                if (!$context->inside_conditional) {
+                // `&&` gives its right operand only the variables its left one is recorded to assign
+                if (!$context->inside_conditional && !$context->inside_logical_operand) {
                     $context->possibly_assigned_var_ids[$var_id] = true;
                     $context->vars_in_scope[$var_id] = $by_ref_out_type;
                     $context->writeToReferencesPossiblyBound($var_id, $by_ref_out_type, $codebase);
