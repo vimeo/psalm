@@ -2831,8 +2831,8 @@ final class ClassTest extends TestCase
                     $a = box(bag()->map())->apply(fn($x) => $x);
                     $b = $a->same();',
                 'assertions' => [
-                    '$a===' => 'Box<Bag<int>>',
-                    '$b===' => 'Box<Bag<int>>',
+                    '$a===' => 'Box<`_1:Bag<int>>',
+                    '$b===' => 'Box<`_1:Bag<int>>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',

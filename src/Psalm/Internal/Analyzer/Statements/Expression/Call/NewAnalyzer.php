@@ -1066,8 +1066,8 @@ final class NewAnalyzer extends CallAnalyzer
      * The type variable a template of a constructed class, or of a called
      * function-like, is carried as: the bounds the arguments inferred are its
      * lower bounds, and the template's declared constraint and what the
-     * arguments bound it by from above (a callback's parameter, a contravariant argument's type) its upper
-     * bounds.
+     * arguments bound it by from above (a callback's parameter, a contravariant
+     * argument's type) its upper bounds.
      *
      * @param non-empty-list<TemplateBound> $arg_bounds
      * @param bool $bound_through_class_string whether an argument binds the template through a
@@ -1105,13 +1105,16 @@ final class NewAnalyzer extends CallAnalyzer
 
         // `Holder<T>` built from a `Sink<int>` (`@param Sink<T>`) may only ever take ints
         if ($arg_upper_bound !== null) {
-            $upper_bounds[] = new TemplateBound(
+            $upper_bound = new TemplateBound(
                 $arg_upper_bound->type,
                 0,
                 $arg_upper_bound->arg_offset,
                 null,
                 $new_location,
             );
+            $upper_bound->from_constructor_argument = !$arg_upper_bound->from_union_part;
+
+            $upper_bounds[] = $upper_bound;
         }
 
         // A constructor argument that binds this template through a
@@ -1121,13 +1124,16 @@ final class NewAnalyzer extends CallAnalyzer
         // too, so a later conflicting use fails reconciliation.
         if ($bound_through_class_string) {
             foreach ($lower_bounds as $lower_bound) {
-                $upper_bounds[] = new TemplateBound(
+                $upper_bound = new TemplateBound(
                     $lower_bound->type,
                     0,
                     $lower_bound->arg_offset,
                     null,
                     $new_location,
                 );
+                $upper_bound->from_constructor_argument = true;
+
+                $upper_bounds[] = $upper_bound;
             }
         }
 

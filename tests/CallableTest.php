@@ -6778,6 +6778,27 @@ final class CallableTest extends TestCase
                         $unknown->__invoke(1);
                     }',
             ],
+            'invokeCallOnCallableReturnsWhatTheCallableReturns' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): string $one
+                     * @param callable(): int|callable(): string $several
+                     * @return array{string, int|string}
+                     */
+                    function f($one, $several): array {
+                        return [$one->__invoke(1), $several->__invoke()];
+                    }
+
+                    /** @param callable(): int|callable(): string $several */
+                    function g($several): int {
+                        /** @psalm-check-type-exact $result = int|string */
+                        $result = $several->__invoke();
+
+                        return (int) $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidMethodCall'],
+            ],
             'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
                 'code' => '<?php
                     /** @param callable(int): string $c */

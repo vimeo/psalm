@@ -239,12 +239,12 @@ final class MethodCallReturnTypeFetcher
             ) {
                 $return_type_candidate = $method_storage->return_type;
 
-                $return_type_candidate = self::replaceTemplateTypes(
+                $return_type_candidate = self::getCallReturnType(
+                    $statements_analyzer,
+                    $stmt,
                     $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
-                    $codebase,
                 );
             } else {
                 $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $call_map_id);
@@ -302,18 +302,13 @@ final class MethodCallReturnTypeFetcher
                     );
                 }
 
-                $return_type_candidate = self::replaceTemplateTypes(
-                    ReturnTypeVariables::open(
-                        $statements_analyzer,
-                        $stmt,
-                        $overload ?? $method_id,
-                        $return_type_candidate,
-                        $template_result,
-                    ),
+                $return_type_candidate = self::getCallReturnType(
+                    $statements_analyzer,
+                    $stmt,
+                    $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
-                    $codebase,
+                    $overload,
                 );
 
                 $return_type_candidate = TypeExpander::expandUnion(
@@ -1583,6 +1578,34 @@ final class MethodCallReturnTypeFetcher
         } finally {
             IssueBuffer::setIssueGroup($issue_group);
         }
+    }
+
+    /**
+     * The return type of a called method with its templates replaced by what the call binds them to
+     */
+    public static function getCallReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $stmt,
+        Union $return_type_candidate,
+        TemplateResult $template_result,
+        MethodIdentifier $method_id,
+        ?FunctionLikeStorage $overload = null,
+        ?ClassLikeStorage $static_call_class_storage = null,
+    ): Union {
+        return self::replaceTemplateTypes(
+            ReturnTypeVariables::open(
+                $statements_analyzer,
+                $stmt,
+                $overload ?? $method_id,
+                $return_type_candidate,
+                $template_result,
+            ),
+            $template_result,
+            $method_id,
+            count($stmt->getArgs()),
+            $statements_analyzer->getCodebase(),
+            $static_call_class_storage,
+        );
     }
 
     /**

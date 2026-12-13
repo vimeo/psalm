@@ -1459,6 +1459,45 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyAssignedToAnObjectCastOfAnArrayIsReadAfterABranch' => [
+                'code' => '<?php
+                    function reassignedInBranch(bool $b): void {
+                        $o = (object) ["p" => 1];
+                        $o->p = 2;
+                        if ($b) {
+                            $o = (object) ["p" => "a"];
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = "a"|2 */
+                    }
+
+                    function compoundWrites(): void {
+                        $o = (object) ["n" => 1, "s" => "a"];
+                        $o->n++;
+                        $o->s .= "x";
+                        $n = $o->n;
+                        $s = $o->s;
+                        /** @psalm-check-type-exact $n = 2 */
+                        /** @psalm-check-type-exact $s = "ax" */
+                    }
+
+                    function assignedInBranch(bool $b): void {
+                        $o = (object) ["p" => 1];
+                        if ($b) {
+                            $o->p = "b";
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = "b"|1 */
+                    }
+
+                    function appended(): void {
+                        $o = (object) ["list" => [1]];
+                        $o->list[] = "x";
+                        /** @psalm-check-type-exact $o = object{list: list{1, "x"}}&stdClass */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php
                     final class A {
@@ -1959,6 +1998,59 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'appendInitializesAnUninitializedPropertyOfAUnionWithArray' => [
+                'code' => '<?php
+                    final class Executor
+                    {
+                        /** @var list<string>|string */
+                        private array|string $statements;
+
+                        public function __construct(string $table)
+                        {
+                            $this->statements[] = "DELETE FROM " . $table;
+                        }
+
+                        /** @return list<string>|string */
+                        public function get(): array|string
+                        {
+                            return $this->statements;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfAUnionWithArrayAndArrayAccess' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayAccess<string, string>|array<string, string> */
+                        public ArrayAccess|array $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedIterableProperty' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var iterable<string, string> */
+                        public iterable $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
@@ -8543,6 +8635,70 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'UninitializedProperty',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'offsetWriteToAnUninitializedReadonlyPropertyOfAUnionWithArray' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var list<string>|string */
+                        public readonly array|string $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'offsetWriteToAnUninitializedPropertyOfAUnionWithoutArray' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayObject<int, string>|string */
+                        public ArrayObject|string $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAnUninitializedMixedPropertyDocumentedAsAnObject' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayObject<int, string> */
+                        public mixed $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'compoundOffsetWriteToAnUninitializedPropertyOfAUnionWithArray' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|ArrayAccess<string, string> */
+                        private array|ArrayAccess $values;
+
+                        public function __construct()
+                        {
+                            $this->values["a"] .= "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'compoundOffsetWriteToAnUninitializedArrayProperty' => [
                 'code' => '<?php

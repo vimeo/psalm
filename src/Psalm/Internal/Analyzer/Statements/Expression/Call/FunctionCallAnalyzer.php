@@ -772,6 +772,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        if ($function_call_info->in_call_map
+            && $function_call_info->function_id !== null
+            && !$stmt->isFirstClassCallable()
+        ) {
+            CallAnalyzer::forgetArgumentsWrittenByBuiltin(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_id,
+                $stmt->getArgs(),
+            );
+        }
+
         self::checkFunctionNoDiscard(
             $statements_analyzer,
             $stmt,

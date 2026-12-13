@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use AssertionError;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\StarProjection;
@@ -618,12 +619,15 @@ final class ClassTemplateParamCollector
                     $static_fq_class_name,
                     $static_template_types,
                 )];
-            } elseif ($type_extends_atomic instanceof TClassConstant) {
+            } elseif (ConstFetchAnalyzer::isConstantType($codebase, $type_extends_atomic)) {
+                $fq_classlike_name = $type_extends_atomic instanceof TClassConstant
+                    ? $type_extends_atomic->fq_classlike_name
+                    : null;
                 $expanded = TypeExpander::expandAtomic(
                     $codebase,
                     $type_extends_atomic,
-                    $type_extends_atomic->fq_classlike_name,
-                    $type_extends_atomic->fq_classlike_name,
+                    $fq_classlike_name,
+                    $fq_classlike_name,
                     null,
                     true,
                     true,

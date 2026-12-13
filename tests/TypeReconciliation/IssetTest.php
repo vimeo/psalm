@@ -3401,6 +3401,47 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
+            'firstItemOfAListWhereATypeAssertionFailedIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param list<mixed> $args */
+                    function notInt(array $args): string {
+                        if (!is_int($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "int";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notString(array $args): string {
+                        if (!is_string($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "string";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notNull(array $args): string {
+                        if (!is_null($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "null";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notEqual(array $args): string {
+                        if ($args[0] != 1) {
+                            return gettype($args[0]);
+                        }
+
+                        return "one";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueReadFromAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
                 'code' => '<?php
                     /** @param list<mixed> $a */
@@ -5380,6 +5421,30 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'firstItemOfAListWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a[0])) {
+                            echo gettype($a[0]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:22',
+            ],
+            'firstItemOfAListWhereEmptyIsTrueIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a): void {
+                        if (empty($a[0])) {
+                            echo gettype($a[0]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:22',
             ],
             'listItemAtAVariableKeyReadWhereIssetIsFalseIsPossiblyUndefined' => [
                 'code' => <<<'PHP'

@@ -920,6 +920,9 @@ final class MethodCallPurityAnalyzer
                 $callee_capabilities,
             );
 
+            // a builtin given `$this` changes what the methods return, not the properties user code declares
+            unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
+
             // nothing is known of the properties of a receiver without a var id
             if ($lhs_var_id !== null) {
                 self::resetWrittenProperties(
@@ -1671,7 +1674,7 @@ final class MethodCallPurityAnalyzer
                 $context->forgetPropertyOfHeldObject($property_id);
 
                 if (isset($context->vars_in_scope[$property_id])) {
-                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::replacePropertyInCreationShape(
                         $codebase,
                         $context->vars_in_scope[$property_id],
                         $name,
