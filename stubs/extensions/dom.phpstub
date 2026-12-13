@@ -895,13 +895,6 @@ class DOMElement extends DOMNode implements DOMParentNode, DOMChildNode
      * @return DOMNodeList<DOMElement>
      * @psalm-capabilities read-props
      */
-    public function getElementsByTagNameNS(string $namespace, string $localName): DOMNodeList {}
-
-    /**
-     * @return DOMNodeList<DOMElement>
-     * @since 8.0.3
-     * @psalm-capabilities read-props
-     */
     public function getElementsByTagNameNS(?string $namespace, string $localName): DOMNodeList {}
 
     /** @psalm-capabilities read-props */
