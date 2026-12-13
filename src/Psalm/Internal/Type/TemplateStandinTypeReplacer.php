@@ -3167,9 +3167,7 @@ final class TemplateStandinTypeReplacer
             $replacement_templates = [];
             $star_templates = [];
 
-            if ($input_template_types
-                && (!$container_type_part instanceof TGenericObject || !$container_type_part->remapped_params)
-            ) {
+            if ($input_template_types) {
                 foreach ($input_template_types as $template_name => $_) {
                     if (!isset($input_type_params[$i])) {
                         break;
