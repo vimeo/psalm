@@ -55,6 +55,12 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $promoted_property = false;
 
     /**
+     * Whether the function-like may still hold the reference of a by-reference parameter once it has returned
+     * (`$this->foo = &$foo`): what the caller then assigns to its variable is written there too
+     */
+    public bool $may_keep_reference = false;
+
+    /**
      * @var list<AttributeStorage>
      */
     public array $attributes = [];

@@ -1715,6 +1715,8 @@ final class FunctionLikeNodeScanner
 
             $param_storage = $this->getTranslatedFunctionParam($param, $stmt, $fake_method, $fq_classlike_name);
 
+            $param_storage->may_keep_reference = self::mayKeepReference($param, $stmt);
+
             if (isset($overridden_params[$param_storage->name])) {
                 $overridden_param = $overridden_params[$param_storage->name];
                 $param_storage->sinks = $overridden_param->sinks;
@@ -1777,6 +1779,71 @@ final class FunctionLikeNodeScanner
         $storage->required_param_count = $required_param_count;
 
         return $existing_params;
+    }
+
+    /**
+     * Whether the body of $stmt stores a reference to its by-reference parameter $param out of its own variables
+     */
+    private static function mayKeepReference(PhpParser\Node\Param $param, PhpParser\Node\FunctionLike $stmt): bool
+    {
+        if (!$param->byRef || !$param->var instanceof PhpParser\Node\Expr\Variable || !is_string($param->var->name)) {
+            return false;
+        }
+
+        if ($param->flags !== 0) {
+            return true;
+        }
+
+        $name = $param->var->name;
+        $is_variadic = $param->variadic;
+
+        return (new PhpParser\NodeFinder())->findFirst(
+            $stmt->getStmts() ?? [],
+            static fn(PhpParser\Node $node): bool => match (true) {
+                $node instanceof PhpParser\Node\Expr\AssignRef => !$node->var instanceof PhpParser\Node\Expr\Variable
+                    && $node->expr instanceof PhpParser\Node\Expr\Variable
+                    && $node->expr->name === $name,
+                $node instanceof PhpParser\Node\Expr\Assign => !$node->var instanceof PhpParser\Node\Expr\Variable
+                    && self::holdsReference($node->expr, $name, $is_variadic),
+                $node instanceof PhpParser\Node\Stmt\Return_ => $node->expr !== null
+                    && self::holdsReference($node->expr, $name, $is_variadic),
+                default => false,
+            },
+        ) !== null;
+    }
+
+    /**
+     * Whether the value of $expr holds a reference to the by-reference parameter $name: `[&$name]`,
+     * `function () use (&$name) {}`, or the array of a variadic one
+     *
+     * @psalm-mutation-free
+     */
+    private static function holdsReference(PhpParser\Node\Expr $expr, string $name, bool $is_variadic): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return $is_variadic && $expr->name === $name;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Closure) {
+            foreach ($expr->uses as $use) {
+                if ($use->byRef && $use->var->name === $name) {
+                    return true;
+                }
+            }
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if ($item->byRef
+                    ? $item->value instanceof PhpParser\Node\Expr\Variable && $item->value->name === $name
+                    : self::holdsReference($item->value, $name, $is_variadic)
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
