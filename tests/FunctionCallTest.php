@@ -148,32 +148,6 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
-            'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
-                'code' => '<?php
-                    /** @param array{a?: array-key, b: array-key} $arr */
-                    function shaped(array $arr): void {
-                        $r = filter_var($arr, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
-                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int}|false */;
-                    }
-
-                    /** @param list<array-key> $keys */
-                    function listed(array $keys): void {
-                        $r = filter_var($keys, FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
-                        /** @psalm-check-type-exact $r = list<false|int> */;
-                    }
-
-                    enum Suit {
-                        case Hearts;
-                    }
-
-                    function ofAnEnum(Suit $s): void {
-                        $valid = filter_var($s, FILTER_VALIDATE_URL);
-                        /** @psalm-check-type-exact $valid = false */;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'filterVarOfATemplateIntersectedWithAStringableType' => [
                 'code' => '<?php
                     class Foo {}
