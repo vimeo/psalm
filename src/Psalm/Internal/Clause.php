@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\InArray;
@@ -41,7 +42,6 @@ use function preg_match;
 use function preg_quote;
 use function reset;
 use function serialize;
-use function str_starts_with;
 use function substr;
 
 /**
@@ -206,8 +206,8 @@ final class Clause implements Stringable
     }
 
     /**
-     * Whether an assertion of the clause compares with the variable or something under it: a change of the variable
-     * leaves the comparison unknown
+     * Whether an assertion of the clause compares with the variable, something under it or an item whose key it
+     * is: a change of the variable leaves the comparison unknown
      *
      * @psalm-mutation-free
      */
@@ -228,9 +228,7 @@ final class Clause implements Stringable
                 }
 
                 if ($comparand !== null
-                    && ($comparand === $var_id
-                        || str_starts_with($comparand, $var_id . '[')
-                        || str_starts_with($comparand, $var_id . '->'))
+                    && ($comparand === $var_id || ExpressionIdentifier::dependsOnVar($comparand, $var_id))
                 ) {
                     return true;
                 }

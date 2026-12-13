@@ -1141,6 +1141,19 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'arrayOfAnotherKeyThanTheOneThatHeldTheValueMayBeEmpty' => [
+                'code' => '<?php
+                    /** @param array<int, list<string>> $lists */
+                    function test(array $lists, int $key, string $needle): void {
+                        $found = isset($lists[$key]) && in_array($needle, $lists[$key], true);
+                        $key++;
+                        if ($found && isset($lists[$key])) {
+                            $list = $lists[$key];
+                            /** @psalm-check-type-exact $list = list<string> */
+                            echo count($list);
+                        }
+                    }',
+            ],
             'twoValuesInTheSameArrayAreNotRedundant' => [
                 'code' => '<?php
                     /** @param list<string> $list */
