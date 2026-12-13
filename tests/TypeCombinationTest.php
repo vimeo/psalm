@@ -655,6 +655,20 @@ final class TypeCombinationTest extends TestCase
                         $x[] = "some_" . $id;
                     }',
                 'assertions' => [
+                    '$x===' => "list{0?: 'TEXT', ...<non-falsy-string>}",
+                ],
+            ],
+            'loopNonLowercaseLiteralWithPossiblyFalsyNonEmptyLowercaseShouldBeNonEmptyAndNotLowercase' => [
+                'code' => '<?php
+                    /** @var list<lowercase-string> $strings */
+                    $strings = [];
+
+                    $x = array();
+                    foreach ($strings as $string) {
+                        $x[] = "TEXT";
+                        $x[] = "0" . $string;
+                    }',
+                'assertions' => [
                     '$x===' => "list{0?: 'TEXT', ...<non-empty-string>}",
                 ],
             ],
@@ -695,6 +709,20 @@ final class TypeCombinationTest extends TestCase
                 [
                     'array{c: string}',
                     'non-empty-array<"a"|"b", int>',
+                ],
+            ],
+            'shapeAndNonEmptyArrayOfClassStringKeys' => [
+                'non-empty-array{Exception::class?: int, b?: int, x?: int}',
+                [
+                    'array{x: int}',
+                    'non-empty-array<Exception::class|"b", int>',
+                ],
+            ],
+            'shapeWithAStringKeyAndNonEmptyArrayOfThatKeyAsAClassString' => [
+                'non-empty-array{Exception?: int|string, b?: int}',
+                [
+                    'array{Exception: string}',
+                    'non-empty-array<Exception::class|"b", int>',
                 ],
             ],
             'shapeAndNonEmptyArrayOfItsOnlyKey' => [

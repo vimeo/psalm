@@ -10,11 +10,9 @@ use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Issue\ConflictingReferenceConstraint;
-use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\IsNotIsset;
@@ -190,34 +188,13 @@ final class ElseAnalyzer
         $else_context->possibly_assigned_var_ids += $pre_possibly_assigned_var_ids;
 
         if ($else) {
-            $if_scope->references_rebound_in_blocks
-                += $outer_context->mergeConstraintsOfReferencesReboundIn($else_context, $else->stmts, $codebase);
-
-            foreach ($else_context->byref_constraints as $var_id => $byref_constraint) {
-                if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
-                    continue;
-                }
-
-                if (isset($outer_context->byref_constraints[$var_id])
-                    && ($outer_constraint_type = $outer_context->byref_constraints[$var_id]->type)
-                    && $byref_constraint->type
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $byref_constraint->type,
-                        $outer_constraint_type,
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new ConflictingReferenceConstraint(
-                            'There is more than one pass-by-reference constraint on ' . $var_id,
-                            new CodeLocation($statements_analyzer, $else, $outer_context->include_location, true),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                } else {
-                    $outer_context->byref_constraints[$var_id] = $byref_constraint;
-                }
-            }
+            IfElseAnalyzer::mergeByRefConstraints(
+                $statements_analyzer,
+                $outer_context,
+                $else_context,
+                $if_scope,
+                $else,
+            );
         }
 
         $final_actions = $else
@@ -250,8 +227,10 @@ final class ElseAnalyzer
             }
         }
 
-        // if it doesn't end in a return
-        if (!$has_leaving_statements) {
+        // if it doesn't end in a return (an implicit else that no value reaches assigns nothing either)
+        if (!$has_leaving_statements && $if_scope->implicit_else_is_impossible) {
+            $if_scope->reasonable_clauses = [];
+        } elseif (!$has_leaving_statements) {
             // updateIfScope() gets the context from before the else, not the one the code after the if continues in
             $outer_context->detachReferencesReboundIn($else_context, $statements_analyzer, $else->stmts ?? []);
 
