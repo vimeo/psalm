@@ -4360,6 +4360,25 @@ final class FunctionCallTest extends TestCase
                        if (count($iterableObject) === 0) {}
                     }',
             ],
+            'unpackedShapeOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return array{string, array<string, int>} */
+                    function replacements(): array {
+                        return ["a", ["a" => 1]];
+                    }
+
+                    /** @return array{string, string, string} */
+                    function fromTo(): array {
+                        return ["a", "b", "c"];
+                    }
+
+                    $pairs = strtr(...replacements());
+                    $swapped = strtr(...fromTo());',
+                'assertions' => [
+                    '$pairs===' => 'string',
+                    '$swapped===' => 'string',
+                ],
+            ],
             'versionCompareAsCallable' => [
                 'code' => '<?php
                     $a = ["1.0", "2.0"];
@@ -6758,6 +6777,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'unpackedShapeOfAnOverloadedBuiltinWithAnElementOfNoOverloadIsStillReported' => [
+                'code' => '<?php
+                    /** @return array{string, int} */
+                    function pair(): array {
+                        return ["a", 1];
+                    }
+
+                    echo strtr(...pair());',
+                'error_message' => 'InvalidArgument',
             ],
             'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
                 'code' => '<?php
