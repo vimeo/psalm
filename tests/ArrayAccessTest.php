@@ -862,6 +862,47 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testAnIndexableObjectOrFalseOrNullReportsOnlyTheArrayAccessOnTheFalseOrNullPart(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function ao(ArrayObject|false $s): mixed { return $s[0]; }
+                function dom(DOMNodeList|false $s): mixed { return $s[0]; }
+                function aoIsset(ArrayObject|false $s): bool { return isset($s[0]); }
+                function domIsset(DOMNodeList|false $s): bool { return isset($s[0]); }
+                function aoWrite(ArrayAccess|false $s): void { $s[0] = 1; }
+                function aoNull(ArrayObject|null $s): mixed { return $s[0]; }
+                function domNull(DOMNodeList|null $s): mixed { return $s[0]; }
+                function aoNullIsset(ArrayAccess|null $s): bool { return isset($s[0]); }
+                function aoNullWrite(ArrayAccess|null $s): void { $s[0] = 1; }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type;
+        }
+        sort($issues);
+
+        $this->assertSame(
+            [
+                '10 PossiblyNullReference',
+                '2 PossiblyInvalidArrayAccess',
+                '3 InvalidArrayAccess',
+                '5 InvalidArrayAccess',
+                '6 PossiblyInvalidArrayAssignment',
+                '7 PossiblyNullArrayAccess',
+                '8 PossiblyNullArrayAccess',
+            ],
+            $issues,
+        );
+    }
+
     public function testAFalseOffsetIsReportedOnceAndOnlyWhenItIsTheOnlyProblem(): void
     {
         $this->project_analyzer->setPhpVersion('8.3', 'tests');
@@ -5635,6 +5676,20 @@ final class ArrayAccessTest extends TestCase
             'unsetAnOffsetOfADomNamedNodeMapIsInvalid' => [
                 'code' => '<?php
                     function c(DOMNamedNodeMap $m): void { unset($m[0]); }',
+                'error_message' => 'InvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'readingAnOffsetOfAnArrayObjectOrFalseReportsOnlyTheArrayAccess' => [
+                'code' => '<?php
+                    function ao(ArrayObject|false $s): mixed { return $s[0]; }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'readingAnOffsetOfADomNodeListOrFalseReportsOnlyTheArrayAccess' => [
+                'code' => '<?php
+                    function dom(DOMNodeList|false $s): mixed { return $s[0]; }',
                 'error_message' => 'InvalidArrayAccess',
                 'error_levels' => [],
                 'php_version' => '8.2',
