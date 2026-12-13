@@ -802,7 +802,9 @@ final class ArrayAnalyzer
             }
         }
 
-        return $type->setTypes(TypeCombiner::combine($unpacked_types, $codebase)->getAtomicTypes());
+        return $unpacked_types === []
+            ? $type
+            : $type->setTypes(TypeCombiner::combine($unpacked_types, $codebase)->getAtomicTypes());
     }
 
     /**
