@@ -1568,6 +1568,101 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'invariantArgumentsOfTypesNamingTheTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    class Collection {
+                        /** @param list<T> $items */
+                        final public function __construct(public array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return Collection<T|null> */
+                        public function nullable(): Collection { return new Collection([...$this->items, null]); }
+
+                        /** @return Collection<list<T>> */
+                        public function chunk(): Collection { return new Collection([$this->items]); }
+
+                        /** @return Collection<list<T|null>> */
+                        public function nullableChunk(): Collection { return new Collection([[...$this->items, null]]); }
+
+                        /** @return Collection<array{first?: T}> */
+                        public function first(): Collection { return new Collection([[\'first\' => $this->items[0]]]); }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Collection<T|null>
+                     */
+                    final class NullableCollection extends Collection {}
+
+                    /** @param Collection<Dog> $_c */
+                    function takesDogs(Collection $_c): void {}
+
+                    /** @param Collection<Dog|null> $_c */
+                    function takesNullableDogs(Collection $_c): void {}
+
+                    /** @param NullableCollection<Dog> $_c */
+                    function takesNullableCollectionOfDogs(NullableCollection $_c): void {}
+
+                    /** @param Collection<list<Dog>> $_c */
+                    function takesListsOfDogs(Collection $_c): void {}
+
+                    /** @param Collection<list<Dog|null>> $_c */
+                    function takesListsOfNullableDogs(Collection $_c): void {}
+
+                    /** @param Collection<array{first?: Dog}> $_c */
+                    function takesFirstDogs(Collection $_c): void {}
+
+                    /** @return Collection<list<Dog>> */
+                    function chunked(): Collection
+                    {
+                        return (new Collection([new Dog()]))->chunk();
+                    }
+
+                    function f(): void {
+                        $c = new Collection([new Dog()]);
+                        takesNullableDogs($c->nullable());
+                        takesListsOfDogs($c->chunk());
+                        takesListsOfNullableDogs($c->nullableChunk());
+                        takesFirstDogs($c->first());
+                        takesDogs($c);
+
+                        $c = new NullableCollection([new Dog()]);
+                        takesNullableDogs($c);
+                        takesNullableCollectionOfDogs($c);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'constructorCallbackTakingMoreThanTheTemplate' => [
+                'code' => '<?php
+                    final class Dog {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T|null): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(public Closure $callback, public mixed $last) {}
+                    }
+
+                    /** @param Handler<Dog|null> $_h */
+                    function takesNullableHandler(Handler $_h): void {}
+
+                    function f(): void {
+                        takesNullableHandler(new Handler(function (?Dog $_): void {}, new Dog()));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'returnTypeTheConstructorCallbackAllows' => [
                 'code' => '<?php
                     abstract class Animal {}
@@ -4736,6 +4831,33 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:25:32 - Type Animal should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'literalInvariantArgumentConflictsWithAnEarlierWiderOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Collection<int> $_c */
+                    function takesInts(Collection $_c): void {}
+
+                    /** @param Collection<1|2> $_c */
+                    function takesOneOrTwo(Collection $_c): void {}
+
+                    function f(): void {
+                        $c = new Collection([1]);
+                        takesInts($c);
+                        takesOneOrTwo($c);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:20:39 - Type int should be a subtype of 1|2',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

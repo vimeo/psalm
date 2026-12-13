@@ -2218,6 +2218,8 @@ final class TemplateStandinTypeReplacer
                     [$atomic_type->defining_class] ?? null;
 
                 if ($upper_bound) {
+                    $upper_bound->from_union_part = $upper_bound->from_union_part || !$was_single;
+
                     if (!UnionTypeComparator::isContainedBy(
                         $codebase,
                         $upper_bound->type,
@@ -2245,9 +2247,10 @@ final class TemplateStandinTypeReplacer
                         $upper_bound->type = Type::getMixed();
                     }
                 } else {
-                    $template_result->upper_bounds[$upper_bound_key][$atomic_type->defining_class] = new TemplateBound(
-                        $generic_param,
-                    );
+                    $upper_bound = new TemplateBound($generic_param);
+                    $upper_bound->from_union_part = !$was_single;
+
+                    $template_result->upper_bounds[$upper_bound_key][$atomic_type->defining_class] = $upper_bound;
                 }
             }
         }

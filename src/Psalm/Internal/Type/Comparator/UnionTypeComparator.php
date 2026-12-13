@@ -154,10 +154,10 @@ final class UnionTypeComparator
                 }
 
                 if ($union_comparison_result) {
-                    $union_comparison_result->type_variable_upper_bounds[] = [
-                        $input_type_part->name,
-                        new TemplateBound($container_type),
-                    ];
+                    $upper_bound = new TemplateBound($container_type);
+                    $upper_bound->from_union_part = !$input_type->isSingleAtomic();
+
+                    $union_comparison_result->type_variable_upper_bounds[] = [$input_type_part->name, $upper_bound];
                 }
 
                 continue;
