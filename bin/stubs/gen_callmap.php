@@ -239,7 +239,7 @@ foreach ($customMaps as $version => &$data) {
     foreach ($data as $func => &$params) {
         if (isset($baseMaps[$version][$func])) {
             $baseParams = $baseMaps[$version][$func];
-            $params = assertEntryParameters($func, $baseParams, $params);
+            $params = assertEntryParameters($func, $baseParams, $params, isset($data["$func'1"]));
         } elseif (!str_contains($func, "'")
             && !str_starts_with($func, 'apache')
             && !str_starts_with($func, 'ftp')

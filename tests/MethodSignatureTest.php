@@ -2734,6 +2734,41 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'docblockCallableForTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        /** @param callable $c */
+                        public function foo($c): void {}
+
+                        /** @return string|array|object */
+                        public function bar() { return ""; }
+                    }
+
+                    class B extends A {
+                        /** @param string|array|object $c */
+                        public function foo($c): void {}
+
+                        /** @return callable */
+                        public function bar() { return "strlen"; }
+                    }',
+            ],
+            'nativeCallableForMixedAndForAUnionWithCallable' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                        public function bar(callable $c): void {}
+                        public function baz(): mixed { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(mixed $c): void {}
+                        public function bar(callable|int $c): void {}
+                        public function baz(): callable { return "strlen"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringObjectReturnForUnionWithItsClass' => [
                 'code' => '<?php
                     final class Foo {
@@ -3717,6 +3752,32 @@ final class MethodSignatureTest extends TestCase
                         public function foo($s) : void {}
                     }',
                 'error_message' => 'MoreSpecificImplementedParamType',
+            ],
+            'nativeCallableParamIsNotWidenedToTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                    }
+
+                    class B extends A {
+                        public function foo(string|array|object $c): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeCallableReturnDoesNotNarrowTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(): string|array|object { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(): callable { return "strlen"; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'preventImplementingSerializableWithWrongDocblockType' => [
                 'code' => '<?php

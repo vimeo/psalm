@@ -48,6 +48,8 @@ use Psalm\Type\Union;
 
 use function array_map;
 use function array_push;
+use function array_shift;
+use function array_unshift;
 use function count;
 use function filter_var;
 use function is_int;
@@ -478,6 +480,8 @@ final class ArrayAnalyzer
             return $shape_creation_infos;
         }
 
+        $unpacked_array_type = self::getUnpackedType($codebase, $unpacked_array_type);
+
         $next_shape_creation_infos = self::addUnpackedArrayToShapes(
             $statements_analyzer,
             $array_creation_info,
@@ -774,6 +778,33 @@ final class ArrayAnalyzer
         }
 
         return [$item_key_type, $key_type, $item_key_value, $key_is_int_literal, $key_is_class_string];
+    }
+
+    /**
+     * The type `...` unpacks: a template is as iterable as its bound
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getUnpackedType(Codebase $codebase, Union $type): Union
+    {
+        if (!$type->hasTemplate()) {
+            return $type;
+        }
+
+        $unpacked_types = [];
+        $atomic_types = $type->getAtomicTypes();
+
+        while ($atomic_type = array_shift($atomic_types)) {
+            if ($atomic_type instanceof TTemplateParam) {
+                array_unshift($atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type));
+            } else {
+                $unpacked_types[] = $atomic_type;
+            }
+        }
+
+        return $unpacked_types === []
+            ? $type
+            : $type->setTypes(TypeCombiner::combine($unpacked_types, $codebase)->getAtomicTypes());
     }
 
     /**
