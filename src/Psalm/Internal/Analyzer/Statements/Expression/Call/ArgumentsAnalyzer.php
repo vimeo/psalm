@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -3052,8 +3053,26 @@ final class ArgumentsAnalyzer
                 ) ?? $by_ref_out_type;
             }
 
+            $settype_out_type = null;
+            if ($argument_offset === 0
+                && $method_id === 'settype'
+                && isset($function_params[1])
+                && ($type_arg = self::getArgForParam($args, $function_params, $function_params[1]->name))
+                && ($type_name_type = $statements_analyzer->node_data->getType($type_arg->value))
+                && $type_name_type->isSingleStringLiteral()
+            ) {
+                $settype_out_type = CastAnalyzer::getSettypeOutType(
+                    $statements_analyzer,
+                    $context,
+                    $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
+                    $arg->value,
+                    $type_name_type->getSingleStringLiteral()->value,
+                );
+                $by_ref_out_type = $settype_out_type ?? $by_ref_out_type;
+            }
+
             // what the function-like leaves in the parameter (see FunctionLikeAnalyzer::taintByRefParamsOut())
-            $out_type_holds_value = false;
+            $out_type_holds_value = $settype_out_type !== null;
             if ($function_storage !== null
                 && $function_param !== null
                 && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
