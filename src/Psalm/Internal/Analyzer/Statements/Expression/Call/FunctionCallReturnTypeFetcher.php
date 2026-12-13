@@ -2081,13 +2081,30 @@ final class FunctionCallReturnTypeFetcher
                 }
 
                 $arg_path_type = $call_path_type ?? $path_type;
-                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)
-                    && CastAnalyzer::getArrayConversionSuffix($arg_type) === ''
-                ) {
-                    $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                $parent_nodes = $arg_type->parent_nodes;
+                if (str_ends_with($arg_path_type, TaintFlowGraph::ARRAY_CONVERSION_SUFFIX)) {
+                    $value_type = $arg_type;
+
+                    // an unpacked argument gives the parameter its items: they are what is converted
+                    if ($args[$arg_offset]->unpack) {
+                        $item_node = DataFlowNode::getForAssignment(
+                            $function_id . ' unpacked argument',
+                            new CodeLocation($statements_analyzer->getSource(), $args[$arg_offset]->value),
+                        );
+                        $graph->addNode($item_node);
+                        foreach ($parent_nodes as $parent_node) {
+                            $graph->addPath($parent_node, $item_node, 'arrayvalue-fetch');
+                        }
+                        $parent_nodes = [$item_node];
+                        $value_type = self::getUnpackedItemType($arg_type);
+                    }
+
+                    if (CastAnalyzer::getArrayConversionSuffix($value_type) === '') {
+                        $arg_path_type = substr($arg_path_type, 0, -strlen(TaintFlowGraph::ARRAY_CONVERSION_SUFFIX));
+                    }
                 }
 
-                foreach ($arg_type->parent_nodes as $parent_node) {
+                foreach ($parent_nodes as $parent_node) {
                     $graph->addPath(
                         $parent_node,
                         $return_node,
@@ -2120,6 +2137,26 @@ final class FunctionCallReturnTypeFetcher
         }
 
         $stmt_type = $stmt_type->addParentNodes([$return_node->id => $return_node]);
+    }
+
+    /**
+     * @return Union|null the type of the items an unpacked argument gives, null if it isn't known to be an array
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getUnpackedItemType(Union $type): ?Union
+    {
+        $item_type = null;
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray) {
+                $item_type = Type::combineUnionTypes($item_type, $atomic->getGenericValueType());
+            } elseif ($atomic instanceof TArray) {
+                $item_type = Type::combineUnionTypes($item_type, $atomic->type_params[1]);
+            } else {
+                return null;
+            }
+        }
+
+        return $item_type;
     }
 
     /**
