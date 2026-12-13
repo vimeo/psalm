@@ -361,6 +361,38 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'windowsOnlyConstantsAndFunctionsAreKnown' => [
+                'code' => '<?php
+                    $major = PHP_WINDOWS_VERSION_MAJOR;
+                    $minor = PHP_WINDOWS_VERSION_MINOR;
+                    $build = PHP_WINDOWS_VERSION_BUILD;
+                    $platform = PHP_WINDOWS_VERSION_PLATFORM;
+                    $spMajor = PHP_WINDOWS_VERSION_SP_MAJOR;
+                    $spMinor = PHP_WINDOWS_VERSION_SP_MINOR;
+                    $suite = PHP_WINDOWS_VERSION_SUITEMASK;
+                    $product = PHP_WINDOWS_VERSION_PRODUCTTYPE;
+                    $domainController = PHP_WINDOWS_NT_DOMAIN_CONTROLLER;
+                    $server = PHP_WINDOWS_NT_SERVER;
+                    $workstation = PHP_WINDOWS_NT_WORKSTATION;
+                    $ctrlC = PHP_WINDOWS_EVENT_CTRL_C;
+                    $ctrlBreak = PHP_WINDOWS_EVENT_CTRL_BREAK;
+
+                    $set = sapi_windows_set_ctrl_handler(null);
+                    $generated = sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    $handler = sapi_windows_set_ctrl_handler(static fn (int $event): null => null, false);',
+                'assertions' => [
+                    '$major' => 'int<0, max>',
+                    '$build' => 'int<0, max>',
+                    '$product' => 'int<0, max>',
+                    '$ctrlC===' => '0',
+                    '$server===' => '3',
+                    '$set' => 'bool',
+                    '$generated' => 'bool',
+                    '$handler' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'constantFetchedOnANonVariableExpressionHasTheTypeOfTheConstant' => [
                 'code' => '<?php
                     final class Foo {
