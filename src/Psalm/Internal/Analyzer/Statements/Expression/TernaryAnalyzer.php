@@ -300,6 +300,10 @@ final class TernaryAnalyzer
             $stmt,
         );
 
+        // an offset or property named by a variable a branch assigned may hold another value after it
+        $context->forgetWhatAssignmentsMadeStale($if_context->vars_in_scope, $assign_var_ifs);
+        $context->forgetWhatAssignmentsMadeStale($t_else_context->vars_in_scope, $assign_var_else);
+
         $vars_possibly_in_scope_before = $context->vars_possibly_in_scope;
 
         $context->vars_possibly_in_scope = [
