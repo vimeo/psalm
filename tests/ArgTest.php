@@ -1174,6 +1174,26 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'unpackedArrayThatMayBeEmptyIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param array<int> $extra */
+                    function length(string $s, array $extra = []): int {
+                        return strlen($s, ...$extra);
+                    }
+
+                    function lengthOfNone(string $s): int {
+                        $extra = [];
+
+                        return strlen($s, ...$extra);
+                    }
+
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function afterAnArgument(array $items): void {
+                        userFunction(1, ...$items);
+                    }',
+            ],
             'unpackedListBeyondTheDeclaredParametersFitsTheVariadic' => [
                 'code' => '<?php
                     function test(int $a, int $b, int ...$rest): void {
@@ -1403,6 +1423,24 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unpackedNonEmptyListAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $extra */
+                    function lengthOfSome(string $s, array $extra): int {
+                        return strlen($s, ...$extra);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'argumentsAfterTheParametersWithAnUnpackedArrayAreTooManyArguments' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function tooMany(array $items): void {
+                        userFunction(1, 2, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 3',
+            ],
             'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
                 'code' => '<?php
                     /** @return array{0: string, 1?: array<int, int>} */

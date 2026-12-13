@@ -3955,8 +3955,21 @@ final class ArgumentsAnalyzer
             )) . ')';
         }
 
+        // an unpacked array can give no argument at all
+        $least_args = 0;
+
+        foreach ($args as $arg) {
+            $unpacked_type = $arg->unpack ? $statements_analyzer->node_data->getType($arg->value) : null;
+
+            $least_args += !$arg->unpack
+                ? 1
+                : ($unpacked_type !== null && $unpacked_type->isSingleAtomic()
+                    ? self::getLeastUnpackedArgs($unpacked_type->getSingleAtomic())
+                    : 0);
+        }
+
         if (!$is_variadic
-            && count($args) > count($function_params)
+            && $least_args > count($function_params)
             && (!count($function_params) || $function_params[count($function_params) - 1]->name !== '...=')
             && ($in_call_map
                 || !$function_storage instanceof MethodStorage
