@@ -69,12 +69,18 @@ final class ShellCommandTaints
             }
         }
 
+        // the flows into the whole command, or into any value of it, are also those into each of its elements
+        $covering_path = isset($paths['arg']) ? 'arg' : 'arrayvalue-fetch';
+        $covered_taints = $paths[$covering_path] ?? 0;
+
         foreach ([
             TaintKind::INPUT_SHELL => 'shell command of ',
             TaintKind::INPUT_EVAL => 'code run by the command of ',
         ] as $taint => $label) {
             foreach ($paths as $path => $taints) {
-                if (($taints & $taint) === 0) {
+                if (($taints & $taint) === 0
+                    || ($path !== $covering_path && ($covered_taints & $taint) !== 0)
+                ) {
                     continue;
                 }
 
