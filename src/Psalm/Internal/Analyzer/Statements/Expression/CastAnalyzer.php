@@ -183,20 +183,14 @@ final class CastAnalyzer
                 }
             }
 
-            $type = new Union([new TBool()]);
-
-            if ($statements_analyzer->data_flow_graph) {
-                $type = self::stripCastTaints(
-                    $statements_analyzer,
-                    $type,
-                    $stmt,
-                    $maybe_type->parent_nodes ?? [],
-                    'bool',
-                    $maybe_type,
-                );
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $type);
+            $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
+                $statements_analyzer,
+                self::getBoolCastType($maybe_type),
+                $stmt,
+                $maybe_type->parent_nodes ?? [],
+                'bool',
+                $maybe_type,
+            ));
 
             return true;
         }
@@ -430,6 +424,27 @@ final class CastAnalyzer
     }
 
     /**
+     * What `(bool) $x` is, or with $negated what `!$x` and `empty($x)` are
+     *
+     * @psalm-pure
+     */
+    public static function getBoolCastType(?Union $operand_type, bool $negated = false): Union
+    {
+        $value = match (true) {
+            $operand_type === null => null,
+            $operand_type->isAlwaysTruthy() => !$negated,
+            $operand_type->isAlwaysFalsy() => $negated,
+            default => null,
+        };
+
+        return new Union([match ($value) {
+            true => new TTrue($operand_type->from_docblock ?? false),
+            false => new TFalse($operand_type->from_docblock ?? false),
+            null => new TBool(),
+        }]);
+    }
+
+    /**
      * @param 'int'|'float' $target
      */
     public static function castNumericAttempt(
@@ -507,8 +522,13 @@ final class CastAnalyzer
         }
 
         if ($invalid_casts) {
+            // each type that can't be cast makes one of the numbers
+            $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
+                ? PossiblyInvalidCast::class
+                : InvalidCast::class;
+
             IssueBuffer::maybeAdd(
-                new InvalidCast(
+                new $issue_class(
                     $invalid_casts[0] . ' cannot be cast to ' . $target,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
@@ -543,7 +563,7 @@ final class CastAnalyzer
      *
      * @return list<Atomic>|null
      */
-    private static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
+    public static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
     {
         if ($is_int ? $atomic_type instanceof TInt : $atomic_type instanceof TFloat) {
             return [$atomic_type];

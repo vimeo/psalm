@@ -2515,6 +2515,49 @@ final class MethodSignatureTest extends TestCase
                     }
                 ',
             ],
+            'cloneWithVoidReturnTypePhp80' => [
+                'code' => '<?php
+                    final class A {
+                        public int $x = 1;
+                        public function __clone(): void {
+                            $this->x = 2;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithVoidReturnTypeInInterfaceAndSubclassPhp80' => [
+                'code' => '<?php
+                    interface I {
+                        public function __clone(): void;
+                    }
+
+                    class Base {
+                        public function __clone() {}
+                    }
+
+                    class Child extends Base implements I {
+                        public function __clone(): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithNeverReturnTypePhp81' => [
+                'code' => '<?php
+                    final class A {
+                        public function __clone(): never {
+                            throw new RuntimeException();
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'allowByRefReturn' => [
                 'code' => '<?php
                     interface Foo {
@@ -2734,6 +2777,41 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'docblockCallableForTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        /** @param callable $c */
+                        public function foo($c): void {}
+
+                        /** @return string|array|object */
+                        public function bar() { return ""; }
+                    }
+
+                    class B extends A {
+                        /** @param string|array|object $c */
+                        public function foo($c): void {}
+
+                        /** @return callable */
+                        public function bar() { return "strlen"; }
+                    }',
+            ],
+            'nativeCallableForMixedAndForAUnionWithCallable' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                        public function bar(callable $c): void {}
+                        public function baz(): mixed { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(mixed $c): void {}
+                        public function bar(callable|int $c): void {}
+                        public function baz(): callable { return "strlen"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringObjectReturnForUnionWithItsClass' => [
                 'code' => '<?php
                     final class Foo {
@@ -2811,6 +2889,19 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'coercibleIterablePartOfAParamDoesNotHideAPartTheImplementerLacks' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param string|iterable<int> $values */
+                        public function combine($values): void;
+                    }
+
+                    final class C implements I {
+                        /** @param list<int>|Traversable<int>|bool $values */
+                        public function combine($values): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
             'floatParamForAnIntParamOfAMethodOfABuiltinInterface' => [
                 'code' => '<?php
                     final class Handler implements SessionHandlerInterface
@@ -3527,6 +3618,56 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMustOmitReturnType',
             ],
+            'destructMustOmitReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __destruct(): void
+                        {
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithVoidReturnTypePhp74' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): void
+                        {
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'cloneWithNonVoidReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): int
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithNeverReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'requireParam' => [
                 'code' => '<?php
                     interface I {
@@ -3704,6 +3845,32 @@ final class MethodSignatureTest extends TestCase
                         public function foo($s) : void {}
                     }',
                 'error_message' => 'MoreSpecificImplementedParamType',
+            ],
+            'nativeCallableParamIsNotWidenedToTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                    }
+
+                    class B extends A {
+                        public function foo(string|array|object $c): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeCallableReturnDoesNotNarrowTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(): string|array|object { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(): callable { return "strlen"; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'preventImplementingSerializableWithWrongDocblockType' => [
                 'code' => '<?php

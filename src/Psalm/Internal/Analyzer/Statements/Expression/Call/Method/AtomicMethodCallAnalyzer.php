@@ -239,7 +239,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        if ($lhs_var_id === '$this') {
+        // a docblock can give `$this` a class that does not exist
+        if ($lhs_var_id === '$this' && $codebase->classlike_storage_provider->has($fq_class_name)) {
             $does_class_exist = true;
         } else {
             $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
@@ -1045,17 +1046,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if ($lhs_type_part_callable !== null && !$stmt->isFirstClassCallable()) {
             $result->return_type = $lhs_type_part_callable->return_type ?? Type::getMixed();
-            $callableArgumentCount = count($lhs_type_part_callable->params ?? []);
-            $providedArgumentsCount = count($stmt->getArgs());
-
-            if ($callableArgumentCount > $providedArgumentsCount) {
-                $result->too_few_arguments = true;
-                $result->too_few_arguments_method_ids[] = new MethodIdentifier('callable-object', '__invoke');
-            } elseif ($providedArgumentsCount > $callableArgumentCount) {
-                $result->too_many_arguments = true;
-                $result->too_many_arguments_method_ids[] = new MethodIdentifier('callable-object', '__invoke');
-            }
-
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
 
             ArgumentsAnalyzer::analyze(
@@ -1067,17 +1057,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $template_result,
             );
 
-            ArgumentsAnalyzer::checkArgumentsMatch(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $method_id,
-                $lhs_type_part_callable->params ?? [],
-                null,
-                null,
-                $template_result,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-                $context,
-            );
+            if ($lhs_type_part_callable->params !== null) {
+                ArgumentsAnalyzer::checkArgumentsMatch(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $method_id,
+                    $lhs_type_part_callable->params,
+                    null,
+                    null,
+                    $template_result,
+                    // `$c()` is a virtual call without a location of its own
+                    new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+                    $context,
+                );
+            }
         }
 
         if ($stmt->isFirstClassCallable()) {
