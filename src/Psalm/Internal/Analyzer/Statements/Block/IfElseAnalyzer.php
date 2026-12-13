@@ -644,10 +644,10 @@ final class IfElseAnalyzer
             $arrays_before[$i] = [];
 
             foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
-                [$array_before, $array_type_id, $array_var_id] = $item_write;
+                [$array_before,, $array_var_id] = $item_write;
 
                 if (isset($end_context->vars_in_scope[$array_var_id])
-                    && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
+                    && $end_context->wasOnlyItemWritten($item_var_id, $end_context->vars_in_scope[$array_var_id])
                     && $end_context->isItemOfItsLastWrite($item_var_id)
                 ) {
                     $array_var_ids[$item_var_id] = $array_var_id;

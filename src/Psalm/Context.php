@@ -1745,6 +1745,46 @@ final class Context
     }
 
     /**
+     * Whether the array, of type $array_type, only had the item written to since the type $arrays_before_item_writes
+     * has for it
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function wasOnlyItemWritten(string $item_var_id, Union $array_type): bool
+    {
+        if (!isset($this->arrays_before_item_writes[$item_var_id])) {
+            return false;
+        }
+
+        [, $array_type_id, , $stamps] = $this->arrays_before_item_writes[$item_var_id];
+        $id = '#others ' . $item_var_id;
+
+        return $array_type_id === $array_type->getId()
+            && ($this->parent_remove_vars[$id] ?? null) === ($stamps[$id] ?? null);
+    }
+
+    /**
+     * A write to an item of the array may have changed the others it has a record of in $arrays_before_item_writes, but
+     * those still known: the array may keep its type (`$a[trim($j)] = 1` after `$a[trim($k)] = 1`). The scopes around
+     * this one are told by the stamp, `#others <id>` in $parent_remove_vars.
+     *
+     * @internal
+     * @param list<?string> $written_item_ids the item and the ones it is in, null for those that have no id
+     */
+    public function markOtherItemsAsWritten(string $root_var_id, array $written_item_ids): void
+    {
+        foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if (($array_var_id === $root_var_id || str_starts_with($array_var_id, $root_var_id . '['))
+                && !isset($this->vars_in_scope[$item_var_id])
+                && !in_array($item_var_id, $written_item_ids, true)
+            ) {
+                $this->parent_remove_vars['#others ' . $item_var_id] = ++self::$clause_removal_count;
+            }
+        }
+    }
+
+    /**
      * Whether a loop around is at the item (`$a[$k]` in `foreach ($a as $k => $_)`), which the array then has:
      * neither the array nor the key was assigned since, nor was an item unset (see loseForeachItems())
      *
@@ -2270,12 +2310,7 @@ final class Context
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
-                // the nested scope may have written to other items of the array
-                foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
-                    if ($array_var_id === $var_id) {
-                        unset($this->arrays_before_item_writes[$item_var_id]);
-                    }
-                }
+                $this->forgetArrayBeforeItemWrites($var_id);
 
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
@@ -2293,6 +2328,18 @@ final class Context
     }
 
     /**
+     * A nested scope changed the array: it may have written to other items of it than the ones written here
+     */
+    private function forgetArrayBeforeItemWrites(string $array_id): void
+    {
+        foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if ($array_var_id === $array_id) {
+                unset($this->arrays_before_item_writes[$item_var_id]);
+            }
+        }
+    }
+
+    /**
      * Drops the clauses about the variables a nested scope changed with the stamps $parent_remove_vars, as
      * removeClausesOfVarsChangedIn() does with those it ends with
      *
@@ -2303,6 +2350,8 @@ final class Context
     {
         foreach ($parent_remove_vars as $var_id => $stamp) {
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
+                $this->forgetArrayBeforeItemWrites($var_id);
+
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } else {

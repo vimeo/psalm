@@ -754,15 +754,11 @@ final class ArrayAssignmentAnalyzer
      */
     private static function getArrayBeforeItemWrites(Context $context, ?string $item_var_id, Union $array_type): ?Union
     {
-        if ($item_var_id === null || !isset($context->arrays_before_item_writes[$item_var_id])) {
-            return null;
-        }
-
-        [$array_before_item_writes, $array_type_id] = $context->arrays_before_item_writes[$item_var_id];
-
-        return $array_type_id === $array_type->getId()
-            ? $array_before_item_writes->addParentNodes($array_type->parent_nodes)
-            : null;
+        return $item_var_id !== null
+            && isset($context->arrays_before_item_writes[$item_var_id])
+            && $context->wasOnlyItemWritten($item_var_id, $array_type)
+                ? $context->arrays_before_item_writes[$item_var_id][0]->addParentNodes($array_type->parent_nodes)
+                : null;
     }
 
     private static function rememberArrayBeforeItemWrites(
@@ -2647,6 +2643,16 @@ final class ArrayAssignmentAnalyzer
         if ($root_var_id !== null) {
             self::removeAliasedOffsets($codebase, $context, $root_var_id, $written_offsets);
             self::removeOffsetsOfBoundArrays($codebase, $context, $root_var_id, $var_id_additions, $written_offsets);
+        }
+
+        if ($root_var_id !== null && $context->arrays_before_item_writes !== []) {
+            $written_item_ids = [];
+
+            foreach ($child_stmts as $child_stmt) {
+                $written_item_ids[] = self::getIdOfWrittenItem($statements_analyzer, $context, $child_stmt);
+            }
+
+            $context->markOtherItemsAsWritten($root_var_id, $written_item_ids);
         }
 
         self::markExternalReferenceAsUsed($statements_analyzer, $context, $root_var_id, end($child_stmts)->var);

@@ -6459,6 +6459,95 @@ final class ArrayAssignmentTest extends TestCase
                     '$tuple===' => 'list{0: string, 1: array{k: true, ...<string, true>}, 2?: int}',
                 ],
             ],
+            'writesUnderAComputedKeyAroundAWriteToAnotherItemKeepTheTypeOfThatItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, 1> $a
+                     * @param-out non-empty-array<string, 1> $a
+                     */
+                    function add(array &$a): void {
+                        $a['added'] = 1;
+                    }
+
+                    $k = trim((string) rand());
+                    $j = trim((string) rand());
+
+                    $same_value = [];
+                    $same_value[trim($k)] = true;
+                    $same_value[trim($j)] = true;
+                    $same_value[trim($k)] = false;
+
+                    $known_key = [];
+                    $known_key[$k] = true;
+                    $known_key[trim($j)] = true;
+                    $known_key[$k] = false;
+
+                    $in_an_if = [];
+                    $in_an_if[trim($k)] = true;
+                    if (rand(0, 1)) {
+                        $in_an_if[$j] = true;
+                    }
+                    $in_an_if[trim($k)] = false;
+
+                    $in_a_case = [];
+                    $in_a_case[trim($k)]['x'] = true;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            $in_a_case[$j]['x'] = true;
+                            break;
+                    }
+                    $in_a_case[trim($k)]['x'] = false;
+
+                    $in_a_loop = [];
+                    $in_a_loop[trim($k)] = true;
+                    while (rand(0, 1)) {
+                        $in_a_loop[$j] = true;
+                    }
+                    $in_a_loop[trim($k)] = false;
+
+                    $by_reference = [];
+                    $by_reference[trim($k)] = 1;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            add($by_reference);
+                            break;
+                    }
+                    $by_reference[trim($k)] = 's';
+
+                    $by_reference_before_a_break = [];
+                    $by_reference_before_a_break[trim($k)] = 1;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                add($by_reference_before_a_break);
+                                break;
+                            }
+                            exit;
+                    }
+                    $by_reference_before_a_break[trim($k)] = 's';
+
+                    $only_item = [];
+                    $only_item[trim($k)] = true;
+                    $only_item[trim($k)] = false;
+
+                    $still_there = [];
+                    $still_there[trim($k)]['x'] = 1;
+                    $still_there[trim($j)]['x'] = 1;
+                    $still_there[trim($k)]['x'] = 2;
+                PHP,
+                'assertions' => [
+                    '$same_value===' => 'non-empty-array<string, bool>',
+                    '$known_key===' => 'non-empty-array<string, bool>',
+                    '$in_an_if===' => 'non-empty-array<string, bool>',
+                    '$in_a_case===' => 'non-empty-array<string, array{x: bool}>',
+                    '$in_a_loop===' => 'non-empty-array<string, bool>',
+                    '$by_reference===' => 'non-empty-array<string, \'s\'|1>',
+                    '$by_reference_before_a_break===' => 'non-empty-array<string, \'s\'|1>',
+                    '$only_item===' => 'non-empty-array<string, false>',
+                    '$still_there===' => 'non-empty-array<string, array{x: 1|2}>',
+                ],
+            ],
             'writesUnderAKeyThatMayBeAnotherOneEachTimeWriteToTwoItems' => [
                 'code' => <<<'PHP'
                     <?php
