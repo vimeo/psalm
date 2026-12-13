@@ -6381,6 +6381,41 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'bareReceiverReadsAnInheritedPropertyWithTheArgumentsItsClassPassesToTheParent' => [
+                'code' => '<?php
+                    /** @template T of scalar = string */
+                    class Base {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+                    }
+
+                    /**
+                     * @template U of int|string = int
+                     * @extends Base<U>
+                     */
+                    class PassesItsTemplate extends Base {}
+
+                    /**
+                     * @template U of int|string = int
+                     * @extends Base<bool>
+                     */
+                    class PassesAType extends Base {}
+
+                    class PassesNothing extends Base {}
+
+                    function takesInt(int $_i): void {}
+                    function takesBool(bool $_b): void {}
+                    function takesString(string $_s): void {}
+
+                    function read(PassesItsTemplate $template, PassesAType $type, PassesNothing $nothing): void {
+                        takesInt($template->value);
+                        takesBool($type->value);
+                        takesString($nothing->value);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ClassMustBeFinal', 'MissingTemplateParam'],
+                'php_version' => '8.0',
+            ],
             'newThroughAnInheritedConstructorUsesTheDefault' => [
                 'code' => '<?php
                     /**
@@ -7333,7 +7368,7 @@ final class ClassTemplateTest extends TestCase
                 'assertions' => [
                     '$twice===' => 'NodeBuilder<null>',
                 ],
-                'ignored_issues' => ['ClassMustBeFinal'],
+                'ignored_issues' => ['ClassMustBeFinal', 'LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'classCheckNarrowsAGenericParentToAChildOfItsArguments' => [

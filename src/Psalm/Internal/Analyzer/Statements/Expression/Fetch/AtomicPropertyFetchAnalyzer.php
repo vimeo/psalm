@@ -1863,9 +1863,11 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * A receiver without type arguments: the defaults of the templates of its class, and the bounds of the others. A
-     * receiver of a class other than the one declaring the property gets the bounds.
+     * A receiver without type arguments: the defaults of the templates of its own class, and the bounds of the others.
+     * localizePropertyType() maps them to the templates of the class declaring the property. A receiver whose class has
+     * no template with a default gets $template_types.
      *
+     * @param ClassLikeStorage $class_storage the class the property is looked up on
      * @param non-empty-list<Union> $template_types the bounds of the templates of the class declaring the property
      */
     private static function getBareReceiver(
