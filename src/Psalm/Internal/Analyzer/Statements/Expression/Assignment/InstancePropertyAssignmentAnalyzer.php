@@ -1769,11 +1769,6 @@ final class InstancePropertyAssignmentAnalyzer
             if ($assignment_value
                 && (!$has_pseudo_property_without_magic_setter || isset($class_storage->declaring_method_ids['__set']))
             ) {
-                $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
-                $context_before_call = $property_var_id !== null && $context->hasFoundProperty($property_var_id)
-                    ? clone $context
-                    : null;
-
                 self::analyzeSetCall(
                     $var_id,
                     $context,
@@ -1788,10 +1783,6 @@ final class InstancePropertyAssignmentAnalyzer
                         ? $assignment_value
                         : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
                 );
-
-                if ($property_var_id !== null && $context_before_call !== null) {
-                    $context->keepFoundProperty($property_var_id, $context_before_call);
-                }
             } elseif ($assignment_value === null
                 && isset($class_storage->declaring_method_ids['__set'])
             ) {
@@ -2385,10 +2376,13 @@ final class InstancePropertyAssignmentAnalyzer
             ],
         );
 
+        $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is written directly: the call changes nothing
+            $property_var_id !== null && $context->hasFoundProperty($property_var_id) ? clone $context : $context,
             false,
         );
 

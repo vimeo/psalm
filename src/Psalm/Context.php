@@ -1634,29 +1634,6 @@ final class Context
     }
 
     /**
-     * Keeps the property, which was found in $context_before_call, found after the call of `__get()` or `__set()`
-     * that its read or write is analysed as: an object that has the property is read and written directly
-     */
-    public function keepFoundProperty(string $property_var_id, self $context_before_call): void
-    {
-        // found anew: the object may be a property the call forgot (`$this->o->p`)
-        $this->vars_in_scope[ExpressionIdentifier::getFoundPropertyId($property_var_id)]
-            = Type::getInt(false, self::getLatestRemovalStamp());
-
-        foreach ($this->parent_remove_vars as $var_id => $_) {
-            if (!str_starts_with($var_id, '#unset ')) {
-                continue;
-            }
-
-            if (isset($context_before_call->parent_remove_vars[$var_id])) {
-                $this->parent_remove_vars[$var_id] = $context_before_call->parent_remove_vars[$var_id];
-            } else {
-                unset($this->parent_remove_vars[$var_id]);
-            }
-        }
-    }
-
-    /**
      * The variables bound to it by reference, which change with it
      *
      * @return list<string>
