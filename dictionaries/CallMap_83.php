@@ -5973,10 +5973,12 @@ return array (
   ),
   'connection_aborted' => 
   array (
+    0 => '0|1',
     -1 => 'int',
   ),
   'connection_status' => 
   array (
+    0 => 'int<0, 3>',
     -1 => 'int',
   ),
   'connection_timeout' => 
@@ -15561,16 +15563,19 @@ return array (
   ),
   'decbin' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'int',
   ),
   'dechex' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'int',
   ),
   'decoct' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'int',
   ),
@@ -27829,7 +27834,7 @@ return array (
   ),
   'gettimeofday' => 
   array (
-    0 => 'array<string, int>',
+    0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
     -1 => 'array<array-key, mixed>|float',
     'as_float=' => 'bool',
   ),
@@ -46191,6 +46196,7 @@ return array (
   ),
   'localeconv' => 
   array (
+    0 => 'array{currency_symbol: string, decimal_point: string, frac_digits: int, grouping: list<int>, int_curr_symbol: string, int_frac_digits: int, mon_decimal_point: string, mon_grouping: list<int>, mon_thousands_sep: string, n_cs_precedes: int, n_sep_by_space: int, n_sign_posn: int, negative_sign: string, p_cs_precedes: int, p_sep_by_space: int, p_sign_posn: int, positive_sign: string, thousands_sep: string}',
     -1 => 'array<array-key, mixed>',
   ),
   'localtime' => 
@@ -48464,7 +48470,7 @@ return array (
   ),
   'microtime' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     -1 => 'float|string',
     'as_float=' => 'false',
   ),
@@ -53379,6 +53385,7 @@ return array (
   ),
   'mt_rand\'1' => 
   array (
+    0 => 'int<0, max>',
     -1 => 'int',
   ),
   'mt_srand' => 
@@ -56401,6 +56408,7 @@ return array (
   ),
   'number_format' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'num' => 'float',
     'decimals=' => 'int',
@@ -59657,10 +59665,12 @@ return array (
   ),
   'password_algos' => 
   array (
+    0 => 'list<string>',
     -1 => 'array<array-key, mixed>',
   ),
   'password_get_info' => 
   array (
+    0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
     -1 => 'array<array-key, mixed>',
     'hash' => 'string',
   ),
@@ -66812,6 +66822,7 @@ return array (
   ),
   'rand\'1' => 
   array (
+    0 => 'int<0, max>',
     -1 => 'int',
   ),
   'random\\brokenrandomengineerror::__construct' => 
@@ -77299,6 +77310,7 @@ return array (
   ),
   'serialize' => 
   array (
+    0 => 'non-empty-string',
     -1 => 'string',
     'value' => 'mixed',
   ),
@@ -77529,6 +77541,7 @@ return array (
   ),
   'session_status' => 
   array (
+    0 => '0|1|2',
     -1 => 'int',
   ),
   'session_unregister' => 
@@ -77778,6 +77791,7 @@ return array (
   ),
   'sha1' => 
   array (
+    0 => 'non-falsy-string',
     -1 => 'string',
     'string' => 'string',
     'binary=' => 'bool',
@@ -83464,6 +83478,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
+    0 => 'non-falsy-string',
     -1 => 'string',
     'object' => 'object',
   ),

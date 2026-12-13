@@ -26,6 +26,7 @@ use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\UncaughtThrowInGlobalScope;
+use Psalm\Issue\UndefinedDocblockClass;
 use Psalm\IssueBuffer;
 use Psalm\Node\Stmt\VirtualNop;
 use Psalm\NodeTypeProvider;
@@ -279,7 +280,7 @@ class FileAnalyzer extends SourceAnalyzer
                         $alias->line_number,
                     );
                     $fq_source_classlike = $alias->declaring_fq_classlike_name;
-                    if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                    $is_source_classlike_valid = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $this->getSource(),
                         $fq_source_classlike,
                         $location,
@@ -292,7 +293,28 @@ class FileAnalyzer extends SourceAnalyzer
                             true,
                             true,
                         ),
-                    ) === false) {
+                    );
+
+                    if ($is_source_classlike_valid === false) {
+                        continue;
+                    }
+
+                    $source_classlike = $codebase->classlikes->getUnAliasedName($fq_source_classlike);
+
+                    if (!$codebase->classlike_storage_provider->has($source_classlike)) {
+                        // `self`, `callable`… are valid names for the check, but not classes to import from
+                        if ($is_source_classlike_valid) {
+                            IssueBuffer::maybeAdd(
+                                new UndefinedDocblockClass(
+                                    'Docblock-defined class, interface or enum named ' . $fq_source_classlike
+                                    . ' does not exist',
+                                    $location,
+                                    $fq_source_classlike,
+                                ),
+                                $this->suppressed_issues,
+                            );
+                        }
+
                         continue;
                     }
 
@@ -310,9 +332,7 @@ class FileAnalyzer extends SourceAnalyzer
                         );
                     }
 
-                    $referenced_class_storage = $codebase->classlike_storage_provider->get(
-                        $codebase->classlikes->getUnAliasedName($fq_source_classlike),
-                    );
+                    $referenced_class_storage = $codebase->classlike_storage_provider->get($source_classlike);
                     if (!isset($referenced_class_storage->type_aliases[$alias->alias_name])) {
                         IssueBuffer::maybeAdd(
                             new InvalidTypeImport(
