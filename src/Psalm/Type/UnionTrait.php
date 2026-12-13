@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TVoid;
 
+use function array_all;
 use function array_any;
 use function array_diff;
 use function array_filter;
@@ -1080,8 +1081,11 @@ trait UnionTrait
         foreach ($this->types as $type) {
             // a template intersected with a class is an object
             if ($type instanceof TTemplateParam
-                && !$type->extra_types
-                && ($type->as->hasUnconstrainedMixed() || $type->as->hasUnconstrainedMixedTemplate())
+                && array_all(
+                    [$type, ...$type->extra_types],
+                    static fn(Atomic $part): bool => $part instanceof TTemplateParam
+                        && ($part->as->hasUnconstrainedMixed() || $part->as->hasUnconstrainedMixedTemplate()),
+                )
             ) {
                 return true;
             }

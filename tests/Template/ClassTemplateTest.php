@@ -51,6 +51,42 @@ final class ClassTemplateTest extends TestCase
         );
     }
 
+    public function testPossiblyNullReturnedForATemplateBoundedByObjectIsReportedLikeForAClass(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T of object */
+                final class Registry {
+                    /** @param array<string, T> $services */
+                    public function __construct(private array $services) {}
+
+                    /** @return T */
+                    public function get(string $name) {
+                        return $this->services[$name] ?? null;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['NullableReturnStatement', 9],
+                ['InvalidNullableReturnType', 7],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testImportAliasNamedLikeClassTemplateInDocblockMethodParamDefault(): void
     {
         Config::getInstance()->add_param_default_to_docblock_type = true;
@@ -6039,6 +6075,11 @@ final class ClassTemplateTest extends TestCase
                         public function inAUnion() {
                             return null;
                         }
+
+                        /** @return T&TNested */
+                        public function intersected() {
+                            return null;
+                        }
                     }',
             ],
             'partialGenericTypeFillsTemplateDefaults' => [
@@ -8477,22 +8518,6 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:34 - Argument 1 of type expects string, but callable[impure](State):(T:AlmostFooMap as mixed)&Foo provided',
-            ],
-            'possiblyNullReturnedForATemplateBoundedByObject' => [
-                'code' => '<?php
-                    /** @template T of object */
-                    final class Registry {
-                        /** @param array<string, T> $services */
-                        public function __construct(private array $services) {}
-
-                        /** @return T */
-                        public function get(string $name) {
-                            return $this->services[$name] ?? null;
-                        }
-                    }',
-                'error_message' => 'NullableReturnStatement',
-                'error_levels' => [],
-                'php_version' => '8.0',
             ],
             'nullReturnedForATemplateWithANullableNativeReturnType' => [
                 'code' => '<?php
