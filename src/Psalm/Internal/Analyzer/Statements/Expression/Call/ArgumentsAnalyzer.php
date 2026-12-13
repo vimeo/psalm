@@ -3173,12 +3173,9 @@ final class ArgumentsAnalyzer
         }
 
         // the second argument may have assigned the variable
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $arg->value,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-        $type_in_scope = $var_id === null ? null : $context->vars_in_scope[$var_id] ?? null;
+        $type_in_scope = $arg->value instanceof PhpParser\Node\Expr\Variable && is_string($arg->value->name)
+            ? $context->vars_in_scope['$' . $arg->value->name] ?? null
+            : null;
 
         if ($type_in_scope !== null && !$type_in_scope->possibly_undefined) {
             $type = $type_in_scope;
