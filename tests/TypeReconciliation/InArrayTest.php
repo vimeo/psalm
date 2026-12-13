@@ -999,8 +999,17 @@ final class InArrayTest extends TestCase
                      * @param list<string> $strict
                      * @param list<string> $loose
                      * @param list<mixed> $mixed
+                     * @param array{a?: string, b?: string} $shape
+                     * @param array{items: list<string>} $holder
                      */
-                    function test(array $strict, array $loose, array $mixed, string $needle): void {
+                    function test(
+                        array $strict,
+                        array $loose,
+                        array $mixed,
+                        array $shape,
+                        array $holder,
+                        string $needle
+                    ): void {
                         if (in_array($needle, $strict, true)) {
                             /** @psalm-check-type-exact $strict = non-empty-list<string> */
                             echo count($strict);
@@ -1014,6 +1023,17 @@ final class InArrayTest extends TestCase
                         if (in_array($needle, $mixed, true)) {
                             /** @psalm-check-type-exact $mixed = non-empty-list<mixed> */
                             echo count($mixed);
+                        }
+
+                        if (in_array($needle, $shape, true)) {
+                            /** @psalm-check-type-exact $shape = array{a: string, b?: string}|array{a?: string, b: string} */
+                            echo count($shape);
+                        }
+
+                        if (in_array($needle, $holder["items"], true)) {
+                            $items = $holder["items"];
+                            /** @psalm-check-type-exact $items = non-empty-list<string> */
+                            echo count($items);
                         }
                     }',
             ],
