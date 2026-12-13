@@ -292,12 +292,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
         if ($method_var_id !== null) {
-            // the initialization pass skips the purity analysis that decides it,
-            // so it relies on what the normal pass of this call found
-            $was_memoizable = $context->collect_initializations
-                && $stmt->getAttribute('memoizable', false);
-
-            if ($codebase->config->memoize_method_calls || $result->can_memoize || $was_memoizable) {
+            if ($codebase->config->memoize_method_calls || $result->can_memoize) {
                 if (isset($context->vars_in_scope[$method_var_id])) {
                     $result->return_type = $context->vars_in_scope[$method_var_id];
                 } elseif ($memoized_type !== null) {
@@ -305,12 +300,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
                     $result->return_type = $memoized_type;
                     $context->vars_in_scope[$method_var_id] = $memoized_type;
                 } elseif ($result->return_type !== null) {
-                    // forgotten by calls that may mutate the receiver, unless the class is immutable,
-                    // or in the initialization pass, which doesn't know whether it is
+                    // forgotten by calls that may mutate the receiver, unless the class is immutable
                     $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                        'has_mutations' => $result->can_memoize
-                            ? $result->memoized_result_has_mutations
-                            : !$was_memoizable,
+                        'has_mutations' => !$result->can_memoize || $result->memoized_result_has_mutations,
                     ]);
                 }
 

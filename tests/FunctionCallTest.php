@@ -78,6 +78,36 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
+                'code' => '<?php
+                    $file = fopen("php://memory", "r+");
+                    if ($file === false) {
+                        exit;
+                    }
+                    $count = fscanf($file, "%d %d", $a, $b);
+                    $list = fscanf($file, "%d");',
+                'assertions' => [
+                    '$count===' => 'false|int',
+                    '$list===' => 'false|list<mixed>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'fscanfWithOutputVariablesReturnsTheCount' => [
+                'code' => '<?php
+                    $file = fopen("php://memory", "r+");
+                    if ($file === false) {
+                        exit;
+                    }
+                    $count = fscanf($file, "%d %d", $a, $b);
+                    $list = fscanf($file, "%d");',
+                'assertions' => [
+                    '$count===' => 'false|int',
+                    '$list===' => 'false|list<mixed>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
                 'code' => '<?php
                     /** @param array{a?: array-key, b: array-key} $arr */
@@ -5244,6 +5274,28 @@ final class FunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'strSplitOfANonEmptyStringIsANonEmptyList' => [
+                'code' => '<?php
+                    /**
+                     * @var non-empty-string $ne
+                     * @var string $s
+                     * @var non-falsy-string $nf
+                     */
+                    $a = str_split($ne);
+                    $b = str_split($ne, 2);
+                    $c = str_split($s);
+                    $d = str_split("abc");
+                    $e = str_split($nf, 3);',
+                'assertions' => [
+                    '$a===' => 'non-empty-list<non-empty-string>',
+                    '$b===' => 'non-empty-list<non-empty-string>',
+                    '$c===' => 'list<non-empty-string>',
+                    '$d===' => 'non-empty-list<non-empty-string>',
+                    '$e===' => 'non-empty-list<non-empty-string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
             ],
             'number_formatNamedArgument' => [
                 'code' => '<?php

@@ -411,6 +411,23 @@ final class InternalCallMapHandlerTest extends TestCase
         $this->assertSame('false|string', $php74_entries[0]->return_type?->getId());
     }
 
+    public function testCallmapIsKeptForAnotherPatchOfTheAnalysedPhpVersion(): void
+    {
+        $project_analyzer = new ProjectAnalyzer(
+            new TestConfig(),
+            new Providers(new FakeFileProvider(), new FakeParserCacheProvider()),
+        );
+        $codebase = $project_analyzer->getCodebase();
+
+        $codebase->analysis_php_version_id = 8_00_00;
+        $entries = InternalCallMapHandler::getCallablesFromCallMap('date_format');
+        $this->assertNotNull($entries);
+
+        $codebase->analysis_php_version_id = 8_00_30;
+        // the same TCallable instances: the callables were not cleared
+        $this->assertSame($entries, InternalCallMapHandler::getCallablesFromCallMap('date_format'));
+    }
+
     public function testPhpredisAuthParamsAcceptAclCredentials(): void
     {
         $project_analyzer = new ProjectAnalyzer(

@@ -1240,10 +1240,8 @@
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map_callables]]></code>
-      <code><![CDATA[self::$loaded_php_major_version]]></code>
-      <code><![CDATA[self::$loaded_php_major_version]]></code>
-      <code><![CDATA[self::$loaded_php_minor_version]]></code>
-      <code><![CDATA[self::$loaded_php_minor_version]]></code>
+      <code><![CDATA[self::$loaded_php_version]]></code>
+      <code><![CDATA[self::$loaded_php_version]]></code>
       <code><![CDATA[self::$taint_sink_map]]></code>
     </ImpureStaticProperty>
   </file>
@@ -2005,7 +2003,6 @@
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$calling_method_id]]></code>
-      <code><![CDATA[$container_type_part->params]]></code>
       <code><![CDATA[$file_name]]></code>
       <code><![CDATA[$file_name]]></code>
       <code><![CDATA[$member_id]]></code>

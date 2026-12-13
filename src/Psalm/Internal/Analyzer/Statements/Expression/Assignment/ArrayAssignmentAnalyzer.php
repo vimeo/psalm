@@ -197,7 +197,7 @@ final class ArrayAssignmentAnalyzer
 
         $root_is_from_type_variable = $root_type->isFromTypeVariable();
 
-        self::forgetWritesUnderAnUnknownItem($statements_analyzer, $context, $child_stmts);
+        self::forgetWritesUnderAnotherItem($statements_analyzer, $context, $child_stmts);
 
         self::analyzeNestedArrayAssignment(
             $statements_analyzer,
@@ -579,7 +579,7 @@ final class ArrayAssignmentAnalyzer
     /**
      * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
      */
-    private static function forgetWritesUnderAnUnknownItem(
+    private static function forgetWritesUnderAnotherItem(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         array $child_stmts,
@@ -591,10 +591,7 @@ final class ArrayAssignmentAnalyzer
                 $statements_analyzer,
             );
 
-            if ($item_var_id !== null
-                && (!isset($context->vars_in_scope[$item_var_id])
-                    || $context->vars_in_scope[$item_var_id]->possibly_undefined)
-            ) {
+            if ($item_var_id !== null && !$context->isItemOfItsLastWrite($item_var_id)) {
                 unset($context->arrays_before_item_writes[$item_var_id]);
             }
         }
@@ -627,22 +624,143 @@ final class ArrayAssignmentAnalyzer
         $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $root_type);
         $array_type = $array_before_item_writes ?? $root_type;
 
+        // an append writes to an item of its own
+        $fills_items = $array_before_item_writes === null && $is_nested_write && $current_dim !== null;
+
         $new_child_type = self::updateArrayAssignmentChildType(
             $statements_analyzer,
             $codebase,
             $current_dim,
             $context,
-            $current_type,
+            $fills_items ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase) : $current_type,
             $array_type,
             $offset_already_existed,
             $parent_var_id,
-            $array_before_item_writes === null && $is_nested_write,
+            $fills_items,
         );
         $new_child_type = self::withoutDisjointShapesOfAWrite($new_child_type, $array_type, $current_type);
 
-        self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
+        self::rememberArrayBeforeItemWrites(
+            $context,
+            $item_var_id,
+            ExpressionIdentifier::getExtendedVarId(
+                $child_stmts[count($child_stmts) - 1]->var,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ),
+            $array_type,
+            $new_child_type,
+        );
 
         return $new_child_type;
+    }
+
+    /**
+     * The type of an item a nested write wrote, to be combined with the items of the array: a list or an array that
+     * may be empty in them is not taken to be non-empty in all of them because the write added to the one of its item
+     */
+    private static function keepItemsPossiblyEmpty(Union $array_type, Union $item_type, Codebase $codebase): Union
+    {
+        $array = $array_type->getAtomicTypes()['array'] ?? null;
+
+        // an item a sealed shape doesn't list can only be the one the write added
+        $items_type = $array instanceof TKeyedArray
+            ? $array->fallback_params[1] ?? null
+            : ($array instanceof TArray ? $array->type_params[1] : null);
+
+        return $items_type === null ? $item_type : self::keepPossiblyEmpty($items_type, $item_type, $codebase);
+    }
+
+    private static function keepPossiblyEmpty(Union $type, Union $written_type, Codebase $codebase): Union
+    {
+        $array = $type->getAtomicTypes()['array'] ?? null;
+        $written_array = $written_type->getAtomicTypes()['array'] ?? null;
+
+        if ((!$array instanceof TArray && !$array instanceof TKeyedArray)
+            || (!$written_array instanceof TArray && !$written_array instanceof TKeyedArray)
+        ) {
+            return $written_type;
+        }
+
+        $new_array = self::keepArrayPossiblyEmpty($array, $written_array, $codebase);
+
+        return $new_array === $written_array
+            ? $written_type
+            : $written_type->setTypes([...$written_type->getAtomicTypes(), 'array' => $new_array]);
+    }
+
+    private static function keepArrayPossiblyEmpty(
+        TArray|TKeyedArray $array,
+        TArray|TKeyedArray $written_array,
+        Codebase $codebase,
+    ): Atomic {
+        $may_be_empty = !($array instanceof TKeyedArray ? $array->isNonEmpty() : $array instanceof TNonEmptyArray);
+
+        if ($written_array instanceof TArray) {
+            $items_type = $array instanceof TKeyedArray ? $array->getGenericValueType() : $array->type_params[1];
+            $type_params = [
+                $written_array->type_params[0],
+                self::keepPossiblyEmpty($items_type, $written_array->type_params[1], $codebase),
+            ];
+
+            return $may_be_empty
+                ? new TArray($type_params, $written_array->from_docblock)
+                : $written_array->setTypeParams($type_params);
+        }
+
+        if ($written_array->fallback_params === null && !$written_array->is_list) {
+            if ($array instanceof TArray && $array->isEmptyArray()) {
+                return $written_array;
+            }
+
+            // the keys written to a shape are taken as defined in the others
+            $may_be_empty = $may_be_empty && ($array instanceof TArray || $array->fallback_params !== null);
+        }
+
+        if ($written_array->disjoint_shapes !== null) {
+            $shapes = [];
+
+            foreach ($written_array->disjoint_shapes as $shape) {
+                $shapes[] = self::keepArrayPossiblyEmpty($array, $shape, $codebase);
+            }
+
+            return $shapes === $written_array->disjoint_shapes
+                ? $written_array
+                : TypeCombiner::combine($shapes, $codebase)->getAtomicTypes()['array'] ?? $written_array;
+        }
+
+        $items_type = $array instanceof TKeyedArray ? $array->fallback_params[1] ?? null : $array->type_params[1];
+        $properties = [];
+
+        foreach ($written_array->properties as $key => $property) {
+            $property_type = $array instanceof TKeyedArray ? $array->properties[$key] ?? $items_type : $items_type;
+
+            if ($property_type !== null) {
+                $property = self::keepPossiblyEmpty($property_type, $property, $codebase);
+            }
+
+            $properties[$key] = $may_be_empty ? $property->setPossiblyUndefined(true) : $property;
+        }
+
+        $fallback_params = $written_array->fallback_params;
+
+        if ($fallback_params !== null && $items_type !== null) {
+            $fallback_params[1] = self::keepPossiblyEmpty($items_type, $fallback_params[1], $codebase);
+        }
+
+        if (!$may_be_empty && $fallback_params === $written_array->fallback_params) {
+            return $written_array->setProperties($properties);
+        }
+
+        $new_array = TKeyedArray::make(
+            $properties,
+            $written_array->class_strings,
+            $fallback_params,
+            $written_array->is_list,
+            $written_array->from_docblock,
+        );
+
+        return !$may_be_empty && $new_array instanceof TKeyedArray ? $new_array->setNonEmpty() : $new_array;
     }
 
     /**
@@ -667,11 +785,17 @@ final class ArrayAssignmentAnalyzer
     private static function rememberArrayBeforeItemWrites(
         Context $context,
         ?string $item_var_id,
+        ?string $array_var_id,
         Union $array_before_item_writes,
         Union $array_type,
     ): void {
-        if ($item_var_id !== null) {
-            $context->arrays_before_item_writes[$item_var_id] = [$array_before_item_writes, $array_type->getId()];
+        if ($item_var_id !== null && $array_var_id !== null) {
+            $context->arrays_before_item_writes[$item_var_id] = [
+                $array_before_item_writes,
+                $array_type->getId(),
+                $array_var_id,
+                $context->parent_remove_vars,
+            ];
         }
     }
 
@@ -2290,8 +2414,8 @@ final class ArrayAssignmentAnalyzer
         if ($templated_assignment) {
             $new_child_type = $root_type;
         } else {
-            // a written value leaves the values of the other keys as they are, but a nested write is taken to fill
-            // them too, as the nested writes under one key in a loop do
+            // a written value leaves the values of the other keys as they are, but a nested write is taken to define
+            // its keys in them too, as the nested writes under one key in a loop do
             $new_child_type = Type::combineArrayWithWrite(
                 $root_type,
                 $array_assignment_type,
@@ -2622,6 +2746,20 @@ final class ArrayAssignmentAnalyzer
                     $key_values,
                 );
             } else {
+                $item_var_id = $root_var_id !== null && $current_dim
+                    ? $root_var_id . implode('', $var_id_additions)
+                    : null;
+                $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
+                $array_type = $array_before_item_writes ?? $child_stmt_type;
+
+                // the deepest array holds the written value, as the root of a write that is not nested does, and an
+                // append writes to an item of its own
+                $fills_items = $array_before_item_writes === null && $previous_child_stmt !== null
+                    && $current_dim !== null;
+                $item_type = $fills_items
+                    ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase)
+                    : $current_type;
+
                 if (!$current_dim
                     || self::isExistingOffsetOfList(
                         $statements_analyzer,
@@ -2631,7 +2769,7 @@ final class ArrayAssignmentAnalyzer
                             && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false),
                     )
                 ) {
-                    $array_assignment_type = Type::getNonEmptyList($current_type);
+                    $array_assignment_type = Type::getNonEmptyList($item_type);
                 } else {
                     $key_type = $statements_analyzer->node_data->getType($current_dim);
 
@@ -2640,16 +2778,10 @@ final class ArrayAssignmentAnalyzer
                             $key_type && !$key_type->hasMixed()
                                 ? $key_type
                                 : Type::getArrayKey(),
-                            $current_type,
+                            $item_type,
                         ]),
                     ]);
                 }
-
-                $item_var_id = $root_var_id !== null && $current_dim
-                    ? $root_var_id . implode('', $var_id_additions)
-                    : null;
-                $array_before_item_writes = self::getArrayBeforeItemWrites($context, $item_var_id, $child_stmt_type);
-                $array_type = $array_before_item_writes ?? $child_stmt_type;
 
                 $written_key_type = $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null;
                 $child_shape = $current_dim && !$written_key_type
@@ -2669,19 +2801,24 @@ final class ArrayAssignmentAnalyzer
 
                 $new_child_type = $child_shape
                     ? $array_type->setTypes([$child_shape])
-                    // the deepest array holds the written value, as the root of a write that is not nested does
                     : self::withoutDisjointShapesOfAWrite(
                         Type::combineArrayWithWrite(
                             $array_type,
                             $array_assignment_type,
                             $codebase,
-                            $array_before_item_writes === null && $previous_child_stmt !== null,
+                            $fills_items,
                         ),
                         $array_type,
                         $array_assignment_type,
                     );
 
-                self::rememberArrayBeforeItemWrites($context, $item_var_id, $array_type, $new_child_type);
+                self::rememberArrayBeforeItemWrites(
+                    $context,
+                    $item_var_id,
+                    $root_var_id . implode('', array_slice($var_id_additions, 0, -1)),
+                    $array_type,
+                    $new_child_type,
+                );
             }
             if ($new_child_type->hasNull()
                 || $new_child_type->possibly_undefined
