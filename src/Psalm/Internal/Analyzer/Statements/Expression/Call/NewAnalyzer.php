@@ -1104,13 +1104,16 @@ final class NewAnalyzer extends CallAnalyzer
 
         // `Holder<T>` built from a `Sink<int>` (`@param Sink<T>`) may only ever take ints
         if ($arg_upper_bound !== null) {
-            $upper_bounds[] = new TemplateBound(
+            $upper_bound = new TemplateBound(
                 $arg_upper_bound->type,
                 0,
                 $arg_upper_bound->arg_offset,
                 null,
                 $new_location,
             );
+            $upper_bound->from_constructor_argument = !$arg_upper_bound->from_union_part;
+
+            $upper_bounds[] = $upper_bound;
         }
 
         // A constructor argument that binds this template through a
@@ -1120,13 +1123,16 @@ final class NewAnalyzer extends CallAnalyzer
         // too, so a later conflicting use fails reconciliation.
         if ($bound_through_class_string) {
             foreach ($lower_bounds as $lower_bound) {
-                $upper_bounds[] = new TemplateBound(
+                $upper_bound = new TemplateBound(
                     $lower_bound->type,
                     0,
                     $lower_bound->arg_offset,
                     null,
                     $new_location,
                 );
+                $upper_bound->from_constructor_argument = true;
+
+                $upper_bounds[] = $upper_bound;
             }
         }
 

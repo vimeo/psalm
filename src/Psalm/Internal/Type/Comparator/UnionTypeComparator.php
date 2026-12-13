@@ -183,10 +183,10 @@ final class UnionTypeComparator
                 }
 
                 if ($union_comparison_result) {
-                    $union_comparison_result->type_variable_upper_bounds[] = [
-                        $input_type_part->name,
-                        new TemplateBound($container_type),
-                    ];
+                    $upper_bound = new TemplateBound($container_type);
+                    $upper_bound->from_union_part = !$input_type->isSingleAtomic();
+
+                    $union_comparison_result->type_variable_upper_bounds[] = [$input_type_part->name, $upper_bound];
                 }
 
                 continue;
@@ -1360,6 +1360,7 @@ final class UnionTypeComparator
                 $first_bound->arg_offset,
             );
             $merged_bound->from_union_alternatives = true;
+            $merged_bound->from_union_part = true;
             $merged_bound->from_invariant_argument_mirror = $all_mirrors;
             $merged_bound->from_argument_requirement = $all_requirements;
 
