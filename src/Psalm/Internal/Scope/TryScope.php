@@ -125,11 +125,12 @@ final class TryScope
     }
 
     /**
-     * @psalm-mutation-free
+     * @param list<string> $catch_classes
+     * @psalm-pure
      */
-    public function catchesEveryException(): bool
+    public static function areCatchingEveryException(array $catch_classes): bool
     {
-        return in_array('throwable', $this->catch_classes, true)
-            || (in_array('exception', $this->catch_classes, true) && in_array('error', $this->catch_classes, true));
+        return in_array('throwable', $catch_classes, true)
+            || (in_array('exception', $catch_classes, true) && in_array('error', $catch_classes, true));
     }
 }

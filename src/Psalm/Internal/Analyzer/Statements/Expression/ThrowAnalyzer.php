@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Issue\InvalidThrow;
 use Psalm\IssueBuffer;
@@ -19,7 +20,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 
 use function array_any;
-use function in_array;
 use function strtolower;
 
 /**
@@ -165,7 +165,7 @@ final class ThrowAnalyzer
      */
     public static function isAlwaysCaught(Codebase $codebase, array $catch_classes, ?Union $thrown_type): bool
     {
-        if (in_array('throwable', $catch_classes, true)) {
+        if (TryScope::areCatchingEveryException($catch_classes)) {
             return true;
         }
 

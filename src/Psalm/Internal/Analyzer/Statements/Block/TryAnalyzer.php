@@ -792,7 +792,7 @@ final class TryAnalyzer
         $try_scope = $context->try_scope;
 
         while ($try_scope !== null && $try_scope !== $finally_scope->outer_try_scope) {
-            if ($try_scope->catchesEveryException()) {
+            if (TryScope::areCatchingEveryException($try_scope->catch_classes)) {
                 $try_scope->caught_types[$var_id] = Type::combineUnionTypes(
                     $try_scope->caught_types[$var_id] ?? null,
                     $type,

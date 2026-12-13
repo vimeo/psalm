@@ -931,6 +931,37 @@ final class TryCatchTest extends TestCase
                         return 1;
                     }',
             ],
+            'outerCatchDoesNotSeeWhatABranchAssignedBeforeANeverCallAnInnerCatchOfExceptionAndErrorTakes' => [
+                'code' => '<?php
+                    /** @return never */
+                    function fail(): void
+                    {
+                        throw new RuntimeException();
+                    }
+
+                    function import(bool $missing): ?int
+                    {
+                        $status = null;
+
+                        try {
+                            try {
+                                if ($missing) {
+                                    $status = "missing file";
+                                    echo $status;
+                                    fail();
+                                }
+                            } catch (Exception | Error $e) {
+                                return 0;
+                            }
+
+                            echo random_int(0, 5);
+                        } catch (Exception $e) {
+                            return $status;
+                        }
+
+                        return 1;
+                    }',
+            ],
             'conditionHoldsAfterATryWhoseCatchBreaksEvenIfABranchThatThrowsChangedIt' => [
                 'code' => '<?php
                     final class File
