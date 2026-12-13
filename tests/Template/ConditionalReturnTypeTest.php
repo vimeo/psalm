@@ -1530,6 +1530,66 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalReturnTypeOfAnInterfaceIsBoundByTheArgumentOfAnUndocumentedImplementation' => [
+                'code' => '<?php
+                    interface Dispatcher {
+                        /** @return ($name is null ? array<string, int> : int) */
+                        public function listeners(?string $name = null): array|int;
+                    }
+
+                    final class SomeDispatcher implements Dispatcher {
+                        #[\\Override]
+                        public function listeners(?string $name = null): array|int {
+                            return $name === null ? [] : 1;
+                        }
+                    }
+
+                    $dispatcher = new SomeDispatcher();
+                    $named = $dispatcher->listeners("x");
+                    $all = $dispatcher->listeners();',
+                'assertions' => [
+                    '$named===' => 'int',
+                    '$all===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'conditionalReturnTypeOfAParentClassIsBoundByTheArgumentOfAnUndocumentedOverride' => [
+                'code' => '<?php
+                    class Base {
+                        /** @return ($name is null ? list<string> : string) */
+                        public function get(?string $name = null): array|string {
+                            return $name === null ? [] : "";
+                        }
+                    }
+
+                    final class Child extends Base {
+                        #[\\Override]
+                        public function get(?string $name = null): array|string {
+                            return $name === null ? [] : "x";
+                        }
+                    }
+
+                    final class Wider extends Base {
+                        #[\\Override]
+                        public function get(string|int|null $name = null): array|string {
+                            return [];
+                        }
+                    }
+
+                    $child = new Child();
+                    $wider = new Wider();
+                    $a = $child->get("x");
+                    $b = $child->get();
+                    $c = $wider->get("x");',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'list<string>',
+                    '$c===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'inheritConditional' => [
                 'code' => '<?php
                     /**

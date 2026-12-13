@@ -603,10 +603,10 @@ final class ArrayFunctionCallTest extends TestCase
                     array_multisort($a, SORT_DESC, $b);
                     array_multisort($c, $d);',
                 'assertions' => [
-                    '$a===' => "non-empty-list<'b'|int>",
-                    '$b===' => "non-empty-list<'x'|int>",
-                    '$c===' => "array{k: 'x', l: int}",
-                    '$d===' => "non-empty-array<'k'|int, 'x'|int>",
+                    '$a===' => "non-empty-list<'b'|int<0, max>>",
+                    '$b===' => "non-empty-list<'x'|int<0, max>>",
+                    '$c===' => "array{k: 'x', l: int<0, max>}",
+                    '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
                 ],
             ],
             'arrayMapClosureParamsOfSeveralArrays' => [
@@ -2209,6 +2209,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c===' => "non-empty-list<int|string>",
                     '$d===' => "list{string, ...<int|string>}",
                 ],
+            ],
+            'arrayMergeOfTemplatedArrays' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list<list<int>>
+                     * @param T $lists
+                     * @return list<int>
+                     */
+                    function unpacked(array $lists): array {
+                        return array_merge(...$lists);
+                    }
+
+                    /**
+                     * @template T of list<int>
+                     * @param T $a
+                     * @param T $b
+                     * @return list<int>
+                     */
+                    function merged(array $a, array $b): array {
+                        return array_merge($a, $b);
+                    }',
             ],
             'arrayMergeEmpty' => [
                 'code' => '<?php
@@ -5213,6 +5234,25 @@ final class ArrayFunctionCallTest extends TestCase
                             $chars,
                             array_slice($chars, 1)
                         );
+                    }',
+            ],
+            'arrayFillKeysOfNonEmptyKeysIsNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $list
+                     * @param non-empty-array<int, int> $array
+                     * @param list<string> $maybeEmpty
+                     * @param array<string> $any
+                     */
+                    function f(array $list, array $array, array $maybeEmpty, array $any): void {
+                        $a = array_fill_keys($list, 0);
+                        $b = array_fill_keys($array, true);
+                        $c = array_fill_keys($maybeEmpty, 0);
+                        $d = array_fill_keys($any, 0);
+                        /** @psalm-check-type-exact $a = non-empty-array<string, 0> */;
+                        /** @psalm-check-type-exact $b = non-empty-array<int, true> */;
+                        /** @psalm-check-type-exact $c = array<string, 0> */;
+                        /** @psalm-check-type-exact $d = array<string, 0> */;
                     }',
             ],
             'arrayChangeKeyCaseOfNonEmptyArrayIsNonEmpty' => [

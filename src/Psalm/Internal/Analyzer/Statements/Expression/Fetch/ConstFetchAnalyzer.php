@@ -36,6 +36,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TGlobalConstant;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
@@ -678,12 +679,47 @@ final class ConstFetchAnalyzer
                 case 'PHP_LOCALSTATEDIR':
                 case 'PHP_MANDIR':
                 case 'PHP_OS':
-                case 'PHP_OS_FAMILY':
                 case 'PHP_PREFIX':
                 case 'PHP_SAPI':
                 case 'PHP_SBINDIR':
                 case 'PHP_SYSCONFDIR':
                     return Type::getString();
+
+                case 'PHP_OS_FAMILY':
+                    $families = [
+                        TLiteralString::make('BSD'),
+                        TLiteralString::make('Darwin'),
+                        TLiteralString::make('Linux'),
+                        TLiteralString::make('Solaris'),
+                        TLiteralString::make('Unknown'),
+                        TLiteralString::make('Windows'),
+                    ];
+
+                    if ($codebase->analysis_php_version_id >= 8_06_00) {
+                        $families[] = TLiteralString::make('AIX');
+                    }
+
+                    return new Union($families);
+
+                // ints before PHP 7.4, strings since
+                case 'PASSWORD_DEFAULT':
+                case 'PASSWORD_BCRYPT':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(1)]);
+                    }
+                    break;
+
+                case 'PASSWORD_ARGON2I':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(2)]);
+                    }
+                    break;
+
+                case 'PASSWORD_ARGON2ID':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(3)]);
+                    }
+                    break;
 
                 case 'PHP_MAJOR_VERSION':
                 case 'PHP_MINOR_VERSION':
