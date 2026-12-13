@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -403,6 +405,16 @@ final class ListTest extends TestCase
                     '$d===' => 'int|null',
                 ],
                 'ignored_issues' => ['PossiblyUndefinedArrayOffset'],
+            ],
+            'destructuringARequiredKeyOfAShapeStaysWithoutNull' => [
+                'code' => '<?php
+                    /** @var array{a: 1, 0: 2} $shape */
+                    $shape = ["a" => 1, 0 => 2];
+                    ["a" => $fromKey, 0 => $fromIndex] = $shape;',
+                'assertions' => [
+                    '$fromKey===' => '1',
+                    '$fromIndex===' => '2',
+                ],
             ],
             'nestedDestructuringOfANullableListGivesNullToTheInnerItems' => [
                 'code' => '<?php
@@ -977,5 +989,65 @@ final class ListTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion',
             ],
         ];
+    }
+
+    public function testDestructuringAnOptionalKeyGivesNullLikeADirectRead(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param array{a?: 1} $shape */
+                function byKey(array $shape): void {
+                    ["a" => $fromKey] = $shape;
+                    /** @psalm-trace $fromKey */;
+                    $read = $shape["a"];
+                    /** @psalm-trace $read */;
+                    if ($fromKey === null) {
+                        echo "missing";
+                    }
+                }
+                /** @param array{0?: 1} $list */
+                function index(array $list): void {
+                    [$fromIndex] = $list;
+                    /** @psalm-trace $fromIndex */;
+                }
+                /** @param list<array{a?: 1}> $rows */
+                function rows(array $rows): void {
+                    foreach ($rows as ["a" => $z]) {
+                        /** @psalm-trace $z */;
+                    }
+                }
+                /** @param array{a?: 1} $shape */
+                function suppressed(array $shape): void {
+                    /** @psalm-suppress PossiblyUndefinedArrayOffset */
+                    ["a" => $fromKey] = $shape;
+                    /** @psalm-trace $fromKey */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '4 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '5 Trace $fromKey: 1|null',
+                '6 PossiblyUndefinedArrayOffset Possibly undefined array key $shape[\'a\'] on array{a?: 1}',
+                '7 Trace $read: 1|null',
+                '14 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '15 Trace $fromIndex: 1|null',
+                '19 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '20 Trace $z: 1|null',
+                '27 Trace $fromKey: 1',
+            ],
+            $issues,
+        );
     }
 }
