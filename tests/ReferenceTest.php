@@ -998,6 +998,41 @@ final class ReferenceTest extends TestCase
                     }
                 ',
             ],
+            'referenceBoundInABranchThatEndsIsNotReused' => [
+                'code' => '<?php
+                    function boundInIf(bool $b, int $v): int {
+                        if ($b) {
+                            $r = &$v;
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+
+                    function boundAndWrittenInElseif(bool $b, int $v): int {
+                        if ($b) {
+                            echo $v;
+                        } elseif ($v > 1) {
+                            $r = &$v;
+                            $r++;
+                            throw new Exception((string) $r);
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+
+                    function boundAndWrittenInElse(bool $b, int $v): int {
+                        if ($b) {
+                            echo $v;
+                        } else {
+                            $r = &$v;
+                            $r++;
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }',
+            ],
             'referenceToProperty' => [
                 'code' => '<?php
                     class Foo
@@ -2979,6 +3014,40 @@ final class ReferenceTest extends TestCase
                         $var = 2;
 
                         return $v + $var;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseOnTheNextIterationAfterAContinue' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, int $v): int {
+                        foreach ($l as $i) {
+                            if ($i > 1) {
+                                $r = &$v;
+                                continue;
+                            }
+                            $r = 2;
+                            echo $r;
+                        }
+                        return $v;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseInTheFinallyOfATryThatReturns' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        try {
+                            if ($b) {
+                                $r = &$v;
+                                return $r;
+                            }
+                        } finally {
+                            $r = 2;
+                            echo $r, $v;
+                        }
+                        return $v;
                     }
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',

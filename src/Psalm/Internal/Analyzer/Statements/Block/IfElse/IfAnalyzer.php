@@ -395,11 +395,14 @@ final class IfAnalyzer
             $outer_context->mergeExceptions($if_context);
         }
 
-        // Track references set in the if to make sure they aren't reused later
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $if_context,
-            $statements_analyzer,
-        );
+        // Track references set in the if to make sure they aren't reused later: after a return or a throw, only a
+        // catch or a finally can
+        if (!$has_ending_statements || $outer_context->inside_try || $outer_context->finally_scope) {
+            $outer_context->updateReferencesPossiblyFromConfusingScope(
+                $if_context,
+                $statements_analyzer,
+            );
+        }
 
         return null;
     }
