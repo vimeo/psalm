@@ -67,6 +67,39 @@ final class SymbolLookupTest extends TestCase
         $this->project_analyzer->getCodebase()->store_node_types = true;
     }
 
+    public function testConstantValuesOnHover(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace B;
+
+                class A {
+                    const ON = true;
+                    const OFF = false;
+                    const ITEMS = [1, 2];
+                }',
+        );
+
+        new FileAnalyzer($this->project_analyzer, 'somefile.php', 'somefile.php');
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $range = new Range(new Position(1, 1), new Position(1, 1));
+
+        foreach ([
+            'ON' => 'public const ON = true;',
+            'OFF' => 'public const OFF = false;',
+            'ITEMS' => 'public const ITEMS',
+        ] as $const => $code) {
+            $information = $this->codebase->getMarkupContentForSymbolByReference(
+                new Reference('somefile.php', 'B\\A::' . $const, $range),
+            );
+            $this->assertNotNull($information);
+            $this->assertSame($code, $information->code);
+        }
+    }
+
     public function testSimpleSymbolLookup(): void
     {
         $config = $this->codebase->config;

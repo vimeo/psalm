@@ -324,6 +324,29 @@ final class UnusedCodeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['UnusedMethod'],
                 'safe_types' => true,
             ],
+            'unusedMethodKeepsUnusedConstructor' => [
+                'input' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        private function hidden() : void {}
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'output' => '<?php
+                    final class H {
+                        private function __construct(int $x) { echo $x; }
+
+                        public static function make() : void {}
+                    }
+
+                    H::make();',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['UnusedMethod'],
+                'safe_types' => true,
+            ],
             'dontRemovePossiblyUnusedMethodWithVariableCall' => [
                 'input' => '<?php
                     class A {

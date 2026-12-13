@@ -17,9 +17,6 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 
-use function assert;
-use function is_int;
-
 /**
  * @internal
  */
@@ -38,7 +35,6 @@ final class EchoAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($stmt->exprs as $i => $expr) {
-            assert(is_int($i));
             $context->inside_call = true;
             ExpressionAnalyzer::analyze($statements_analyzer, $expr, $context);
             $context->inside_call = false;
@@ -56,7 +52,7 @@ final class EchoAnalyzer
                 );
             }
 
-            if (ArgumentAnalyzer::verifyType(
+            ArgumentAnalyzer::verifyType(
                 $statements_analyzer,
                 $expr_type ?? Type::getMixed(),
                 Type::getString(),
@@ -74,9 +70,7 @@ final class EchoAnalyzer
                 true,
                 true,
                 new CodeLocation($statements_analyzer, $stmt),
-            ) === false) {
-                return false;
-            }
+            );
         }
 
         if (isset($codebase->config->forbidden_functions['echo'])) {

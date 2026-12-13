@@ -65,6 +65,7 @@ final class ExpressionScanner
 
             if ($functionlike_storage->params
                 || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
+                || $functionlike_storage instanceof MethodStorage
             ) {
                 self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
             }
@@ -296,8 +297,8 @@ final class ExpressionScanner
     }
 
     /**
-     * Records the calls the function-like of $storage passes its parameters and captured variables to, or calls
-     * methods of them with (see FunctionLikeStorage::$param_calls)
+     * Records the calls the function-like of $storage passes its parameters, captured variables and, of a method,
+     * `$this` to, or calls methods of them with (see FunctionLikeStorage::$param_calls)
      */
     private static function scanParamCalls(
         Codebase $codebase,
@@ -350,7 +351,9 @@ final class ExpressionScanner
 
             if (!$arg->value instanceof PhpParser\Node\Expr\Variable
                 || !is_string($arg->value->name)
-                || !self::isParamOrCapture($storage, $arg->value->name)
+                || !($arg->value->name === 'this'
+                    ? $storage instanceof MethodStorage
+                    : self::isParamOrCapture($storage, $arg->value->name))
             ) {
                 continue;
             }

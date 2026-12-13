@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -172,22 +173,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     return true;
                 }
             } else {
-                $aliases = $statements_analyzer->getAliases();
-
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference(
+                    $statements_analyzer,
                     $stmt->class,
-                    $aliases,
+                    $context,
                 );
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->addReferenceToUseAlias(
-                        $stmt->class->getFirst(),
-                        $statements_analyzer->getFilePath(),
-                        $context,
-                    );
-                }
 
                 if ($context->isPhantomClass($fq_class_name)) {
                     self::analyzeMethodName($statements_analyzer, $stmt, $context);
@@ -382,6 +372,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         if (!$statements_analyzer->node_data->getType($stmt)) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        }
+
+        if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
+            ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
+            ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
         return true;
@@ -725,10 +720,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $get_return_node = null;
 
         if (!$method_storage) {
-            $method_source = DataFlowNode::getForCallableReturn(
-                'builtin',
-                $cased_method_id,
-            );
+            $method_source = DataFlowNode::getForCallableReturn($cased_method_id);
         } else {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
             $cased_body_method_id = $declaring_method_id && $codebase->methods->hasStorage($declaring_method_id)
