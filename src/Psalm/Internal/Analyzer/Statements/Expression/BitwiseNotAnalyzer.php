@@ -26,6 +26,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -64,7 +65,7 @@ final class BitwiseNotAnalyzer
             $type_parts = array_values($stmt_expr_type->getAtomicTypes());
             for ($i = 0; isset($type_parts[$i]); $i++) {
                 $type_part = $type_parts[$i];
-                if ($type_part instanceof TTemplateParam && !$type_part->as->isMixed()) {
+                if ($type_part instanceof TTemplateParam) {
                     foreach ($type_part->as->getAtomicTypes() as $bound_part) {
                         $type_parts[] = $bound_part;
                     }
@@ -122,6 +123,10 @@ final class BitwiseNotAnalyzer
                     $type_part = $int === null ? new TInt : new TLiteralInt(~$int);
 
                     $acceptable_types[] = $type_part;
+                    $has_valid_operand = true;
+                } elseif ($type_part instanceof TMixed) {
+                    // ~-1 is 0: what a non-empty-mixed gives may be falsy
+                    $acceptable_types[] = new TMixed();
                     $has_valid_operand = true;
                 } elseif (!$unacceptable_type) {
                     $unacceptable_type = $type_part;
