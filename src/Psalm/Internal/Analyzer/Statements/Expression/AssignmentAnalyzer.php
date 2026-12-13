@@ -131,7 +131,6 @@ use function array_filter;
 use function array_map;
 use function array_pop;
 use function array_values;
-use function assert;
 use function count;
 use function end;
 use function implode;
@@ -1572,7 +1571,6 @@ final class AssignmentAnalyzer
         // become a new taint source
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$flow_graph instanceof VariableUseGraph) {
-            assert($flow_graph instanceof CombinedFlowGraph || $flow_graph instanceof TaintFlowGraph);
             $flow_graph->addSource($new_parent_node->setTaints($taints));
         }
 
