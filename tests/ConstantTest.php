@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
@@ -283,6 +285,49 @@ final class ConstantTest extends TestCase
         );
 
         $this->analyzeFile($file2, new Context());
+    }
+
+    #[DataProvider('providerUsesOfACircularGlobalConstant')]
+    public function testCircularGlobalConstantIsReportedWhereItIsDeclared(string $use): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    const X = self::Y;
+                    const Y = self::X;
+                }
+
+                const MODE = A::X;
+                ' . $use,
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $circular_references = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'CircularReference') {
+                $circular_references[] = $issue->line_from;
+            }
+        }
+
+        $this->assertContains(3, $circular_references);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerUsesOfACircularGlobalConstant(): array
+    {
+        return [
+            'docblockType' => ['/** @param MODE $mode */ function f(int $mode): void {}'],
+            'wildcard' => ['/** @param MODE* $mode */ function f(int $mode): void {}'],
+            'fetch' => ['function f(): void { echo MODE; }'],
+        ];
     }
 
     public function testGlobalConstantInDocblockTypeFromAnotherFile(): void

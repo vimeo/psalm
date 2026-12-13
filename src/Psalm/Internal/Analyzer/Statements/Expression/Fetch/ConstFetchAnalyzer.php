@@ -10,6 +10,7 @@ use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
@@ -846,10 +847,7 @@ final class ConstFetchAnalyzer
             foreach ($file_storage->constants as $const_name => $const_type) {
                 if (preg_match($regex, $const_name) === 1) {
                     $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
-                        ? new Union([ConstantTypeResolver::resolve(
-                            $codebase->classlikes,
-                            $file_storage->unresolved_constants[$const_name],
-                        )])
+                        ? self::resolveConstType($codebase, $file_storage->unresolved_constants[$const_name])
                         : $const_type;
                 }
             }
@@ -860,7 +858,7 @@ final class ConstFetchAnalyzer
                 $unresolved = $codebase->getUnresolvedGlobalConstant($const_name);
 
                 $types[$const_name] = $unresolved !== null
-                    ? new Union([ConstantTypeResolver::resolve($codebase->classlikes, $unresolved)])
+                    ? self::resolveConstType($codebase, $unresolved)
                     : $const_type;
             }
         }
@@ -976,8 +974,9 @@ final class ConstFetchAnalyzer
 
                     if (isset($constant_storage->unresolved_constants[$name])) {
                         return self::resolveConstType(
-                            $statements_analyzer,
+                            $codebase,
                             $constant_storage->unresolved_constants[$name],
+                            $statements_analyzer,
                         );
                     }
 
@@ -990,7 +989,7 @@ final class ConstFetchAnalyzer
             $unresolved = $codebase->getUnresolvedGlobalConstant($name);
 
             if ($unresolved !== null) {
-                return self::resolveConstType($statements_analyzer, $unresolved);
+                return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
             }
         }
 
@@ -1085,14 +1084,18 @@ final class ConstFetchAnalyzer
      * The type of the value of a constant depending on classes, e.g. an enum case, known once they are
      */
     private static function resolveConstType(
-        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
         UnresolvedConstantComponent $value,
+        ?StatementsAnalyzer $statements_analyzer = null,
     ): Union {
-        return new Union([ConstantTypeResolver::resolve(
-            $statements_analyzer->getCodebase()->classlikes,
-            $value,
-            $statements_analyzer,
-        )]);
+        try {
+            return new Union([
+                ConstantTypeResolver::resolve($codebase->classlikes, $value, $statements_analyzer),
+            ]);
+        } catch (CircularReferenceException) {
+            // reported where the class constant it refers to is declared
+            return Type::getMixed();
+        }
     }
 
     public static function setConstType(
