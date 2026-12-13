@@ -20,6 +20,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\TemplateDefaults;
+use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
@@ -53,6 +54,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
+use function array_diff_key;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -1288,11 +1290,16 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
             // the bounds of type templates may use purity templates, which come after them
             $previous_extended = [];
+            $extended_types = [];
 
             foreach ($parent_storage->template_types as $template_name => $type_map) {
                 $extended_purity = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
 
                 foreach ($type_map as $declaring_class => $template_type) {
+                    if ($extended_purity !== null) {
+                        $extended_types[$template_name] = [$declaring_class => $extended_purity];
+                    }
+
                     if ($extended_purity !== null
                         && Capabilities::isPurityType($template_type)
                         && Capabilities::isPurityType($extended_purity)
@@ -1420,8 +1427,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                             [],
                         );
 
-                        $template_type_copy = TemplateStandinTypeReplacer::replace(
+                        // the bound may name the template itself (`T of Comparable<T>`) or one after it
+                        $template_type_copy = TemplateInferredTypeReplacer::replace(
                             $template_type,
+                            new TemplateResult([], array_diff_key($extended_types, $previous_extended)),
+                            $codebase,
+                        );
+
+                        $template_type_copy = TemplateStandinTypeReplacer::replace(
+                            $template_type_copy,
                             $template_result,
                             $codebase,
                             null,

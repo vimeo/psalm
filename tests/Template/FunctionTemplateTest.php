@@ -705,6 +705,241 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'templateBoundedByItselfTakesAnArgumentOfItsBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function latest(Comparable $a, Comparable $b): Comparable
+                    {
+                        return $a;
+                    }
+
+                    $latest = latest(new Version(), new Version());',
+                'assertions' => [
+                    '$latest===' => 'Version',
+                ],
+            ],
+            'templateBoundedByItselfIsTheParentThatIsOfItsBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    final class SubVersion extends Version {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function latest(Comparable $a, Comparable $b): Comparable
+                    {
+                        return $a;
+                    }
+
+                    $one = latest(new SubVersion(), new SubVersion());
+                    $both = latest(new SubVersion(), new Version());',
+                'assertions' => [
+                    '$one===' => 'Version',
+                    '$both===' => 'Version',
+                ],
+            ],
+            'templateBoundedByItselfInListClosureAndNullableParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param list<T> $list
+                     * @param Closure(): T $closure
+                     * @param ?T $nullable
+                     * @return T
+                     */
+                    function pick(array $list, Closure $closure, ?Comparable $nullable): Comparable
+                    {
+                        return $closure();
+                    }
+
+                    $picked = pick([new Version()], fn() => new Version(), new Version());',
+                'assertions' => [
+                    '$picked===' => 'Version',
+                ],
+            ],
+            'classStringOfATemplateBoundedByItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function make(string $class): Comparable
+                    {
+                        throw new Exception($class);
+                    }
+
+                    $made = make(Version::class);',
+                'assertions' => [
+                    '$made===' => 'Version',
+                ],
+            ],
+            'templateBoundedByItselfPassedToAnother' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @return T
+                     */
+                    function one(Comparable $a): Comparable
+                    {
+                        return $a;
+                    }
+
+                    /**
+                     * @template U of Comparable<U>
+                     * @param U $a
+                     * @return U
+                     */
+                    function other(Comparable $a): Comparable
+                    {
+                        return one($a);
+                    }
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @return T
+                     */
+                    function recursive(Comparable $a, bool $again): Comparable
+                    {
+                        return $again ? recursive($a, false) : $a;
+                    }',
+            ],
+            'covariantTemplateBoundedByItselfIsAUnion' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Node {}
+
+                    /** @implements Node<Leaf> */
+                    final class Leaf implements Node {}
+
+                    /** @implements Node<Leaf> */
+                    final class Branch implements Node {}
+
+                    /**
+                     * @template T of Node<T>
+                     * @param T $node
+                     */
+                    function walk(Node $node): void {}
+
+                    walk(new Leaf());
+                    walk(new Branch());',
+            ],
+            'arrayTemplateBoundedByItselfTakesNestedArrays' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<array-key, T>|string
+                     * @param T $tree
+                     */
+                    function walk(array|string $tree): void {}
+
+                    /** @param array<array<string>> $tree */
+                    function f(array $tree): void
+                    {
+                        walk($tree);
+                        walk(["a" => ["b" => "c"]]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatesBoundedByEachOther' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @implements Node<Road> */
+                    final class City implements Node {}
+
+                    /** @implements Edge<City> */
+                    final class Road implements Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     * @param N $node
+                     * @return E
+                     */
+                    function edge(Node $node): Edge
+                    {
+                        throw new Exception();
+                    }
+
+                    $edge = edge(new City());',
+                'assertions' => [
+                    '$edge===' => 'Road',
+                ],
+            ],
+            'templateBoundedByItselfAndAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     */
+                    interface Pair {}
+
+                    /** @implements Pair<Both, int> */
+                    final class Both implements Pair {}
+
+                    /**
+                     * @template U
+                     * @template T of Pair<T, U>
+                     * @param T $pair
+                     * @return U
+                     */
+                    function second(Pair $pair): mixed
+                    {
+                        throw new Exception();
+                    }
+
+                    $second = second(new Both());',
+                'assertions' => [
+                    '$second===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unboundedTemplateIsBoundedByNativeParamType' => [
                 'code' => '<?php
                     /**
@@ -7635,6 +7870,99 @@ final class FunctionTemplateTest extends TestCase
                         return $parameter($value);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'templateBoundedByItselfRejectsAnObjectOfTheBoundOfAnother' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @return T
+                     */
+                    function one(Comparable $a): Comparable
+                    {
+                        return $a;
+                    }
+
+                    one(new Other());',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:25 - Argument 1 of one expects Comparable<Other>, but Other provided',
+            ],
+            'templateBoundedByItselfReportsANullableArgumentAsPossiblyNull' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @return T
+                     */
+                    function one(Comparable $a): Comparable
+                    {
+                        return $a;
+                    }
+
+                    function f(?Version $version): void
+                    {
+                        one($version);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:29 - Argument 1 of one cannot be null',
+            ],
+            'templateBoundedByItselfRejectsArgumentsOfDifferentTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Build> */
+                    final class Build implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @param T $b
+                     * @return T
+                     */
+                    function latest(Comparable $a, Comparable $b): Comparable
+                    {
+                        return $a;
+                    }
+
+                    latest(new Version(), new Build());',
+                'error_message' => 'Incompatible types found for T (must have only one of Version, Build',
+            ],
+            'classStringOfATemplateBoundedByItselfRejectsAnotherClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param class-string<T> $class
+                     */
+                    function make(string $class): void {}
+
+                    make(Other::class);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:26 - Argument 1 of make expects class-string<Comparable<Other>>, but Other::class provided',
             ],
             'preventTemplateTypeReturnMoreGeneral' => [
                 'code' => '<?php

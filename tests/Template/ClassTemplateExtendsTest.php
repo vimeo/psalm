@@ -422,6 +422,49 @@ final class ClassTemplateExtendsTest extends TestCase
                 'assertions' => ['$child===' => 'Child'],
                 'ignored_issues' => ['MissingOverrideAttribute'],
             ],
+            'templateBoundedByItselfIsFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Version> */
+                    final class VersionRepository extends Repository {}
+
+                    /** @param Repository<Version> $repository */
+                    function f(Repository $repository): void {}',
+            ],
+            'templatesBoundedByEachOtherAreFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @implements Node<Road> */
+                    final class City implements Node {}
+
+                    /** @implements Edge<City> */
+                    final class Road implements Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    /** @extends Graph<City, Road> */
+                    final class Map extends Graph {}
+
+                    /** @param Graph<City, Road> $graph */
+                    function f(Graph $graph): void {}',
+            ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
                     /**
@@ -8744,6 +8787,42 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template-extends Base<int> */
                     class SpecializedByInheritance extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Other> */
+                    final class OtherRepository extends Repository {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:33 - Extended template param T expects type Comparable<Other>, type Other given',
+            ],
+            'templateBoundedByItselfIsEnforcedInParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @param Repository<Other> $repository */
+                    function f(Repository $repository): void {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - Extended template param T of Repository<Other> expects type Comparable<Other>, type Other given',
             ],
             'selfAsTemplateArgInImplementsStillEnforcesBoundWhenViolated' => [
                 'code' => '<?php

@@ -50,6 +50,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\MutableUnion;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
@@ -1519,6 +1520,119 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The bound of a template that is bounded by itself (`T of Comparable<T>`, or through another template), for the
+     * type the input gives the template: `Comparable<Version>` for a `Version`. Null for any other bound.
+     */
+    private static function replaceInOwnBound(
+        Codebase $codebase,
+        TTemplateParam $template,
+        Union $bound,
+        TemplateResult $template_result,
+        Union $input_type,
+    ): ?Union {
+        if (!self::isBoundedByItself($template, $bound, $template_result)) {
+            return null;
+        }
+
+        $bound_result = new TemplateResult([], []);
+
+        foreach ($bound->getTemplateTypes() as $bound_template) {
+            [$name, $class] = [$bound_template->param_name, $bound_template->defining_class];
+
+            $bound_result->lower_bounds[$name][$class] = $template_result->lower_bounds[$name][$class]
+                ?? [$template_result->upper_bounds[$name][$class]
+                    ?? new TemplateBound($template_result->template_types[$name][$class] ?? $bound_template->as)];
+        }
+
+        $inferred_bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
+        $candidate_types = [];
+
+        if ($inferred_bounds) {
+            $candidate_types[] = self::getMostSpecificTypeFromBounds($inferred_bounds, $codebase);
+
+            // a covariant argument holds any of the types: `T` of `array<T>|string` is the array and each one in it
+            $joined_type = $input_type;
+
+            foreach ($inferred_bounds as $inferred_bound) {
+                $joined_type = Type::combineUnionTypes($joined_type, $inferred_bound->type, $codebase);
+            }
+
+            $candidate_types[] = $joined_type;
+        }
+
+        $candidate_types[] = $input_type;
+        $rejecting_bound = null;
+
+        foreach ($candidate_types as $candidate_type) {
+            $bound_result->lower_bounds[$template->param_name][$template->defining_class] = [
+                new TemplateBound($candidate_type),
+            ];
+
+            $own_bound = TemplateInferredTypeReplacer::replace($bound, $bound_result, $codebase);
+
+            if (!UnionTypeComparator::isContainedBy($codebase, $candidate_type, $own_bound)) {
+                continue;
+            }
+
+            if (UnionTypeComparator::isContainedBy($codebase, $input_type, $candidate_type)) {
+                return $own_bound;
+            }
+
+            // `Other implements Comparable<Version>` is of the bound of `Version`, but isn't a `Version`
+            if (array_all(
+                $input_type->getAtomicTypes(),
+                static fn(Atomic $input_atomic_type): bool
+                    => self::isContainedByAny(
+                        $codebase,
+                        $input_atomic_type,
+                        array_values($candidate_type->getAtomicTypes()),
+                    ) || !self::isContainedByAny(
+                        $codebase,
+                        $input_atomic_type,
+                        array_values($own_bound->getAtomicTypes()),
+                    ),
+            )) {
+                $rejecting_bound ??= $own_bound;
+            }
+        }
+
+        return $rejecting_bound ?? $own_bound;
+    }
+
+    /**
+     * @param array<string, true> $visited
+     */
+    private static function isBoundedByItself(
+        TTemplateParam $template,
+        Union $bound,
+        TemplateResult $template_result,
+        array $visited = [],
+    ): bool {
+        foreach ($bound->getTemplateTypes() as $bound_template) {
+            $name = $bound_template->param_name;
+            $class = $bound_template->defining_class;
+
+            if ($name === $template->param_name && $class === $template->defining_class) {
+                return true;
+            }
+
+            if (isset($template_result->template_types[$name][$class])
+                && !isset($visited[$class . ':' . $name])
+                && self::isBoundedByItself(
+                    $template,
+                    $template_result->template_types[$name][$class],
+                    $template_result,
+                    [...$visited, $class . ':' . $name => true],
+                )
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * @return list<Atomic>
      */
     private static function handleTemplateParamStandin(
@@ -1718,6 +1832,23 @@ final class TemplateStandinTypeReplacer
                 $bound_equality_classlike,
                 $depth + 1,
             );
+
+            // the template inside its own bound is declared without one: it takes the input as it is
+            if ($input_type
+                && !$atomic_type->as->isMixed()
+                && !$template_result->readonly
+                && !$template_result->of_receiver
+                && ($own_bound = self::replaceInOwnBound(
+                    $codebase,
+                    $atomic_type,
+                    self::expandBound($codebase, $template_type, $template_result, $calling_class),
+                    $template_result,
+                    $input_type,
+                )) !== null
+            ) {
+                $as = $own_bound;
+                $atomic_types = array_values($own_bound->getAtomicTypes());
+            }
 
             // a type variable in the template's bound resolves to its
             // construction-site inference: whether an input can bind the
@@ -2119,6 +2250,28 @@ final class TemplateStandinTypeReplacer
                     $as_type = $first;
                 } else {
                     $as_type = null;
+                }
+            }
+
+            if ($generic_param) {
+                $template_type = $template_result->template_types
+                    [$atomic_type->param_name]
+                    [$atomic_type->defining_class];
+
+                $own_bound = self::replaceInOwnBound(
+                    $codebase,
+                    new TTemplateParam($atomic_type->param_name, $template_type, $atomic_type->defining_class),
+                    self::expandBound($codebase, $template_type, $template_result, $calling_class),
+                    $template_result,
+                    $generic_param,
+                );
+
+                if ($own_bound?->isSingleAtomic()) {
+                    $own_bound_atomic_type = $own_bound->getSingleAtomic();
+
+                    if ($own_bound_atomic_type instanceof TNamedObject) {
+                        $as_type = $own_bound_atomic_type;
+                    }
                 }
             }
 
