@@ -195,7 +195,10 @@ final class InternalCallMapHandler
             if ($last_arg_type && $last_arg_type->isSingleAtomic()) {
                 $last_arg_atomic = $last_arg_type->getSingleAtomic();
 
-                if ($last_arg_atomic instanceof TKeyedArray && $last_arg_atomic->fallback_params === null) {
+                if ($last_arg_atomic instanceof TKeyedArray
+                    && $last_arg_atomic->fallback_params === null
+                    && array_is_list($last_arg_atomic->properties)
+                ) {
                     $arg_count += count($last_arg_atomic->properties) - 1;
                 }
             }

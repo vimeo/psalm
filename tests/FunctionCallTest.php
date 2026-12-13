@@ -6788,6 +6788,16 @@ final class FunctionCallTest extends TestCase
                     echo strtr(...pair());',
                 'error_message' => 'InvalidArgument',
             ],
+            'unpackedShapeWithStringKeysOfAnOverloadedBuiltinIsNotSpreadOverThePositionalParameters' => [
+                'code' => '<?php
+                    /** @return array{a: string, b: array<string, int>} */
+                    function named(): array {
+                        return ["a" => "a", "b" => ["a" => 1]];
+                    }
+
+                    echo strtr(...named());',
+                'error_message' => 'InvalidNamedArgument',
+            ],
             'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
                 'code' => '<?php
                     /** @param list<string>|string $items */
