@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -764,20 +765,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            // the list says what a builtin does, its stub doesn't
+            $listed_capabilities = $function_call_info->in_call_map && $function_call_info->function_id !== null
+                ? ImpureFunctionsList::getCapabilities($function_call_info->function_id)
+                : Capabilities::NONE;
+
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
                 $statements_analyzer,
                 $context,
                 $function_call_info->function_storage,
                 $stmt->getArgs(),
-                $function_call_info->in_call_map && $function_call_info->function_id !== null
-                    ? $codebase->functions->getCallMapFunctionCapabilities(
-                        $statements_analyzer,
-                        $context,
-                        $codebase,
-                        $function_call_info->function_id,
-                        $stmt->getArgs(),
-                    )
-                    : null,
+                $listed_capabilities !== Capabilities::NONE
+                    ? $listed_capabilities
+                    : $function_call_info->function_storage->capabilities,
             );
         }
 
