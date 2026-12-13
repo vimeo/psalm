@@ -291,8 +291,7 @@ final class Analyzer
 
         $codebase = $project_analyzer->getCodebase();
 
-        // the trait methods may have changed since the last analysis of a long-running process
-        TraitMethodShare::clearCache();
+        TraitMethodShare::reset($codebase);
 
         $scanned = $codebase->scanner->getScannedFiles();
         $changed_files = [];

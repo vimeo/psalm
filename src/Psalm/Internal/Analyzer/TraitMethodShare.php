@@ -91,18 +91,18 @@ final class TraitMethodShare
     private static int $replays = 0;
 
     /**
-     * @psalm-external-mutation-free
+     * Forgets what was recorded, at the start of an analysis: the trait methods may have changed since the last one
+     * of a long-running process
      */
-    public static function clearCache(): void
+    public static function reset(Codebase $codebase): void
     {
+        self::stopRecording($codebase);
         self::$independent = [];
         self::$recorded = [];
         self::$replays = 0;
-        self::$recording = false;
-        self::$unshareable = false;
     }
 
-    /** How many analyses were replayed since the last clearCache() */
+    /** How many analyses were replayed since the last reset() */
     public static function getReplayCount(): int
     {
         return self::$replays;
@@ -566,10 +566,8 @@ final class TraitMethodShare
 
             switch ($target) {
                 case self::ISSUES:
-                    $issue = $args[0] ?? null;
-
-                    if ($issue instanceof CodeIssue) {
-                        IssueBuffer::add($issue, ($args[1] ?? false) === true);
+                    if (isset($args[0]) && $args[0] instanceof CodeIssue) {
+                        IssueBuffer::add($args[0], ($args[1] ?? false) === true);
                     }
                     break;
                 case self::CODE_USE:
@@ -580,13 +578,15 @@ final class TraitMethodShare
                     break;
                 case self::ANALYZER:
                     if ($method === self::MIXED_COUNTS) {
-                        [$file_path, $mixed, $non_mixed] = $args + [null, null, null];
-
-                        if (is_string($file_path) && is_int($mixed) && is_int($non_mixed)) {
-                            [$old_mixed, $old_non_mixed] = $codebase->analyzer->getMixedCountsForFile($file_path);
+                        if (isset($args[0], $args[1], $args[2])
+                            && is_string($args[0])
+                            && is_int($args[1])
+                            && is_int($args[2])
+                        ) {
+                            [$old_mixed, $old_non_mixed] = $codebase->analyzer->getMixedCountsForFile($args[0]);
                             $codebase->analyzer->setMixedCountsForFile(
-                                $file_path,
-                                [$old_mixed + $mixed, $old_non_mixed + $non_mixed],
+                                $args[0],
+                                [$old_mixed + $args[1], $old_non_mixed + $args[2]],
                             );
                         }
                     } else {

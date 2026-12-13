@@ -38,6 +38,7 @@ final class TraitMethodShareTest extends TestCase
 
     public function testAnIssueThrownDuringARecordingStopsIt(): void
     {
+        TraitMethodShare::reset($this->project_analyzer->getCodebase());
         $this->testConfig->experimental_share_trait_analysis = true;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile(
@@ -65,6 +66,7 @@ final class TraitMethodShareTest extends TestCase
      */
     private function getIssues(string $code, bool $share): array
     {
+        TraitMethodShare::reset($this->project_analyzer->getCodebase());
         $this->testConfig->throw_exception = false;
         $this->testConfig->experimental_share_trait_analysis = $share;
         $this->project_analyzer->getCodebase()->reportUnusedCode();
