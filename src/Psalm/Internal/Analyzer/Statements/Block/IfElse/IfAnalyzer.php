@@ -396,13 +396,13 @@ final class IfAnalyzer
         }
 
         // Track references set in the if to make sure they aren't reused later: after a return or a throw, only a
-        // catch or a finally can
-        if (!$has_ending_statements || $outer_context->inside_try || $outer_context->finally_scope) {
-            $outer_context->updateReferencesPossiblyFromConfusingScope(
-                $if_context,
-                $statements_analyzer,
-            );
-        }
+        // catch or a finally can reuse those of the body
+        $outer_context->updateReferencesPossiblyFromConfusingScope(
+            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
+                ? $old_if_context
+                : $if_context,
+            $statements_analyzer,
+        );
 
         return null;
     }

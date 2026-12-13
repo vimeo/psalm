@@ -322,6 +322,8 @@ final class ElseIfAnalyzer
             }
         }
 
+        $old_elseif_context = clone $elseif_context;
+
         $pre_stmts_assigned_var_ids = $elseif_context->assigned_var_ids;
         $elseif_context->assigned_var_ids = [];
         $pre_stmts_possibly_assigned_var_ids = $elseif_context->possibly_assigned_var_ids;
@@ -509,13 +511,13 @@ final class ElseIfAnalyzer
         }
 
         // Track references set in the elseif to make sure they aren't reused later: after a return or a throw, only a
-        // catch or a finally can
-        if (!$has_ending_statements || $outer_context->inside_try || $outer_context->finally_scope) {
-            $outer_context->updateReferencesPossiblyFromConfusingScope(
-                $elseif_context,
-                $statements_analyzer,
-            );
-        }
+        // catch or a finally can reuse those of the body
+        $outer_context->updateReferencesPossiblyFromConfusingScope(
+            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
+                ? $old_elseif_context
+                : $elseif_context,
+            $statements_analyzer,
+        );
 
         return null;
     }

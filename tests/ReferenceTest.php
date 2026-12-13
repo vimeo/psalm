@@ -998,6 +998,23 @@ final class ReferenceTest extends TestCase
                     }
                 ',
             ],
+            'writeThroughAReferenceBoundInTheConditionOfAnElseifThatReturns' => [
+                'code' => '<?php
+                    /** @return list{string, int} */
+                    function f(bool $b): array {
+                        $v = 1;
+                        $r = 0;
+                        if ($b) {
+                            echo "b";
+                        } elseif (($r = &$v) > rand(0, 5)) {
+                            return ["", $r];
+                        }
+                        /** @psalm-suppress ReferenceReusedFromConfusingScope */
+                        $r = "a";
+                        /** @psalm-check-type-exact $v = "a"|1 */
+                        return [$r, 1];
+                    }',
+            ],
             'referenceBoundInABranchThatEndsIsNotReused' => [
                 'code' => '<?php
                     function boundInIf(bool $b, int $v): int {
@@ -3031,6 +3048,21 @@ final class ReferenceTest extends TestCase
                             echo $r;
                         }
                         return $v;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseBoundInTheConditionOfAnElseifThatReturns' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        $r = 0;
+                        if ($b) {
+                            echo $v;
+                        } elseif (($r = &$v) > 5) {
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
                     }
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',

@@ -332,13 +332,13 @@ final class ElseAnalyzer
         }
 
         // Track references set in the else to make sure they aren't reused later: after a return or a throw, only a
-        // catch or a finally can
-        if (!$has_ending_statements || $outer_context->inside_try || $outer_context->finally_scope) {
-            $outer_context->updateReferencesPossiblyFromConfusingScope(
-                $else_context,
-                $statements_analyzer,
-            );
-        }
+        // catch or a finally can reuse those of the body
+        $outer_context->updateReferencesPossiblyFromConfusingScope(
+            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
+                ? $old_else_context
+                : $else_context,
+            $statements_analyzer,
+        );
 
         return null;
     }
