@@ -95,6 +95,21 @@ final class CallMapGenerationTest extends TestCase
         );
     }
 
+    public function testVariadicTakenByAnOverloadIsNotAddedBack(): void
+    {
+        require_once dirname(__DIR__, 2) . '/bin/stubs/gen_callmap_utils.php';
+        new ProjectAnalyzer(new TestConfig(), new Providers(new FileProvider()));
+
+        $reflected = [0 => 'mixed', 'stream' => 'mixed', 'format' => 'string', '&...vars=' => 'mixed'];
+        $override = [0 => 'false|list<mixed>', 'stream' => 'resource', 'format' => 'string'];
+
+        self::assertSame($override, assertEntryParameters('fscanf', $reflected, $override, true));
+        self::assertSame(
+            $override + ['&...vars=' => 'mixed'],
+            assertEntryParameters('fscanf', $reflected, $override),
+        );
+    }
+
     public function testFailedImagePreventsMergingCallmaps(): void
     {
         if (PHP_OS_FAMILY === 'Windows') {
