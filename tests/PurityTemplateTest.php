@@ -4223,6 +4223,46 @@ final class PurityTemplateTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
+            'localeDisplayNameWithoutDisplayLocaleReadsTheDefaultLocale' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function language(string $locale): string|false {
+                        return Locale::getDisplayLanguage($locale);
+                    }',
+                'error_message' => 'The context is pure but method Locale::getDisplayLanguage requires read-globals',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlCalendarGetNowReadsTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function now(): float {
+                        return IntlCalendar::getNow();
+                    }',
+                'error_message' => 'The context is pure but method IntlCalendar::getNow requires time',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlCalendarFieldDifferenceChangesTheCalendar' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function years(IntlCalendar $calendar, float $until): int|false {
+                        return $calendar->fieldDifference($until, IntlCalendar::FIELD_YEAR);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intlcalFieldDifferenceChangesTheCalendar' => [
+                'code' => '<?php
+                    /** @psalm-mutation-free */
+                    function years(IntlCalendar $calendar, float $until): int|false {
+                        return intlcal_field_difference($calendar, $until, IntlCalendar::FIELD_YEAR);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'firstClassCallableOfPurityPolymorphicFunctionIsImpure' => [
                 'code' => '<?php
                     /**

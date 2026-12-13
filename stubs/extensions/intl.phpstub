@@ -113,18 +113,23 @@ class NumberFormatter
 
     public function formatCurrency(float $amount, string $currency): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getAttribute(int $attribute): false|float|int {}
 
     public function getErrorCode(): int {}
 
     public function getErrorMessage(): string {}
 
+    /** @psalm-capabilities read-props */
     public function getLocale(int $type = 0): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getPattern(): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getSymbol(int $symbol): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getTextAttribute(int $attribute): false|string {}
 
     /**
@@ -175,26 +180,35 @@ class IntlDateFormatter
      */
     public static function formatObject(DateTimeInterface|IntlCalendar $datetime, array|int|string|null $format = null, string|null $locale = null): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getCalendar(): false|int {}
 
+    /** @psalm-capabilities read-props */
     public function getCalendarObject(): IntlCalendar|false|null {}
 
+    /** @psalm-capabilities read-props */
     public function getDateType(): false|int {}
 
     public function getErrorCode(): int {}
 
     public function getErrorMessage(): string {}
 
+    /** @psalm-capabilities read-props */
     public function getLocale(int $type = 0): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getPattern(): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getTimeType(): false|int {}
 
+    /** @psalm-capabilities read-props */
     public function getTimeZone(): IntlTimeZone|false {}
 
+    /** @psalm-capabilities read-props */
     public function getTimeZoneId(): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function isLenient(): bool {}
 
     /**
@@ -260,16 +274,19 @@ class Collator
 
     public static function create(string $locale): Collator|null {}
 
+    /** @psalm-capabilities read-props */
     public function getAttribute(int $attribute): false|int {}
 
     public function getErrorCode(): int {}
 
     public function getErrorMessage(): string {}
 
+    /** @psalm-capabilities read-props */
     public function getLocale(int $type): false|string {}
 
     public function getSortKey(string $string): false|string {}
 
+    /** @psalm-capabilities read-props */
     public function getStrength(): int {}
 
     public function setAttribute(int $attribute, int $value): bool {}
@@ -300,55 +317,82 @@ class Locale
     public const ACTUAL_LOCALE = 0;
     public const VALID_LOCALE = 1;
 
+    /** @psalm-pure */
     public static function acceptFromHttp(string $header): false|string {}
 
+    /** @psalm-pure */
     public static function canonicalize(string $locale): string|null {}
 
     /**
      * @param array<array-key, mixed> $subtags
+     * @psalm-pure
      */
     public static function composeLocale(array $subtags): false|string {}
 
+    /** @psalm-pure */
     public static function filterMatches(string $languageTag, string $locale, bool $canonicalize = false): bool|null {}
 
     /**
      * @return array<array-key, mixed>|null
+     * @psalm-pure
      */
     public static function getAllVariants(string $locale): array|null {}
 
+    /** @psalm-capabilities read-globals */
     public static function getDefault(): string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayLanguage(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayName(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayRegion(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayScript(string $locale, string|null $displayLocale = null): false|string {}
 
+    /** @psalm-capabilities ($displayLocale is null ? read-globals : pure) */
     public static function getDisplayVariant(string $locale, string|null $displayLocale = null): false|string {}
 
     /**
      * @return array<array-key, mixed>|false|null
+     * @psalm-pure
      */
     public static function getKeywords(string $locale): array|false|null {}
 
+    /** @psalm-pure */
     public static function getPrimaryLanguage(string $locale): string|null {}
 
+    /** @psalm-pure */
     public static function getRegion(string $locale): string|null {}
 
+    /** @psalm-pure */
     public static function getScript(string $locale): string|null {}
 
     /**
      * @param array<array-key, mixed> $languageTag
+     * @psalm-pure
      */
     public static function lookup(array $languageTag, string $locale, bool $canonicalize = false, string|null $defaultLocale = null): string|null {}
 
     /**
      * @return array<array-key, mixed>|null
+     * @psalm-pure
      */
     public static function parseLocale(string $locale): array|null {}
 
+    /** @psalm-pure */
+    public static function isRightToLeft(string $locale): bool {}
+
+    /** @psalm-pure */
+    public static function addLikelySubtags(string $locale): false|string {}
+
+    /** @psalm-pure */
+    public static function minimizeSubtags(string $locale): false|string {}
+
+    /** @psalm-capabilities write-globals */
     public static function setDefault(string $locale): true {}
 }
 

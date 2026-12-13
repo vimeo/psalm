@@ -44,14 +44,76 @@ use const PHP_VERSION_ID;
 final class Reflection
 {
     /**
-     * Builtin methods known to have no effect. Creating or rebinding a closure is not an effect:
+     * What the builtin methods that aren't impure may do. Creating or rebinding a closure is not an effect:
      * what the closure does is carried by its type, which ClosureReturnTypeProvider keeps.
+     *
+     * The getErrorCode() and getErrorMessage() of the intl classes are left out: the other getters change what
+     * they return, so their results may not be memoized.
      */
-    private const PURE_METHODS = [
-        'datetimezone::__construct' => true,
-        'closure::bind' => true,
-        'closure::bindto' => true,
-        'closure::fromcallable' => true,
+    private const METHOD_CAPABILITIES = [
+        'closure::bind' => Capabilities::NONE,
+        'closure::bindto' => Capabilities::NONE,
+        'closure::fromcallable' => Capabilities::NONE,
+        'datetimezone::__construct' => Capabilities::NONE,
+        'intlcalendar::after' => Capabilities::READ_PROPS,
+        'intlcalendar::before' => Capabilities::READ_PROPS,
+        'intlcalendar::equals' => Capabilities::READ_PROPS,
+        'intlcalendar::get' => Capabilities::READ_PROPS,
+        'intlcalendar::getactualmaximum' => Capabilities::READ_PROPS,
+        'intlcalendar::getactualminimum' => Capabilities::READ_PROPS,
+        'intlcalendar::getavailablelocales' => Capabilities::NONE,
+        'intlcalendar::getdayofweektype' => Capabilities::READ_PROPS,
+        'intlcalendar::getfirstdayofweek' => Capabilities::READ_PROPS,
+        'intlcalendar::getgreatestminimum' => Capabilities::READ_PROPS,
+        'intlcalendar::getkeywordvaluesforlocale' => Capabilities::NONE,
+        'intlcalendar::getleastmaximum' => Capabilities::READ_PROPS,
+        'intlcalendar::getlocale' => Capabilities::READ_PROPS,
+        'intlcalendar::getmaximum' => Capabilities::READ_PROPS,
+        'intlcalendar::getminimaldaysinfirstweek' => Capabilities::READ_PROPS,
+        'intlcalendar::getminimum' => Capabilities::READ_PROPS,
+        'intlcalendar::getnow' => Capabilities::TIME,
+        'intlcalendar::getrepeatedwalltimeoption' => Capabilities::READ_PROPS,
+        'intlcalendar::getskippedwalltimeoption' => Capabilities::READ_PROPS,
+        'intlcalendar::gettime' => Capabilities::READ_PROPS,
+        'intlcalendar::gettimezone' => Capabilities::READ_PROPS,
+        'intlcalendar::gettype' => Capabilities::READ_PROPS,
+        'intlcalendar::getweekendtransition' => Capabilities::READ_PROPS,
+        'intlcalendar::indaylighttime' => Capabilities::READ_PROPS,
+        'intlcalendar::isequivalentto' => Capabilities::READ_PROPS,
+        'intlcalendar::islenient' => Capabilities::READ_PROPS,
+        'intlcalendar::isset' => Capabilities::READ_PROPS,
+        'intlcalendar::isweekend' => Capabilities::READ_PROPS,
+        'intlcalendar::todatetime' => Capabilities::READ_PROPS,
+        'intlgregoriancalendar::getgregorianchange' => Capabilities::READ_PROPS,
+        'intlgregoriancalendar::isleapyear' => Capabilities::READ_PROPS,
+        'intltimezone::countequivalentids' => Capabilities::NONE,
+        'intltimezone::createdefault' => Capabilities::READ_GLOBALS,
+        'intltimezone::createenumeration' => Capabilities::NONE,
+        'intltimezone::createtimezone' => Capabilities::NONE,
+        'intltimezone::createtimezoneidenumeration' => Capabilities::NONE,
+        'intltimezone::fromdatetimezone' => Capabilities::NONE,
+        'intltimezone::getcanonicalid' => Capabilities::WRITE_REFS,
+        'intltimezone::getdisplayname' => Capabilities::READ_PROPS | Capabilities::READ_GLOBALS,
+        'intltimezone::getdstsavings' => Capabilities::READ_PROPS,
+        'intltimezone::getequivalentid' => Capabilities::NONE,
+        'intltimezone::getgmt' => Capabilities::NONE,
+        'intltimezone::getianaid' => Capabilities::NONE,
+        'intltimezone::getid' => Capabilities::READ_PROPS,
+        'intltimezone::getidforwindowsid' => Capabilities::NONE,
+        'intltimezone::getoffset' => Capabilities::READ_PROPS | Capabilities::WRITE_REFS,
+        'intltimezone::getrawoffset' => Capabilities::READ_PROPS,
+        'intltimezone::getregion' => Capabilities::NONE,
+        'intltimezone::gettzdataversion' => Capabilities::NONE,
+        'intltimezone::getunknown' => Capabilities::NONE,
+        'intltimezone::getwindowsid' => Capabilities::NONE,
+        'intltimezone::hassamerules' => Capabilities::READ_PROPS,
+        'intltimezone::todatetimezone' => Capabilities::READ_PROPS,
+        'intltimezone::usedaylighttime' => Capabilities::READ_PROPS,
+        'messageformatter::getlocale' => Capabilities::READ_PROPS,
+        'messageformatter::getpattern' => Capabilities::READ_PROPS,
+        'normalizer::getrawdecomposition' => Capabilities::NONE,
+        'normalizer::isnormalized' => Capabilities::NONE,
+        'normalizer::normalize' => Capabilities::NONE,
     ];
 
     /**
@@ -324,11 +386,8 @@ final class Reflection
         $storage->abstract = $method->isAbstract();
         $storage->final = $method->isFinal() || $declaring_class->isFinal();
 
-        if (isset(self::PURE_METHODS[$fq_class_name_lc . '::' . $method_name_lc])) {
-            $storage->capabilities = Capabilities::NONE;
-        } else {
-            $storage->capabilities = Capabilities::ALL;
-        }
+        $storage->capabilities = self::METHOD_CAPABILITIES[$fq_class_name_lc . '::' . $method_name_lc]
+            ?? Capabilities::ALL;
 
         $class_storage->declaring_method_ids[$method_name_lc] = new MethodIdentifier(
             $declaring_class->name,

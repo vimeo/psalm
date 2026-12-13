@@ -254,6 +254,120 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'intlGettersOfAnObject' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function calendar(IntlCalendar $calendar, IntlGregorianCalendar $gregorian): array {
+                        return [
+                            $calendar->getTime(),
+                            $calendar->get(IntlCalendar::FIELD_YEAR),
+                            $calendar->getTimeZone(),
+                            $calendar->before($gregorian),
+                            $gregorian->getTime(),
+                            $gregorian->isLeapYear(2024),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function timeZone(IntlTimeZone $zone, IntlTimeZone $other): array {
+                        return [
+                            $zone->getRawOffset(),
+                            $zone->getID(),
+                            $zone->useDaylightTime(),
+                            $zone->getDSTSavings(),
+                            $zone->hasSameRules($other),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function formatters(
+                        IntlDateFormatter $date,
+                        NumberFormatter $number,
+                        Collator $collator,
+                        MessageFormatter $message
+                    ): array {
+                        return [
+                            $date->getPattern(),
+                            $date->getTimeZoneId(),
+                            $number->getPattern(),
+                            $number->getSymbol(NumberFormatter::CURRENCY_SYMBOL),
+                            $collator->getStrength(),
+                            $message->getPattern(),
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intlStaticMethodsReadingTheirArguments' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function locale(string $locale): array {
+                        return [
+                            Locale::getRegion($locale),
+                            Locale::getPrimaryLanguage($locale),
+                            Locale::getScript($locale),
+                            Locale::parseLocale($locale),
+                            Locale::getDisplayLanguage($locale, "en"),
+                            Locale::isRightToLeft($locale),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function timeZone(string $id): array {
+                        return [
+                            IntlTimeZone::createTimeZone($id),
+                            IntlTimeZone::getRegion($id),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function normalize(string $string): string|false {
+                        return Normalizer::normalize($string);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'intlGettersAreReadAgainAfterAChange' => [
+                'code' => '<?php
+                    function calendar(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            $calendar->setTime(1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function procedural(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            intlcal_set_time($calendar, 1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                        if ($calendar->getTime() === 2.0) {
+                            intlcal_field_difference($calendar, 86400000.0, IntlCalendar::FIELD_DATE);
+                            if ($calendar->getTime() === 86400000.0) {
+                                echo "advanced";
+                            }
+                        }
+                    }
+
+                    function errors(IntlTimeZone $zone): void {
+                        if ($zone->getErrorCode() !== 0) {
+                            return;
+                        }
+                        echo (string) $zone->getDisplayName(false, 99);
+                        if ($zone->getErrorCode() !== 0) {
+                            echo "failed";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'sortFunctionPure' => [
                 'code' => '<?php
                     /**
