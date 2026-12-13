@@ -788,6 +788,19 @@ final class ReferenceConstraintTest extends TestCase
                         $set();
                     }
 
+                    function localClosuresReturningIt(int &$i): void {
+                        $get = function () use (&$i): array {
+                            return [&$i];
+                        };
+                        $get();
+                        $generate = function () use (&$i): Generator {
+                            $i = 4;
+                            yield 1;
+                        };
+                        foreach ($generate() as $_) {
+                        }
+                    }
+
                     function boundGlobalAndStatic(int &$i): void {
                         /** @var int $bound_global */
                         global $bound_global;
@@ -831,7 +844,10 @@ final class ReferenceConstraintTest extends TestCase
                         $e = 0;
                         otherScopes($e);
                         $e = "a";
-                        echo $a . $b . $c . $d . $e;
+                        $f = 0;
+                        localClosuresReturningIt($f);
+                        $f = "a";
+                        echo $a . $b . $c . $d . $e . $f;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment'],
@@ -2443,7 +2459,6 @@ final class ReferenceConstraintTest extends TestCase
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $alias = &$i;
@@ -2454,15 +2469,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughALocalArrayLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $items = [&$i];
@@ -2473,15 +2487,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughAnItemOfALocalArrayLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $items = [];
@@ -2493,15 +2506,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughALocalClosureLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $get = function () use (&$i): int {
@@ -2514,15 +2526,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughANestedClosureLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $keep = function () use (&$i): void {
@@ -2535,15 +2546,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughATernaryLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $this->value = rand(0, 1) ? [&$i] : [];
@@ -2553,8 +2563,8 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughACoalesceLimitsTheVariable' => [
@@ -2572,14 +2582,13 @@ final class ReferenceConstraintTest extends TestCase
                     (new A())->keep($x);
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughAnObjectLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             $this->value = new ArrayObject([&$i]);
@@ -2589,15 +2598,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughAStaticVariableLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             static $items = [];
@@ -2608,15 +2616,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughAGlobalVariableLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             global $items;
@@ -2627,15 +2634,14 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughALoopLimitsTheVariable' => [
                 'code' => '<?php
                     final class A {
                         public mixed $value = null;
-                        public mixed $other = null;
 
                         public function keep(int &$i): void {
                             foreach ([1, 2] as $_) {
@@ -2650,8 +2656,98 @@ final class ReferenceConstraintTest extends TestCase
                     $x = 5;
                     (new A())->keep($x);
                     $x = "a";',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAReferenceToAPropertyLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+
+                        public function keep(int &$i): void {
+                            $items = &$this->value;
+                            $items["a"] = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAReferenceToAStaticPropertyLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public static array $items = [];
+
+                        public function keep(int &$i): void {
+                            $items = &self::$items;
+                            $items["a"] = &$i;
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAForeachOverAPropertyLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        /** @var list<array> */
+                        public array $rows = [];
+
+                        public function keep(int &$i): void {
+                            foreach ($this->rows as &$row) {
+                                $row["a"] = &$i;
+                            }
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughACastLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+
+                        public function keep(int &$i): void {
+                            $this->value = (object) ["a" => &$i];
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceKeptThroughAChainedAssignmentLimitsTheVariable' => [
+                'code' => '<?php
+                    final class A {
+                        public mixed $value = null;
+
+                        public function keep(int &$i): void {
+                            $this->value = $items = [&$i];
+                        }
+                    }
+
+                    $x = 5;
+                    (new A())->keep($x);
+                    $x = "a";',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:21',
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptThroughAMatchLimitsTheVariable' => [
@@ -2669,7 +2765,7 @@ final class ReferenceConstraintTest extends TestCase
                     $items = (new A())->match($x, 1);
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptInAGeneratorLimitsTheVariable' => [
@@ -2684,7 +2780,7 @@ final class ReferenceConstraintTest extends TestCase
                     $generator = generate($x);
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptInAnotherByRefParameterLimitsTheVariable' => [
@@ -2698,7 +2794,7 @@ final class ReferenceConstraintTest extends TestCase
                     keep($x, $items);
                     $x = "a";',
                 'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:21',
-                'error_levels' => ['MixedAssignment', 'MixedArrayAssignment', 'MissingClosureReturnType', 'MixedPropertyTypeCoercion'],
+                'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'referenceKeptInAReturnedClosureLimitsTheVariable' => [
