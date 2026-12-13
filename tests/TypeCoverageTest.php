@@ -48,6 +48,34 @@ final class TypeCoverageTest extends TestCase
     public static function providerSameCounts(): array
     {
         return [
+            'interpolationOfSeveralPartsAsOfOne' => [
+                '<?php
+                    function f(string $a, int $b, string $c): string {
+                        return "x $a y $b z $c";
+                    }',
+                '<?php
+                    function f(string $a, int $b, string $c): string {
+                        return "x $a";
+                    }',
+            ],
+            'interpolationWithAMixedPartAsOfTheMixedPartOnly' => [
+                '<?php
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     */
+                    function f($m, string $a, int $b): string {
+                        return "x $a y $m z $b";
+                    }',
+                '<?php
+                    /**
+                     * @param mixed $m
+                     * @psalm-suppress MixedOperand
+                     */
+                    function f($m, string $a, int $b): string {
+                        return "x $m";
+                    }',
+            ],
             'foreachOverIteratorAsOverList' => [
                 '<?php
                     /**
