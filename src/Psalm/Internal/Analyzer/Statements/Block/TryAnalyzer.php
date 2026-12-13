@@ -563,6 +563,17 @@ final class TryAnalyzer
 
                 // what a catch that goes on assigns is possibly assigned after the try
                 $context->possibly_assigned_var_ids += $catch_context->possibly_assigned_var_ids;
+
+                // an exception thrown after this try takes them to the catches around it, even from a branch that never
+                // reaches the end of their body
+                foreach (array_intersect_key($catch_context->vars_in_scope, $changed_var_ids) as $var_id => $type) {
+                    for ($scope = $outer_try_scope; $scope !== null; $scope = $scope->outer) {
+                        $scope->overwritten_parent_nodes[$var_id] = [
+                            ...($scope->overwritten_parent_nodes[$var_id] ?? []),
+                            ...$type->parent_nodes,
+                        ];
+                    }
+                }
             } else {
                 // a catch that leaves still runs the finally block, but the code after the try is not reached from it
                 $finally_vars_possibly_in_scope += $catch_context->vars_possibly_in_scope;

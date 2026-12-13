@@ -1502,6 +1502,35 @@ final class UnusedVariableTest extends TestCase
                 'ignored_issues' => ['PossiblyUndefinedVariable'],
                 'php_version' => '8.0',
             ],
+            'variableABranchThatThrowsInANestedTryAssignsIsUsedInTheOuterCatch' => [
+                'code' => '<?php
+                    function risky(): void {
+                        if (rand(0, 1) === 1) {
+                            throw new LogicException();
+                        }
+                    }
+
+                    function load(string $name): void {
+                        try {
+                            if ($name !== "") {
+                                try {
+                                    if ($name === "get") {
+                                        $name = "other";
+                                        throw new RuntimeException();
+                                    }
+                                } catch (RuntimeException $e) {
+                                }
+
+                                risky();
+                                return;
+                            }
+                        } catch (LogicException $e) {
+                            echo $name;
+                        }
+                    }
+
+                    load((string) getmypid());',
+            ],
             'tryCatchWithUseInIf' => [
                 'code' => '<?php
                     function example_string() : string {
