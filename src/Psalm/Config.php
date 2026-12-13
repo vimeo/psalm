@@ -1074,7 +1074,6 @@ final class Config
 
             $old_dom_document = $dom_document;
             $old_file_contents = $old_dom_document->saveXML();
-            assert($old_file_contents !== false && $old_file_contents !== '');
             $dom_document = self::loadDomDocument($base_dir, $old_file_contents);
         }
 

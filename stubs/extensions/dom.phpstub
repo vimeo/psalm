@@ -577,7 +577,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function saveHTMLFile(string $filename) {}
 
     /**
-     * @return string|false
+     * @return ($node is null ? ($options is 0 ? non-empty-string|false : string|false) : string|false)
      * @psalm-ignore-falsable-return
      * @psalm-capabilities read-props
      * @psalm-flow ($node) -> return

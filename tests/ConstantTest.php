@@ -76,6 +76,7 @@ final class ConstantTest extends TestCase
             'ZLIB_VERSION' => 'non-empty-string',
             'GD_EXTRA_VERSION' => 'string',
             'PHP_SBINDIR' => 'string',
+            'PHP_OS_FAMILY' => "'BSD'|'Darwin'|'Linux'|'Solaris'|'Unknown'|'Windows'",
             'GD_BUNDLED' => 'int<0, 1>',
             'PCRE_JIT_SUPPORT' => 'bool',
             'ZEND_DEBUG_BUILD' => 'bool',
@@ -92,6 +93,29 @@ final class ConstantTest extends TestCase
 
         foreach ($types as $const_name => $type) {
             // some depend on the extensions, the version or the OS of the PHP running the tests
+            if (defined($const_name)) {
+                $this->assertSame(
+                    $type,
+                    ConstFetchAnalyzer::getGlobalConstType($codebase, $const_name, $const_name)?->getId(),
+                    $const_name,
+                );
+            }
+        }
+    }
+
+    public function testPasswordConstantsAreIntsBeforePhp74(): void
+    {
+        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $codebase = $this->project_analyzer->getCodebase();
+        $types = [
+            'PASSWORD_DEFAULT' => '1',
+            'PASSWORD_BCRYPT' => '1',
+            'PASSWORD_ARGON2I' => '2',
+            'PASSWORD_ARGON2ID' => '3',
+        ];
+
+        foreach ($types as $const_name => $type) {
+            // Argon2 is optional when building PHP
             if (defined($const_name)) {
                 $this->assertSame(
                     $type,
@@ -2011,6 +2035,17 @@ final class ConstantTest extends TestCase
                     '$size===' => '4|8',
                     '$smallest===' => '5',
                 ],
+            ],
+            'phpOsFamilyCanBeAixSincePhp86' => [
+                'code' => '<?php
+                    $family = PHP_OS_FAMILY;
+                    $is_aix = $family === "AIX";',
+                'assertions' => [
+                    '$family===' => "'AIX'|'BSD'|'Darwin'|'Linux'|'Solaris'|'Unknown'|'Windows'",
+                    '$is_aix===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.6',
             ],
             'unqualifiedNativeConstantFallsBackToGlobalInNamespace' => [
                 'code' => '<?php
