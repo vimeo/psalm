@@ -38,8 +38,7 @@ final class InterpreterArguments
         'fish' => self::COMMAND,
         'ksh' => self::COMMAND,
         'mksh' => self::COMMAND,
-        'powershell' => self::POWERSHELL_COMMAND,
-        'pwsh' => self::POWERSHELL_COMMAND,
+        'pwsh' => '~^(--?|/)(c|e$|ec|en)~i',
         'runuser' => self::COMMAND,
         'sh' => self::COMMAND,
         'su' => self::COMMAND,
@@ -70,14 +69,13 @@ final class InterpreterArguments
 
     // the one letter options may be joined (`-lc`, `-ne`)
     private const COMMAND = '/^-([a-zA-Z]*c[a-zA-Z]*|-.*command)$/i';
-    private const POWERSHELL_COMMAND = '~^(--?|/)(c|e$|ec|en)~i';
     // not the library of `ruby -rdate`
     private const CODE = '/^-([a-qs-zA-Z0-9]*[eE]|-(eval|print))$/';
     private const NODE_CODE = '/^-([a-zA-Z]*[ep]|-(eval|print))$/';
     private const PYTHON_CODE = '/^-[a-zA-Z]*c$/';
 
     /** The programs whose first argument isn't a script getting the next ones, even if it isn't an option */
-    private const WITHOUT_SCRIPT = ['cmd', 'deno', 'powershell', 'pwsh', 'runuser', 'su'];
+    private const WITHOUT_SCRIPT = ['cmd', 'deno', 'pwsh', 'runuser', 'su'];
 
     /**
      * The offsets of the elements of the list an interpreter may run, unless they are literals, with the taints they
@@ -123,7 +121,8 @@ final class InterpreterArguments
      */
     private static function getFirstRunOffset(TKeyedArray $list, int $offset, string $name): ?int
     {
-        if ($name === 'ssh') {
+        // Windows PowerShell runs its arguments as a command without any option too
+        if ($name === 'ssh' || $name === 'powershell') {
             return $offset;
         }
 
@@ -136,40 +135,13 @@ final class InterpreterArguments
             return null;
         }
 
-        if ($option === self::POWERSHELL_COMMAND && self::isPowerShellScript($list, $offset)) {
-            return null;
-        }
-
         for ($i = $offset; isset($list->properties[$i]); $i++) {
             if (self::mayMatch($list, $i, $option)) {
                 return $i + 1;
             }
         }
 
-        // Windows PowerShell runs its arguments as a command without the option too
-        return $name === 'powershell' ? $offset : null;
-    }
-
-    /**
-     * Whether PowerShell is given a script with -File, the next arguments being those of the script. After an argument
-     * that may be a command, -File is an option of it.
-     *
-     * @psalm-pure
-     */
-    private static function isPowerShellScript(TKeyedArray $list, int $offset): bool
-    {
-        while (self::mayMatch($list, $offset, '~^[-/]~')
-            && !self::mayMatch($list, $offset, self::POWERSHELL_COMMAND)
-        ) {
-            if (self::mayMatch($list, $offset, '~^(--?|/)f(i(le?)?)?$~i')) {
-                return true;
-            }
-
-            // -ExecutionPolicy, -WindowStyle and -WorkingDirectory are followed by a value
-            $offset += self::mayMatch($list, $offset, '~^(--?|/)(ep|ex|w)~i') ? 2 : 1;
-        }
-
-        return false;
+        return null;
     }
 
     /**
