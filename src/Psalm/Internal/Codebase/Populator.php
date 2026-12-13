@@ -116,7 +116,11 @@ final class Populator
     ) {
     }
 
-    public function populateCodebase(): void
+    /**
+     * @param bool $types_are_shared whether the processes that scanned the files shared the types of their storages
+     *        (see ShutdownScannerTask)
+     */
+    public function populateCodebase(bool $types_are_shared = false): void
     {
         $this->progress->debug('ClassLikeStorage is populating' . "\n");
         Perf\Collector::step('populate.classlikes');
@@ -210,7 +214,13 @@ final class Populator
 
         Perf\Collector::step('populate.share_types');
 
-        $this->shareEqualTypes();
+        if (!$types_are_shared) {
+            self::shareEqualTypes(
+                $this->classlike_storage_provider->getNew(),
+                $this->file_storage_provider->getNew(),
+            );
+        }
+
         $this->shareEqualIdTables();
 
         ClassLikeStorageProvider::populated();
@@ -218,14 +228,20 @@ final class Populator
     }
 
     /**
-     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the populated
-     * methods, functions and properties share one instance per type instead of one per declaration
+     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the scanned
+     * methods, functions and properties share one instance per type instead of one per declaration.
+     *
+     * Scan workers do it before they send their storages: doing it in the main process leaves holes all over its
+     * memory, and each analysis worker then copies the pages whose holes it fills.
+     *
+     * @param array<string, ClassLikeStorage> $class_storages
+     * @param array<string, FileStorage> $file_storages
      */
-    private function shareEqualTypes(): void
+    public static function shareEqualTypes(array $class_storages, array $file_storages): void
     {
         $types = [];
 
-        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+        foreach ($class_storages as $class_storage) {
             foreach ($class_storage->methods as $method_storage) {
                 self::shareFunctionLikeTypes($method_storage, $types);
 
@@ -240,7 +256,7 @@ final class Populator
             }
         }
 
-        foreach ($this->file_storage_provider->getNew() as $file_storage) {
+        foreach ($file_storages as $file_storage) {
             foreach ($file_storage->functions as $function_storage) {
                 self::shareFunctionLikeTypes($function_storage, $types);
             }
