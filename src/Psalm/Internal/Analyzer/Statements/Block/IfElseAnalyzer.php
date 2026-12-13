@@ -256,6 +256,13 @@ final class IfElseAnalyzer
                 $else_rederived_var_ids,
             );
         }
+        // what the clauses said of a variable the condition assigned is about the value it had before
+        $else_context->clauses = FormulaGenerator::withoutClausesOfVarsAssignedIn(
+            $else_context->clauses,
+            $stmt->cond,
+            $context->self,
+            $statements_analyzer->node_data,
+        );
         $else_context->clauses = $if_scope->addNegatedClauses($else_context->clauses);
 
         // check the elseifs
