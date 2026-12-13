@@ -552,7 +552,6 @@
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_property_id]]></code>
       <code><![CDATA[$var_property_id]]></code>
     </RiskyTruthyFalsyComparison>
@@ -821,7 +820,6 @@
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/MethodCallAnalyzer.php">
     <ImplicitToStringCast>
       <code><![CDATA[$error_method_id]]></code>
-      <code><![CDATA[$error_method_id]]></code>
     </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$result->invalid_method_call_types[0]]]></code>
@@ -1013,11 +1011,6 @@
       <code><![CDATA[$context->calling_method_id]]></code>
       <code><![CDATA[$context->self]]></code>
       <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
-    </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Analyzer/Statements/Expression/IncDecExpressionAnalyzer.php">
-    <RiskyTruthyFalsyComparison>
       <code><![CDATA[$var_id]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1267,7 +1260,6 @@
       <code><![CDATA[!$extends]]></code>
       <code><![CDATA[$calling_method_id]]></code>
       <code><![CDATA[$found_generic_params]]></code>
-      <code><![CDATA[$old_method_id]]></code>
       <code><![CDATA[$source_file_path]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -2063,7 +2055,6 @@
     </ImplicitToStringCast>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$count]]></code>
-      <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>
       <code><![CDATA[$key]]></code>

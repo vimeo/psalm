@@ -36,6 +36,7 @@ use ReflectionReference;
 use RuntimeException;
 
 use function array_any;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
@@ -1928,6 +1929,55 @@ final class Context
                 $this->removeVarFromConflictingClauses($var_id);
             }
         }
+    }
+
+    /**
+     * Calculates the negations of the clauses, as filterClauses() does with those it keeps: the ones it keeps from now
+     * on are the same objects, which getClausesForNextOperand() tells from the new ones
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function calculateClauseNegations(): void
+    {
+        foreach ($this->clauses as $i => $clause) {
+            $this->clauses[$i] = $clause->calculateNegation();
+        }
+    }
+
+    /**
+     * The clauses of this context without those of $previous_clauses about a variable changed since
+     * $previous_remove_vars: inside a condition they are only marked as changed (see removeClausesOfVarsChangedIn()),
+     * but they don't hold for the operand evaluated next. calculateClauseNegations() is called before the clauses are
+     * taken.
+     *
+     * @param list<Clause> $previous_clauses
+     * @param array<string, int> $previous_remove_vars
+     * @return list<Clause>
+     */
+    public function getClausesForNextOperand(array $previous_clauses, array $previous_remove_vars): array
+    {
+        $changed_vars = array_diff_assoc($this->parent_remove_vars, $previous_remove_vars);
+
+        if ($changed_vars === []) {
+            return $this->clauses;
+        }
+
+        $clauses = [];
+
+        foreach ($this->clauses as $clause) {
+            // an equal clause that isn't the same object was added by an assignment, about the new value
+            if (in_array($clause, $previous_clauses, true)) {
+                foreach ($changed_vars as $var_id => $_) {
+                    if (self::filterClauses($var_id, [$clause]) === []) {
+                        continue 2;
+                    }
+                }
+            }
+
+            $clauses[] = $clause;
+        }
+
+        return $clauses;
     }
 
     /**
