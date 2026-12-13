@@ -6642,17 +6642,17 @@ return array (
   ),
   'decbin' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'dechex' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'decoct' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'define' => 
@@ -36989,7 +36989,7 @@ return array (
   ),
   'number_format' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'float',
     'decimals=' => 'int',
     'decimal_separator=' => 'null|string',
@@ -50239,7 +50239,7 @@ return array (
   ),
   'serialize' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'value' => 'mixed',
   ),
   'serverrequest::withinput' => 
@@ -50699,7 +50699,7 @@ return array (
   ),
   'sha1' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'string' => 'string',
     'binary=' => 'bool',
   ),
@@ -55915,7 +55915,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'object' => 'object',
   ),
   'spl_object_id' => 
