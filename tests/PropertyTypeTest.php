@@ -154,7 +154,7 @@ final class PropertyTypeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
-    public function testMagicGetterThatForgetsPropertiesKeepsWhatPropertyExistsFound(): void
+    public function testMagicMethodsThatForgetPropertiesKeepWhatPropertyExistsFound(): void
     {
         Config::getInstance()->remember_property_assignments_after_call = false;
         $this->project_analyzer->setPhpVersion('8.1', 'tests');
@@ -182,6 +182,28 @@ final class PropertyTypeTest extends TestCase
 
                         echo gettype($this->zz);
                     }
+
+                    public function readBoth(): void {
+                        if (property_exists($this, "yy") && property_exists($this, "zz")) {
+                            echo gettype($this->yy);
+                            echo gettype($this->zz);
+                        }
+                    }
+                }
+
+                class S {
+                    private int $writes = 0;
+
+                    public function __set(string $name, mixed $value): void {
+                        $this->writes++;
+                    }
+
+                    public function writeBoth(): void {
+                        if (property_exists($this, "yy") && property_exists($this, "zz")) {
+                            $this->yy = 1;
+                            $this->zz = 1;
+                        }
+                    }
                 }
 
                 class Holder {
@@ -190,6 +212,43 @@ final class PropertyTypeTest extends TestCase
 
                     public function read(): mixed {
                         return $this->a && property_exists($this->a, "zz") ? $this->a->zz : null;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testPropertyExistsGuardsTheWriteAfterSeveralReadsWhenUnusedVariablesAreReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A {
+                    private int $reads = 0;
+
+                    public function __get(string $name): mixed {
+                        $this->reads++;
+
+                        return $name;
+                    }
+
+                    public function afterPropertyExists(): void {
+                        if (property_exists($this, "zz")) {
+                            echo gettype($this->zz);
+                            echo gettype($this->zz);
+                            $this->zz = 1;
+                        }
+                    }
+
+                    public function afterIsset(): void {
+                        if (isset($this->zz)) {
+                            echo gettype($this->zz);
+                            $this->zz = 1;
+                        }
                     }
                 }',
         );

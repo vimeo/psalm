@@ -464,7 +464,6 @@ final class AtomicPropertyFetchAnalyzer
             $property_id,
             $has_magic_getter,
             $stmt_var_id,
-            $var_id,
             $naive_property_exists,
             $is_property_of_self_on_child,
             $override_property_visibility,
@@ -762,7 +761,6 @@ final class AtomicPropertyFetchAnalyzer
         string &$property_id,
         bool &$has_magic_getter,
         ?string $stmt_var_id,
-        ?string $var_id,
         bool $naive_property_exists,
         bool $is_property_of_self_on_child,
         bool $override_property_visibility,
@@ -810,8 +808,6 @@ final class AtomicPropertyFetchAnalyzer
                 return false;
             }
 
-            $context_before_call = $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : null;
-
             $fake_method_call_type = self::analyzeMagicGetterCall(
                 $statements_analyzer,
                 $stmt,
@@ -819,10 +815,6 @@ final class AtomicPropertyFetchAnalyzer
                 $lhs_type_part,
                 $prop_name,
             );
-
-            if ($var_id !== null && $context_before_call !== null) {
-                $context->keepFoundProperty($var_id, $context_before_call);
-            }
 
             if ($fake_method_call_type) {
                 $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -906,10 +898,13 @@ final class AtomicPropertyFetchAnalyzer
             $statements_analyzer->addSuppressedIssues(['InternalMethod']);
         }
 
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is read directly: the call changes nothing
+            $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : $context,
             false,
         );
 
