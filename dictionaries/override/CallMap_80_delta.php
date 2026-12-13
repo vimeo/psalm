@@ -4119,12 +4119,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'decimal_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'int',
       ),
     ),
@@ -4132,12 +4132,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'decimal_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'int',
       ),
     ),
@@ -4145,12 +4145,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'decimal_number' => 'int',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'int',
       ),
     ),
@@ -21587,7 +21587,7 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'number' => 'float',
         'num_decimal_places=' => 'int',
         'dec_separator=' => 'mixed',
@@ -21595,7 +21595,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'num' => 'float',
         'decimals=' => 'int',
         'decimal_separator=' => 'null|string',
@@ -32019,12 +32019,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'var' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-empty-string',
         'value' => 'mixed',
       ),
     ),
@@ -32369,13 +32369,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'str' => 'string',
         'raw_output=' => 'bool',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'string' => 'string',
         'binary=' => 'bool',
       ),
@@ -35231,12 +35231,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'obj' => 'object',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'object' => 'object',
       ),
     ),
