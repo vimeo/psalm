@@ -4964,6 +4964,15 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'firstClassBuiltinWithOptionalCallableParameter' => [
+                'code' => '<?php
+                    /** @param callable(string, string=):bool $cb */
+                    function takes(callable $cb): void {}
+                    takes(str_contains(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'firstClassCallablesAcceptingExtraArguments' => [
                 'code' => '<?php
                     /** @param callable(int, string):mixed $cb */
