@@ -439,6 +439,44 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @param Repository<Version> $repository */
                     function f(Repository $repository): void {}',
             ],
+            'templateBoundedByItselfMayBeLeftOutInTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /**
+                     * @param Repository $b
+                     * @param list<Repository> $list
+                     * @param class-string<Repository> $class
+                     */
+                    function f(Repository $a, object $b, array $list, string $class): void {}',
+            ],
+            'templateBoundedByItselfLeftOutInExtendsIsOnlyMissing' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    final class ChildRepository extends Repository {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsFilledInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, int> */
+                    final class Child extends Base {}',
+            ],
             'templatesBoundedByEachOtherAreFilledInExtendsAndParams' => [
                 'code' => '<?php
                     /** @template E */
@@ -8805,6 +8843,18 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @extends Repository<Other> */
                     final class OtherRepository extends Repository {}',
                 'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:33 - Extended template param T expects type Comparable<Other>, type Other given',
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, string> */
+                    final class Child extends Base {}',
+                'error_message' => 'Extended template param TVal expects type int, type string given',
             ],
             'templateBoundedByItselfIsEnforcedInParams' => [
                 'code' => '<?php

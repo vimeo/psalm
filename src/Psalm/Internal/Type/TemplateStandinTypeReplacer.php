@@ -1529,6 +1529,8 @@ final class TemplateStandinTypeReplacer
         Union $bound,
         TemplateResult $template_result,
         Union $input_type,
+        int $depth,
+        ?int $input_arg_offset,
     ): ?Union {
         if (!self::isBoundedByItself($template, $bound, $template_result)) {
             return null;
@@ -1546,18 +1548,24 @@ final class TemplateStandinTypeReplacer
 
         $inferred_bounds = $template_result->lower_bounds[$template->param_name][$template->defining_class] ?? [];
         $candidate_types = [];
+        $joined_type = null;
 
         if ($inferred_bounds) {
             $candidate_types[] = self::getMostSpecificTypeFromBounds($inferred_bounds, $codebase);
 
             // a covariant argument holds any of the types: `T` of `array<T>|string` is the array and each one in it
-            $joined_type = $input_type;
+            if (array_all(
+                $inferred_bounds,
+                static fn(TemplateBound $inferred_bound): bool => $inferred_bound->equality_bound_classlike === null,
+            )) {
+                $joined_type = $input_type;
 
-            foreach ($inferred_bounds as $inferred_bound) {
-                $joined_type = Type::combineUnionTypes($joined_type, $inferred_bound->type, $codebase);
+                foreach ($inferred_bounds as $inferred_bound) {
+                    $joined_type = Type::combineUnionTypes($joined_type, $inferred_bound->type, $codebase);
+                }
+
+                $candidate_types[] = $joined_type;
             }
-
-            $candidate_types[] = $joined_type;
         }
 
         $candidate_types[] = $input_type;
@@ -1575,6 +1583,12 @@ final class TemplateStandinTypeReplacer
             }
 
             if (UnionTypeComparator::isContainedBy($codebase, $input_type, $candidate_type)) {
+                if ($candidate_type === $joined_type) {
+                    $template_result->lower_bounds[$template->param_name][$template->defining_class] = [
+                        new TemplateBound($joined_type, $depth, $input_arg_offset),
+                    ];
+                }
+
                 return $own_bound;
             }
 
@@ -1601,6 +1615,7 @@ final class TemplateStandinTypeReplacer
 
     /**
      * @param array<string, true> $visited
+     * @psalm-capabilities read-props
      */
     private static function isBoundedByItself(
         TTemplateParam $template,
@@ -1844,6 +1859,8 @@ final class TemplateStandinTypeReplacer
                     self::expandBound($codebase, $template_type, $template_result, $calling_class),
                     $template_result,
                     $input_type,
+                    $depth,
+                    $input_arg_offset,
                 )) !== null
             ) {
                 $as = $own_bound;
@@ -2254,28 +2271,16 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($generic_param) {
-                $template_type = $template_result->template_types
-                    [$atomic_type->param_name]
-                    [$atomic_type->defining_class];
-
-                $own_bound = self::replaceInOwnBound(
+                $atomic_types = self::getClassStringsOfOwnBound(
                     $codebase,
-                    new TTemplateParam($atomic_type->param_name, $template_type, $atomic_type->defining_class),
-                    self::expandBound($codebase, $template_type, $template_result, $calling_class),
+                    $atomic_type,
                     $template_result,
                     $generic_param,
+                    $calling_class,
+                    $depth,
+                    $input_arg_offset,
                 );
 
-                if ($own_bound?->isSingleAtomic()) {
-                    $own_bound_atomic_type = $own_bound->getSingleAtomic();
-
-                    if ($own_bound_atomic_type instanceof TNamedObject) {
-                        $as_type = $own_bound_atomic_type;
-                    }
-                }
-            }
-
-            if ($generic_param) {
                 if (isset($template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class])
                     && !self::isConstraintFallbackOnly(
                         $template_result->lower_bounds[$atomic_type->param_name][$atomic_type->defining_class],
@@ -2350,6 +2355,36 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The class-strings `class-string<T>` takes when `T` is bounded by itself and stands for the given type, or none
+     * for any other bound, see replaceInOwnBound()
+     *
+     * @return list<TClassString>
+     */
+    private static function getClassStringsOfOwnBound(
+        Codebase $codebase,
+        TTemplateParamClass $template_class,
+        TemplateResult $template_result,
+        Union $type,
+        ?string $calling_class,
+        int $depth,
+        ?int $input_arg_offset,
+    ): array {
+        $bound = $template_result->template_types[$template_class->param_name][$template_class->defining_class];
+
+        $own_bound = self::replaceInOwnBound(
+            $codebase,
+            new TTemplateParam($template_class->param_name, $bound, $template_class->defining_class),
+            self::expandBound($codebase, $bound, $template_result, $calling_class),
+            $template_result,
+            $type,
+            $depth,
+            $input_arg_offset,
+        );
+
+        return $own_bound === null ? [] : self::getClassStringsOfClasses($own_bound);
+    }
+
+    /**
      * The class-strings of a bound made of several classes, or none if it is anything else
      *
      * @return list<TClassString>
@@ -2361,9 +2396,18 @@ final class TemplateStandinTypeReplacer
             return [];
         }
 
+        return self::getClassStringsOfClasses($bound);
+    }
+
+    /**
+     * @return list<TClassString> none if the type is not only made of classes
+     * @psalm-pure
+     */
+    private static function getClassStringsOfClasses(Union $type): array
+    {
         $class_strings = [];
 
-        foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
+        foreach ($type->getAtomicTypes() as $bound_atomic_type) {
             if (!$bound_atomic_type instanceof TNamedObject) {
                 return [];
             }

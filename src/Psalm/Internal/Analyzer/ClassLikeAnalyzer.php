@@ -54,7 +54,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
-use function array_diff_key;
 use function array_keys;
 use function array_pop;
 use function array_search;
@@ -1296,7 +1295,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $extended_purity = $storage->template_extended_params[$parent_storage->name][$template_name] ?? null;
 
                 foreach ($type_map as $declaring_class => $template_type) {
-                    if ($extended_purity !== null) {
+                    if ($extended_purity !== null
+                        && !TemplateDefaults::isLeftToBound($extended_purity, $template_type)
+                    ) {
                         $extended_types[$template_name] = [$declaring_class => $extended_purity];
                     }
 
@@ -1417,6 +1418,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                     // when no arguments are written, else a type template past the written type arguments (type
                     // templates come first, so $i is its position among them)
                     if (!$template_type->isMixed()
+                        && !TemplateDefaults::isLeftToBound($extended_type, $template_type)
                         && !(isset($parent_storage->template_defaults[$template_name])
                             && ($given_param_count === 0
                                 || ($i >= $written_type_arg_count
@@ -1430,7 +1432,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         // the bound may name the template itself (`T of Comparable<T>`) or one after it
                         $template_type_copy = TemplateInferredTypeReplacer::replace(
                             $template_type,
-                            new TemplateResult([], array_diff_key($extended_types, $previous_extended)),
+                            new TemplateResult([], [...$extended_types, ...$previous_extended]),
                             $codebase,
                         );
 

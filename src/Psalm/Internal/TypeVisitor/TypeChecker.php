@@ -523,7 +523,11 @@ final class TypeChecker extends TypeVisitor
 
         foreach ($atomic->type_params as $i => $type_param) {
             if (isset($expected_type_param_keys[$i]) && $atomic->getProjection($i) !== TypeArgumentProjection::Star) {
-                foreach ($expected_type_params[$expected_type_param_keys[$i]] as $defining_class => $_) {
+                foreach ($expected_type_params[$expected_type_param_keys[$i]] as $defining_class => $bound) {
+                    if (TemplateDefaults::isLeftToBound($type_param, $bound)) {
+                        continue;
+                    }
+
                     $written_types[$expected_type_param_keys[$i]][$defining_class] = $type_param;
                 }
             }
@@ -557,6 +561,10 @@ final class TypeChecker extends TypeVisitor
                 $expected_template_name = $expected_type_param_keys[$i];
 
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
+                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
+                        continue;
+                    }
+
                     $bound_result = new TemplateResult($expected_type_params, $written_types);
                     $bound_result->lower_bounds = [...$bound_result->lower_bounds, ...$template_result->lower_bounds];
 

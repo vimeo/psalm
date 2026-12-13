@@ -805,6 +805,33 @@ final class FunctionTemplateTest extends TestCase
                     '$made===' => 'Version',
                 ],
             ],
+            'classStringOfATemplateBoundedByItselfOrAClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    final class Any {}
+
+                    /**
+                     * @template T of Any|Comparable<T>
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function make(string $class): object
+                    {
+                        throw new Exception($class);
+                    }
+
+                    $any = make(Any::class);
+                    $version = make(Version::class);',
+                'assertions' => [
+                    '$any===' => 'Any',
+                    '$version===' => 'Version',
+                ],
+            ],
             'templateBoundedByItselfPassedToAnother' => [
                 'code' => '<?php
                     /** @template T */
@@ -857,11 +884,19 @@ final class FunctionTemplateTest extends TestCase
                     /**
                      * @template T of Node<T>
                      * @param T $node
+                     * @return T
                      */
-                    function walk(Node $node): void {}
+                    function walk(Node $node): Node
+                    {
+                        return $node;
+                    }
 
-                    walk(new Leaf());
-                    walk(new Branch());',
+                    $leaf = walk(new Leaf());
+                    $branch = walk(new Branch());',
+                'assertions' => [
+                    '$leaf===' => 'Leaf',
+                    '$branch===' => 'Branch|Leaf',
+                ],
             ],
             'arrayTemplateBoundedByItselfTakesNestedArrays' => [
                 'code' => '<?php
@@ -876,6 +911,30 @@ final class FunctionTemplateTest extends TestCase
                     {
                         walk($tree);
                         walk(["a" => ["b" => "c"]]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByItselfIsEachOfTheNestedArrays' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|list<T>
+                     * @param T $tree
+                     * @return T
+                     */
+                    function id(int|array $tree): int|array
+                    {
+                        return $tree;
+                    }
+
+                    /** @param list<list<int>> $tree */
+                    function f(array $tree): int|array
+                    {
+                        $id = id($tree);
+                        /** @psalm-check-type-exact $id = int|list<int>|list<list<int>> */;
+
+                        return $id;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
