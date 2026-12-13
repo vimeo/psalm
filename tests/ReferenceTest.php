@@ -3223,7 +3223,7 @@ final class ReferenceTest extends TestCase
                     /** @var array<string, string> */
                     $arr = [];
 
-                    $bar = &$arr[strrev("foo")];
+                    $bar = &$arr[strrev((string) getenv("A"))];
                 ',
                 'error_message' => 'UnsupportedReferenceUsage',
             ],
@@ -3233,7 +3233,7 @@ final class ReferenceTest extends TestCase
                     $arr = [];
 
                     /** @psalm-suppress UnsupportedReferenceUsage */
-                    $bar = &$arr[strrev("foo")];
+                    $bar = &$arr[strrev((string) getenv("A"))];
 
                     /** @psalm-trace $bar */;
                 ',

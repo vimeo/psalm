@@ -2,13 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Psalm\Tests\ReturnTypeProvider;
+namespace Psalm\Tests;
 
 use Override;
-use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
-final class LiteralArgumentsTest extends TestCase
+final class LiteralCallEvaluatorTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
 
@@ -73,10 +72,12 @@ final class LiteralArgumentsTest extends TestCase
             'code' => '<?php
                 $div = intdiv(1, 0);
                 $root = sqrt(-1);
+                $zero = ceil(-0.5);
                 $negative = str_repeat("a", -1);',
             'assertions' => [
                 '$div===' => 'int',
                 '$root===' => 'float',
+                '$zero===' => 'float',
                 '$negative===' => 'string',
             ],
         ];
@@ -180,6 +181,11 @@ final class LiteralArgumentsTest extends TestCase
                         return false;
                     }
 
+                    $version = Kernel::VERSION;
+                    if (version_compare($version, "5.0.0", ">=")) {
+                        return true;
+                    }
+
                     return version_compare(PHP_VERSION, "7.4.0", ">=");
                 }
 
@@ -221,6 +227,30 @@ final class LiteralArgumentsTest extends TestCase
                 '$repeated===' => 'non-empty-string',
                 '$n===' => 'int',
             ],
+        ];
+
+        yield 'literalsShiftedInLoopAreNotAllSeen' => [
+            'code' => '<?php
+                $a = "abcde";
+                $b = 5;
+                $previous = "x";
+                $order = 0;
+
+                for ($i = 0; $i < 5; $i++) {
+                    if ($previous === "cde" || $order === -1) {
+                        echo "found";
+                    }
+
+                    $previous = $a;
+                    $a = substr($a, 1);
+                    $order = $b <=> 3;
+                    $b = $b === 5 ? 4 : ($b === 4 ? 3 : 2);
+                    $unchanged = strrev("ab");
+                    /** @psalm-check-type-exact $unchanged = "ba" */
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
         ];
     }
 }

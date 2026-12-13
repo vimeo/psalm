@@ -3649,7 +3649,7 @@ final class ClassTemplateTest extends TestCase
                     }
 
                     $labelled = (new Box(1))->label();
-                    $mapped = (new Box(1))->map(fn(int $i): string => str_repeat("a", $i));',
+                    $mapped = (new Box(rand(1, 9)))->map(fn(int $i): string => str_repeat("a", $i));',
                 'assertions' => [
                     '$labelled===' => 'Box<string>',
                     '$mapped===' => 'Box<non-empty-string>',

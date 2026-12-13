@@ -283,7 +283,7 @@ final class SprintfTest extends TestCase
                 $val = sprintf("%s%s%s", ...$a);
             ',
             'assertions' => [
-                '$val===' => 'non-empty-string',
+                '$val===' => "'abc'",
             ],
             'ignored_issues' => [],
             'php_version' => '8.0',
@@ -295,7 +295,7 @@ final class SprintfTest extends TestCase
                 $val = sprintf("%s %s %s", ...$a);
             ',
             'assertions' => [
-                '$val===' => 'non-empty-string',
+                '$val===' => "'a b c'",
             ],
         ];
 
@@ -305,7 +305,7 @@ final class SprintfTest extends TestCase
                 $val = sprintf(...$a);
             ',
             'assertions' => [
-                '$val===' => 'non-empty-string',
+                '$val===' => "'Hello Sam'",
             ],
             'ignored_issues' => [
                 'RedundantFunctionCall',

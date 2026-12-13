@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 use ArgumentCountError;
 use Override;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Provider\LiteralCallEvaluator;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFunctionCall;
 use Psalm\Issue\TooFewArguments;
@@ -297,7 +298,7 @@ final class SprintfReturnTypeProvider implements FunctionReturnTypeProviderInter
                 }
 
                 $literal_type = $event->getFunctionId() === 'sprintf'
-                    ? LiteralArgumentsReturnTypeProvider::evaluate($event)
+                    ? LiteralCallEvaluator::evaluate($event)
                     : null;
 
                 if ($literal_type !== null) {
