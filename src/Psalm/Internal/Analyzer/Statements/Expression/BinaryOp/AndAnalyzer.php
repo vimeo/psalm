@@ -144,8 +144,7 @@ final class AndAnalyzer
         // the left side always runs, so what its assignments made stale is stale after it too
         $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
 
-        self::forgetWhatAssignmentsMadeStale(
-            $context,
+        $context->forgetWhatAssignmentsMadeStale(
             $left_context->vars_in_scope,
             [...$left_assigned_var_ids, ...$left_removed_vars],
         );
@@ -303,8 +302,7 @@ final class AndAnalyzer
 
             $if_body_context = $context->if_body_context;
             $context->vars_in_scope = $right_context->vars_in_scope;
-            self::forgetWhatAssignmentsMadeStale(
-                $if_body_context,
+            $if_body_context->forgetWhatAssignmentsMadeStale(
                 $context->vars_in_scope,
                 [
                     ...$left_assigned_var_ids,
@@ -471,29 +469,6 @@ final class AndAnalyzer
     {
         return $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd;
-    }
-
-    /**
-     * Removes what an operand forgot because an assignment made it stale, an offset or property named by an assigned
-     * variable (`$a[$k]` for `$k`, see Context::removeDescendents()), from a context the operand was not analysed in
-     *
-     * @param array<string, Union> $vars_in_scope_after the variables left after the operand
-     * @param array<string, int> $assigned_var_ids
-     */
-    private static function forgetWhatAssignmentsMadeStale(
-        Context $context,
-        array $vars_in_scope_after,
-        array $assigned_var_ids,
-    ): void {
-        foreach ($assigned_var_ids as $assigned_var_id => $_) {
-            foreach ($context->vars_in_scope as $var_id => $_) {
-                if (!isset($vars_in_scope_after[$var_id])
-                    && ExpressionIdentifier::dependsOnVar($var_id, $assigned_var_id)
-                ) {
-                    $context->remove($var_id, false);
-                }
-            }
-        }
     }
 
     /**

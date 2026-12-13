@@ -568,6 +568,9 @@ final class TryAnalyzer
                     }
                 }
 
+                // an offset or property named by a variable the catch assigned may hold another value after it
+                $context->forgetWhatAssignmentsMadeStale($catch_context->vars_in_scope, $new_catch_assigned_var_ids);
+
                 $context->vars_possibly_in_scope = array_merge(
                     $catch_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,
@@ -707,6 +710,9 @@ final class TryAnalyzer
                         $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
                 }
+
+                // an offset or property named by a variable the finally assigned may hold another value after it
+                $context->forgetWhatAssignmentsMadeStale($post_try_context->vars_in_scope, $finally_assigned_var_ids);
             }
         }
 
