@@ -34909,9 +34909,9 @@ return array (
       array (
         0 => 'string',
         '&w state' => 'string',
-        'string' => 'string',
-        'string_3=' => 'string',
-        'long=' => 'string',
+        'message' => 'string',
+        'additional_data=' => 'string',
+        'tag=' => 'int',
       ),
       'new' => 
       array (
