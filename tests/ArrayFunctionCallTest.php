@@ -603,10 +603,10 @@ final class ArrayFunctionCallTest extends TestCase
                     array_multisort($a, SORT_DESC, $b);
                     array_multisort($c, $d);',
                 'assertions' => [
-                    '$a===' => "non-empty-list<'b'|int>",
-                    '$b===' => "non-empty-list<'x'|int>",
-                    '$c===' => "array{k: 'x', l: int}",
-                    '$d===' => "non-empty-array<'k'|int, 'x'|int>",
+                    '$a===' => "non-empty-list<'b'|int<0, max>>",
+                    '$b===' => "non-empty-list<'x'|int<0, max>>",
+                    '$c===' => "array{k: 'x', l: int<0, max>}",
+                    '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
                 ],
             ],
             'arrayMapClosureParamsOfSeveralArrays' => [

@@ -1019,7 +1019,7 @@ final class DoTest extends TestCase
                         echo (string) $b;
                     } while ($b !== null && $b > 5);',
                 'assertions' => [
-                    '$a===' => 'int',
+                    '$a===' => 'int<0, max>',
                     '$b===' => 'int<0, 5>|null',
                 ],
             ],
@@ -1038,8 +1038,8 @@ final class DoTest extends TestCase
                         $b = $b;
                     } while ($b !== null && $n["x"]);',
                 'assertions' => [
-                    '$a===' => 'int|null',
-                    '$b===' => 'int|null',
+                    '$a===' => 'int<0, max>|null',
+                    '$b===' => 'int<0, max>|null',
                 ],
                 'ignored_issues' => ['MixedArrayAccess'],
             ],

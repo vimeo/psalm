@@ -74,6 +74,7 @@ final class ConstantTest extends TestCase
             'ZLIB_VERSION' => 'non-empty-string',
             'GD_EXTRA_VERSION' => 'string',
             'PHP_SBINDIR' => 'string',
+            'PHP_OS_FAMILY' => "'BSD'|'Darwin'|'Linux'|'Solaris'|'Unknown'|'Windows'",
             'GD_BUNDLED' => 'int<0, 1>',
             'PCRE_JIT_SUPPORT' => 'bool',
             'ZEND_DEBUG_BUILD' => 'bool',

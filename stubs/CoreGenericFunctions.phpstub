@@ -644,16 +644,35 @@ function highlight_string($string, bool $return = false) {}
 /**
  * @psalm-pure
  *
- * @return ($as_float is true ? float : string)
+ * @return ($as_float is true ? float : non-falsy-string)
  */
 function microtime(bool $as_float = false) {}
 
 /**
  * @psalm-pure
  *
- * @return ($as_float is true ? float : array<string, int>)
+ * @return ($as_float is true ? float : array{sec: int, usec: int, minuteswest: int, dsttime: int})
  */
 function gettimeofday(bool $as_float = false) {}
+
+/**
+ * @return (
+ *     $associative is true
+ *     ? array{
+ *         tm_sec: int,
+ *         tm_min: int,
+ *         tm_hour: int,
+ *         tm_mday: int,
+ *         tm_mon: int,
+ *         tm_year: int,
+ *         tm_wday: int,
+ *         tm_yday: int,
+ *         tm_isdst: int
+ *     }
+ *     : list{int, int, int, int, int, int, int, int, int}
+ * )
+ */
+function localtime(int $timestamp = 0, bool $associative = false) {}
 
 /**
  * @psalm-pure

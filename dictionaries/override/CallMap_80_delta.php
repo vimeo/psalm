@@ -8306,12 +8306,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'array<string, int>',
+        0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
         'get_as_float=' => 'mixed',
       ),
       'new' => 
       array (
-        0 => 'array<string, int>',
+        0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
         'as_float=' => 'bool',
       ),
     ),
@@ -19440,12 +19440,12 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'get_as_float=' => 'false',
       ),
       'new' => 
       array (
-        0 => 'string',
+        0 => 'non-falsy-string',
         'as_float=' => 'false',
       ),
     ),
