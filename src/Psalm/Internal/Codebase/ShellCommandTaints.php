@@ -34,6 +34,14 @@ final class ShellCommandTaints
     ];
 
     /**
+     * @psalm-pure
+     */
+    public static function runsCommand(string $function_id): bool
+    {
+        return isset(self::COMMANDS[strtolower($function_id)]);
+    }
+
+    /**
      * Makes the command a call of a function-like of COMMANDS is given a shell sink, from the node of the argument
      *
      * @param bool $unpacked whether the argument is unpacked: which elements are the program isn't known
