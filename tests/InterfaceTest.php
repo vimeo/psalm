@@ -1936,6 +1936,38 @@ final class InterfaceTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'interfaceHookWinsOverPseudoPropertyOfClassInIntersection' => [
+                'code' => '<?php
+                    /** @property-read string $v */
+                    abstract class Magic {
+                        public function __get(string $name): mixed {
+                            return "";
+                        }
+                    }
+
+                    interface L {
+                        public int $v { get; }
+                    }
+
+                    /** @return Magic&L */
+                    function classFirst(): Magic&L {
+                        throw new RuntimeException();
+                    }
+
+                    /** @return L&Magic */
+                    function interfaceFirst(): L&Magic {
+                        throw new RuntimeException();
+                    }
+
+                    $v = classFirst()->v;
+                    $w = interfaceFirst()->v;',
+                'assertions' => [
+                    '$v===' => 'int',
+                    '$w===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'interfacePropertyWithObjectShapePropertyKeepsShapeType' => [
                 'code' => '<?php
                     class C {}
