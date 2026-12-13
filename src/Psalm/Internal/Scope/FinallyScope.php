@@ -12,13 +12,6 @@ use Psalm\Type\Union;
 final class FinallyScope
 {
     /**
-     * The variables assigned so far in the try and its catches, with their type before a branch narrows it
-     *
-     * @var array<string, Union>
-     */
-    public array $assigned_types = [];
-
-    /**
      * @param array<string, Union> $vars_in_scope
      * @param ?TryScope $outer_try_scope the try the one of this finally is in
      * @psalm-mutation-free

@@ -1074,6 +1074,77 @@ final class TryCatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
             ],
+            'finallySeesMixedWithoutWhatABranchNarrowsItToAfterABranchThatAssignsIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    final class Foo {
+                        public function go(): void {}
+                    }
+
+                    function f(mixed $value, bool $c): void {
+                        $k = null;
+                        try {
+                            $k = $value;
+                            if ($c) {
+                                $k = new Foo();
+                                mightThrow();
+                            } elseif ($k === "x") {
+                                mightThrow();
+                            }
+                            mightThrow();
+                        } finally {
+                            if ($k !== null) {
+                                $k->go();
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedMethodCall'],
+                'php_version' => '8.0',
+            ],
+            'finallyDoesNotSeeInABranchTheMixedAnotherOneOverwrites' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    function f(mixed $value, bool $c): void {
+                        $k = "start";
+                        try {
+                            if ($c) {
+                                $k = $value;
+                                $k = "done";
+                            } else {
+                                mightThrow();
+                            }
+                        } finally {
+                            echo strlen($k);
+                        }
+                    }
+
+                    function twoTries(mixed $value): void {
+                        try {
+                            $k = $value;
+                            mightThrow();
+                        } finally {
+                            mightThrow();
+                        }
+                        $k = "start";
+                        try {
+                            mightThrow();
+                            $k = "done";
+                            mightThrow();
+                        } finally {
+                            echo strlen($k);
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'variableAssignedInTryIsDefinedWhenTheCatchContinuesOrRethrows' => [
                 'code' => '<?php
                     function getData(int $test): int {

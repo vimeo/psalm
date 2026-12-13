@@ -116,6 +116,11 @@ final class TryAnalyzer
 
         // a try nested in the body leaves through the finally of this one too
         $outer_finally_scope = $context->finally_scope;
+
+        if ($outer_finally_scope === null) {
+            $context->types_assigned_in_try = [];
+        }
+
         $context->finally_scope = $try_context->finally_scope;
 
         if ($statements_analyzer->analyze($stmt->stmts, $context) === false) {
@@ -637,7 +642,7 @@ final class TryAnalyzer
                 // an exception goes on from this finally to the one around it
                 if ($context->finally_scope !== null && !$finally_context->has_returned) {
                     foreach ($finally_context->vars_in_scope as $var_id => $type) {
-                        if (isset($context->finally_scope->assigned_types[$var_id])
+                        if (isset($context->types_assigned_in_try[$var_id])
                             || $type !== ($old_context->vars_in_scope[$var_id] ?? null)
                         ) {
                             self::addTypeToFinally($context, $var_id, $type, $codebase);
@@ -704,16 +709,14 @@ final class TryAnalyzer
         Context $context,
         bool $after_loop = false,
     ): void {
-        $finally_scope = $context->finally_scope;
-
-        if ($finally_scope === null) {
+        if ($context->finally_scope === null) {
             return;
         }
 
         // the statements nested in this one start from empty $context->assigned_var_ids
         foreach ($context->assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
             if (isset($context->vars_in_scope[$var_id])) {
-                $finally_scope->assigned_types[$var_id] = $context->vars_in_scope[$var_id];
+                $context->types_assigned_in_try[$var_id] = $context->vars_in_scope[$var_id];
             }
         }
 
@@ -723,7 +726,7 @@ final class TryAnalyzer
             return;
         }
 
-        foreach ($finally_scope->assigned_types as $var_id => $assigned_type) {
+        foreach ($context->types_assigned_in_try as $var_id => $assigned_type) {
             $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type !== null) {
