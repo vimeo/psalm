@@ -8,6 +8,7 @@ use BackedEnum;
 use InvalidArgumentException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\MethodMutationMemo;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -128,6 +129,8 @@ final class Populator
 
         // which unions combining leaves as they are depends on the classes
         TypeExpander::clearCache();
+        // what an inherited method initialises too
+        MethodMutationMemo::clear();
 
         // before the members of the classes inherit their internal namespaces
         $this->classlikes->markUnshippedCodeInternal();

@@ -103,7 +103,7 @@ final class MethodMutationMemo
     private static ?WeakMap $names = null;
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities write-globals
      */
     public static function clear(): void
     {

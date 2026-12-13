@@ -16,7 +16,6 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
-use Psalm\Internal\Analyzer\MethodMutationMemo;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\FileChangedDuringRunException;
@@ -279,8 +278,6 @@ final class Analyzer
         bool $in_copy = false,
     ): void {
         Perf\Collector::stage('analysis.setup');
-
-        MethodMutationMemo::clear();
 
         $codebase = $project_analyzer->getCodebase();
 

@@ -595,9 +595,16 @@ final class MethodMutationMemoTest extends TestCase
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->config->throw_exception = false;
 
+        $file_paths = [];
+
         foreach ($files as $file_name => $code) {
-            $this->addFile(self::$src_dir_path . $file_name, $code);
+            $file_path = self::$src_dir_path . $file_name;
+            $this->addFile($file_path, $code);
+            $file_paths[$file_path] = $file_path;
         }
+
+        // all scanned at once: scanning again clears the memo
+        $codebase->addFilesToAnalyze($file_paths);
 
         $codebase->code_use_graph->record_edges = $record_edges;
 
