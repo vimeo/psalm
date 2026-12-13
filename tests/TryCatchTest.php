@@ -679,7 +679,6 @@ final class TryCatchTest extends TestCase
                 'code' => <<<'PHP'
                     <?php
                     function download(): void {}
-                    function install(): void {}
 
                     function read(?string &$out): void {
                         $out = "read";
@@ -704,7 +703,6 @@ final class TryCatchTest extends TestCase
                 'code' => <<<'PHP'
                     <?php
                     function download(): void {}
-                    function install(): void {}
 
                     final class Upgrade {
                         private string $step = "";
@@ -728,7 +726,6 @@ final class TryCatchTest extends TestCase
                 'code' => <<<'PHP'
                     <?php
                     function download(): void {}
-                    function install(): void {}
 
                     function fail(): never {
                         throw new Exception();
@@ -752,6 +749,245 @@ final class TryCatchTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'finallySeesAValueTheTryOverwritesWhenTheCatchOfEveryExceptionKeepsIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            $step = "download";
+                            download();
+                            $step = "done";
+                        } catch (Throwable $e) {
+                            echo $e->getMessage();
+                            throw $e;
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesTheValueOfALoopWhoseConditionThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function more(): bool {
+                        return false;
+                    }
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            do {
+                                $step = "download";
+                            } while (more());
+                            $step = "done";
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesTheValueOfALoopWhoseIteratorThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return Generator<int, int> */
+                    function steps(): Generator {
+                        yield 1;
+                    }
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            foreach (steps() as $_) {
+                                $step = "download";
+                            }
+                            $step = "done";
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesTheValueOfANestedTryWhoseFinallyThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function download(): void {}
+
+                    function upgrade(): void {
+                        $step = "start";
+                        try {
+                            try {
+                                $step = "download";
+                            } finally {
+                                download();
+                            }
+                            $step = "done";
+                        } finally {
+                            if ($step === "download") {
+                                echo "The download failed";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'finallySeesAValueOverwrittenByAStringThatCallsAMethod' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Version {
+                        public function get(): string {
+                            return "1";
+                        }
+                    }
+
+                    function upgrade(Version $version): void {
+                        $step = "start";
+                        try {
+                            $step = null;
+                            $step = "done {$version->get()}";
+                        } finally {
+                            if ($step === null) {
+                                echo "The version is unknown";
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'valueCopiedInFinallyIsNotTheOneOfAnException' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function read(): string {
+                        return "read";
+                    }
+
+                    function copied(): string {
+                        $x = "start";
+                        try {
+                            $x = null;
+                            $x = read();
+                        } finally {
+                            $copy = $x;
+                        }
+
+                        return $copy;
+                    }
+
+                    function assignedAgain(): string {
+                        $x = "start";
+                        try {
+                            $x = null;
+                            $x = read();
+                        } finally {
+                            $x = $x ?? null;
+                        }
+
+                        return $x;
+                    }
+                    PHP,
+            ],
+            'finallyDoesNotSeeAValueTheCatchOfEveryExceptionOverwrites' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function read(): string {
+                        return "read";
+                    }
+
+                    function throwable(): void {
+                        $x = "start";
+                        try {
+                            $x = null;
+                            $x = read();
+                        } catch (Throwable) {
+                            $x = "caught";
+                        } finally {
+                            echo strlen($x);
+                        }
+                    }
+
+                    function exceptionOrError(): void {
+                        $x = "start";
+                        try {
+                            $x = null;
+                            $x = read();
+                        } catch (Exception | Error) {
+                            $x = "caught";
+                        } finally {
+                            echo strlen($x);
+                        }
+                    }
+
+                    function nested(): void {
+                        $x = "start";
+                        try {
+                            $x = null;
+                            try {
+                                $x = read();
+                            } catch (Throwable) {
+                                $x = "caught";
+                            }
+                            echo $x;
+                        } finally {
+                            echo strlen($x);
+                        }
+                    }
+                    PHP,
+            ],
+            'finallyDoesNotSeeAValueANestedFinallyOverwrites' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function read(): string {
+                        return "read";
+                    }
+
+                    function f(): void {
+                        $x = "start";
+                        try {
+                            try {
+                                $x = null;
+                                $x = read();
+                            } finally {
+                                $x = "closed";
+                            }
+                            echo $x;
+                        } finally {
+                            echo strlen($x);
+                        }
+                    }
+                    PHP,
+            ],
+            'finallyDoesNotSeeAValueOverwrittenInEveryBranchBeforeAnythingThrows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function read(): string {
+                        return "read";
+                    }
+
+                    function f(bool $c, int $i): void {
+                        $x = "start";
+                        try {
+                            $x = null;
+                            $i++;
+                            $n = -1;
+                            if ($c && $i !== $n) {
+                                $x = "a";
+                                $x .= read();
+                            } else {
+                                $x = "b";
+                            }
+                            echo $x;
+                        } finally {
+                            echo strlen($x);
+                        }
+                    }
+                    PHP,
             ],
             'variableAssignedInTryIsDefinedWhenTheCatchContinuesOrRethrows' => [
                 'code' => '<?php
@@ -1882,7 +2118,6 @@ final class TryCatchTest extends TestCase
                 'code' => <<<'PHP'
                     <?php
                     function download(): void {}
-                    function install(): void {}
 
                     function upgrade(): void {
                         $step = "start";

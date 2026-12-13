@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Block;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
@@ -82,7 +83,7 @@ final class TryAnalyzer
         }
 
         if ($stmt->finally) {
-            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->finally_scope);
+            $try_context->finally_scope = new FinallyScope($try_context->vars_in_scope, $context->try_scope);
         }
 
         $assigned_var_ids = $try_context->assigned_var_ids;
@@ -487,6 +488,10 @@ final class TryAnalyzer
 
             $catch_context->assigned_var_ids += $old_catch_assigned_var_ids;
 
+            foreach (array_diff_key($try_scope->caught_types, $new_catch_assigned_var_ids) as $var_id => $type) {
+                self::addTypeToFinally($catch_context, $var_id, $type, $codebase);
+            }
+
             if ($catch_context->collect_exceptions) {
                 $context->mergeExceptions($catch_context);
             }
@@ -610,17 +615,12 @@ final class TryAnalyzer
                     $finally_context,
                 );
 
-                // a variable the finally block assigns on some paths only holds, after the try, what the block leaves
-                // when it runs from that state: the type it ends with has the state before the try in it too
-                $partially_assigned_var_ids = [];
+                // after the try, a variable the finally assigns holds what the block leaves from that state: the types
+                // $finally_context ends with come from the exceptions that go through it too
+                $finally_assigned_var_ids = $finally_context->assigned_var_ids
+                    + $finally_context->possibly_assigned_var_ids;
 
-                foreach ($finally_context->possibly_assigned_var_ids as $var_id => $_) {
-                    if (!isset($finally_context->assigned_var_ids[$var_id])) {
-                        $partially_assigned_var_ids[$var_id] = true;
-                    }
-                }
-
-                if ($partially_assigned_var_ids !== []) {
+                if ($finally_assigned_var_ids !== []) {
                     $statements_analyzer->node_data->startTrial();
                     IssueBuffer::startRecording();
 
@@ -630,6 +630,17 @@ final class TryAnalyzer
                         IssueBuffer::clearRecordingLevel();
                         IssueBuffer::stopRecording();
                         $statements_analyzer->node_data->rollbackTrial();
+                    }
+                }
+
+                // an exception goes on from this finally to the one around it
+                if ($context->finally_scope !== null && !$finally_context->has_returned) {
+                    foreach ($finally_context->vars_in_scope as $var_id => $type) {
+                        if (isset($context->finally_scope->assigned_var_ids[$var_id])
+                            || $type !== ($old_context->vars_in_scope[$var_id] ?? null)
+                        ) {
+                            self::addTypeToFinally($context, $var_id, $type, $codebase);
+                        }
                     }
                 }
 
@@ -645,42 +656,13 @@ final class TryAnalyzer
 
                 $finally_has_returned = $finally_context->has_returned;
 
-                // a variable assigned on some paths of the finally block only (in a condition, a loop, a nested try)
-                // takes what it holds after the block too
-                $finally_assigned_var_ids = $finally_context->assigned_var_ids
-                    + $finally_context->possibly_assigned_var_ids;
-
                 foreach ($finally_assigned_var_ids as $var_id => $_) {
-                    if (isset($context->vars_in_scope[$var_id])
-                        && isset($finally_context->vars_in_scope[$var_id])
-                    ) {
-                        $type_after_try = $context->vars_in_scope[$var_id];
+                    $type_after_finally = $post_try_context->vars_in_scope[$var_id]
+                        ?? $finally_context->vars_in_scope[$var_id]
+                        ?? null;
 
-                        if (isset($partially_assigned_var_ids[$var_id])
-                            && isset($post_try_context->vars_in_scope[$var_id])
-                        ) {
-                            $context->vars_in_scope[$var_id] = $post_try_context->vars_in_scope[$var_id];
-                            continue;
-                        }
-
-                        // the finally block started from every state the try and the catches can end in
-                        $context->vars_in_scope[$var_id] = $finally_context->vars_in_scope[$var_id];
-
-                        if (isset($finally_context->assigned_var_ids[$var_id])) {
-                            // assigned on every path of the finally block: set whatever the try left
-                            if ($type_after_try->possibly_undefined && $type_after_try->possibly_undefined_from_try) {
-                                $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]
-                                    ->setPossiblyUndefined(false, false);
-                            }
-                        } elseif ($type_after_try->possibly_undefined) {
-                            // a path of the finally block that does not assign it leaves it as the try left it
-                            $context->vars_in_scope[$var_id] = $context->vars_in_scope[$var_id]->setPossiblyUndefined(
-                                true,
-                                $type_after_try->possibly_undefined_from_try,
-                            );
-                        }
-                    } elseif (isset($finally_context->vars_in_scope[$var_id])) {
-                        $context->vars_in_scope[$var_id] = $finally_context->vars_in_scope[$var_id];
+                    if ($type_after_finally !== null) {
+                        $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
                 }
             }
@@ -711,47 +693,133 @@ final class TryAnalyzer
     }
 
     /**
-     * An exception the statement throws enters the finally of every try around it with what the variables hold before
-     * the statement, even if the body or the catch assigns them again later
+     * An exception the statement throws enters the finally of the try it is in with what the variables hold before the
+     * statement, even if they are assigned again later. The condition or the iterator of a loop may also throw after a
+     * run of its body.
      */
-    public static function addTypesBeforeStatementToFinally(
+    public static function addThrownTypesToFinally(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt $stmt,
         Context $context,
+        bool $after_loop = false,
     ): void {
-        if ($context->finally_scope === null
-            || $stmt instanceof PhpParser\Node\Stmt\Nop
-            || ($stmt instanceof PhpParser\Node\Stmt\Expression
-                && $stmt->expr instanceof PhpParser\Node\Expr\Assign
-                && $stmt->expr->var instanceof PhpParser\Node\Expr\Variable
-                && is_string($stmt->expr->var->name)
-                && self::cannotThrow($stmt->expr->expr))
+        $finally_scope = $context->finally_scope;
+
+        if ($finally_scope === null) {
+            return;
+        }
+
+        // the statements nested in this one start from empty $context->assigned_var_ids
+        foreach ($context->assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
+            $finally_scope->assigned_var_ids[$var_id] = true;
+        }
+
+        if ((!$after_loop && $stmt instanceof PhpParser\Node\Stmt\Do_)
+            || !self::mayThrowOutsideNestedStatements($stmt)
         ) {
             return;
         }
 
-        $codebase = $statements_analyzer->getCodebase();
-
-        foreach ($context->assigned_var_ids + $context->possibly_assigned_var_ids as $var_id => $_) {
-            $type = $context->vars_in_scope[$var_id] ?? null;
-
-            if ($type === null) {
-                continue;
-            }
-
-            for ($scope = $context->finally_scope; $scope !== null; $scope = $scope->outer) {
-                $finally_type = $scope->vars_in_scope[$var_id] ?? null;
-
-                if ($finally_type !== null) {
-                    if ($finally_type !== $type) {
-                        $scope->vars_in_scope[$var_id] = Type::combineUnionTypes($finally_type, $type, $codebase);
-                    }
-                } elseif (strpbrk($var_id, '[>:') === false) {
-                    // what a property or an item held before the try is not known: it may still hold it
-                    $scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                }
+        foreach ($finally_scope->assigned_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                self::addTypeToFinally(
+                    $context,
+                    $var_id,
+                    $context->vars_in_scope[$var_id],
+                    $statements_analyzer->getCodebase(),
+                );
             }
         }
+    }
+
+    /**
+     * Adds what a variable holds where an exception is thrown to the finally it enters, or to the first try around that
+     * catches every exception before it
+     */
+    private static function addTypeToFinally(Context $context, string $var_id, Union $type, Codebase $codebase): void
+    {
+        $finally_scope = $context->finally_scope;
+
+        if ($finally_scope === null) {
+            return;
+        }
+
+        $try_scope = $context->try_scope;
+
+        while ($try_scope !== null && $try_scope !== $finally_scope->outer_try_scope) {
+            if ($try_scope->catchesEveryException()) {
+                $try_scope->caught_types[$var_id] = Type::combineUnionTypes(
+                    $try_scope->caught_types[$var_id] ?? null,
+                    $type,
+                    $codebase,
+                );
+
+                return;
+            }
+
+            $try_scope = $try_scope->outer;
+        }
+
+        $finally_type = $finally_scope->vars_in_scope[$var_id] ?? null;
+
+        if ($finally_type !== null) {
+            if ($finally_type !== $type) {
+                $finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes($finally_type, $type, $codebase);
+            }
+        } elseif (strpbrk($var_id, '[>:') === false) {
+            // what a property or an item held before the try is not known: it may still hold it
+            $finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
+        }
+    }
+
+    /**
+     * Whether the statement may throw before, between or after the statements nested in it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function mayThrowOutsideNestedStatements(PhpParser\Node\Stmt $stmt): bool
+    {
+        if ($stmt instanceof PhpParser\Node\Stmt\Nop
+            || $stmt instanceof PhpParser\Node\Stmt\Block
+            || $stmt instanceof PhpParser\Node\Stmt\TryCatch
+            || $stmt instanceof PhpParser\Node\Stmt\Break_
+            || $stmt instanceof PhpParser\Node\Stmt\Continue_
+        ) {
+            return false;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Stmt\If_) {
+            $exprs = [$stmt->cond];
+
+            foreach ($stmt->elseifs as $elseif) {
+                $exprs[] = $elseif->cond;
+            }
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Switch_) {
+            $exprs = [$stmt->cond];
+
+            foreach ($stmt->cases as $case) {
+                $exprs[] = $case->cond;
+            }
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\For_) {
+            $exprs = [...$stmt->init, ...$stmt->cond, ...$stmt->loop];
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\While_ || $stmt instanceof PhpParser\Node\Stmt\Do_) {
+            $exprs = [$stmt->cond];
+        } elseif ($stmt instanceof PhpParser\Node\Stmt\Foreach_
+            || $stmt instanceof PhpParser\Node\Stmt\Expression
+            || $stmt instanceof PhpParser\Node\Stmt\Return_
+        ) {
+            $exprs = [$stmt->expr];
+        } else {
+            return true;
+        }
+
+        foreach ($exprs as $expr) {
+            if (!self::cannotThrow($expr)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -833,6 +901,16 @@ final class TryAnalyzer
      */
     private static function cannotThrow(?PhpParser\Node\Expr $expr): bool
     {
+        if ($expr instanceof PhpParser\Node\Scalar\InterpolatedString) {
+            foreach ($expr->parts as $part) {
+                if (!$part instanceof PhpParser\Node\InterpolatedStringPart && !self::cannotThrow($part)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         if ($expr === null
             || $expr instanceof PhpParser\Node\Scalar
             || $expr instanceof PhpParser\Node\Expr\Variable
@@ -840,6 +918,37 @@ final class TryAnalyzer
                 && in_array(strtolower($expr->name->toString()), ['true', 'false', 'null'], true))
         ) {
             return true;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\PreInc
+            || $expr instanceof PhpParser\Node\Expr\PostInc
+            || $expr instanceof PhpParser\Node\Expr\PreDec
+            || $expr instanceof PhpParser\Node\Expr\PostDec
+        ) {
+            return $expr->var instanceof PhpParser\Node\Expr\Variable
+                && (!$expr instanceof PhpParser\Node\Expr\Assign || self::cannotThrow($expr->expr));
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BooleanNot) {
+            return self::cannotThrow($expr->expr);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\UnaryMinus) {
+            return $expr->expr instanceof PhpParser\Node\Scalar\Int_
+                || $expr->expr instanceof PhpParser\Node\Scalar\Float_;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\Greater
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+        ) {
+            return self::cannotThrow($expr->left) && self::cannotThrow($expr->right);
         }
 
         if ($expr instanceof PhpParser\Node\Expr\Array_) {

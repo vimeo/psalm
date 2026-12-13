@@ -12,13 +12,20 @@ use Psalm\Type\Union;
 final class FinallyScope
 {
     /**
+     * The variables assigned so far in the try and its catches
+     *
+     * @var array<string, true>
+     */
+    public array $assigned_var_ids = [];
+
+    /**
      * @param array<string, Union> $vars_in_scope
-     * @param ?FinallyScope $outer the finally an exception goes through after this one
+     * @param ?TryScope $outer_try_scope the try the one of this finally is in
      * @psalm-mutation-free
      */
     public function __construct(
         public array $vars_in_scope,
-        public readonly ?FinallyScope $outer = null,
+        public readonly ?TryScope $outer_try_scope = null,
     ) {
     }
 }
