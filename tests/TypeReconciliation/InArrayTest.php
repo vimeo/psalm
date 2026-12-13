@@ -1092,6 +1092,55 @@ final class InArrayTest extends TestCase
                         }
                     }',
             ],
+            'arrayChangedByTheConditionThatFoundAValueInItMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $excluded
+                     * @param list<string> $values
+                     */
+                    function test(array $excluded, array $values, string $needle): void {
+                        if (!in_array($needle, $excluded, true)
+                            && in_array($needle, $values, true)
+                            && array_pop($values) === $needle
+                        ) {
+                            /** @psalm-check-type-exact $values = list<string> */
+                            echo count($values);
+                        }
+                    }',
+            ],
+            'arrayChangedByTheConditionThatDidNotMissAValueInItMayBeEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $excluded
+                     * @param list<string> $values
+                     */
+                    function test(array $excluded, array $values, string $needle): void {
+                        if (in_array($needle, $excluded, true)
+                            || !in_array($needle, $values, true)
+                            || array_pop($values) !== $needle
+                        ) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $values = list<string> */
+                        echo count($values);
+                    }',
+            ],
+            'valueFoundInAnArrayTheConditionChangesIsNarrowed' => [
+                'code' => '<?php
+                    /**
+                     * @param "a"|"b"|"c" $needle
+                     * @param list<"a"|"b"> $values
+                     */
+                    function test(array $values, string $needle): void {
+                        if (in_array($needle, $values, true)
+                            && array_pop($values) === "a"
+                            && !in_array($needle, $values, true)
+                        ) {
+                            /** @psalm-check-type-exact $needle = "a"|"b" */
+                            echo $needle;
+                        }
+                    }',
+            ],
             'twoValuesInTheSameArrayAreNotRedundant' => [
                 'code' => '<?php
                     /** @param list<string> $list */
