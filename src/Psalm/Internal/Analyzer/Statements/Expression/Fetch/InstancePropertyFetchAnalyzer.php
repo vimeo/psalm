@@ -236,6 +236,8 @@ final class InstancePropertyFetchAnalyzer
 
         $statements_analyzer->countMixed($context, false);
 
+        $reads_null_receiver = false;
+
         if ($stmt_var_type->isNullable() && !$stmt_var_type->ignore_nullable_issues) {
             // we can only be sure that the variable is possibly null if we know the var_id
             if (!$context->inside_isset && $stmt->name instanceof PhpParser\Node\Identifier) {
@@ -251,8 +253,8 @@ final class InstancePropertyFetchAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif ($receiver_state === NullsafeChainState::None) {
-                $statements_analyzer->node_data->setType($stmt, Type::getNull());
+            } else {
+                $reads_null_receiver = $receiver_state === NullsafeChainState::None;
             }
         }
 
@@ -347,9 +349,10 @@ final class InstancePropertyFetchAnalyzer
         }
 
         // a member of the union (or a name) that has no such property gives null to isset(), whatever the others give,
-        // and so does an object that may not be set
+        // and so does an object that may be null or not set; a property none of them declares stays unknown
         if ((($missing_in_isset && (!$stmt_var_type->isSingleAtomic() || count($prop_names) > 1))
-                || ($context->inside_isset && $stmt_var_type->possibly_undefined))
+                || ($context->inside_isset && $stmt_var_type->possibly_undefined)
+                || $reads_null_receiver)
             && $stmt_type
             && !$stmt_type->isNullable()
             && !$stmt_type->hasMixed()
@@ -367,9 +370,9 @@ final class InstancePropertyFetchAnalyzer
         // isset()/empty()/`??` only skip the null of the fetch itself, the `?->` short-circuit stays in the result
         if ($stmt_var_type->isNullable()
             && ($short_circuit_null || !$context->inside_isset)
-            && ($stmt_type || $short_circuit_null)
+            && $stmt_type
         ) {
-            $stmt_type = $stmt_type ? $stmt_type->getBuilder()->addType(new TNull) : Type::getNull()->getBuilder();
+            $stmt_type = $stmt_type->getBuilder()->addType(new TNull);
 
             if ($stmt_var_type->ignore_nullable_issues) {
                 $stmt_type->ignore_nullable_issues = true;
