@@ -1119,6 +1119,42 @@ final class HackConformanceTranspiledTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'type_variables/returned_wider_than_the_callback_allows' => [
+                // the callback only takes a Dog, so the object it was given to can't be
+                // returned as a Handler<Animal>, which would pass it any animal.
+                'code' => '<?php
+                    abstract class Animal {}
+
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @psalm-impure
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private $last) {}
+
+                        /**
+                         * @psalm-impure
+                         * @param T $item
+                         */
+                        public function handle($item): void { $this->last = $item; }
+                    }
+
+                    /**
+                     * @psalm-impure
+                     * @return Handler<Animal>
+                     */
+                    function animals(): Handler {
+                        $h = new Handler(/** @psalm-impure */ function (Dog $_): void {}, new Dog());
+                        return $h;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
         ];
     }
 }

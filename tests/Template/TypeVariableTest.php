@@ -1499,6 +1499,42 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'returnTypeTheConstructorCallbackAllows' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private mixed $last) {}
+
+                        /** @param T $item */
+                        public function handle(mixed $item): void
+                        {
+                            ($this->callback)($item);
+                            $this->last = $item;
+                        }
+                    }
+
+                    /** @return Handler<Animal> */
+                    function animals(): Handler
+                    {
+                        return new Handler(function (Animal $_): void {}, new Dog());
+                    }
+
+                    /** @return Handler<Dog> */
+                    function dogs(): Handler
+                    {
+                        return new Handler(function (object $_): void {}, new Dog());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'boundViolationSuppressed' => [
                 'code' => '<?php
                     /** @template T of int */
@@ -4664,6 +4700,39 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:26:36 - Type mixed should be a subtype of Dog',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWiderThanTheConstructorCallbackAllows' => [
+                'code' => '<?php
+                    abstract class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Handler {
+                        /**
+                         * @param Closure(T): void $callback
+                         * @param T $last
+                         */
+                        public function __construct(private Closure $callback, private mixed $last) {}
+
+                        /** @param T $item */
+                        public function handle(mixed $item): void
+                        {
+                            ($this->callback)($item);
+                            $this->last = $item;
+                        }
+                    }
+
+                    /** @return Handler<Animal> */
+                    function animals(): Handler
+                    {
+                        $handler = new Handler(function (Dog $_): void {}, new Dog());
+
+                        return $handler;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:26:32 - Type Animal should be a subtype of Dog',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

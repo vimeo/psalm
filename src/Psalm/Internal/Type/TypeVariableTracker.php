@@ -625,6 +625,37 @@ final class TypeVariableTracker
                             ),
                             $suppressed_issues,
                         );
+
+                        continue;
+                    }
+
+                    $union_comparison_result = new TypeComparisonResult();
+
+                    // a type the variable must be (`Handler<Animal>`) is one it may be: not wider than what a callback
+                    // it was constructed with takes (`callable(Dog): void`), or than its constraint
+                    if ($upper_bound->equality_bound_classlike === null
+                        && !UnionTypeComparator::isContainedBy(
+                            $codebase,
+                            $upper_bound_with_equality->type,
+                            $upper_bound->type,
+                            false,
+                            false,
+                            $union_comparison_result,
+                        )
+                        && !$union_comparison_result->type_coerced_from_mixed
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new IncompatibleTypeParameters(
+                                'Type ' . $upper_bound_with_equality->type->getId()
+                                    . ' should be a subtype of ' . $upper_bound->type->getId(),
+                                ($upper_bound_with_equality->recorded_order > $upper_bound->recorded_order
+                                    ? $upper_bound_with_equality->pos
+                                    : $upper_bound->pos) ?? $fallback_location,
+                            ),
+                            $suppressed_issues
+                                + $upper_bound_with_equality->suppressed_issues
+                                + $upper_bound->suppressed_issues,
+                        );
                     }
                 }
             }
