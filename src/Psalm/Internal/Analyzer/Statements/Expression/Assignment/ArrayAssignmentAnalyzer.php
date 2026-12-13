@@ -2757,7 +2757,17 @@ final class ArrayAssignmentAnalyzer
         $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $dim, $context);
         $context->inside_general_use = $was_inside_general_use;
 
-        return $analyzed ? $statements_analyzer->node_data->getType($dim) : null;
+        if (!$analyzed) {
+            return null;
+        }
+
+        // a property fetch that was reported (a property an interface can't have) gives no type: the key is of any
+        // type, and what is written under it is still written
+        return $statements_analyzer->node_data->getType($dim)
+            ?? ($dim instanceof PhpParser\Node\Expr\PropertyFetch
+                || $dim instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                ? Type::getMixed()
+                : null);
     }
 
     private static function markExternalReferenceAsUsed(
