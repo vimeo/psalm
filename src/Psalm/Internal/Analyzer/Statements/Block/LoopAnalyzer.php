@@ -394,6 +394,18 @@ final class LoopAnalyzer
                     $pass_start_types,
                 );
 
+                // a key taken from a list is no key of it where the next iteration starts once the list, or a variable
+                // of its offset, changed: in the body, or as a foreach assigns its key and value
+                foreach ($loop_scope->iteration_var_ids as $var_id => $_) {
+                    $continue_context->releaseKeysBoundToList($var_id);
+                }
+
+                $continue_context->releaseKeysReleasedWith($loop_scope->parent_remove_vars_at_jumps);
+
+                if ($pre_loop_context->releaseKeysReleasedWith($continue_context->parent_remove_vars)) {
+                    $has_changes = true;
+                }
+
                 // reset the $continue_context to what it was before we started the analysis,
                 // but union the types with what's in the loop scope
 

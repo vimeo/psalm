@@ -45,6 +45,13 @@ final class LoopScope
     public ?int $body_start = null;
 
     /**
+     * The variables a foreach assigns before each iteration
+     *
+     * @var array<string, true>
+     */
+    public array $iteration_var_ids = [];
+
+    /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
      *
      * @var array<string, int>

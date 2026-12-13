@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm;
 
+use ArrayObject;
 use Closure;
 use InvalidArgumentException;
 use PhpParser;
@@ -585,12 +586,12 @@ final class Context
     public array $parent_remove_vars = [];
 
     /**
-     * The lists a key type of a variable in scope is bound to (see TIntRange::$dependent_list_key), each with a stamp
-     * of the last release of its keys, 0 for none (see releaseKeysBoundToList())
+     * The lists a key was taken from (see TIntRange::$dependent_list_key), here or in a scope analysed in a clone of
+     * this context: the clones share them
      *
-     * @var array<string, int>
+     * @var ArrayObject<string, true>
      */
-    public array $list_key_bound_lists = [];
+    public readonly ArrayObject $list_key_bound_lists;
 
     /**
      * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
@@ -615,6 +616,7 @@ final class Context
          */
         public ?string $self = null,
     ) {
+        $this->list_key_bound_lists = new ArrayObject();
     }
 
     /**
@@ -1871,39 +1873,128 @@ final class Context
      */
     public function releaseKeysBoundToList(string $list_var_id): void
     {
-        foreach ($this->list_key_bound_lists as $bound_list_var_id => $_) {
-            if (ExpressionIdentifier::dependsOnVar($bound_list_var_id, $list_var_id)) {
-                $this->releaseKeysBoundToList($bound_list_var_id);
-            }
-        }
-
-        // a key taken in a nested scope (an if branch, a loop that breaks) reaches this one without being recorded
-        // here: an array may have it
-        if (!isset($this->list_key_bound_lists[$list_var_id])
-            && !($this->vars_in_scope[$list_var_id] ?? null)?->hasArray()
-        ) {
+        if (count($this->list_key_bound_lists) === 0) {
             return;
         }
 
-        if (isset($this->list_key_bound_lists[$list_var_id])) {
-            $this->list_key_bound_lists[$list_var_id] = ++self::$clause_removal_count;
-        }
+        $changed_var_ids = [$list_var_id, ...$this->getVarsBoundTo($list_var_id)];
 
-        foreach ($this->vars_in_scope as $var_id => $type) {
-            foreach ($type->getAtomicTypes() as $atomic_key => $atomic_type) {
-                if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
-                    $builder = $type->getBuilder();
-                    $builder->removeType($atomic_key);
-                    $builder->addType(new TIntRange(
-                        $atomic_type->min_bound,
-                        $atomic_type->max_bound,
-                        $atomic_type->from_docblock,
-                    ));
+        foreach ($this->list_key_bound_lists as $bound_list_var_id => $_) {
+            foreach ($changed_var_ids as $changed_var_id) {
+                if ($bound_list_var_id === $changed_var_id
+                    || ExpressionIdentifier::dependsOnVar($bound_list_var_id, $changed_var_id)
+                ) {
+                    $this->releaseKeysOfList($bound_list_var_id, ++self::$clause_removal_count, []);
 
-                    $type = $this->vars_in_scope[$var_id] = $builder->freeze();
+                    break;
                 }
             }
         }
+    }
+
+    /**
+     * Releases the keys a scope analysed in a clone of this context released (see releaseKeysBoundToList()), given its
+     * $parent_remove_vars, but for those of the variables it then gave another key of the list
+     *
+     * @internal
+     * @param array<string, int> $parent_remove_vars
+     * @return bool whether a variable in scope had such a key
+     */
+    public function releaseKeysReleasedWith(array $parent_remove_vars): bool
+    {
+        $has_released = false;
+
+        if (count($this->list_key_bound_lists) === 0) {
+            return false;
+        }
+
+        foreach ($parent_remove_vars as $id => $stamp) {
+            if ($stamp <= ($this->parent_remove_vars[$id] ?? 0)) {
+                continue;
+            }
+
+            if (str_starts_with($id, '#keys ')) {
+                $has_released = $this->releaseKeysOfList(substr($id, strlen('#keys ')), $stamp, $parent_remove_vars)
+                    || $has_released;
+            } elseif (str_starts_with($id, '#key ')) {
+                $this->parent_remove_vars[$id] = $stamp;
+            }
+        }
+
+        return $has_released;
+    }
+
+    /**
+     * `#keys <list id>` is the stamp in $parent_remove_vars of the last release of the keys of a list, and
+     * `#key <variable id> <list id>` the one of the last assignment of a key of it to a variable
+     *
+     * @param array<string, int> $assigned_key_stamps
+     */
+    private function releaseKeysOfList(string $list_var_id, int $stamp, array $assigned_key_stamps): bool
+    {
+        $has_released = false;
+
+        foreach ($this->vars_in_scope as $var_id => $type) {
+            $released_type = self::releaseKeyOfList($type, $list_var_id);
+
+            if ($released_type !== $type
+                && ($assigned_key_stamps['#key ' . $var_id . ' ' . $list_var_id] ?? 0) < $stamp
+            ) {
+                $this->vars_in_scope[$var_id] = $released_type;
+                $has_released = true;
+            }
+        }
+
+        $this->parent_remove_vars['#keys ' . $list_var_id] = $stamp;
+
+        return $has_released;
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private static function releaseKeyOfList(Union $type, string $list_var_id): Union
+    {
+        foreach ($type->getAtomicTypes() as $atomic_key => $atomic_type) {
+            if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
+                $builder = $type->getBuilder();
+                $builder->removeType($atomic_key);
+                $builder->addType(new TIntRange(
+                    $atomic_type->min_bound,
+                    $atomic_type->max_bound,
+                    $atomic_type->from_docblock,
+                ));
+
+                $type = $builder->freeze();
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * The type a variable holds once $type is assigned to it: the key of a list the variable itself gives the id of
+     * (`$i = array_key_last($a[$i])`) is no key of the list that id stands for afterwards
+     *
+     * @internal
+     */
+    public function assignKeyOfList(string $var_id, Union $type): Union
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TIntRange || $atomic_type->dependent_list_key === null) {
+                continue;
+            }
+
+            $list_var_id = $atomic_type->dependent_list_key;
+
+            if (ExpressionIdentifier::dependsOnVar($list_var_id, $var_id)) {
+                $type = self::releaseKeyOfList($type, $list_var_id);
+            } else {
+                $this->parent_remove_vars['#key ' . $var_id . ' ' . $list_var_id] = ++self::$clause_removal_count;
+            }
+        }
+
+        return $type;
     }
 
     /**
@@ -1918,15 +2009,7 @@ final class Context
         Context $nested_context,
         ?StatementsAnalyzer $statements_analyzer = null,
     ): void {
-        foreach ($nested_context->list_key_bound_lists as $list_var_id => $stamp) {
-            // a list the nested scope released the keys of
-            if ($stamp > ($this->list_key_bound_lists[$list_var_id] ?? 0)) {
-                $this->releaseKeysBoundToList($list_var_id);
-            }
-
-            // the keys taken in the nested scope reach this one
-            $this->list_key_bound_lists[$list_var_id] ??= 0;
-        }
+        $this->releaseKeysReleasedWith($nested_context->parent_remove_vars);
 
         foreach ($nested_context->parent_remove_vars as $var_id => $stamp) {
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
@@ -1963,6 +2046,8 @@ final class Context
      */
     public function removeClausesOfVarsChangedWith(array $parent_remove_vars): void
     {
+        $this->releaseKeysReleasedWith($parent_remove_vars);
+
         foreach ($parent_remove_vars as $var_id => $stamp) {
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
                 if ($this->inside_conditional) {
@@ -1986,7 +2071,8 @@ final class Context
         }
 
         foreach ($this->parent_remove_vars as $var_id => $stamp) {
-            if (($parent_remove_vars[$var_id] ?? null) !== $stamp) {
+            // the keys of a list are released where the list changes
+            if (($parent_remove_vars[$var_id] ?? null) !== $stamp && !str_starts_with($var_id, '#key')) {
                 $this->removeVarFromConflictingClauses($var_id);
             }
         }
@@ -2090,6 +2176,8 @@ final class Context
                 }
             }
         }
+
+        $this->releaseKeysReleasedWith($branch->parent_remove_vars);
 
         // a variable the branch defined first is only possibly defined where the branch may have been skipped
         foreach ($branch->assigned_var_ids as $assigned_var_id => $_) {
