@@ -38,6 +38,33 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 '$max' => 'string',
             ],
         ];
+        yield 'templatedArray' => [
+            'code' => '<?php
+                /**
+                 * @template T of non-empty-list<int>
+                 * @param T $numbers
+                 */
+                function largest(array $numbers): int {
+                    return max($numbers);
+                }
+
+                /**
+                 * @template T of int|float
+                 * @param list<T> $numbers
+                 * @return ($numbers is non-empty-list<T> ? T : T|null)
+                 */
+                function smallest(array $numbers) {
+                    if ($numbers === []) {
+                        return null;
+                    }
+
+                    return min($numbers);
+                }
+            ',
+            'assertions' => [],
+            // the `=== []` check does not narrow the templated list, unrelated to the return type
+            'ignored_issues' => ['ArgumentTypeCoercion'],
+        ];
         yield 'maxIntRange' => [
             'code' => '<?php
                 $headers = fgetcsv(fopen("test.txt", "r"));
