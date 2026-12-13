@@ -173,8 +173,12 @@ function normalizeParameters(string $func, array $parameters): array
  * @param array<int|string, string> $customParameters
  * @return array<int|string, string>
  */
-function assertEntryParameters(string $func, array $baseParameters, array $customParameters): array
-{
+function assertEntryParameters(
+    string $func,
+    array $baseParameters,
+    array $customParameters,
+    bool $hasOverload = false,
+): array {
     if ($func === 'max' || $func === 'min') {
         return $customParameters;
     }
@@ -202,6 +206,10 @@ function assertEntryParameters(string $func, array $baseParameters, array $custo
             break;
         }
         $positional = $customByPosition[$idx] ?? null;
+        // the signature for the calls without the variadic arguments, which an overload takes
+        if ($hasOverload && $parameter['variadic'] && $positional === null) {
+            break;
+        }
         // a name reflection lacks renames the parameter at this position, so a later one may share this name
         if ($positional !== null && !isset($base[$positional['name']])) {
             $final[$name] = assertParameter($func, $positional, $parameter);
