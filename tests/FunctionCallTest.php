@@ -5844,6 +5844,46 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'int',
                 ],
             ],
+            'callUserFuncArrayPassesAReferenceOfAListWithAReference' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): int {
+                        $items[] = $item;
+
+                        return count($items);
+                    }
+
+                    $items = [1];
+                    $count = call_user_func_array("add", [&$items, 2]);
+
+                    $add = add(...);
+                    call_user_func_array($add, [&$items, 3]);
+
+                    $closure = static function (array &$list): void {
+                        $list[] = 4;
+                    };
+                    call_user_func_array($closure, [&$items]);',
+                'assertions' => [
+                    '$count' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayKeepsTheTypeOfAVariableItTakesByReference' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): void {
+                        $items[] = $item;
+                    }
+
+                    $items = [1];
+                    call_user_func_array("add", [&$items, 2]);',
+                'assertions' => [
+                    '$items===' => 'array<array-key, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'dateTest' => [
                 'code' => '<?php
                     $y = date("Y");
@@ -8952,6 +8992,32 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Not all flags used are supported by the filter used',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'callUserFuncArrayReferenceOfTheWrongTypeIsStillReported' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): void {
+                        $items[] = $item;
+                    }
+
+                    $items = "x";
+                    call_user_func_array("add", [&$items, 2]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:51',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayWithAReferenceAndTooManyArguments' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): void {
+                        $items[] = $item;
+                    }
+
+                    $items = [1];
+                    call_user_func_array("add", [&$items, 2, 3]);',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classExistsIdenticalToFalseDoesNotGuardTheRightOperandOfAnd' => [
                 'code' => '<?php
