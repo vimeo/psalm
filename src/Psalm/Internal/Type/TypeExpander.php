@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
@@ -130,10 +131,12 @@ final class TypeExpander
                 continue;
             }
 
+            $type_alias = $return_type_part instanceof TTypeAlias
+                ? self::getClassTypeAlias($codebase, $return_type_part, $self_class)
+                : null;
             $is_int_mask = $return_type_part instanceof TIntMask
                 || $return_type_part instanceof TIntMaskOf
-                || ($return_type_part instanceof TTypeAlias
-                    && self::isIntMaskAlias($codebase, $return_type_part, $self_class));
+                || ($type_alias !== null && self::isIntMaskAlias($type_alias));
             $original_part = $return_type_part;
 
             $parts = self::expandAtomic(
@@ -150,7 +153,9 @@ final class TypeExpander
                 $throw_on_unresolvable_constant,
             );
 
-            $part_int_mask_bits = $is_int_mask ? IntMask::getExpandedBits($parts) : null;
+            // the alias keeps the bits of an int-mask of literals, which its expansion may not show (e.g. with a `|null`)
+            $part_int_mask_bits = $type_alias?->int_mask_bits
+                ?? ($is_int_mask ? IntMask::getExpandedBits($parts) : null);
 
             if ($part_int_mask_bits !== null) {
                 $int_mask_bits = ($int_mask_bits ?? 0) | $part_int_mask_bits;
@@ -302,33 +307,42 @@ final class TypeExpander
     }
 
     /**
-     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
+     * The storage of the class type alias a TTypeAlias names, if it is known.
      *
      * @psalm-mutation-free
      */
-    private static function isIntMaskAlias(Codebase $codebase, TTypeAlias $atomic, ?string $self_class): bool
-    {
+    private static function getClassTypeAlias(
+        Codebase $codebase,
+        TTypeAlias $atomic,
+        ?string $self_class,
+    ): ?ClassTypeAlias {
         $declaring_fq_classlike_name = $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
             ? $self_class
             : $atomic->declaring_fq_classlike_name;
 
         if (!$codebase->classlikes->doesClassLikeExist(strtolower($declaring_fq_classlike_name))) {
-            return false;
+            return null;
         }
 
         // null for a class that exists but is not scanned yet
         $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
-        if (!isset($type_aliases[$atomic->alias_name])) {
-            return false;
-        }
+        return $type_aliases[$atomic->alias_name] ?? null;
+    }
 
+    /**
+     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
+     *
+     * @psalm-mutation-free
+     */
+    private static function isIntMaskAlias(ClassTypeAlias $type_alias): bool
+    {
         // an int-mask of literals is parsed into its values, with its bits kept beside them
-        if ($type_aliases[$atomic->alias_name]->int_mask_bits !== null) {
+        if ($type_alias->int_mask_bits !== null) {
             return true;
         }
 
-        $replacement_atomic_types = $type_aliases[$atomic->alias_name]->replacement_atomic_types;
+        $replacement_atomic_types = $type_alias->replacement_atomic_types;
 
         return $replacement_atomic_types !== [] && array_all(
             $replacement_atomic_types,
