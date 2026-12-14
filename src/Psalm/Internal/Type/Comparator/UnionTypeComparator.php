@@ -1181,21 +1181,25 @@ final class UnionTypeComparator
                 continue;
             }
 
-            // For a possible match, either form of the iterable can fit, just as in an explicit union.
-            if ($coerced_parts_match
-                && $input_type_part instanceof TIterable
-                && !self::hasIterableOrSymbolicPart($container_type_parts)
-                && self::canBeContainedBy(
+            if ($coerced_parts_match && $input_type_part instanceof TIterable) {
+                // Compare iterable targets directly to preserve their purity requirements.
+                // For other targets, either the array or the Traversable form can match.
+                $other_parts = array_filter(
+                    $container_type_parts,
+                    static fn(Atomic $part): bool => !$part instanceof TIterable,
+                );
+
+                if ($other_parts && self::canBeContainedBy(
                     $codebase,
                     new Union(AtomicParts::splitIterable($input_type_part, $codebase)),
-                    $container_type,
+                    new Union($other_parts),
                     $ignore_null,
                     $ignore_false,
                     coerced_parts_match: true,
-                )
-            ) {
-                $matching_input_keys[$input_type_part->getKey()] = true;
-                continue;
+                )) {
+                    $matching_input_keys[$input_type_part->getKey()] = true;
+                    continue;
+                }
             }
 
             $input_type_parts[] = $input_type_part;
