@@ -70,7 +70,11 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
             ? $args['options']->getSingleAtomic()
             : null;
 
-        if (!$definition instanceof TKeyedArray || $definition->fallback_params !== null) {
+        if ($definition instanceof TArray && $definition->isEmptyArray()) {
+            $filters = [];
+        } elseif ($definition instanceof TKeyedArray && $definition->fallback_params === null) {
+            $filters = $definition->properties;
+        } else {
             return null;
         }
 
@@ -81,7 +85,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
         $add_empty = $args['add_empty'] ?? Type::getTrue();
 
         $properties = [];
-        foreach ($definition->properties as $key => $filter) {
+        foreach ($filters as $key => $filter) {
             // an error
             if (!is_string($key) || $key === '') {
                 return null;
@@ -97,9 +101,9 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
             );
             $may_be_missing = $value === null || $value->possibly_undefined;
 
-            if ($type !== null && $type->isNever() && !$may_be_missing && !$filter->possibly_undefined && !$is_input) {
-                // throws
-                return $type;
+            if ($type !== null && $type->isNever() && !$may_be_missing && !$filter->possibly_undefined) {
+                // throws, unless there is no such input at all
+                return $is_input ? Type::getNull() : $type;
             }
 
             if ($may_be_missing && !$add_empty->isFalse()) {
@@ -115,7 +119,7 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $result = $properties === []
             ? Type::getEmptyArrayAtomic()
-            : TKeyedArray::make($properties, $definition->class_strings);
+            : TKeyedArray::make($properties, $definition instanceof TKeyedArray ? $definition->class_strings : null);
 
         // null if there is no such input at all
         return new Union($is_input ? [$result, new TNull()] : [$result]);
@@ -135,13 +139,19 @@ final class FilterArrayReturnTypeProvider implements FunctionReturnTypeProviderI
 
     /**
      * The type of the value under $key, null if there is none
+     *
+     * @psalm-capabilities read-props
      */
     private static function getValueType(Union $values, string $key): ?Union
     {
         $array = $values->isArray() ? $values->getArray() : null;
 
         if ($array instanceof TKeyedArray) {
-            return $array->properties[$key] ?? $array->fallback_params[1]?->setPossiblyUndefined(true);
+            if (isset($array->properties[$key])) {
+                return $array->properties[$key];
+            }
+
+            return $array->fallback_params === null ? null : $array->fallback_params[1]->setPossiblyUndefined(true);
         }
 
         if ($array instanceof TArray) {
