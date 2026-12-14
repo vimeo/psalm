@@ -1712,6 +1712,8 @@ final class RedundantConditionTest extends TestCase
                         }
                         if (!is_string($value)) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
             ],
             'checkClosedResource' => [
                 'code' => '<?php
@@ -2204,7 +2206,7 @@ final class RedundantConditionTest extends TestCase
             'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
                 'code' => '<?php
                     function f(string $s): string {
-                        if (preg_match("/^(a)(b)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
                             return "";
                         }
 
@@ -2212,7 +2214,7 @@ final class RedundantConditionTest extends TestCase
                     }
 
                     function g(string $s): string {
-                        if (preg_match("/^(a)(b)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
                             return $m[1];
                         }
 
@@ -2707,6 +2709,97 @@ final class RedundantConditionTest extends TestCase
                             echo "if";
                         }
                     }',
+            ],
+            'propertyThatAMethodWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+
+                        public function resetNamed(): void {
+                            resetCounter(c: $this);
+                        }
+
+                        public function resetIndirect(): void {
+                            $this->reset();
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function viaMethod(Counter $c): bool {
+                        $c->reset();
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->reset();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetNamed();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetIndirect();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n && viaMethod($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyThatAMethodCalledInAClosureWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        $f = function () use ($c): void {
+                            $c->reset();
+                        };
+
+                        if ($c->n) {
+                            $f();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertyOfAnArgumentThatAStaticMethodCalledOnTheClassOfAParameterWrites' => [
                 'code' => '<?php
@@ -4905,6 +4998,32 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
+            'propertyThatAMethodPassingThisToAFunctionDoesNotWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function resetM(): void {
+                            resetM($this);
+                        }
+                    }
+
+                    function resetM(Counter $c): void {
+                        $c->m = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->resetM();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - $c->n has already been asserted',
             ],
             'propertyOfAnotherArgumentThatAFunctionWrites' => [
                 'code' => '<?php

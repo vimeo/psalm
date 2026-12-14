@@ -12,7 +12,6 @@ use PhpParser\Node\Expr\PreDec;
 use PhpParser\Node\Expr\PreInc;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticPropertyFetch;
-use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
@@ -134,33 +133,30 @@ final class IncDecExpressionAnalyzer
                 $stmt instanceof PostInc || $stmt instanceof PreInc ? 'inc' : 'dec',
             );
 
-            $var_id = ExpressionIdentifier::getExtendedVarId($stmt->var, null);
+            // addDataFlow() set the type with its parent nodes on $stmt
+            $result_type = $statements_analyzer->node_data->getType($stmt) ?? $result_type;
 
-            if ($var_id && isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = $result_type;
-                if ($context->references_in_scope) {
-                    ArrayAssignmentAnalyzer::updateArraysHoldingBoundItem(
-                        $statements_analyzer,
-                        $context,
-                        $var_id,
-                        new CodeLocation($statements_analyzer, $stmt->var),
-                    );
-                }
+            if ($stmt instanceof PostInc || $stmt instanceof PostDec) {
+                $statements_analyzer->node_data->setType($stmt, $stmt_var_type);
+            }
 
-                $codebase = $statements_analyzer->getCodebase();
+            $assigned_type = AssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->var,
+                null,
+                $result_type,
+                $context,
+                null,
+                null,
+                $stmt,
+            );
 
-                if ($codebase->find_unused_variables && $stmt->var instanceof PhpParser\Node\Expr\Variable) {
-                    $context->assigned_var_ids[$var_id] = (int) $stmt->var->getAttribute('startFilePos');
-                    $context->possibly_assigned_var_ids[$var_id] = true;
-                }
+            if ($assigned_type === null) {
+                return false;
+            }
 
-                // removes dependent vars from $context
-                $context->removeDescendents(
-                    $var_id,
-                    $context->vars_in_scope[$var_id],
-                    $return_type,
-                    $statements_analyzer,
-                );
+            if ($stmt instanceof PreInc || $stmt instanceof PreDec) {
+                $statements_analyzer->node_data->setType($stmt, $assigned_type);
             }
         } else {
             $fake_right_expr = new VirtualInt(1, $stmt->getAttributes());

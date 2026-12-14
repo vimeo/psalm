@@ -7,6 +7,7 @@ namespace Psalm\Storage;
 use Psalm\Aliases;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Type\Union;
@@ -122,9 +123,23 @@ final class FileStorage
     public array $type_aliases = [];
 
     /**
+     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     *
+     * @var list<LinkableTypeAlias>
+     */
+    public array $type_imports = [];
+
+    /**
      * @var array<string, string>
      */
     public array $classlike_aliases = [];
+
+    /**
+     * The class-likes the file declares under `if (false)`, for the tools that read the code: PHP never declares them
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $never_declared_classlikes = [];
 
     /**
      * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips
