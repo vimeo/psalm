@@ -58,6 +58,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_diff_key;
+use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_values;
@@ -870,6 +871,7 @@ final class AtomicTypeComparator
 
                 $all_types_contain = true;
                 $all_failures_coercible = true;
+                $all_failures_from_scalar = true;
                 $some_failure_from_mixed = false;
 
                 foreach ($input_type_part->type_params as $i => $input_param) {
@@ -896,11 +898,11 @@ final class AtomicTypeComparator
                             $input_param->ignore_falsable_issues,
                             $array_comparison_result,
                             $allow_interface_equality,
-                        )
-                            && !$array_comparison_result->type_coerced_from_scalar
-                        ) {
+                        )) {
                             $all_failures_coercible = $all_failures_coercible
                                 && $array_comparison_result->type_coerced === true;
+                            $all_failures_from_scalar = $all_failures_from_scalar
+                                && $array_comparison_result->type_coerced_from_scalar === true;
                             $some_failure_from_mixed = $some_failure_from_mixed
                                 || $array_comparison_result->type_coerced_from_mixed === true;
                             $all_types_contain = false;
@@ -914,9 +916,9 @@ final class AtomicTypeComparator
                     }
                 }
                 if ($atomic_comparison_result && !$all_types_contain) {
-                    // A mixed parameter must not hide a hard mismatch in another parameter.
-                    $mixed_coercion = $all_failures_coercible && $some_failure_from_mixed;
-                    $atomic_comparison_result->type_coerced = $mixed_coercion;
+                    // A coercible parameter must not hide a hard mismatch in another parameter.
+                    $atomic_comparison_result->type_coerced = $all_failures_coercible;
+                    $atomic_comparison_result->type_coerced_from_scalar = $all_failures_from_scalar;
                     // Keep the mixed-parameter detail even when another parameter rules out coercion.
                     $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
                     // the array may be meant for this iterable, whose failing params are not named
@@ -1397,26 +1399,10 @@ final class AtomicTypeComparator
             );
         }
 
-        // a value of a template is a value of its bound: `T of numeric` can be a numeric string
-        foreach ([[$type1_part, $type2_part], [$type2_part, $type1_part]] as [$template_part, $other_part]) {
-            // null is not contained by a template without a bound, but can be its value
-            if ($template_part instanceof TTemplateParam
-                && $other_part instanceof TNull
-                && $template_part->as->isMixed()
-            ) {
-                return true;
-            }
-
-            if ($template_part instanceof TTemplateParam
-                && !$other_part instanceof TTemplateParam
-                && !$template_part->as->isMixed()
-            ) {
-                foreach ($template_part->as->getAtomicTypes() as $bound_part) {
-                    if (self::canBeIdentical($codebase, $bound_part, $other_part, $allow_interface_equality)) {
-                        return true;
-                    }
-                }
-            }
+        if (self::canTemplateBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality)
+            || self::canTemplateBeIdentical($codebase, $type2_part, $type1_part, $allow_interface_equality)
+        ) {
+            return true;
         }
 
         // an array whose keys could be 0 and 1 and whose values could be strings can be a callable array
@@ -1461,6 +1447,67 @@ final class AtomicTypeComparator
         }
 
         return self::canPartsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality);
+    }
+
+    /**
+     * Whether $template is a template that can stand for the type of $other
+     */
+    private static function canTemplateBeIdentical(
+        Codebase $codebase,
+        Atomic $template,
+        Atomic $other,
+        bool $allow_interface_equality,
+    ): bool {
+        if (!$template instanceof TTemplateParam) {
+            return false;
+        }
+
+        if ($other instanceof TTemplateParam) {
+            return self::canTemplatesBeIdentical($codebase, $template, $other, $allow_interface_equality);
+        }
+
+        // null is not contained by a template without a bound, but can be its value
+        if ($template->as->isMixed()) {
+            return $other instanceof TNull;
+        }
+
+        // a value of a template is a value of its bound: `T of numeric` can be a numeric string
+        foreach ($template->as->getAtomicTypes() as $bound_part) {
+            if (self::canBeIdentical($codebase, $bound_part, $other, $allow_interface_equality)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether two templates can stand for the same type: their bounds and the types they are intersected with all have
+     * something in common
+     */
+    private static function canTemplatesBeIdentical(
+        Codebase $codebase,
+        TTemplateParam $template1,
+        TTemplateParam $template2,
+        bool $allow_interface_equality,
+    ): bool {
+        $to_union = static fn(Atomic $type): Union => new Union([$type]);
+        $template2_types = [$template2->as, ...array_map($to_union, array_values($template2->extra_types))];
+
+        foreach ([$template1->as, ...array_map($to_union, array_values($template1->extra_types))] as $type1) {
+            foreach ($template2_types as $type2) {
+                if (!UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $type1,
+                    $type2,
+                    $allow_interface_equality,
+                )) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**

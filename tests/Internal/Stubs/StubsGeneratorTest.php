@@ -110,6 +110,33 @@ final class StubsGeneratorTest extends TestCase
         self::assertStringContainsString('function f(string|int|float|bool|null $x)', $stub);
     }
 
+    public function testTheGeneratedStubHasNoVarForTheNativeTypeOfAHookedProperty(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Name {
+                    public string|false $value = "" {
+                        /** @psalm-ignore-falsable-return */
+                        get => $this->value;
+                    }
+                }',
+        );
+        $this->analyzeFile('somefile.php', new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $stub = StubsGenerator::getAll(
+            $codebase,
+            $codebase->classlike_storage_provider,
+            $codebase->file_storage_provider,
+        );
+
+        self::assertStringContainsString('public false|string $value', $stub);
+        self::assertStringNotContainsString('@var false|string', $stub);
+    }
+
     public function testTheGeneratedStubKeepsAClassDeclaredOnItsOwnBesideAnIntersectionOfIt(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
