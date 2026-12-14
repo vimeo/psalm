@@ -37,6 +37,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
@@ -57,11 +58,13 @@ use Psalm\Node\VirtualName;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\StatementsSource;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
@@ -95,11 +98,13 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_count_values;
+use function array_diff_key;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -113,10 +118,11 @@ use function preg_match;
 use function preg_replace;
 use function spl_object_id;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
+use function strlen;
 use function strrpos;
 use function strtolower;
-use function strval;
 use function substr;
 
 /**
@@ -1530,7 +1536,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The assertions made by every possible target of a call
+     * The assertions made by every possible target of a call, each as the target that says the least makes it: `=T`
+     * or the `T` of a `Handler<*>` says less than `T`
      *
      * @param non-empty-list<array<int, Possibilities>> $targets_assertions
      * @return list<Possibilities>
@@ -1541,13 +1548,32 @@ abstract class CallAnalyzer
         $common = array_values(array_shift($targets_assertions));
 
         foreach ($targets_assertions as $assertions) {
-            $ids = array_map(self::getPossibilitiesId(...), $assertions);
+            $assertions_by_id = [];
 
-            $common = array_values(array_filter(
-                $common,
-                static fn(Possibilities $possibilities): bool
-                    => in_array(self::getPossibilitiesId($possibilities), $ids, true),
-            ));
+            foreach ($assertions as $possibilities) {
+                $assertions_by_id[self::getPossibilitiesId($possibilities)] = $possibilities;
+            }
+
+            $still_common = [];
+
+            foreach ($common as $possibilities) {
+                $other_possibilities = $assertions_by_id[self::getPossibilitiesId($possibilities)] ?? null;
+
+                if ($other_possibilities === null) {
+                    continue;
+                }
+
+                $rules = [];
+
+                foreach ($possibilities->rule as $offset => $rule) {
+                    $other_rule = $other_possibilities->rule[$offset] ?? $rule;
+                    $rules[] = $other_rule->hasEquality() && !self::isOfUnknownType($rule) ? $other_rule : $rule;
+                }
+
+                $still_common[] = new Possibilities($possibilities->var_id, $rules);
+            }
+
+            $common = $still_common;
         }
 
         return $common;
@@ -1558,7 +1584,22 @@ abstract class CallAnalyzer
      */
     private static function getPossibilitiesId(Possibilities $possibilities): string
     {
-        return $possibilities->var_id . ':' . implode('|', array_map(strval(...), $possibilities->rule));
+        return $possibilities->var_id . ':' . implode('|', array_map(
+            static fn(Assertion $rule): string => (string) match (true) {
+                $rule instanceof IsType, $rule instanceof IsIdentical => new IsType($rule->type),
+                $rule instanceof IsNotType, $rule instanceof IsNotIdentical => new IsNotType($rule->type),
+                default => $rule,
+            },
+            $possibilities->rule,
+        ));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOfUnknownType(Assertion $rule): bool
+    {
+        return ($rule instanceof IsType || $rule instanceof IsNotType) && $rule->comparand !== null;
     }
 
     /**
@@ -1757,6 +1798,23 @@ abstract class CallAnalyzer
         $if_true_assertions = $assertions_resolver->resolveIfTrue($method_storage, $class_storage);
         $if_false_assertions = $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
 
+        if ($template_result->star_bindings !== []) {
+            // two calls don't check the same type: their assertions are not each other's negation
+            $call_id = (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
+
+            [$assertions, $if_true_assertions, $if_false_assertions] = array_map(
+                /** @param array<int, Possibilities> $kind_assertions */
+                static fn(array $kind_assertions): array => self::markUnknownTypeArguments(
+                    $kind_assertions,
+                    $template_result,
+                    $class_storage,
+                    $codebase,
+                    $call_id,
+                ),
+                [$assertions, $if_true_assertions, $if_false_assertions],
+            );
+        }
+
         if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
             return;
         }
@@ -1828,6 +1886,145 @@ abstract class CallAnalyzer
             $context,
             $statements_analyzer,
         );
+    }
+
+    /**
+     * The assertions with the types naming a template that the receiver binds to an unknown type argument
+     * (`Handler<*>`, `Handler<covariant Node>`) marked as such: the bound that replaces the template holds for a value
+     * of the unknown type, but not being of that type doesn't exclude the bound.
+     *
+     * The object the method is called on, and what it declares with the same template, are of the same unknown type,
+     * so that the negation holds for them: a `T|null` property that is not a `T` is null.
+     *
+     * @param array<int, Possibilities> $assertions
+     * @return array<int, Possibilities>
+     */
+    private static function markUnknownTypeArguments(
+        array $assertions,
+        TemplateResult $template_result,
+        ClassLikeStorage $class_storage,
+        Codebase $codebase,
+        string $call_id,
+    ): array {
+        foreach ($assertions as $offset => $possibilities) {
+            if ($possibilities->var_id === '$this') {
+                continue;
+            }
+
+            $member_type = self::getAssertedMemberType($possibilities->var_id, $class_storage, $codebase);
+            $member_templates = $member_type !== null ? self::getTemplateIds($member_type, $class_storage) : [];
+            $rules = [];
+
+            foreach ($possibilities->rule as $rule) {
+                if (($rule instanceof IsType || $rule instanceof IsIdentical)
+                    && array_diff_key(
+                        self::getTemplateIds(new Union([$rule->type]), $class_storage, $template_result),
+                        $member_templates,
+                    ) !== []
+                ) {
+                    $rules[] = new IsType($rule->type, $call_id);
+                } elseif (($rule instanceof IsNotType || $rule instanceof IsNotIdentical)
+                    && array_diff_key(
+                        // not being of a type wider than X, as the `T` of a `contravariant X` is, is not being of X
+                        self::getTemplateIds(new Union([$rule->type]), $class_storage, $template_result, false),
+                        $member_templates,
+                    ) !== []
+                ) {
+                    $rules[] = new IsNotType($rule->type, $call_id);
+                } else {
+                    $rules[] = $rule;
+                }
+            }
+
+            $assertions[$offset] = new Possibilities($possibilities->var_id, $rules);
+        }
+
+        return $assertions;
+    }
+
+    /**
+     * The templates a type names. Those of a class that the called class extends are replaced by the ones of the type
+     * they stand for: `U` is `T` in a `Child<T>` that extends `Base<list<T>>`.
+     *
+     * @param ?TemplateResult $unknown_in only those that this result binds to an unknown type argument
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getTemplateIds(
+        Union $type,
+        ClassLikeStorage $class_storage,
+        ?TemplateResult $unknown_in = null,
+        bool $with_contravariant = true,
+    ): array {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray($type->getAtomicTypes());
+        $templates = [];
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            if ($unknown_in === null || $unknown_in->isBoundToUnknownType($template, $with_contravariant)) {
+                $templates[] = $template;
+            }
+        }
+
+        $ids = [];
+        $seen = [];
+
+        while ($templates !== []) {
+            $template = array_pop($templates);
+            $id = $template->param_name . ':' . $template->defining_class;
+
+            if (isset($seen[$id])) {
+                continue;
+            }
+
+            $seen[$id] = true;
+            $extended_type = $template->defining_class !== $class_storage->name
+                ? $class_storage->template_extended_params[$template->defining_class][$template->param_name] ?? null
+                : null;
+
+            if ($extended_type === null) {
+                $ids[$id] = true;
+                continue;
+            }
+
+            $collector = new TemplateTypeCollector(true);
+            $collector->traverseArray($extended_type->getAtomicTypes());
+            $templates = [...$templates, ...$collector->getTemplateTypes()];
+        }
+
+        return $ids;
+    }
+
+    /**
+     * The declared type of the property or of the method of the called object an assertion is on (`$this->value`,
+     * `$this->get()`), null if it is on anything else
+     */
+    private static function getAssertedMemberType(
+        int|string $var_id,
+        ClassLikeStorage $class_storage,
+        Codebase $codebase,
+    ): ?Union {
+        if (!is_string($var_id) || !str_starts_with($var_id, '$this->')) {
+            return null;
+        }
+
+        $member = substr($var_id, strlen('$this->'));
+
+        if (str_ends_with($member, '()')) {
+            $self_class = $class_storage->name;
+
+            return $codebase->methods->getMethodReturnType(
+                $codebase,
+                new MethodIdentifier($class_storage->name, strtolower(substr($member, 0, -2))),
+                $self_class,
+            );
+        }
+
+        $declaring_class = $class_storage->declaring_property_ids[$member] ?? null;
+
+        return $declaring_class !== null
+            ? $codebase->properties->getStorage($declaring_class . '::$' . $member)->type
+            : $class_storage->pseudo_property_get_types['$' . $member] ?? null;
     }
 
     /**

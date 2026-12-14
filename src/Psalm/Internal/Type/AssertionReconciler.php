@@ -38,6 +38,7 @@ use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
@@ -432,6 +433,10 @@ final class AssertionReconciler extends Reconciler
 
         // `$a !== $b` narrows only where it is false: where it is true, the operands may hold what they share
         if ($assertion instanceof IsNotIdentical && $assertion->of_operands) {
+            return $existing_var_type;
+        }
+
+        if ($assertion instanceof IsNotType && $assertion->comparand !== null) {
             return $existing_var_type;
         }
 
