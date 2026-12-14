@@ -73,6 +73,27 @@ final class ConditionalReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'conditionalOnAnArrayOfOtherKeysTakesTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     * @return (T is list<int> ? "list" : "other")
+                     */
+                    function kind($t) {
+                        throw new Exception();
+                    }
+
+                    /** @return array<string, int> */
+                    function map(): array {
+                        return [];
+                    }
+
+                    $k = kind(map());',
+                'assertions' => [
+                    '$k===' => "'other'",
+                ],
+            ],
             'conditionalOnAnArrayThatMayBeAListKeepsBothBranches' => [
                 'code' => '<?php
                     /**
@@ -95,26 +116,29 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'conditionalOnAnArrayOfOtherKeysTakesTheElseBranch' => [
+            'conditionalOnASealedShapeThatSharesOnlyTheEmptyArrayTakesTheElseBranch' => [
                 'code' => '<?php
                     /**
-                     * @template T
-                     * @param T $t
-                     * @return (T is list<int> ? "list" : "other")
+                     * @param array<array-key, mixed> $array
+                     * @return ($array is array<string, string> ? true : false)
                      */
-                    function kind($t) {
-                        throw new Exception();
+                    function isMap(array $array): bool {
+                        return true;
                     }
 
-                    /** @return array<string, int> */
-                    function map(): array {
-                        return [];
+                    /** @param array{a?: int} $row */
+                    function sealed(array $row): bool {
+                        return isMap($row);
                     }
 
-                    $k = kind(map());',
-                'assertions' => [
-                    '$k===' => "'other'",
-                ],
+                    /** @param array{a?: int} $row */
+                    function check(array $row): void {
+                        $result = isMap($row);
+                        /** @psalm-check-type-exact $result = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'conditionalOnAnArrayShorthandWithoutParentheses' => [
                 'code' => '<?php

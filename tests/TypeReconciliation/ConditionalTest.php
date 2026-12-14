@@ -4143,40 +4143,30 @@ final class ConditionalTest extends TestCase
                         if ($row === $expected) {
                             /** @psalm-check-type-exact $row = array<never, never> */;
                         }
-                    }
-
-                    /**
-                     * @param array{age?: int, ...<string, string|bool>} $row
-                     * @param array<string, string> $expected
-                     */
-                    function narrowedToItsRest(array $row, array $expected): void {
-                        if ($row === $expected) {
-                            /** @psalm-check-type-exact $row = array<string, string> */;
-                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'listShapeNarrowedToItsRestStaysAList' => [
+            'listShapeWithoutAFittingOptionalItemIsTheEmptyArray' => [
                 'code' => '<?php
                     /**
                      * @param list{0?: int, ...<string>} $row
                      * @param array<int, string> $expected
                      */
-                    function narrowedToItsRest(array $row, array $expected): void {
+                    function narrowedToTheEmptyArray(array $row, array $expected): void {
                         if ($row === $expected) {
-                            /** @psalm-check-type-exact $row = list<string> */;
+                            /** @psalm-check-type-exact $row = array<never, never> */;
                         }
                     }
 
                     /**
-                     * @param list{0?: int, ...<string>} $row
-                     * @param non-empty-array<int, string> $expected
+                     * @param list{0: string, 1?: stdClass, 2?: string} $row
+                     * @param array<int, string> $expected
                      */
-                    function narrowedToItsNonEmptyRest(array $row, array $expected): void {
+                    function narrowedBeforeTheFirstItemThatDoesNotFit(array $row, array $expected): void {
                         if ($row === $expected) {
-                            /** @psalm-check-type-exact $row = non-empty-list<string> */;
+                            /** @psalm-check-type-exact $row = list{string} */;
                         }
                     }',
             ],
@@ -9440,13 +9430,61 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'shapeCannotBeIdenticalToAGenericArrayWithoutARequiredItem' => [
+            'listShapeWithOptionalItemsThatDoNotFitCannotBeIdenticalToANonEmptyArray' => [
                 'code' => '<?php
                     /**
-                     * @param array{name: int, age?: int} $row
+                     * @param list{0?: stdClass, 1?: string} $row
+                     * @param non-empty-array<int, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'listShapeWithAFirstItemThatDoesNotFitCannotBeIdenticalToANonEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int, ...<string>} $row
+                     * @param non-empty-array<int, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'nonEmptyShapeWithOptionalItemsThatDoNotFitCannotBeIdenticalToAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a?: stdClass, b?: stdClass} $row
                      * @param array<string, string> $expected
                      */
-                    function sameRow(array $row, array $expected): bool {
+                    function same(array $row, array $expected): bool {
+                        if (!$row) {
+                            return false;
+                        }
+
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:32',
+            ],
+            'restOfAShapeDoesNotCoverItsDeclaredKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array{tag?: stdClass, ...<string, string>} $row
+                     * @param non-empty-array<"tag", string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
+                        return $row === $expected;
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
+            ],
+            'disjointShapesCannotBeIdenticalToAnArrayThatNoneOfThemFits' => [
+                'code' => '<?php
+                    /**
+                     * @param array{x: string, y: stdClass}|array{x: stdClass, y: string} $row
+                     * @param array<string, string> $expected
+                     */
+                    function same(array $row, array $expected): bool {
                         return $row === $expected;
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32',
