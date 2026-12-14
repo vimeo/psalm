@@ -12,6 +12,7 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
+use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -55,11 +56,11 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
+use function array_diff;
 use function array_key_exists;
 use function array_pop;
 use function array_values;
 use function count;
-use function end;
 use function explode;
 use function preg_match;
 use function str_starts_with;
@@ -583,10 +584,12 @@ final class MethodCallPurityAnalyzer
             return self::isReceiverThis($callable->expr);
         }
 
+        // a closure that may end without a return gives back null
         if ($callable instanceof Expr\Closure) {
-            $last_stmt = end($callable->stmts);
-
-            return $last_stmt instanceof PhpParser\Node\Stmt\Return_
+            return !array_diff(
+                ScopeAnalyzer::getControlActions($callable->stmts, null, [], false),
+                [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_RETURN],
+            )
                 && ThisReturnVisitor::returnsOnlyThis($callable->stmts, self::isReceiverThis(...));
         }
 
