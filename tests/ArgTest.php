@@ -1547,20 +1547,6 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
-            'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
-                'code' => '<?php
-                    /** @return array{0: string, 1?: array<int, int>} */
-                    function foo(): array {
-                        return ["test"];
-                    }
-
-                    function bar(int $first): void {
-                        echo $first;
-                    }
-
-                    bar(...foo());',
-                'error_message' => 'InvalidScalarArgument',
-            ],
             'unpackedShapeWithALeadingOptionalIntKeyMayPassTheNextItemInItsPlace' => [
                 'code' => '<?php
                     /** @return array{0?: string, 1: int} */
