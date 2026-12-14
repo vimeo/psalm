@@ -974,6 +974,11 @@ final class TemplateInferredTypeReplacer
             )
             : null;
 
+        if ($template_type) {
+            // the condition is on what the result of a call holds
+            $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+        }
+
         $subject_type = $atomic_type->subject_type;
         $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
@@ -1047,6 +1052,10 @@ final class TemplateInferredTypeReplacer
                     $comparison_result,
                 )) {
                     $matching_if_types[] = $candidate_atomic_type;
+
+                    if ($atomic_type->is_condition_widened) {
+                        $matching_else_types[] = $candidate_atomic_type;
+                    }
 
                     continue;
                 }

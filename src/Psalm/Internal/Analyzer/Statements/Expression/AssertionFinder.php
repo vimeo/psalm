@@ -2141,7 +2141,7 @@ final class AssertionFinder
                 $rules[] = $rule->setAtomicType($expanded[0]);
             } elseif ($rule instanceof IsType) {
                 foreach ($expanded as $expanded_atomic) {
-                    $rules[] = new IsType($expanded_atomic);
+                    $rules[] = $rule->setAtomicType($expanded_atomic);
                 }
             } else {
                 $rules[] = $rule;
@@ -3240,7 +3240,8 @@ final class AssertionFinder
 
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
-     * receiver is a variable that may be undefined (as for `isset($a)`). A receiver that cannot be null has none.
+     * receiver is a variable that may be undefined or an item that the array may not have (as for `isset($a)`). A
+     * receiver that cannot be null has none.
      *
      * @return array<string, Assertion>
      */
@@ -3271,7 +3272,8 @@ final class AssertionFinder
     }
 
     /**
-     * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined
+     * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined or an item that the
+     * array may not have
      *
      * @psalm-capabilities read-props
      */
@@ -3291,7 +3293,26 @@ final class AssertionFinder
             return NullsafeReceiverState::Undefined;
         }
 
-        return $type->isNullable() ? NullsafeReceiverState::Nullable : NullsafeReceiverState::NotNull;
+        if (!$type->isNullable()) {
+            return NullsafeReceiverState::NotNull;
+        }
+
+        // an item of an array that isset(), empty() and `??` read is null where the array doesn't have it (or where
+        // the array, itself an item of another, is null)
+        if ($receiver instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $source instanceof StatementsAnalyzer
+            && ($array_type = $source->node_data->getType($receiver->var))
+            && array_all(
+                $array_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    || $atomic instanceof TKeyedArray
+                    || $atomic instanceof TNull,
+            )
+        ) {
+            return NullsafeReceiverState::Undefined;
+        }
+
+        return NullsafeReceiverState::Nullable;
     }
 
     /**
@@ -3891,7 +3912,7 @@ final class AssertionFinder
      * @return Atomic|null|false the atomic to assert, null if there is nothing to assert,
      *                           false if get_debug_type() never returns the value
      */
-    private static function getGetdebugtypeAtomic(string $type_name): Atomic|null|false
+    private static function getGetdebugtypeAtomic(string $type_name, ?Codebase $codebase): Atomic|null|false
     {
         if (in_array($type_name, ['null', 'bool', 'int', 'float', 'string', 'array'], true)) {
             return Atomic::create($type_name);
@@ -3905,12 +3926,7 @@ final class AssertionFinder
         $name_part = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
 
         if (!preg_match('/^' . $name_part . '(\\\\' . $name_part . ')*$/', $type_name)
-            || ClassLikeAnalyzer::isReservedClassName($type_name)
-            || in_array(
-                strtolower($type_name),
-                ['array', 'callable', 'iterable', 'never', 'self', 'parent', 'static'],
-                true,
-            )
+            || ClassLikeAnalyzer::isReservedClassName($type_name, $codebase)
         ) {
             return false;
         }
@@ -3980,7 +3996,7 @@ final class AssertionFinder
         } elseif (str_starts_with($type_name, 'resource (')) {
             $assertion = new IsIdentical(new TResource());
         } else {
-            $atomic = self::getGetdebugtypeAtomic($type_name);
+            $atomic = self::getGetdebugtypeAtomic($type_name, $codebase);
 
             if ($atomic === false) {
                 IssueBuffer::maybeAdd(

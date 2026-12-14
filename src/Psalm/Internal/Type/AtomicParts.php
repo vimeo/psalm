@@ -38,6 +38,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function array_any;
+use function array_slice;
 use function array_values;
 
 /**
@@ -259,6 +260,44 @@ final class AtomicParts
         }
 
         return $split_types;
+    }
+
+    /**
+     * The types of a union, with each type that stands for several kinds replaced by them: an array-key by an int
+     * and a string, a numeric or a scalar by each kind of value it may be. With $template_bounds, a template bounded by
+     * one of these types is replaced by the kinds of its bound too
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     * @psalm-pure
+     */
+    public static function splitKinds(array $types, bool $template_bounds = false): array
+    {
+        $split_types = null;
+        $index = 0;
+
+        foreach ($types as $key => $type) {
+            $parts = self::getKindParts(
+                $template_bounds && $type instanceof TTemplateParam && $type->as->isSingleAtomic()
+                    ? $type->as->getSingleAtomic()
+                    : $type,
+            );
+
+            if ($parts !== null) {
+                // the types before the first one that splits are kept as they are
+                $split_types ??= array_slice($types, 0, $index, true);
+
+                foreach ($parts as $part) {
+                    $split_types[$part->getKey()] = $part;
+                }
+            } elseif ($split_types !== null) {
+                $split_types[$key] = $type;
+            }
+
+            $index++;
+        }
+
+        return $split_types ?? $types;
     }
 
     /**
