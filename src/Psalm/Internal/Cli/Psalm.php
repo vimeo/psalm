@@ -23,7 +23,6 @@ use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -40,6 +39,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
@@ -82,6 +82,7 @@ use function opcache_get_status;
 use function parse_url;
 use function preg_match;
 use function preg_replace;
+use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
@@ -320,7 +321,7 @@ final class Psalm
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
         Perf\Collector::step('restart.check');
-        self::restart($options, $force_jit, $threads, $scanThreads, $progress);
+        self::restart($options, $force_jit, $threads, $scanThreads, $progress, $config);
 
         // after the restart: the process that restarts would print them too
         foreach ($config->config_warnings as $warning) {
@@ -626,6 +627,30 @@ final class Psalm
             : self::findDefaultOutputFormat();
     }
 
+    /**
+     * The absolute path of the directory that keeps Psalm's compiled code, inside the cache directory
+     */
+    public static function getFileCacheDirectory(Config $config): ?string
+    {
+        try {
+            $cache_directory = $config->getCacheDirectory();
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($cache_directory === null) {
+            return null;
+        }
+
+        // getCacheDirectory() creates a relative directory from the base directory
+        $cache_directory = realpath(
+            $config->resolve_from_config_file
+                ? Path::makeAbsolute($cache_directory, $config->base_dir)
+                : $cache_directory,
+        );
+
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
+    }
     /**
      * @return Report::TYPE_*
      * @psalm-capabilities read-globals|io
@@ -1065,10 +1090,13 @@ final class Psalm
         int $threads,
         int $scanThreads,
         Progress $progress,
+        Config $config,
     ): void {
         // grpc is only disabled below when it would break forked workers
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
+
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
@@ -1140,9 +1168,6 @@ final class Psalm
                 exit(1);
             }
         }
-
-        Perf\Collector::step('preload');
-        Preloader::preload($threads, $scanThreads, $progress, $hasJit);
     }
 
     private static function explainIssue(mixed $query): never

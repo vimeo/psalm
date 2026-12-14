@@ -38,7 +38,7 @@ final class FileReferenceTest extends TestCase
         parent::setUp();
 
         $this->project_analyzer->getCodebase()->collectLocations();
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
@@ -564,7 +564,7 @@ final class FileReferenceTest extends TestCase
             new TestConfig(),
             new Providers($this->file_provider, new FakeParserCacheProvider(), null, null, $cache),
         );
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
 
         $file_path = self::$src_dir_path . 'somefile.php';
         $codebase = $this->project_analyzer->getCodebase();

@@ -14,6 +14,7 @@ use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -587,6 +588,7 @@ final class Scanner
             );
 
             Perf\Collector::poolStart('scan', $file_count);
+            Preloader::preload($this->progress);
             await($pool->runAll(new InitScannerTask));
             Perf\Collector::poolStep('init_us');
             $pool->run(
@@ -691,9 +693,12 @@ final class Scanner
                     $this->reflection->registerClass($reflected_class);
                     $this->reflected_classlikes_lc[$fq_classlike_name_lc] = true;
                 } elseif ($this->fileExistsForClassLike($classlikes, $fq_classlike_name)) {
-                    $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
-                        $fq_classlike_name_lc,
-                    ));
+                    // a name the autoloader finds a file for is declared there, whatever a class_alias() gives it
+                    if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
+                        $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
+                            $fq_classlike_name_lc,
+                        ));
+                    }
 
                     // even though we've checked this above, calling the method invalidates it
                     if (isset($this->classlike_files[$fq_classlike_name_lc])) {
@@ -905,6 +910,10 @@ final class Scanner
 
             foreach ($file_storage->classlike_aliases as $aliased_name => $unaliased_name) {
                 $this->codebase->classlikes->addClassAlias($unaliased_name, $aliased_name);
+            }
+
+            foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             }
         }
     }

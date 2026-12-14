@@ -10,6 +10,7 @@ use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 
 use function array_map;
+use function dirname;
 use function filemtime;
 
 use const DIRECTORY_SEPARATOR;
@@ -19,6 +20,8 @@ class ParserCacheProvider
 {
     private const PARSER_CACHE_DIRECTORY = 'php-parser';
 
+    private const LIBRARY_STUBS_CACHE_DIRECTORY = 'library-stubs';
+
     /**
      * The statements of a file, and the raw message and attributes of each error the parser recovered from, which
      * are stored rather than the exceptions, as those carry their stack trace
@@ -27,8 +30,18 @@ class ParserCacheProvider
      */
     private readonly Cache $stmtCache;
 
-    public function __construct(Config $config, string $composerLock, CacheMode $mode = CacheMode::Persistent)
-    {
+    /**
+     * The class-likes and functions each library stub declares, by stub directory (see Config::getLibraryStubs())
+     *
+     * @var Cache<array<string, array{list<string>, list<lowercase-string>}>>|null
+     */
+    private ?Cache $libraryStubCache = null;
+
+    public function __construct(
+        private readonly Config $config,
+        string $composerLock,
+        private readonly CacheMode $mode = CacheMode::Persistent,
+    ) {
         $deps = [
             $composerLock,
             PHP_PARSER_VERSION,
@@ -36,6 +49,36 @@ class ParserCacheProvider
         ];
 
         $this->stmtCache = new Cache($config, self::PARSER_CACHE_DIRECTORY, $deps, $mode);
+    }
+
+    /**
+     * @return array<string, array{list<string>, list<lowercase-string>}>|null
+     */
+    public function loadLibraryStubIndex(string $dir, string $hash): ?array
+    {
+        return $this->getLibraryStubCache()->getItem($dir, $hash);
+    }
+
+    /**
+     * @param array<string, array{list<string>, list<lowercase-string>}> $index
+     */
+    public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
+    {
+        $this->getLibraryStubCache()->saveItem($dir, $index, $hash);
+    }
+
+    /**
+     * @return Cache<array<string, array{list<string>, list<lowercase-string>}>>
+     */
+    private function getLibraryStubCache(): Cache
+    {
+        return $this->libraryStubCache ??= new Cache(
+            $this->config,
+            self::LIBRARY_STUBS_CACHE_DIRECTORY,
+            // an index another version of Config::getLibraryStubs() made is not read
+            [PHP_PARSER_VERSION, (string) filemtime(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php')],
+            $this->mode,
+        );
     }
 
     public function consolidate(): void
@@ -74,6 +117,16 @@ class ParserCacheProvider
     public function evictStatements(string $file_path): void
     {
         $this->stmtCache->evictItem($file_path);
+    }
+
+    /**
+     * Does evictStatements() for every file whose statements are in memory and not packed
+     *
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictAllStatements(): void
+    {
+        $this->stmtCache->evictAll();
     }
 
     /**
