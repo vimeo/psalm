@@ -9,6 +9,7 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
@@ -587,6 +588,13 @@ final class TypeExpander
             $static_class = $static_class_type instanceof TNamedObject
                 ? $static_class_type->value
                 : $static_class_type;
+            $declared_type = $evaluate_class_constants
+                ? self::getLateStaticConstantType($codebase, $return_type, $self_class, $static_class_type, $final)
+                : null;
+
+            if ($declared_type !== null) {
+                return array_values($declared_type->getAtomicTypes());
+            }
 
             if (is_string($static_class) || $self_class) {
                 $return_type = $return_type->replaceClassLike(
@@ -1592,10 +1600,23 @@ final class TypeExpander
             $throw_on_unresolvable_constant,
         );
 
-        if ($evaluate_conditional_types) {
+        // what the condition compares with is not known where a subclass may override the constant: either branch
+        // may apply
+        $has_unknown_condition = $evaluate_class_constants && array_any(
+            $return_type->conditional_type->getAtomicTypes(),
+            static fn(Atomic $type): bool => self::getLateStaticConstantType(
+                $codebase,
+                $type,
+                $self_class,
+                $static_class_type,
+                $final,
+            ) !== null,
+        );
+
+        if ($evaluate_conditional_types || $has_unknown_condition) {
             $assertion = null;
 
-            if ($return_type->conditional_type->isSingleAtomic()) {
+            if (!$has_unknown_condition && $return_type->conditional_type->isSingleAtomic()) {
                 foreach ($return_type->conditional_type->getAtomicTypes() as $condition_atomic_type) {
                     $candidate = self::expandAtomic(
                         $codebase,
@@ -1801,6 +1822,36 @@ final class TypeExpander
             ),
         );
         return [$return_type];
+    }
+
+    /**
+     * The declared type of a `static::NAME` that a subclass of the class `static` stands for may override, null for
+     * any other type
+     */
+    private static function getLateStaticConstantType(
+        Codebase $codebase,
+        Atomic $type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        bool $final,
+    ): ?Union {
+        if (!$type instanceof TClassConstant || strtolower($type->fq_classlike_name) !== 'static') {
+            return null;
+        }
+
+        $is_exact_class = $static_class_type instanceof TNamedObject
+            ? $static_class_type->definite_class
+            : $final && is_string($static_class_type);
+
+        $static_class = match (true) {
+            $static_class_type instanceof TNamedObject => $static_class_type->value,
+            is_string($static_class_type) => $static_class_type,
+            default => $self_class,
+        };
+
+        return $is_exact_class || $static_class === null
+            ? null
+            : ClassConstAnalyzer::getDeclaredTypeOfOverridableConstant($codebase, $static_class, $type->const_name);
     }
 
     /**
