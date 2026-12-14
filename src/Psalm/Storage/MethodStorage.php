@@ -125,4 +125,10 @@ final class MethodStorage extends FunctionLikeStorage
      * receiver for an object only that member accepts; callers still see `static`, so `$returns_this` stays false.
      */
     public ?string $this_member_return_type = null;
+
+    /**
+     * The docblock return type if it is conditional with `$this` as a branch, each `$this` replaced by a template
+     * standing for the receiver. A call selecting that branch returns its receiver.
+     */
+    public ?Union $conditional_this_return_type = null;
 }
