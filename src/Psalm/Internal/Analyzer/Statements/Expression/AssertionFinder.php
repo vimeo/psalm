@@ -2141,7 +2141,7 @@ final class AssertionFinder
                 $rules[] = $rule->setAtomicType($expanded[0]);
             } elseif ($rule instanceof IsType) {
                 foreach ($expanded as $expanded_atomic) {
-                    $rules[] = new IsType($expanded_atomic);
+                    $rules[] = $rule->setAtomicType($expanded_atomic);
                 }
             } else {
                 $rules[] = $rule;
@@ -3240,7 +3240,8 @@ final class AssertionFinder
 
     /**
      * What the receivers of the nullsafe links of a chain are where the chain is set: not null, or set when the
-     * receiver is a variable that may be undefined (as for `isset($a)`). A receiver that cannot be null has none.
+     * receiver is a variable that may be undefined or an item that the array may not have (as for `isset($a)`). A
+     * receiver that cannot be null has none.
      *
      * @return array<string, Assertion>
      */
@@ -3271,7 +3272,8 @@ final class AssertionFinder
     }
 
     /**
-     * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined
+     * Whether the receiver of a nullsafe link can be null, or is a variable that may be undefined or an item that the
+     * array may not have
      *
      * @psalm-capabilities read-props
      */
@@ -3291,7 +3293,26 @@ final class AssertionFinder
             return NullsafeReceiverState::Undefined;
         }
 
-        return $type->isNullable() ? NullsafeReceiverState::Nullable : NullsafeReceiverState::NotNull;
+        if (!$type->isNullable()) {
+            return NullsafeReceiverState::NotNull;
+        }
+
+        // an item of an array that isset(), empty() and `??` read is null where the array doesn't have it (or where
+        // the array, itself an item of another, is null)
+        if ($receiver instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && $source instanceof StatementsAnalyzer
+            && ($array_type = $source->node_data->getType($receiver->var))
+            && array_all(
+                $array_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    || $atomic instanceof TKeyedArray
+                    || $atomic instanceof TNull,
+            )
+        ) {
+            return NullsafeReceiverState::Undefined;
+        }
+
+        return NullsafeReceiverState::Nullable;
     }
 
     /**

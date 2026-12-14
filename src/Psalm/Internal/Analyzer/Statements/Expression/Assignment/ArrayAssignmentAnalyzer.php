@@ -29,6 +29,7 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -62,6 +63,7 @@ use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -238,7 +240,12 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
             );
-        } elseif (!$root_is_string) {
+        } elseif (!$root_is_string
+            && !self::writesIntoAString(
+                $root_type,
+                $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
+            )
+        ) {
             $new_child_type = self::writeUnderAComputedKey(
                 $statements_analyzer,
                 $codebase,
@@ -1309,6 +1316,53 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * Whether a write under an int offset of a value goes into the characters of the string it may be: a string, an
+     * array-key, a numeric or a scalar (each has a string kind), or a template bounded by one of them
+     *
+     * @psalm-pure
+     */
+    private static function isWrittenAsAString(Atomic $type): bool
+    {
+        if ($type instanceof TTemplateParam && $type->as->isSingleAtomic()) {
+            $type = $type->as->getSingleAtomic();
+        }
+
+        return $type instanceof TString || AtomicParts::getKindParts($type) !== null;
+    }
+
+    /**
+     * Whether a write under a computed int offset can only go into a string the root may be: with no array, nor a
+     * null or a false that becomes one, it adds no array to the root
+     *
+     * @psalm-pure
+     */
+    private static function writesIntoAString(Union $root_type, ?Union $key_type): bool
+    {
+        if ($key_type === null || !$key_type->isInt()) {
+            return false;
+        }
+
+        $has_string = false;
+
+        foreach ($root_type->getAtomicTypes() as $type) {
+            if ($type instanceof TTemplateParam && $type->as->isSingleAtomic()) {
+                $type = $type->as->getSingleAtomic();
+            }
+
+            // a scalar or an empty-scalar may be false, which becomes an array
+            foreach (AtomicParts::getKindParts($type) ?? [$type] as $part) {
+                if ($part instanceof TString) {
+                    $has_string = true;
+                } elseif (!$part instanceof TInt && !$part instanceof TFloat && !$part instanceof TTrue) {
+                    return false;
+                }
+            }
+        }
+
+        return $has_string;
+    }
+
+    /**
      * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
      */
     private static function updateTypeWithKeyValues(
@@ -1415,7 +1469,7 @@ final class ArrayAssignmentAnalyzer
             ) {
                 // `$map[Foo::class] = new Foo()` is what the class-string-map holds
                 $has_matching_objectlike_property = true;
-            } elseif ($type instanceof TString) {
+            } elseif (self::isWrittenAsAString($type)) {
                 foreach ($key_values as $key_value) {
                     if ($key_value instanceof TLiteralInt) {
                         $has_matching_string = true;
@@ -2819,11 +2873,13 @@ final class ArrayAssignmentAnalyzer
             }
             if ($new_child_type->hasNull()
                 || $new_child_type->possibly_undefined
+                || $new_child_type->possibly_undefined_from_try
                 || $new_child_type->possibly_missing_offset
             ) {
                 $new_child_type = $new_child_type->getBuilder();
                 $new_child_type->removeType('null');
                 $new_child_type->possibly_undefined = false;
+                $new_child_type->possibly_undefined_from_try = false;
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
@@ -3002,6 +3058,7 @@ final class ArrayAssignmentAnalyzer
             }
 
             $position = strlen($root_var_id);
+            $array_position = $position;
             $is_written_path = true;
             $is_under_written_offset = true;
 
@@ -3071,6 +3128,7 @@ final class ArrayAssignmentAnalyzer
                     $is_written_path = false;
                 }
 
+                $array_position = $position;
                 $position += strlen($key);
             }
 
@@ -3078,6 +3136,14 @@ final class ArrayAssignmentAnalyzer
                 $context->releaseKeysBoundToList($var_id);
                 $context->remove($var_id, false);
                 $context->removeVarFromConflictingClauses($var_id);
+            } elseif ($is_under_written_offset
+                && ($vars_in_scope[substr($var_id, 0, $array_position)] ?? null)?->hasObjectType()
+            ) {
+                // what offsetGet() of an object returns after its offsetSet() isn't known, but it isn't the old value
+                // anymore; unlike an unset item, it stays possibly set
+                $context->remove($var_id, false);
+                $context->removeVarFromConflictingClauses($var_id);
+                $context->vars_possibly_in_scope[$var_id] = true;
             }
         }
     }
