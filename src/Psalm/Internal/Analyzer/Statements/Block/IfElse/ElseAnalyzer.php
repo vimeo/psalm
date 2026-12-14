@@ -240,6 +240,7 @@ final class ElseAnalyzer
                 $has_leaving_statements,
                 array_keys($if_scope->negatable_if_types),
                 $if_scope->updated_vars,
+                $statements_analyzer->getCodebase(),
             );
         }
 
@@ -286,6 +287,7 @@ final class ElseAnalyzer
             $old_else_context,
             $else_context,
             $has_ending_statements,
+            $else ? $if_scope : null,
         );
 
         return null;

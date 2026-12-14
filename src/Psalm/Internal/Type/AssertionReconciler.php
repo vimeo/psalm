@@ -38,6 +38,7 @@ use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
@@ -432,6 +433,10 @@ final class AssertionReconciler extends Reconciler
 
         // `$a !== $b` narrows only where it is false: where it is true, the operands may hold what they share
         if ($assertion instanceof IsNotIdentical && $assertion->of_operands) {
+            return $existing_var_type;
+        }
+
+        if ($assertion instanceof IsNotType && $assertion->comparand !== null) {
             return $existing_var_type;
         }
 
@@ -1273,6 +1278,12 @@ final class AssertionReconciler extends Reconciler
                 && $new_type_part instanceof TNamedObject
                 && (!($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
                     || $key !== '$this')
+                && (!$assertion instanceof IsAClass
+                    || !$assertion->strict_subclass
+                    || !array_filter(
+                        $existing_var_type->getAtomicTypes(),
+                        static fn(Atomic $type): bool => self::mayBeOfTheClassItself($codebase, $type, $new_type_part),
+                    ))
                 && UnionTypeComparator::isContainedBy(
                     $codebase,
                     $existing_var_type,
@@ -2127,7 +2138,8 @@ final class AssertionReconciler extends Reconciler
                 $any_scalar_type_match_found,
             );
 
-            if ($filtered_param === null) {
+            // no array has an item without a value
+            if ($filtered_param === null || ($filtered_param->isNever() && !$type_1_param->possibly_undefined)) {
                 return null;
             }
 
@@ -2567,6 +2579,36 @@ final class AssertionReconciler extends Reconciler
         );
     }
 
+    /**
+     * A value of two templates fits both bounds: `T of int|string` and `S of string|bool` share strings
+     */
+    private static function intersectTemplates(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+    ): ?TTemplateParam {
+        if (!$type_1_atomic instanceof TTemplateParam || !$type_2_atomic instanceof TTemplateParam) {
+            return null;
+        }
+
+        if ($type_2_atomic->param_name !== $type_1_atomic->param_name
+            && $type_2_atomic->as->hasObject()
+            && $type_1_atomic->as->hasObject()
+        ) {
+            return $type_2_atomic->addIntersectionType($type_1_atomic);
+        }
+
+        if (!AtomicTypeComparator::canBeIdentical($codebase, $type_1_atomic, $type_2_atomic)) {
+            return null;
+        }
+
+        $overlap = Type::intersectUnionTypes($type_1_atomic->as, $type_2_atomic->as, $codebase, false, false);
+
+        return $overlap === null || $overlap->isNever()
+            ? null
+            : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
+    }
+
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2719,13 +2761,9 @@ final class AssertionReconciler extends Reconciler
             }
         }*/
 
-        if ($type_2_atomic instanceof TTemplateParam
-            && $type_1_atomic instanceof TTemplateParam
-            && $type_2_atomic->param_name !== $type_1_atomic->param_name
-            && $type_2_atomic->as->hasObject()
-            && $type_1_atomic->as->hasObject()
-        ) {
-            return $type_2_atomic->addIntersectionType($type_1_atomic);
+        $template_intersection = self::intersectTemplates($type_1_atomic, $type_2_atomic, $codebase);
+        if ($template_intersection !== null) {
+            return $template_intersection;
         }
 
         //we filter both types of standard iterables
@@ -3931,6 +3969,49 @@ final class AssertionReconciler extends Reconciler
         }
 
         return null;
+    }
+
+    /**
+     * Whether a value of the type may be the class itself (an object of it, or its name), which `is_subclass_of()`
+     * rejects: only its subclasses pass
+     *
+     * @internal
+     * @psalm-capabilities read-props
+     */
+    public static function mayBeOfTheClassItself(Codebase $codebase, Atomic $type, TNamedObject $class): bool
+    {
+        if ($type instanceof TTemplateParam) {
+            foreach ($type->as->getAtomicTypes() as $as_type) {
+                if (self::mayBeOfTheClassItself($codebase, $as_type, $class)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        $is_name = $type instanceof TClassString;
+        if ($type instanceof TClassString) {
+            $type = $type->as_type;
+        }
+
+        if (!$type instanceof TNamedObject) {
+            return false;
+        }
+
+        $class_name = $codebase->classlikes->getUnAliasedName($type->value);
+        if (strtolower($class_name) !== strtolower($codebase->classlikes->getUnAliasedName($class->value))) {
+            return false;
+        }
+
+        // no object is of exactly an abstract class or an interface, but their names can be given
+        if (!$is_name && $codebase->classlike_storage_provider->has($class_name)) {
+            $storage = $codebase->classlike_storage_provider->get($class_name);
+
+            return !$storage->abstract && !$storage->is_interface;
+        }
+
+        return true;
     }
 
     /**
