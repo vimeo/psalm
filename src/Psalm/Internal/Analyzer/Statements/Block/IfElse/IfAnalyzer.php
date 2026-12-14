@@ -645,6 +645,7 @@ final class IfAnalyzer
 
         foreach ($possibly_redefined_vars as $var_id => $type) {
             if (!isset($possibly_assigned_var_ids[$var_id])
+                && !isset($assigned_in_conditional_var_ids[$var_id])
                 && isset($newly_reconciled_var_ids[$var_id])
             ) {
                 unset($possibly_redefined_vars[$var_id]);

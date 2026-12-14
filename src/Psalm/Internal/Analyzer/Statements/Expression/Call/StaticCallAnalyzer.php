@@ -362,7 +362,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
+        // creating a first-class callable runs nothing
+        if (!$config->remember_property_assignments_after_call
+            && !$context->collect_initializations
+            && !$stmt->isFirstClassCallable()
+        ) {
             // a method that cannot write properties or globals leaves every refinement in place
             $context->removeMutableObjectVars(
                 false,
