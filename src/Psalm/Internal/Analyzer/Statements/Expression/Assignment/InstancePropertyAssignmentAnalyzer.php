@@ -80,6 +80,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -413,6 +414,7 @@ final class InstancePropertyAssignmentAnalyzer
             $context->include_location,
         );
 
+        $matching_results = [];
         $replacement_type = null;
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
@@ -458,6 +460,10 @@ final class InstancePropertyAssignmentAnalyzer
                 }
             }
 
+            if ($type_match_found) {
+                $matching_results[] = $union_comparison_results;
+            }
+
             if ($type_match_found
                 && ($union_comparison_results->type_variable_lower_bounds
                     || $union_comparison_results->type_variable_upper_bounds)
@@ -498,9 +504,64 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        $common_result = new TypeComparisonResult();
+        $common_result->addCommonEmptyConstructionTypes($matching_results);
+        self::bindObjectsBuiltEmpty($codebase, $context, $common_result);
+
         // the value may fit the property of another of the classes the object can be of
         foreach ($mismatch_reporters as $mismatch_reporter) {
             $mismatch_reporter->reportDeferredMismatch($has_valid_assignment_value_type);
+        }
+    }
+
+    /**
+     * Once in a `Bag<string>` property, an object built empty (`new Bag()`) is a `Bag<string>` for every variable it
+     * is in
+     */
+    public static function bindObjectsBuiltEmpty(
+        Codebase $codebase,
+        Context $context,
+        TypeComparisonResult $comparison_result,
+    ): void {
+        if ($comparison_result->empty_construction_types === []) {
+            return;
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            $atomic_types = [];
+            $changed = false;
+
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TGenericObject) {
+                    $type_params = $atomic_type->type_params;
+
+                    foreach ($type_params as $i => $type_param) {
+                        $variable = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                        if ($variable instanceof TTypeVariable) {
+                            $type_params[$i] = $comparison_result->empty_construction_types[$variable->name]
+                                ?? $type_param;
+                        }
+                    }
+
+                    if ($type_params !== $atomic_type->type_params) {
+                        $atomic_type = $atomic_type->setTypeParams($type_params);
+                        $changed = true;
+                    }
+                }
+
+                $atomic_types[] = $atomic_type;
+            }
+
+            if ($changed) {
+                $context->vars_in_scope[$var_id] = $type->setTypes(
+                    TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
+                );
+
+                if ($context->inside_conditional && !isset($context->assigned_var_ids[$var_id])) {
+                    $context->assigned_var_ids[$var_id] = 0;
+                }
+            }
         }
     }
 
