@@ -175,11 +175,13 @@ final class IfAnalyzer
 
         $outer_context->removeClausesOfVarsChangedIn($if_context, $statements_analyzer);
 
-        $final_actions = ScopeAnalyzer::getControlActions(
-            $stmt->stmts,
-            $statements_analyzer->node_data,
-            [],
-        );
+        $final_actions = $if_context->isUnreachableForThis()
+            ? [ScopeAnalyzer::ACTION_END]
+            : ScopeAnalyzer::getControlActions(
+                $stmt->stmts,
+                $statements_analyzer->node_data,
+                [],
+            );
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
 

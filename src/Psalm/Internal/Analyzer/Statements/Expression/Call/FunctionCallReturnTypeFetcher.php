@@ -32,6 +32,7 @@ use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -69,7 +70,9 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -441,6 +444,73 @@ final class FunctionCallReturnTypeFetcher
         );
     }
 
+    /**
+     * explode() returns at least two parts of a string that was found to contain the separator, unless its limit
+     * leaves some out
+     */
+    public static function getExplodedType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Union $stmt_type,
+        Context $context,
+    ): Union {
+        $args = ArgumentsAnalyzer::getCallMapArgs('explode', $stmt->getArgs());
+
+        if (!isset($args[0], $args[1]) || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return $stmt_type;
+        }
+
+        $string_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+        // an object may be cast to another string each time
+        if ($string_type === null || !$string_type->isString()) {
+            return $stmt_type;
+        }
+
+        if (isset($args[2])) {
+            $limit_type = $statements_analyzer->node_data->getType($args[2]->value);
+
+            foreach ($limit_type?->getAtomicTypes() ?? [null] as $limit) {
+                if (!($limit instanceof TLiteralInt && $limit->value >= 2)
+                    && !($limit instanceof TIntRange && $limit->min_bound >= 2)
+                ) {
+                    return $stmt_type;
+                }
+            }
+        }
+
+        $fq_class_name = $statements_analyzer->getFQCLN();
+        $string_id = ExpressionIdentifier::getExtendedVarId($args[1]->value, $fq_class_name, $statements_analyzer);
+        $comparand = ExpressionIdentifier::getContainedComparand(
+            $args[0]->value,
+            $fq_class_name,
+            $statements_analyzer,
+        );
+
+        if ($string_id === null || $comparand === null || !$context->containsNeedle($string_id, $comparand)) {
+            return $stmt_type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($stmt_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray && $atomic_type->is_list) {
+                $second_part = $atomic_type->properties[1] ?? $atomic_type->fallback_params[1] ?? null;
+
+                if ($second_part !== null && isset($atomic_type->properties[0])) {
+                    $atomic_type = $atomic_type->setProperties([
+                        0 => $atomic_type->properties[0]->setPossiblyUndefined(false),
+                        1 => $second_part->setPossiblyUndefined(false),
+                    ] + $atomic_type->properties);
+                }
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $stmt_type->setTypes($atomic_types);
+    }
+
     // functions whose false return stays reported with ignoreInternalFunctionFalseReturn
     private const ALWAYS_FALSABLE_FUNCTIONS = [
         'mb_strpos' => true,
@@ -582,6 +652,7 @@ final class FunctionCallReturnTypeFetcher
         $target = self::getCallableTarget($statements_analyzer, $callable_id);
 
         self::taintBuiltinCallableSinks($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
+        self::taintCallableShellCommand($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
 
         if ($target === null) {
             // a closure: what its body returns (which a return type it declares doesn't hold), from what its
@@ -764,6 +835,43 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The command given to a callable that runs one (see ShellCommandTaints)
+     */
+    private static function taintCallableShellCommand(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        ?FunctionLikeStorage $storage,
+    ): void {
+        if (!ShellCommandTaints::runsCommand($callable_id)) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+        $params = $storage->params ?? InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+
+        foreach ($params as $i => $param) {
+            foreach (self::callableArgIndices($params, $args, $i) as $arg_index) {
+                $arg = $args[$arg_index];
+                $arg_type = $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed();
+
+                foreach ($arg_type->parent_nodes as $parent_node) {
+                    ShellCommandTaints::addArgumentSink(
+                        $graph,
+                        $callable_id,
+                        $param,
+                        $arg_type,
+                        $parent_node,
+                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        $arg->unpack,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
      * The object a closure of a method holds (see MethodCallReturnTypeFetcher::fetch()), which the body of a method
      * that takes its own `$this` (see FunctionLikeAnalyzer) is called on
      */
@@ -852,7 +960,10 @@ final class FunctionCallReturnTypeFetcher
             }
 
             // the variable may hold what the parameter was given
-            if (!isset($var_type->parent_nodes[DataFlowNode::getForAssignment($var_id, $param->location)->id])) {
+            if (!DataFlowNode::mayHoldValueOf(
+                $var_type->parent_nodes,
+                DataFlowNode::getForAssignment($var_id, $param->location),
+            )) {
                 continue;
             }
 
@@ -1100,6 +1211,16 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+            ShellCommandTaints::addArgumentSink(
+                $graph,
+                $target_id,
+                $param,
+                Type::getMixed(),
+                $param_node,
+                $callable_location,
+                false,
+            );
+
             $graph->addPath($argument_node, $param_node, 'arg');
 
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
@@ -1339,8 +1460,14 @@ final class FunctionCallReturnTypeFetcher
 
                 $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+                $takes_objects_and_others = ArgumentAnalyzer::mayTakeObjectsAndOthers($param);
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath($parent_node, $param_node, 'arg');
+
+                    if ($takes_objects_and_others) {
+                        $graph->addArgument($parent_node, $param_node, ArgumentAnalyzer::mayBeObject($arg_type));
+                    }
                 }
             }
         }
