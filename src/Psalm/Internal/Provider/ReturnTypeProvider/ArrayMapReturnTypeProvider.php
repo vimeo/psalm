@@ -242,12 +242,21 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
 
                 // a type computed from the templates of a function (`list<key-of<T>>`) is not known without the
                 // elements, so its closure `f(...)` maps like its name `'f'`: by a call with them
-                $computed_from_templates_id = $closure_atomic_type instanceof TClosure
+                $computed_from_templates_id = null;
+
+                if ($closure_atomic_type instanceof TClosure
                     && $template_expression_visitor->matches()
                     && $closure_atomic_type->callable_id !== null
                     && !str_contains($closure_atomic_type->callable_id, '::')
-                        ? $closure_atomic_type->callable_id
-                        : null;
+                    && $statements_source->getCodebase()->functions->functionExists(
+                        $statements_source,
+                        $closure_atomic_type->callable_id,
+                    )
+                ) {
+                    $computed_from_templates_id = $statements_source->getCodebase()->functions
+                        ->getStorage($statements_source, $closure_atomic_type->callable_id)
+                        ->cased_name ?? $closure_atomic_type->callable_id;
+                }
 
                 $closure_atomic_type = CallableTemplates::atBounds(
                     $statements_source->getCodebase(),
