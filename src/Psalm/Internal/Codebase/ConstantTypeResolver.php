@@ -66,6 +66,7 @@ use function is_int;
 use function is_string;
 use function ltrim;
 use function spl_object_id;
+use function strtolower;
 
 /**
  * @internal
@@ -473,7 +474,7 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof ClassConstant) {
-            if ($c->name === 'class') {
+            if (strtolower($c->name) === 'class') {
                 return new TLiteralClassString($c->fqcln);
             }
 

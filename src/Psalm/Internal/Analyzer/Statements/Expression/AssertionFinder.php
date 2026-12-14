@@ -5375,7 +5375,7 @@ final class AssertionFinder
 
                 if ($args[0]->value instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $args[0]->value->name instanceof PhpParser\Node\Identifier
-                    && $args[0]->value->name->name !== 'class'
+                    && $args[0]->value->name->toLowerString() !== 'class'
                 ) {
                     $const_type = null;
 
