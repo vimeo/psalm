@@ -551,8 +551,9 @@ final class ExpressionIdentifier
      * `($i+1)`, `($i + 1) * 2` becomes `(($i+1)*2)`, and `(int) $b` becomes `((int)$b)`.
      * Supports `(int)` and `(bool)` casts only when the operand type cannot be an array or
      * object (since mutating an array element or object can change the cast result without
-     * reassigning the variable). `(string)` casts are excluded because `__toString()` may
-     * be impure, and `(float)` casts are excluded because float offsets are invalid.
+     * reassigning the variable). `(string)` casts are not tracked because they produce string keys,
+     * while only casts producing an integer key are supported here (`(int)`, and `(bool)`, which PHP
+     * stores as 0 or 1). `(float)` casts are excluded because float offsets are invalid.
      * Null when the expression is not a supported arithmetic/cast expression over variables
      * and integer literals: keys of impure or unsupported expressions cannot be tracked
      * soundly, so they keep no id, as before. Float literals are untracked because their
