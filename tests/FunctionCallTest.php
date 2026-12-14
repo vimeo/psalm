@@ -28,6 +28,9 @@ final class FunctionCallTest extends TestCase
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
+        $month_names = "'April'|'August'|'December'|'February'|'January'|'July'|'June'|'March'|'May'|'November'"
+            . "|'October'|'September'";
+
         return [
             'filterVarOfAnArrayKeyATemplateOrAStringableObject' => [
                 'code' => '<?php
@@ -5606,19 +5609,19 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [
                     '$y===' => 'numeric-string',
                     '$ym===' => 'numeric-string',
-                    '$y_m===' => 'string',
+                    '$y_m===' => 'non-empty-string',
                     '$m===' => 'numeric-string',
-                    '$F===' => 'string',
+                    '$F===' => $month_names,
                     '$y2===' => 'numeric-string',
-                    '$F2===' => 'string',
-                    '$F3===' => 'string',
+                    '$F2===' => $month_names,
+                    '$F3===' => $month_names,
                     '$gm_y===' => 'numeric-string',
                     '$gm_ym===' => 'numeric-string',
                     '$gm_m===' => 'numeric-string',
-                    '$gm_F===' => 'string',
+                    '$gm_F===' => $month_names,
                     '$gm_y2===' => 'numeric-string',
-                    '$gm_F2===' => 'string',
-                    '$gm_F3===' => 'string',
+                    '$gm_F2===' => $month_names,
+                    '$gm_F3===' => $month_names,
                 ],
             ],
             'sscanfReturnTypeWithTwoParameters' => [
