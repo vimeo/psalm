@@ -609,6 +609,91 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
                 ],
             ],
+            'arrayMapOfAFirstClassCallableOfAFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+
+                    $values = array_map(array_values(...), $lists);
+                    $keys = array_map(array_keys(...), $lists);
+                    $first = array_map(array_key_first(...), $lists);
+
+                    $callable = array_values(...);
+                    $viaVariable = array_map($callable, $lists);',
+                'assertions' => [
+                    '$values===' => 'list<list<int>>',
+                    '$keys===' => 'list<list<string>>',
+                    '$first===' => 'list<null|string>',
+                    '$viaVariable===' => 'list<list<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfAUserFunctionWithAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return (T is non-empty-array ? non-empty-list<value-of<T>> : list<value-of<T>>)
+                     */
+                    function values(array $a): array {
+                        return array_values($a);
+                    }
+
+                    /** @var non-empty-list<int> $ne */
+                    $ne = $_GET["x"];
+                    /** @var list<int> $maybeEmpty */
+                    $maybeEmpty = $_GET["y"];
+
+                    $nonEmpty = array_map(values(...), [$ne]);
+                    $any = array_map(values(...), [$maybeEmpty]);',
+                'assertions' => [
+                    '$nonEmpty===' => 'list{non-empty-list<int>}',
+                    '$any===' => 'list{list<int>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAClosureLiteralReturningATypeComputedFromATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $arr
+                     * @param list<int> $ints
+                     * @return list<key-of<T>|null>
+                     */
+                    function f(array $arr, array $ints): array {
+                        return array_map(fn(int $_i) => array_key_first($arr), $ints);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfACamelCaseFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $arr
+                     * @return list<key-of<T>>
+                     */
+                    function keysWithSeparator(array $arr, string $separator = ""): array {
+                        return array_keys($arr);
+                    }
+
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+                    /** @var list<string> $separators */
+                    $separators = $_GET["y"];
+
+                    $one = array_map(keysWithSeparator(...), $lists);
+                    $two = array_map(keysWithSeparator(...), $lists, $separators);',
+                'assertions' => [
+                    '$one===' => 'list<list<string>>',
+                    '$two===' => 'list<list<string>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayMapClosureParamsOfSeveralArrays' => [
                 'code' => '<?php
                     /**
@@ -2291,6 +2376,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayMergeKeepsTheEmptyArraysItMerges' => [
+                'code' => '<?php
+                    /** @param list<array{name: string}> $rows */
+                    function f(array $rows): void {
+                        $all = array_merge($rows, [[]]);
+                        /** @psalm-check-type-exact $all = non-empty-list<array{name?: string}> */;
+                    }
+
+                    $merged = array_merge(["c" => 0, 0 => ["c" => null], 1 => []], [1 => 1.5]);',
+                'assertions' => [
+                    '$merged===' => 'array{c: 0, ...<int, array{c?: null}|float(1.5)>}',
+                ],
+            ],
             'arrayMergeOfShapesPastTheSizeLimitKeepsThemWhenItAppendsNoItem' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
@@ -3307,6 +3405,108 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [
                     '$foo' => 'float',
                 ],
+            ],
+            'arraySumAndProductOfIntsOrFloatsMayBeInt' => [
+                'code' => '<?php
+                    /** @param list<int|float> $prices */
+                    function total(array $prices): string {
+                        $total = array_sum($prices);
+                        return is_int($total) ? "integer" : "decimal";
+                    }
+                    /** @param list<int|float> $factors */
+                    function product(array $factors): string {
+                        $product = array_product($factors);
+                        return is_int($product) ? "integer" : "decimal";
+                    }
+                    /** @var array{price: int|float, tax?: float} $shape */
+                    $shape = ["price" => 1];
+                    $shape_sum = array_sum($shape);
+                    $shape_product = array_product($shape);',
+                'assertions' => [
+                    '$shape_sum===' => 'float|int',
+                    '$shape_product===' => 'float|int',
+                ],
+            ],
+            'arraySumAndProductOfFloatsIsIntWhenEmpty' => [
+                'code' => '<?php
+                    /** @var array<float> $floats */
+                    $floats = [];
+                    $sum = array_sum($floats);
+                    $product = array_product($floats);
+                    /** @var list<float> $list */
+                    $list = [];
+                    $list_sum = array_sum($list);
+                    $list_product = array_product($list);',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                    '$list_sum===' => 'float|int',
+                    '$list_product===' => 'float|int',
+                ],
+            ],
+            'arraySumAndProductWithAFloatIsFloat' => [
+                'code' => '<?php
+                    /** @var non-empty-array<float> $array */
+                    $array = [1.5];
+                    $array_sum = array_sum($array);
+                    /** @var non-empty-list<float> $list */
+                    $list = [1.5];
+                    $list_product = array_product($list);
+                    /** @var array{price: int, tax: float, shipping?: int} $shape */
+                    $shape = ["price" => 1, "tax" => 1.5];
+                    $shape_sum = array_sum($shape);
+                    $shape_product = array_product($shape);',
+                'assertions' => [
+                    '$array_sum===' => 'float',
+                    '$list_product===' => 'float',
+                    '$shape_sum===' => 'float',
+                    '$shape_product===' => 'float',
+                ],
+            ],
+            'arraySumAndProductOfInferredTemplateOfCollection' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array { return $this->values; }
+                        /** @return array{first: T, count: int} */
+                        public function summary(): array {
+                            return ["first" => $this->values[0], "count" => count($this->values)];
+                        }
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+                    }
+                    function sum(): int {
+                        return array_sum((new Collection([1]))->toArray());
+                    }
+                    function sumOfVariable(): int {
+                        $collection = new Collection([1]);
+                        return array_sum($collection->toArray());
+                    }
+                    function product(): int {
+                        $collection = new Collection([1, 2]);
+                        return array_product($collection->toArray());
+                    }
+                    function sumOfShape(): int {
+                        $collection = new Collection([1]);
+                        return array_sum($collection->summary());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arraySumAndProductWithAnObjectAndAFloat' => [
+                'code' => '<?php
+                    $sum = array_sum([gmp_init(42), 2.5]);
+                    $product = array_product([gmp_init(42), 2.5]);',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'arrayProductOfBools' => [
                 'code' => '<?php
@@ -7705,6 +7905,17 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'arrayMapOfAFirstClassCallableOfAFunctionThatChangesNothingIsRedundant' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function f(array $list): array {
+                        return array_map(array_values(...), [$list]);
+                    }',
+                'error_message' => 'RedundantFunctionCall - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:42',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
                     /**
@@ -8724,6 +8935,28 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_sum($a);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arraySumOfDocblockFloatsIsADocblockFloat' => [
+                'code' => '<?php
+                    /** @param non-empty-list<float> $prices */
+                    function total(array $prices): string {
+                        $total = array_sum($prices);
+                        return is_int($total) ? "integer" : "decimal";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'arrayProductOfATemplateOfFloatsIsAFloat' => [
+                'code' => '<?php
+                    /**
+                     * @template TFactor of float
+                     * @template TFactors of non-empty-list<TFactor>
+                     * @param TFactors $factors
+                     */
+                    function product(array $factors): string {
+                        $product = array_product($factors);
+                        return is_int($product) ? "integer" : "decimal";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'arrayCombineNotMatching' => [
                 'code' => '<?php

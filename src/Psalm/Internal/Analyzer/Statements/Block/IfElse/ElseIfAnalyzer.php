@@ -468,6 +468,7 @@ final class ElseIfAnalyzer
             $old_elseif_context,
             $elseif_context,
             $has_ending_statements,
+            $if_scope,
         );
 
         return null;
