@@ -6842,6 +6842,53 @@ final class FunctionTemplateTest extends TestCase
                         return $array[$offset] ?? 0;
                     }',
             ],
+            'valuesOfTwoTemplatesBoundByUnionsShareTheCommonTypesOnceIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     * @return TFirst|null
+                     */
+                    function keepSame($first, $second) {
+                        if ($first === $second) {
+                            echo strlen($first), strlen($second);
+
+                            return $first;
+                        }
+
+                        return null;
+                    }',
+            ],
+            'templateIdenticalToATemplateBoundByItsNullableBoundIsNotNull' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int
+                     * @template TSecond of int|null
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function absIfSame($first, $second): int {
+                        return $first === $second ? abs($first) : 0;
+                    }',
+            ],
+            'templatesIntersectedWithAnInterfaceAndAClassCanBeIdentical' => [
+                'code' => '<?php
+                    interface HasId {}
+                    interface HasName {}
+                    class User {}
+
+                    /**
+                     * @template TFirst of HasId
+                     * @template TSecond of HasId
+                     * @param TFirst&HasName $first
+                     * @param TSecond&User $second
+                     */
+                    function isSame($first, $second): bool {
+                        return $first === $second;
+                    }',
+            ],
             'templateBoundIsNarrowedByAnIdenticalValueOfTheOtherSide' => [
                 'code' => '<?php
                     /** @param positive-int $i */
@@ -9741,6 +9788,46 @@ final class FunctionTemplateTest extends TestCase
                         return $first === $second;
                     }',
                 'error_message' => 'DocblockTypeContradiction',
+            ],
+            'templatesIntersectedWithUnrelatedClassesCannotBeIdentical' => [
+                'code' => '<?php
+                    interface HasId {}
+                    class User {}
+                    class Order {}
+
+                    /**
+                     * @template TFirst of HasId
+                     * @template TSecond of HasId
+                     * @param TFirst&User $first
+                     * @param TSecond&Order $second
+                     */
+                    function isSame($first, $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'writeThroughAnObjectOfAnotherTemplateChangesThePropertyRead' => [
+                'code' => '<?php
+                    final class Item {
+                        public ?string $name = null;
+                    }
+
+                    /**
+                     * @template TFirst of Item
+                     * @template TSecond of Item
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function nameOf($first, $second, bool $condition): string {
+                        if ($first->name === null && $condition) {
+                            return "";
+                        }
+
+                        $second->name = null;
+
+                        return $condition ? $first->name : "";
+                    }',
+                'error_message' => 'NullableReturnStatement',
             ],
             'returnTemplateWithoutIntersectedArrayShape' => [
                 'code' => '<?php

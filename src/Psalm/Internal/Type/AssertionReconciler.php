@@ -2728,6 +2728,15 @@ final class AssertionReconciler extends Reconciler
             return $type_2_atomic->addIntersectionType($type_1_atomic);
         }
 
+        // a value of two templates fits both bounds: `T of int|string` and `S of string|bool` share strings
+        if ($type_2_atomic instanceof TTemplateParam
+            && $type_1_atomic instanceof TTemplateParam
+            && ($overlap = Type::intersectUnionTypes($type_1_atomic->as, $type_2_atomic->as, $codebase)) !== null
+            && !$overlap->isNever()
+        ) {
+            return $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
+        }
+
         //we filter both types of standard iterables
         if (($type_2_atomic instanceof TGenericObject
                 || $type_2_atomic instanceof TArray

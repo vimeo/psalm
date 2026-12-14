@@ -58,6 +58,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_diff_key;
+use function array_map;
 use function array_merge;
 use function array_shift;
 use function array_values;
@@ -1398,15 +1399,10 @@ final class AtomicTypeComparator
             );
         }
 
-        // two templates can stand for the same type, unless their bounds have nothing in common
+        // two templates can stand for the same type, unless their bounds or intersected types have nothing in common
         if ($type1_part instanceof TTemplateParam
             && $type2_part instanceof TTemplateParam
-            && UnionTypeComparator::canExpressionTypesBeIdentical(
-                $codebase,
-                $type1_part->as,
-                $type2_part->as,
-                $allow_interface_equality,
-            )
+            && self::canTemplatesBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality)
         ) {
             return true;
         }
@@ -1475,6 +1471,34 @@ final class AtomicTypeComparator
         }
 
         return self::canPartsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality);
+    }
+
+    /**
+     * Whether the bound and the intersected types of each template can all be the type of a value of the other
+     */
+    private static function canTemplatesBeIdentical(
+        Codebase $codebase,
+        TTemplateParam $template1,
+        TTemplateParam $template2,
+        bool $allow_interface_equality,
+    ): bool {
+        $to_union = static fn(Atomic $type): Union => new Union([$type]);
+        $template2_types = [$template2->as, ...array_map($to_union, array_values($template2->extra_types))];
+
+        foreach ([$template1->as, ...array_map($to_union, array_values($template1->extra_types))] as $type1) {
+            foreach ($template2_types as $type2) {
+                if (!UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $type1,
+                    $type2,
+                    $allow_interface_equality,
+                )) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     /**
