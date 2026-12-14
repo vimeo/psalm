@@ -202,7 +202,8 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $old_var_type_string = $existing_var_type->getId();
 
-        $is_equality = $assertion->hasEquality();
+        // a value of some type within the asserted one is of the asserted type, as any other
+        $is_equality = $assertion->hasEquality() && !$assertion instanceof IsType;
 
         if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
             return self::reconcileIsset(
@@ -2894,7 +2895,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
+        foreach (AtomicParts::splitIterablesAndCallables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);

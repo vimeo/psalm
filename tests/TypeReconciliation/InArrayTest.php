@@ -993,6 +993,42 @@ final class InArrayTest extends TestCase
                         return $unique;
                     }',
             ],
+            'eitherNeedleFoundInTheSameListMakesItNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<array{string, string}> $pairs
+                     * @return non-empty-list<string>
+                     */
+                    function firsts(array $pairs): array {
+                        $values = [];
+                        foreach ($pairs as [$a, $b]) {
+                            if (in_array($a, $values, true) || in_array($b, $values, true)) {
+                                continue;
+                            }
+                            $values[] = $a;
+                        }
+                        return $values;
+                    }',
+            ],
+            'inArrayAlternativesWithoutACommonListDoNotImplyNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $left
+                     * @param list<string> $right
+                     */
+                    function test(array $left, array $right, string $a, string $b, bool $flag): void {
+                        if (in_array($a, $left, true) || in_array($b, $right, true)) {
+                            /** @psalm-check-type-exact $left = list<string> */
+                            echo count($left);
+                            /** @psalm-check-type-exact $right = list<string> */
+                            echo count($right);
+                        }
+                        if (in_array($a, $left, true) || $flag) {
+                            /** @psalm-check-type-exact $left = list<string> */
+                            echo count($left);
+                        }
+                    }',
+            ],
             'arrayHoldingAValueIsNotEmpty' => [
                 'code' => '<?php
                     /**

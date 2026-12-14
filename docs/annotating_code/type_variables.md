@@ -1,7 +1,7 @@
 # Type Variables
 
 A type variable is a placeholder type — rendered internally as `` `_0 ``, `` `_1 ``, … —
-that stands in for a class template parameter whose concrete type is not yet known. The
+that stands in for a template parameter whose concrete type is not yet known. The
 idea comes from the Hack typechecker's local inference: in Hack you can write
 `new Vector<_>()` and let the checker solve for the type argument from how the object is
 *used*. PHP has no constructor type arguments at all, so under this model **every**
@@ -27,6 +27,69 @@ upper bound; arithmetic adds an `int|float` upper bound; concatenation and `echo
 `array-key`; scalar assertions like `is_int($v)` add lower bounds. The comparator treats
 a type variable as compatible with anything during these checks — the verdict is
 deferred.
+
+A call does the same for a method or function template in an invariant type argument of
+the object it returns, if the arguments only give values for it:
+
+```php
+<?php
+
+/** @template T */
+final class Collection {
+    /** @param list<T> $items */
+    public function __construct(private array $items) {}
+    /** @param T $item */
+    public function add(mixed $item): void {
+        $this->items[] = $item;
+    }
+    /**
+     * @template R
+     * @param callable(T): R $callback
+     * @return Collection<R>
+     */
+    public function map(callable $callback): Collection {
+        return new Collection(array_map($callback, $this->items));
+    }
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<string>
+ */
+function urls(Collection $ids): Collection {
+    return $ids->map(fn(int $id): string => '/posts/' . $id); // no issue
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<int>
+ */
+function wrong(Collection $ids): Collection {
+    return $ids->map(fn(int $id): string => '/posts/' . $id); // InvalidReturnStatement
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<string>
+ */
+function wrongLater(Collection $ids): Collection {
+    $urls = $ids->map(fn(int $id): string => '/posts/' . $id);
+    $urls->add(5); // IncompatibleTypeParameters: Type 5 should be a subtype of string
+    return $urls;
+}
+
+/** @param Collection<int> $ids */
+function widened(Collection $ids): void {
+    $ids->map(fn(int $id): string => '/posts/' . $id)->add(5); // no issue
+}
+```
+
+If what the call returned doesn't fit the type required of it, Psalm reports it there, as for any other value. The
+end of the function only checks what later uses add.
+
+An invariant argument (`@param Collection<R>`) or a `class-string<R>` pins the template instead, and so does a return
+type that only names it inside another type (`Collection<list<R>>`) or is
+a `static<R>`.
 
 When the surrounding function-like (or the file's global scope) finishes analysis, all
 accumulated bounds for each variable are reconciled with each other; any lower bound

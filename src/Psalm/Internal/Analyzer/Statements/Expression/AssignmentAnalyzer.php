@@ -515,7 +515,10 @@ final class AssignmentAnalyzer
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
 
-        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign) {
+        // A foreach has already evaluated its iterable and supplied the type of the item.
+        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
+            && !$statements_analyzer->node_data->isEvaluated($base_assign_value)
+        ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
             $base_assign_value = $base_assign_value->expr;
@@ -1068,14 +1071,14 @@ final class AssignmentAnalyzer
             }
 
             if ($context->vars_in_scope[$var_id]->isNever()) {
-                // an issue only recorded is in a pass a loop analyses again: the value stays never in it
-                if (!IssueBuffer::accepts(
+                // in a pass a loop analyses again, the value stays never
+                if (!IssueBuffer::acceptsOrRecords(
                     new NoValue(
                         'All possible types for this assignment were invalidated - This may be dead code',
                         new CodeLocation($statements_analyzer->getSource(), $assign_var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                ) && !IssueBuffer::isRecording()) {
+                ) && !IssueBuffer::isRecordingRepeatedAnalysis()) {
                     // if the error is suppressed, do not treat it as never anymore
                     $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
                     $new_mutable->removeType('never');
@@ -1926,6 +1929,9 @@ final class AssignmentAnalyzer
             );
             FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
             $context->forgetReferencesPossiblyBound($lhs_var_id);
+            // the call may return a reference to any of them
+            $context->forgetReleasedReferencesOf($lhs_var_id);
+            $context->detachReferencesTo($lhs_var_id);
 
             if (isset($context->references_in_scope[$lhs_var_id])) {
                 $context->decrementReferenceCount($lhs_var_id);
@@ -2016,6 +2022,8 @@ final class AssignmentAnalyzer
             );
         }
 
+        $context->detachReferencesTo($lhs_var_id);
+
         if (isset($context->references_in_scope[$lhs_var_id])) {
             // Decrement old referenced variable's reference count
             $context->decrementReferenceCount($lhs_var_id);
@@ -2090,6 +2098,7 @@ final class AssignmentAnalyzer
         $context->hasVariable($lhs_var_id);
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
+        $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
         if (str_contains($rhs_var_id, '[')) {
             // Reference to array item, we always consider array items to be an external scope for references
             // TODO handle differently so it's detected as unused if the array is unused?
@@ -3720,6 +3729,11 @@ final class AssignmentAnalyzer
             $offset_value = self::analyzeDestructuredKey($statements_analyzer, $assign_var_item, $offset, $context);
 
             $var = $assign_var_item->value;
+
+            if ($assign_var_item->byRef && $var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
+                // the item may be a reference to any of them
+                $context->forgetReleasedReferencesOf('$' . $var->name);
+            }
 
             if ($assign_value instanceof PhpParser\Node\Expr\Array_
                 && $statements_analyzer->node_data->getType($assign_var_item->value)
