@@ -155,6 +155,7 @@ final class IfElseAnalyzer
                 $post_if_context,
                 $assigned_in_conditional_var_ids,
             );
+            $if_scope->post_leaving_if_context->markOtherItemsWrittenIn($post_if_context);
         }
 
         IfConditionalAnalyzer::applyConditionClauses(

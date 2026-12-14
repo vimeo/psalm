@@ -1777,6 +1777,19 @@ final class Context
     }
 
     /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function markOtherItemsWrittenIn(Context $context): void
+    {
+        foreach ($context->parent_remove_vars as $id => $stamp) {
+            if (str_starts_with($id, '#others ')) {
+                $this->parent_remove_vars[$id] = max($stamp, $this->parent_remove_vars[$id] ?? 0);
+            }
+        }
+    }
+
+    /**
      * Where a path ends: the items (see $arrays_before_item_writes) that are the only ones of their array written to
      * since the type recorded for it, each with that type and the variable id of the array, and the variables
      *
@@ -2548,6 +2561,7 @@ final class Context
         }
 
         $this->releaseKeysReleasedIn($branch);
+        $this->markOtherItemsWrittenIn($branch);
 
         // a variable the branch defined first is only possibly defined where the branch may have been skipped
         foreach ($branch->assigned_var_ids as $assigned_var_id => $_) {

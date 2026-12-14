@@ -6609,6 +6609,30 @@ final class ArrayAssignmentTest extends TestCase
                         $in_an_iteration[$j] = (bool) rand(0, 1);
                     }
 
+                    $in_a_condition_before_an_exit = [];
+                    $in_a_condition_before_an_exit[trim($k)] = true;
+                    if (($in_a_condition_before_an_exit[trim($j)] = true) && rand(0, 1)) {
+                        exit;
+                    }
+                    $in_a_condition_before_an_exit[trim($k)] = false;
+
+                    $in_an_operand_that_may_not_run = [];
+                    $in_an_operand_that_may_not_run[trim($k)] = true;
+                    if (rand(0, 1) && ($in_an_operand_that_may_not_run[trim($j)] = true) && rand(0, 1)) {
+                        exit;
+                    }
+                    $in_an_operand_that_may_not_run[trim($k)] = false;
+
+                    $in_a_condition_before_an_else = [];
+                    $in_a_condition_before_an_else[trim($k)] = true;
+                    $in_the_else = [];
+                    if (($in_a_condition_before_an_else[trim($j)] = true) && rand(0, 1)) {
+                        exit;
+                    } else {
+                        $in_a_condition_before_an_else[trim($k)] = false;
+                        $in_the_else = $in_a_condition_before_an_else;
+                    }
+
                     $in_the_condition_of_a_for = [];
                     $in_the_condition_of_a_for[trim($k)] = true;
                     for ($i = 0; $in_the_condition_of_a_for[trim($j)] = $i < 3; $i++) {
@@ -6627,6 +6651,9 @@ final class ArrayAssignmentTest extends TestCase
                     '$by_reference===' => 'non-empty-array<string, bool>',
                     '$sub_array_by_reference===' => 'array{a: non-empty-array<string, bool>}',
                     '$seen_in_an_iteration===' => 'array<string, bool>',
+                    '$in_a_condition_before_an_exit===' => 'non-empty-array<string, bool>',
+                    '$in_an_operand_that_may_not_run===' => 'non-empty-array<string, bool>',
+                    '$in_the_else===' => 'non-empty-array<string, bool>',
                     '$in_the_condition_of_a_for===' => 'non-empty-array<string, \'s\'|bool>',
                     '$in_the_condition_of_a_do_while===' => 'non-empty-array<string, \'s\'|bool>',
                 ],
