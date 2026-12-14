@@ -238,7 +238,7 @@ final class SwitchAnalyzer
                     $type,
                     $switch_scope->vars_at_ends,
                 )) {
-                    unset($switch_scope->new_vars_in_scope[$var_id]);
+                    $switch_scope->new_vars_in_scope[$var_id] = $type->setProperties(['only_narrows_mixed' => true]);
                 }
             }
 

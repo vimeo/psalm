@@ -7737,240 +7737,240 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
-            'mixedItemCheckedInIfStaysMixed' => [
+            'mixedItemCheckedInIfWithElseIsOnlyMixed' => [
                 'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_string($c["i"])) {
-                        echo 1;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemCheckedInIfWithElseStaysMixed' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_string($c["i"])) {
-                        echo 1;
-                    } else {
-                        echo 2;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemCheckedInElseifStaysMixed' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_string($c["i"])) {
-                        echo 1;
-                    } elseif (is_int($c["i"])) {
-                        echo 2;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemWrittenAtAnOffsetInIfStaysMixed' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_array($c["i"])) {
-                        $c["i"]["a"] = 1;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemKnownNotEmptyInEveryBranchStaysNotEmpty' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_array($c["i"]) && $c["i"]) {
-                        echo 1;
-                    } elseif (!$c["i"]) {
-                        exit;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'non-empty-array<array-key, mixed>|non-empty-mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemAssignedInTheConditionOfAnIfStaysUnioned' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (rand(0, 1) && ($c["i"] = 5)) {
-                        echo 1;
-                    } elseif (is_string($c["i"])) {
-                        echo 2;
-                    } else {
-                        echo 3;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => '5|mixed|string',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemOfAnArrayAssignedInIfStaysUnioned' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_string($c["i"])) {
-                        $c = ["i" => 5];
-                        echo $c["i"];
-                    } else {
-                        echo 1;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => '5|mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemCheckedInASwitchStaysMixed' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    switch (true) {
-                        case is_string($c["i"]):
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
                             echo 1;
-                            break;
-                        case is_int($c["i"]):
+                        } else {
                             echo 2;
-                            break;
-                        default:
-                            echo 3;
-                    }
+                        }
 
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
-            'mixedItemCheckedBeforeABreakStaysMixed' => [
+            'mixedItemCheckedInElseifIsOnlyMixed' => [
                 'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        } elseif (is_int($c["i"])) {
+                            echo 2;
+                        }
 
-                    switch (rand(0, 1)) {
-                        case 1:
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemCheckedInTwoIfsIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (is_int($c["i"])) {
+                            echo 2;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemCheckedInANestedIfIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (rand(0, 1)) {
                             if (is_string($c["i"])) {
                                 echo 1;
-                                break;
                             }
-                            if (rand(0, 1)) {
-                                break;
-                            }
-                            exit;
-                        default:
-                            exit;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemAssignedInASwitchCaseStaysUnioned' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    switch (true) {
-                        case is_string($c["i"]):
-                            $c["i"] = 5;
-                            break;
-                        default:
+                        } elseif (is_int($c["i"])) {
                             echo 2;
-                    }
+                        }
 
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => '5|mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
-            'mixedItemAssignedInIfStaysUnioned' => [
+            'mixedItemWrittenAtAnOffsetInIfIsOnlyMixed' => [
                 'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): string {
+                        if (is_array($c["i"])) {
+                            $c["i"]["a"] = 1;
+                        }
 
-                    if (is_string($c["i"])) {
-                        $c["i"] = 5;
-                    } else {
-                        echo 1;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => '5|mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
-            'mixedItemAssignedInIfBeforeAnElseifStaysUnioned' => [
+            'mixedItemKnownNotEmptyInEveryBranchIsOnlyMixed' => [
                 'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): string {
+                        if (is_array($c["i"]) && $c["i"]) {
+                            echo 1;
+                        } elseif (!$c["i"]) {
+                            exit;
+                        }
 
-                    if (is_string($c["i"])) {
-                        $c["i"] = 5;
-                    } elseif (is_int($c["i"])) {
-                        echo 1;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'int|mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
             ],
-            'mixedItemAssignedInTheConditionOfAnElseifStaysUnioned' => [
+            'mixedItemCheckedInASwitchIsOnlyMixed' => [
                 'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                echo 1;
+                                break;
+                            case is_int($c["i"]):
+                                echo 2;
+                                break;
+                            default:
+                                echo 3;
+                        }
 
-                    if (!is_string($c["i"])) {
-                        echo 1;
-                    } elseif (($c["i"] = rand(0, 9)) === 5) {
-                        echo 2;
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemCheckedBeforeABreakIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        switch (rand(0, 1)) {
+                            case 1:
+                                if (is_string($c["i"])) {
+                                    echo 1;
+                                    break;
+                                }
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                exit;
+                            default:
+                                exit;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemFoundByArrayKeyExistsInIfIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param array{foo: string, ...} $c */
+                    function f(array $c): array {
+                        if (array_key_exists("i", $c) && is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (!array_key_exists("i", $c)) {
+                            exit;
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
+            'mixedItemCheckedInIfIsOnlyMixedOnceCopied' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        $copy = $c["i"];
+
+                        return $copy;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement', 'MixedAssignment'],
+            ],
+            'mixedItemCheckedInIfIsOnlyMixedInEveryUse' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function uses(array $c): void {
+                        if (is_string($c["object"])) {
+                            echo 1;
+                        }
+                        $c["object"]->method();
+
+                        if (is_string($c["property"])) {
+                            echo 1;
+                        }
+                        echo $c["property"]->name;
+
+                        if (is_string($c["list"])) {
+                            echo 1;
+                        }
+                        foreach ($c["list"] as $_) {
+                            echo 2;
+                        }
+
+                        if (is_int($c["callable"])) {
+                            echo 1;
+                        }
+                        $c["callable"]();
+
+                        if (is_string($c["clone"])) {
+                            echo 1;
+                        }
+                        echo gettype(clone $c["clone"]);
                     }
 
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'int<0, 9>|mixed',
+                    /**
+                     * @param array<string, mixed> $c
+                     * @return Generator<int, array>
+                     */
+                    function yields(array $c): Generator {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        yield $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedMethodCall',
+                    'MixedPropertyFetch',
+                    'MixedArgument',
+                    'MixedAssignment',
+                    'MixedFunctionCall',
+                    'MixedClone',
+                    'MixedReturnTypeCoercion',
                 ],
-                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemReadAtAnOffsetInIfIsNotReportedAgain' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): void {
+                        /** @psalm-suppress MixedArrayAccess */
+                        if ($c["i"][$k] === 3) {
+                            echo 1;
+                        }
+
+                        if ($c["i"][$k] === 4) {
+                            echo 2;
+                        }
+                    }',
             ],
             'mixedItemNotNullInTheOnlyBranchReachingTheEndStaysNotNull' => [
                 'code' => '<?php
@@ -8021,25 +8021,6 @@ final class ConditionalTest extends TestCase
 
                         needs($c[$k]);
                     }',
-            ],
-            'mixedItemFoundByArrayKeyExistsInIfStaysMixed' => [
-                'code' => '<?php
-                    /** @var array{foo: string, ...} $c */
-                    $c = ["foo" => ""];
-
-                    if (array_key_exists("i", $c) && is_string($c["i"])) {
-                        echo 1;
-                    }
-
-                    if (!array_key_exists("i", $c)) {
-                        exit;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
             ],
             'mixedItemCheckedInIfIsOnlyMixedInAReturnOrAnArgument' => [
                 'code' => '<?php
@@ -10292,6 +10273,118 @@ final class ConditionalTest extends TestCase
                         return "";
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedItemAssignedInIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 5;
+                        } else {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemAssignedInIfBeforeAnElseif' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c["i"] = 5;
+                        } elseif (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemAssignedInTheConditionOfAnIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (rand(0, 1) && ($c["i"] = 5)) {
+                            echo 1;
+                        } elseif (is_string($c["i"])) {
+                            echo 2;
+                        } else {
+                            echo 3;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemAssignedInTheConditionOfAnElseif' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (!is_string($c["i"])) {
+                            echo 1;
+                        } elseif (($c["i"] = rand(0, 9)) === 5) {
+                            echo 2;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemOfAnArrayAssignedInIf' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            $c = ["i" => 5];
+                            echo $c["i"];
+                        } else {
+                            echo 1;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemAssignedInASwitchCase' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        switch (true) {
+                            case is_string($c["i"]):
+                                $c["i"] = 5;
+                                break;
+                            default:
+                                echo 2;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
+            ],
+            'mixedItemCheckedInIfThenAssignedInAnother' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (rand(0, 1)) {
+                            $c["i"] = 5;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
             ],
             'ctypeDigitOfAnIntThatIsNoDigitIsNeverTrue' => [
                 'code' => '<?php

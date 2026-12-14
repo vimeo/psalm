@@ -41,11 +41,13 @@ final class YieldTypeCollector extends NodeVisitorAbstract
             $key_type = null;
 
             if ($node->key && $node_key_type = $this->nodes->getType($node->key)) {
-                $key_type = $node_key_type;
+                $key_type = $node_key_type->forgetNarrowingsOfMixed();
             }
 
             // a yield without a value yields null
-            $value_type = $node->value ? $this->nodes->getType($node->value) : Type::getNull();
+            $value_type = $node->value
+                ? $this->nodes->getType($node->value)?->forgetNarrowingsOfMixed()
+                : Type::getNull();
 
             if ($value_type) {
                 $generator_type = new TGenericObject(
@@ -65,7 +67,7 @@ final class YieldTypeCollector extends NodeVisitorAbstract
             $this->yield_types []= Type::getMixed();
         } elseif ($node instanceof YieldFrom) {
             if ($node_expr_type = $this->nodes->getType($node->expr)) {
-                $this->yield_types []= $node_expr_type;
+                $this->yield_types []= $node_expr_type->forgetNarrowingsOfMixed();
                 return null;
             }
 

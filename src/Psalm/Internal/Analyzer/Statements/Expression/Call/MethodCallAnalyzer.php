@@ -184,7 +184,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             : null;
 
         if ($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var)) {
-            $class_type = $stmt_var_type;
+            $class_type = $stmt_var_type->forgetNarrowingsOfMixed();
         } elseif (!$class_type) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }

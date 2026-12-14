@@ -1287,6 +1287,7 @@ final class ArgumentAnalyzer
         $method_identifier = $cased_method_id ? ' of ' . $cased_method_id : '';
 
         $source = $statements_analyzer->getSource();
+        $input_type = $input_type->forgetNarrowingsOfMixed();
         $unbound_input_type = $input_type;
 
         if ($source instanceof FunctionLikeAnalyzer) {

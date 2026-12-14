@@ -29304,6 +29304,40 @@ final class TaintTest extends TestCase
                     render($_GET);',
                 'error_message' => 'TaintedHtml',
             ],
+            'mixedItemWrittenAtAnOffsetInAnIfKeepsTheTaintsOfTheOffset' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function fill(array $c): array {
+                        if (is_array($c["i"])) {
+                            $c["i"]["name"] = $_GET["name"];
+                        }
+
+                        return $c["i"];
+                    }
+
+                    function render(array $item): void {
+                        echo (string) $item["name"];
+                    }
+
+                    render(fill(["i" => []]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'mixedItemWrittenAtAnOffsetInAnIfKeepsTheTaintsOfTheOffsetAsAnArgument' => [
+                'code' => '<?php
+                    function render(array $item): void {
+                        echo (string) $item["name"];
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function fill(array $c): void {
+                        if (is_array($c["i"])) {
+                            $c["i"]["name"] = $_GET["name"];
+                        }
+
+                        render($c["i"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintPropertySetInSpecializedCallAndReadInAnother' => [
                 'code' => '<?php
                     final class Holder {

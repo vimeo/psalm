@@ -513,8 +513,7 @@ final class IfElseAnalyzer
                     $type,
                     $vars_at_ends,
                 )) {
-                    unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
-                    continue;
+                    $type = $type->setProperties(['only_narrows_mixed' => true]);
                 }
 
                 // a variable every branch assigns no longer holds what it held before: only the use of variables

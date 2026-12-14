@@ -253,7 +253,7 @@ final class ReturnAnalyzer
 
                 $statements_analyzer->node_data->setType($stmt, $var_comment_type);
             } elseif ($stmt_expr_type) {
-                $stmt_type = $stmt_expr_type;
+                $stmt_type = $stmt_expr_type->forgetNarrowingsOfMixed();
 
                 if ($stmt_type->isNever()) {
                     IssueBuffer::maybeAdd(

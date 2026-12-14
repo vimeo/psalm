@@ -724,8 +724,7 @@ final class IfAnalyzer
 
     /**
      * Whether an item first read in the statement, whose branches leave it with the type, is a mixed one that some of
-     * them narrowed (`if (is_string($a['k']))`) and another left just mixed: nothing more is known of it than what its
-     * array tells, without the `mixed|string` union
+     * them narrowed (`if (is_string($a['k']))`) and another left just mixed
      *
      * @param list<array<string, Union>> $vars_at_ends the variables where each branch reaches the end of the statement
      */
@@ -741,7 +740,7 @@ final class IfAnalyzer
             && !$type->isMixed()
             && array_any(
                 $vars_at_ends,
-                static fn(array $vars): bool => isset($vars[$var_id]) && $vars[$var_id]->isVanillaMixed(),
+                static fn(array $vars): bool => isset($vars[$var_id]) && $vars[$var_id]->isMixed(),
             )
             && !self::mayAssignAsAWhole([$stmt], $var_id, $statements_analyzer, true);
     }

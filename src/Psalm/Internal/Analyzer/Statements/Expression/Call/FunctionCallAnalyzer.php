@@ -2596,7 +2596,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $invalid_function_call_types = [];
             $has_valid_function_call_type = false;
 
-            $var_atomic_types = $stmt_name_type->getAtomicTypes();
+            $var_atomic_types = $stmt_name_type->forgetNarrowingsOfMixed()->getAtomicTypes();
 
             while ($var_atomic_types) {
                 $var_type_part = array_shift($var_atomic_types);

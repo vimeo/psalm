@@ -14,6 +14,9 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TMixed;
+
+use function array_filter;
 
 /**
  * @psalm-immutable
@@ -26,6 +29,7 @@ use Psalm\Type\Atomic\TLiteralString;
  *      from_global_state?: bool,
  *      possibly_filled_by_include?: bool,
  *      possibly_missing_offset?: bool,
+ *      only_narrows_mixed?: bool,
  *      initialized?: bool,
  *      initialized_class?: ?string,
  *      checked?: bool,
@@ -111,6 +115,12 @@ final class Union implements TypeNode
      * read of the item gives, which isn't reported possibly undefined, but the array may not have it
      */
     public bool $possibly_missing_offset = false;
+
+    /**
+     * Whether what this union holds beside mixed was only checked in some branches of a statement, not assigned: the
+     * value is just mixed, see forgetNarrowingsOfMixed(). Combining the union with another type loses it
+     */
+    public bool $only_narrows_mixed = false;
 
     /**
      * Whether the property that this type has been derived from has been initialized in a constructor
@@ -324,6 +334,23 @@ final class Union implements TypeNode
         }
 
         return $keyed;
+    }
+
+    /**
+     * The type to check where the value is used: `mixed` for the `mixed|string` left after `if (is_string($a['k']))`,
+     * as the string is one of the values the mixed may hold, not one that the code gave
+     *
+     * @internal
+     */
+    public function forgetNarrowingsOfMixed(): self
+    {
+        if (!$this->only_narrows_mixed) {
+            return $this;
+        }
+
+        $mixed = array_filter($this->types, static fn(Atomic $type): bool => $type instanceof TMixed);
+
+        return $mixed === [] ? $this : new self($mixed, $this->getNonDefaultProperties());
     }
 
     /** @return static */
