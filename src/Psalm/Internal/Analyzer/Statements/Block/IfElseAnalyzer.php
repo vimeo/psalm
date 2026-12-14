@@ -366,22 +366,6 @@ final class IfElseAnalyzer
 
         self::addNewVars($statements_analyzer, $stmt, $context, $if_scope, $vars_possibly_in_scope_before_if);
 
-        foreach ($if_scope->partial_new_vars as $var_id => $type) {
-            if (isset($context->vars_in_scope[$var_id])) {
-                continue;
-            }
-
-            if (isset($if_scope->untyped_new_vars[$var_id])) {
-                // what the branches that don't type it assigned flows to the uses too
-                $type = Type::getMixed()->setParentNodes([
-                    ...$type->parent_nodes,
-                    ...$if_scope->untyped_new_vars[$var_id],
-                ]);
-            }
-
-            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
-        }
-
         $vars_before_redefinitions = $context->vars_in_scope;
 
         if ($if_scope->redefined_vars) {
@@ -504,7 +488,7 @@ final class IfElseAnalyzer
     }
 
     /**
-     * Gives the context the variables that every branch reaching the end of the if types
+     * Gives the context the variables that the branches reaching the end of the if type
      *
      * @param array<string, bool> $vars_possibly_in_scope_before_if
      */
@@ -515,44 +499,58 @@ final class IfElseAnalyzer
         IfScope $if_scope,
         array $vars_possibly_in_scope_before_if,
     ): void {
-        if (!$if_scope->new_vars) {
-            return;
+        if ($if_scope->new_vars !== null) {
+            $vars_at_ends = array_map(
+                static fn(Context $end_context): array => $end_context->vars_in_scope,
+                $if_scope->end_contexts,
+            );
+
+            foreach ($if_scope->new_vars as $var_id => &$type) {
+                if (IfAnalyzer::isNarrowedMixedItem(
+                    $statements_analyzer,
+                    $stmt,
+                    $var_id,
+                    $type,
+                    $vars_at_ends,
+                )) {
+                    unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
+                    continue;
+                }
+
+                // a variable every branch assigns no longer holds what it held before: only the use of variables
+                // is tracked through the assignments made before then (a branch defining it by narrowing, like
+                // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
+                // assigns flows through the type it gives the variable
+                if (isset($vars_possibly_in_scope_before_if[$var_id])
+                    && $statements_analyzer->data_flow_graph
+                    && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
+                        || !isset($if_scope->assigned_var_ids[$var_id]))
+                ) {
+                    $type = $type->addParentNodes(
+                        $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id),
+                    );
+                }
+
+                $context->vars_in_scope[$var_id] = $type;
+            }
+            unset($type);
         }
 
-        $vars_at_ends = array_map(
-            static fn(Context $end_context): array => $end_context->vars_in_scope,
-            $if_scope->end_contexts,
-        );
-
-        foreach ($if_scope->new_vars as $var_id => &$type) {
-            if (IfAnalyzer::isNarrowedMixedItem(
-                $statements_analyzer,
-                $stmt,
-                $var_id,
-                $type,
-                $vars_at_ends,
-            )) {
-                unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
+        foreach ($if_scope->partial_new_vars as $var_id => $type) {
+            if (isset($context->vars_in_scope[$var_id])) {
                 continue;
             }
 
-            // a variable every branch assigns no longer holds what it held before: only the use of variables
-            // is tracked through the assignments made before then (a branch defining it by narrowing, like
-            // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
-            // assigns flows through the type it gives the variable
-            if (isset($vars_possibly_in_scope_before_if[$var_id])
-                && $statements_analyzer->data_flow_graph
-                && ($statements_analyzer->data_flow_graph instanceof VariableUseGraph
-                    || !isset($if_scope->assigned_var_ids[$var_id]))
-            ) {
-                $type = $type->addParentNodes(
-                    $statements_analyzer->getParentNodesForPossiblyUndefinedVariable($var_id),
-                );
+            if (isset($if_scope->untyped_new_vars[$var_id])) {
+                // what the branches that don't type it assigned flows to the uses too
+                $type = Type::getMixed()->setParentNodes([
+                    ...$type->parent_nodes,
+                    ...$if_scope->untyped_new_vars[$var_id],
+                ]);
             }
 
-            $context->vars_in_scope[$var_id] = $type;
+            $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
         }
-        unset($type);
     }
 
     /**
