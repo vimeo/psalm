@@ -26,6 +26,9 @@ final class StaticConstantClassSetter extends MutableTypeVisitor
     ) {
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     #[Override]
     protected function enterNode(TypeNode &$type): ?int
     {
