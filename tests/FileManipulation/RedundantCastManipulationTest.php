@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -30,6 +31,43 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['RedundantCast'],
                 'safe_types' => true,
+            ],
+            'dontRemoveRedundantCastSuppressedInTheDocblock' => [
+                'input' => '<?php
+                    /** @psalm-suppress RedundantCast */
+                    function f(int $test): int {
+                        return (int)$test;
+                    }
+                ',
+                'output' => '<?php
+                    /** @psalm-suppress RedundantCast */
+                    function f(int $test): int {
+                        return (int)$test;
+                    }
+                ',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
+            'dontRemoveRedundantCastSuppressedByTheConfig' => [
+                'input' => '<?php
+                    $test = 1;
+                    (int)$test;
+                ',
+                'output' => '<?php
+                    $test = 1;
+                    (int)$test;
+                ',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('RedundantCast', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'RemoveRedundantCastOfParenthesizedOperand' => [
                 'input' => '<?php
@@ -109,6 +147,32 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['RedundantCastGivenDocblockType'],
                 'safe_types' => true,
+            ],
+            'dontRemoveRedundantCastGivenDocblockTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    /** @param int $test */
+                    function a($test){
+                        (int)$test;
+                    }
+
+                ',
+                'output' => '<?php
+                    /** @param int $test */
+                    function a($test){
+                        (int)$test;
+                    }
+
+                ',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['RedundantCastGivenDocblockType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('RedundantCastGivenDocblockType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'RemoveRedundantCastGivenDocblockTypeOfParenthesizedOperand' => [
                 'input' => '<?php

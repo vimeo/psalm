@@ -18,19 +18,12 @@ use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
-use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Issue\DeprecatedSyntax;
+use Psalm\Issue\MixedOperand;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
-use Psalm\Type\Atomic\TIntRange;
-use Psalm\Type\Atomic\TLiteralInt;
-use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
-use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNonFalsyString;
-use Psalm\Type\Atomic\TNonspecificLiteralString;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
 use function array_filter;
@@ -47,19 +40,27 @@ final class EncapsulatedStringAnalyzer
         PhpParser\Node\Scalar\InterpolatedString $stmt,
         Context $context,
     ): bool {
+        if (!self::analyzeParts($statements_analyzer, $stmt, $context)) {
+            return false;
+        }
+
+        self::countNonMixed($statements_analyzer, $context, $stmt);
+
+        return true;
+    }
+
+    private static function analyzeParts(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+        Context $context,
+    ): bool {
         $parent_nodes = [];
 
-        $non_empty = false;
         $has_never_part = false;
 
-        // only "" and "0" are falsy: a part that is neither can't leave the string one of them, and neither
-        // can two parts that are not empty
-        $non_falsy = false;
-        $non_empty_parts = 0;
-        $non_falsy_string_type = Type::getNonFalsyString();
-        $non_empty_string_type = Type::getNonEmptyString();
-
-        $all_literals = true;
+        // those of the parts so far (see StringRefinement), null before the first one
+        $refinements = null;
+        $codebase = $statements_analyzer->getCodebase();
 
         $literal_string = "";
 
@@ -106,11 +107,13 @@ final class EncapsulatedStringAnalyzer
                         ? StringContext::getForLiterals([$part->value])
                         : $string_context->afterLiterals([$part->value]);
                 }
-                $non_empty = $non_empty || $part->value !== "";
-                $non_falsy = $non_falsy || ($part->value !== "" && $part->value !== "0");
-                $non_empty_parts += $part->value !== "" ? 1 : 0;
-                $non_falsy = $non_falsy || $non_empty_parts > 1;
+                $part_refinements = ConcatAnalyzer::getLiteralRefinements($part->value);
+                $refinements = $refinements === null
+                    ? $part_refinements
+                    : StringRefinement::concat($refinements, $part_refinements);
             } elseif ($part_type = $statements_analyzer->node_data->getType($part)) {
+                self::reportMixedPart($statements_analyzer, $context, $part, $part_type);
+
                 $casted_part_type = CastAnalyzer::castStringAttempt(
                     $statements_analyzer,
                     $context,
@@ -118,22 +121,11 @@ final class EncapsulatedStringAnalyzer
                     $part,
                 );
 
-                if (!$casted_part_type->allLiterals()) {
-                    $all_literals = false;
-                }
-
-                $codebase = $statements_analyzer->getCodebase();
-                $non_falsy = $non_falsy
-                    || self::isIntWithoutZero($part_type)
-                    || UnionTypeComparator::isContainedBy($codebase, $casted_part_type, $non_falsy_string_type);
-                $non_empty_parts += UnionTypeComparator::isContainedBy(
-                    $codebase,
-                    $casted_part_type,
-                    $non_empty_string_type,
-                ) ? 1 : 0;
-                $non_falsy = $non_falsy || $non_empty_parts > 1;
-
-                $non_empty = $non_empty || $non_falsy || self::isNonEmpty($casted_part_type);
+                // the value itself tells more than the string it converts to when it is an int that is never 0
+                $refinements = $refinements === null
+                    ? ConcatAnalyzer::getRefinements($codebase, $part_type)
+                        | ConcatAnalyzer::getRefinements($codebase, $casted_part_type)
+                    : ConcatAnalyzer::concatRefinements($codebase, $refinements, $part_type, $casted_part_type);
                 $has_never_part = $has_never_part || $casted_part_type->isNever();
                 $from_type_variable = $from_type_variable || $casted_part_type->isFromTypeVariable();
 
@@ -153,7 +145,6 @@ final class EncapsulatedStringAnalyzer
 
                     $parent_nodes[$new_parent_node->id] = $new_parent_node;
 
-                    $codebase = $statements_analyzer->getCodebase();
                     $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
 
                     $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
@@ -222,7 +213,7 @@ final class EncapsulatedStringAnalyzer
 
                 $single_part_type = $casted_part_type;
             } else {
-                $all_literals = false;
+                $refinements = StringRefinement::concat($refinements ?? 0, 0);
                 $literal_string = null;
                 $literal_prefixes_extendable = false;
             }
@@ -255,26 +246,8 @@ final class EncapsulatedStringAnalyzer
             }
 
             $stmt_type = new Union($literal_types, ['parent_nodes' => $parent_nodes]);
-        } elseif ($non_empty) {
-            if ($all_literals) {
-                $non_empty_type = new TNonEmptyNonspecificLiteralString();
-            } elseif ($non_falsy) {
-                $non_empty_type = new TNonFalsyString();
-            } else {
-                $non_empty_type = new TNonEmptyString();
-            }
-
-            $stmt_type = new Union([$non_empty_type], ['parent_nodes' => $parent_nodes]);
-        } elseif ($all_literals) {
-            $stmt_type = new Union(
-                [new TNonspecificLiteralString()],
-                ['parent_nodes' => $parent_nodes],
-            );
         } else {
-            $stmt_type = new Union(
-                [new TString()],
-                ['parent_nodes' => $parent_nodes],
-            );
+            $stmt_type = ConcatAnalyzer::getTypeFromRefinements($refinements ?? 0)->setParentNodes($parent_nodes);
         }
 
         if ($from_type_variable) {
@@ -287,40 +260,68 @@ final class EncapsulatedStringAnalyzer
     }
 
     /**
-     * An int that is never 0 is never "0" as a string either
-     *
-     * @psalm-pure
+     * Report a part that may not convert to a string, as a concatenation with it does
      */
-    private static function isIntWithoutZero(Union $part_type): bool
-    {
-        foreach ($part_type->getAtomicTypes() as $atomic) {
-            if (!($atomic instanceof TLiteralInt && $atomic->value !== 0)
-                && !($atomic instanceof TIntRange
-                    && (($atomic->min_bound !== null && $atomic->min_bound > 0)
-                        || ($atomic->max_bound !== null && $atomic->max_bound < 0)))
-            ) {
-                return false;
-            }
+    private static function reportMixedPart(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        Expr $part,
+        Union $part_type,
+    ): void {
+        if ($part_type->hasMixed()) {
+            ConcatAnalyzer::reportMixedOperand(
+                $statements_analyzer,
+                $context,
+                $part,
+                $part_type,
+                'Interpolated value cannot be mixed',
+            );
+
+            return;
         }
 
-        return true;
+        if (ConcatAnalyzer::hasNonStringTemplateParam($part_type)) {
+            IssueBuffer::maybeAdd(
+                new MixedOperand(
+                    'Interpolated value cannot be a non-string template param',
+                    new CodeLocation($statements_analyzer->getSource(), $part),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
     }
 
     /**
-     * @psalm-pure
+     * The interpolated values are counted once as not mixed, as a concatenation counts, unless one of them is mixed
      */
-    private static function isNonEmpty(Union $casted_part_type): bool
-    {
-        foreach ($casted_part_type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TNonEmptyString
-                && !$atomic instanceof TNonEmptyNonspecificLiteralString
-                && !($atomic instanceof TLiteralString && $atomic->value !== '')
-            ) {
-                return false;
+    private static function countNonMixed(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Scalar\InterpolatedString $stmt,
+    ): void {
+        $has_value = false;
+
+        foreach ($stmt->parts as $part) {
+            if (!$part instanceof Expr) {
+                continue;
             }
+
+            $part_type = $statements_analyzer->node_data->getType($part);
+
+            if ($part_type === null) {
+                continue;
+            }
+
+            if ($part_type->hasMixed()) {
+                return;
+            }
+
+            $has_value = true;
         }
 
-        return true;
+        if ($has_value) {
+            $statements_analyzer->countMixed($context, false);
+        }
     }
 
     /**
