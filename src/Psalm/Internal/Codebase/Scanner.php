@@ -53,6 +53,7 @@ use function min;
 use function realpath;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -326,8 +327,13 @@ final class Scanner
         bool $store_failure = true,
         array $phantom_classes = [],
     ): void {
-        if ($fq_classlike_name[0] === '\\') {
+        if (str_starts_with($fq_classlike_name, '\\')) {
             $fq_classlike_name = substr($fq_classlike_name, 1);
+        }
+
+        // the code may give an empty name: is_a($value, '')
+        if ($fq_classlike_name === '') {
+            return;
         }
 
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
