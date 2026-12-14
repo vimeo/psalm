@@ -1021,6 +1021,13 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
+        // `T&Foo` and `iterable&Countable` are objects
+        if (($this instanceof TTemplateParam || $this instanceof TIterable)
+            && array_any($this->extra_types, static fn(Atomic $type): bool => $type->isTruthy())
+        ) {
+            return true;
+        }
+
         //we can't be sure the type is always truthy
         return false;
     }
