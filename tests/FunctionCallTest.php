@@ -5684,6 +5684,38 @@ final class FunctionCallTest extends TestCase
                         return $m[1];
                     }',
             ],
+            'theCountOfAReplacementIsAnIntAndItsOldValueIsNotChecked' => [
+                'code' => '<?php
+                    $text = "abca";
+                    $changes = -1;
+                    $a = str_replace("a", "b", $text, $changes);
+                    $c1 = $changes;
+                    $changes = -1;
+                    $b = str_ireplace("a", "b", $text, $changes);
+                    $c2 = $changes;
+                    $changes = -1;
+                    $c = preg_replace("/a/", "b", $text, -1, $changes);
+                    $c3 = $changes;
+                    $changes = -1;
+                    $d = preg_replace_callback("/a/", static fn(array $m): string => "b", $text, -1, $changes);
+                    $c4 = $changes;
+                    $changes = -1;
+                    $e = preg_filter("/a/", "b", $text, -1, $changes);
+                    $c5 = $changes;
+                    $changes = -1;
+                    $f = preg_replace_callback_array(["/a/" => static fn(array $m): string => "b"], $text, -1, $changes);
+                    $c6 = $changes;
+                    str_replace("a", "b", $text, $fresh);',
+                'assertions' => [
+                    '$c1===' => 'int<0, max>',
+                    '$c2===' => 'int<0, max>',
+                    '$c3===' => 'int<0, max>',
+                    '$c4===' => 'int<0, max>',
+                    '$c5===' => 'int<0, max>',
+                    '$c6===' => 'int<0, max>',
+                    '$fresh===' => 'int<0, max>',
+                ],
+            ],
             'pregReplaceCallback' => [
                 'code' => '<?php
                     function foo(string $s) : string {
