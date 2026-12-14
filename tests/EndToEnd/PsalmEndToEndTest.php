@@ -1043,23 +1043,30 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
-    public function testTheScanPoolKnowsTheSameFunctionsAsASingleProcess(): void
+    public function testTheScanPoolReportsTheSameIssuesAsASingleProcess(): void
     {
         $this->runPsalmInit(1);
         unlink(self::$tmpDir . '/src/FileWithErrors.php');
 
-        // The file of A gets f() through B if B's file is populated before it. 201 of each, as an odd number puts
-        // A and B in different workers when two take turns.
+        // The file of A gets f() through B if B's file is populated before it, and g() takes the constant of the last
+        // of A and B. 201 of each, as an odd number puts A and B in different workers when two take turns.
         for ($i = 0; $i < 201; $i++) {
-            file_put_contents(self::$tmpDir . "/src/A$i.php", "<?php\nfunction a$i(B$i \$_b): int { return f$i(); }\n");
-            file_put_contents(self::$tmpDir . "/src/B$i.php", "<?php\nclass B$i { public ?C$i \$c = null; }\n");
+            file_put_contents(
+                self::$tmpDir . "/src/A$i.php",
+                "<?php\nconst K{$i}_X = 1;\nfunction a$i(B$i \$_b): int { return f$i(); }\n",
+            );
+            file_put_contents(
+                self::$tmpDir . "/src/B$i.php",
+                "<?php\nconst K{$i}_X = 'b';\nclass B$i { public function c(C$i \$_c): void {} }\n",
+            );
             file_put_contents(
                 self::$tmpDir . "/src/C$i.php",
-                "<?php\nclass C$i {}\nfunction f$i(): int { return 1; }\n",
+                "<?php\nclass C$i {}\nfunction f$i(): int { return 1; }\n"
+                    . "/** @param K{$i}_* \$k */\nfunction g$i(\$k): int { return \$k; }\n",
             );
         }
 
-        $undefined_functions = [];
+        $messages = [];
 
         foreach ([1, 2] as $threads) {
             $process = $this->runPsalmInTheProject(
@@ -1072,16 +1079,14 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
             /** @var list<array{type: string, message: string}> $issues */
             $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
-            $undefined_functions[$threads] = [];
+            $messages[$threads] = [];
             foreach ($issues as $issue) {
-                if ($issue['type'] === 'UndefinedFunction') {
-                    $undefined_functions[$threads][] = $issue['message'];
-                }
+                $messages[$threads][] = $issue['type'] . ': ' . $issue['message'];
             }
-            sort($undefined_functions[$threads]);
+            sort($messages[$threads]);
         }
 
-        $this->assertSame($undefined_functions[1], $undefined_functions[2]);
+        $this->assertSame($messages[1], $messages[2]);
     }
 
     #[RequiresPhpExtension('pcntl')]
