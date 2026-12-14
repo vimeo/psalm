@@ -37,6 +37,9 @@ final class ArraySumReturnTypeProvider implements FunctionReturnTypeProviderInte
         return ['array_sum', 'array_product'];
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     #[Override]
     public static function getFunctionReturnType(FunctionReturnTypeProviderEvent $event): ?Union
     {
