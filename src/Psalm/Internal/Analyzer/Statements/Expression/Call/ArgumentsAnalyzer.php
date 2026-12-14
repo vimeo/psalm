@@ -254,7 +254,7 @@ final class ArgumentsAnalyzer
         $context->inside_assert = $was_inside_assert && $method_id === 'assert';
 
         $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
-        $union_receiver_assertions?->startArguments();
+        $union_receiver_assertions?->startArguments($statements_analyzer);
 
         try {
             $result = self::analyzeArguments(
@@ -268,7 +268,7 @@ final class ArgumentsAnalyzer
         } finally {
             $context->inside_negation = $was_inside_negation;
             $context->inside_assert = $was_inside_assert;
-            $union_receiver_assertions?->endArguments();
+            $union_receiver_assertions?->endArguments($statements_analyzer);
         }
 
         // the callee may call a closure it is given, which may write properties of what the closure captured, and what

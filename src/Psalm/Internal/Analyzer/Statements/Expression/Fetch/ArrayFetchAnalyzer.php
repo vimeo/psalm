@@ -2273,7 +2273,7 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            if (!IssueBuffer::isRecording()) {
+            if (!IssueBuffer::isRecordingRepeatedAnalysis()) {
                 $array_access_type = Type::getMixed(true);
             }
         }

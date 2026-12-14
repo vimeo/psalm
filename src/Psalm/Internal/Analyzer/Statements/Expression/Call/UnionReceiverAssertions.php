@@ -8,7 +8,9 @@ use Closure;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\NoValue;
@@ -32,6 +34,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_intersect_key;
 use function array_key_exists;
 use function array_map;
@@ -42,8 +45,8 @@ use function array_pop;
  * receiver type asserts what it asserts on the variables as they were before the call, not after the assertions of
  * the others, and after the call the variables hold what they hold after the assertions of any of them.
  *
- * The arguments are analysed for each receiver type too, a closure with the parameter types that one gives it: a
- * condition, a cast or a call in them is only redundant if it is for each receiver type.
+ * A closure given to the call is analysed for each receiver type too, with the parameter types that one gives it: a
+ * condition, a cast or a call in it is only redundant if it is for each receiver type.
  *
  * @internal
  */
@@ -65,11 +68,14 @@ final class UnionReceiverAssertions
     private array $redundant_condition_issues = [];
 
     /**
-     * For each receiver type the arguments were analysed for, the issues that only hold if they do for all of them
+     * For each receiver type the closures were analysed for, the issues that only hold if they do for all of them
      *
      * @var list<array<string, list<CodeIssue>>>
      */
-    private array $argument_issues = [];
+    private array $closure_issues = [];
+
+    /** @var list<PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction> */
+    private array $closures = [];
 
     private bool $is_new_receiver = true;
 
@@ -77,6 +83,13 @@ final class UnionReceiverAssertions
         private readonly PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
         private readonly ?self $previous,
     ) {
+        foreach ($call->isFirstClassCallable() ? [] : $call->getArgs() as $arg) {
+            if ($arg->value instanceof PhpParser\Node\Expr\Closure
+                || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+            ) {
+                $this->closures[] = $arg->value;
+            }
+        }
     }
 
     public static function startCall(
@@ -99,7 +112,7 @@ final class UnionReceiverAssertions
     /**
      * Whether the method is looked up in several types: those of the union that bounds a template
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function hasSeveralBounds(Atomic $receiver_type): bool
     {
@@ -127,17 +140,17 @@ final class UnionReceiverAssertions
     }
 
     /**
-     * The call on one of several receiver types whose arguments are $args
+     * The call on one of several receiver types whose arguments are $args, if a closure is one of them
      *
      * @param list<PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
      */
     public static function forArguments(array $args, Context $context): ?self
     {
         $receiver_assertions = $context->union_receiver_assertions;
 
         return $receiver_assertions !== null
-            && $args !== []
-            && !$receiver_assertions->call->isFirstClassCallable()
+            && $receiver_assertions->closures !== []
             && $receiver_assertions->call->getArgs() === $args
             ? $receiver_assertions
             : null;
@@ -163,22 +176,31 @@ final class UnionReceiverAssertions
         $this->is_new_receiver = true;
     }
 
-    public function startArguments(): void
+    public function startArguments(StatementsAnalyzer $statements_analyzer): void
     {
-        IssueBuffer::startRecording();
+        // the types the parameters had for the previous receiver type are not those of this one
+        if ($this->closure_issues !== []) {
+            $traverser = new PhpParser\NodeTraverser;
+            $traverser->addVisitor(new NodeCleanerVisitor($statements_analyzer->node_data));
+            $traverser->traverse($this->closures);
+        }
+
+        IssueBuffer::startRecording(is_repeated: false);
     }
 
-    public function endArguments(): void
+    public function endArguments(StatementsAnalyzer $statements_analyzer): void
     {
         $recorded_issues = IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
 
         // an intersection analyses them for the method of each of its members
-        $issues = $this->is_new_receiver ? [] : array_pop($this->argument_issues) ?? [];
+        $issues = $this->is_new_receiver ? [] : array_pop($this->closure_issues) ?? [];
         $this->is_new_receiver = false;
 
         foreach ($recorded_issues as $recorded_issue) {
-            $kind = self::getKindHoldingForEachReceiver($recorded_issue);
+            $kind = $this->isInAClosure($recorded_issue, $statements_analyzer->getFilePath())
+                ? self::getKindHoldingForEachReceiver($recorded_issue)
+                : null;
 
             if ($kind === null) {
                 IssueBuffer::bubbleUp($recorded_issue);
@@ -187,7 +209,7 @@ final class UnionReceiverAssertions
             }
         }
 
-        $this->argument_issues[] = $issues;
+        $this->closure_issues[] = $issues;
     }
 
     /**
@@ -219,15 +241,29 @@ final class UnionReceiverAssertions
         };
     }
 
-    private function reportArgumentIssues(): void
+    /**
+     * @psalm-mutation-free
+     */
+    private function isInAClosure(CodeIssue $issue, string $file_path): bool
     {
-        if ($this->argument_issues === []) {
+        [$from, $to] = $issue->code_location->getSelectionBounds();
+
+        return $issue->getFilePath() === $file_path && array_any(
+            $this->closures,
+            static fn(PhpParser\Node\Expr $closure): bool => $from >= $closure->getStartFilePos()
+                && $to <= $closure->getEndFilePos() + 1,
+        );
+    }
+
+    private function reportClosureIssues(): void
+    {
+        if ($this->closure_issues === []) {
             return;
         }
 
-        $common_issues = array_intersect_key(...$this->argument_issues);
+        $common_issues = array_intersect_key(...$this->closure_issues);
 
-        foreach ($this->argument_issues as $receiver_issues) {
+        foreach ($this->closure_issues as $receiver_issues) {
             foreach (array_intersect_key($receiver_issues, $common_issues) as $issues) {
                 foreach ($issues as $issue) {
                     IssueBuffer::bubbleUp($issue);
@@ -332,7 +368,7 @@ final class UnionReceiverAssertions
     {
         $context->union_receiver_assertions = $this->previous;
 
-        $this->reportArgumentIssues();
+        $this->reportClosureIssues();
 
         $asserted_var_ids = [];
 
