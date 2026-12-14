@@ -884,7 +884,6 @@ final class AssertionFinder
 
         return $atomic instanceof Atomic\TLiteralString
             || $atomic instanceof Atomic\TLiteralInt
-            || $atomic instanceof Atomic\TLiteralFloat
             || $atomic instanceof Atomic\TTrue
             || $atomic instanceof Atomic\TFalse;
     }

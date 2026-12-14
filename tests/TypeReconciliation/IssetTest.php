@@ -3564,6 +3564,33 @@ final class IssetTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'comparisonOfACoalesceWithALiteralDefaultNarrowsTheLeftOperandWhenTheOperandsAreReversed' => [
+                'code' => '<?php
+                    /** @param array{s?: string} $p */
+                    function reversed(array $p): string
+                    {
+                        if ("https" === ($p["s"] ?? "")) {
+                            return $p["s"];
+                        }
+
+                        return "http";
+                    }
+
+                    /** @param array{k?: string} $p */
+                    function typeWhereTheComparisonFails(array $p): void
+                    {
+                        if (($p["k"] ?? "") !== "x") {
+                            return;
+                        }
+
+                        $k = $p["k"];
+
+                        /** @psalm-check-type-exact $k = "x" */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'itemOfAnItemThatMayBeMissingMayBeMissing' => [
                 'code' => '<?php
                     /** @param array<string, array{a: array{port: int}}> $a */
@@ -5052,6 +5079,21 @@ final class IssetTest extends TestCase
                         }
 
                         return "";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithAFloatDefaultDoesNotSayTheOffsetIsSet' => [
+                'code' => '<?php
+                    /** @param array{f?: float} $p */
+                    function f(array $p): float
+                    {
+                        if (($p["f"] ?? 0.0) === -0.0) {
+                            return $p["f"];
+                        }
+
+                        return 1.0;
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
                 'error_levels' => [],
