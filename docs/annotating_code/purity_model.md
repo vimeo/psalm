@@ -682,9 +682,10 @@ and so does writing a property of what the chain returns. `@return static` is no
 method may return another instance of the class.
 
 `@return $this` is a promise, checked like a return type: the method and every override of it may
-only return `$this`, a call on it of another method returning its receiver, or a call giving back
-its `$this` argument (the callee returns a template of its own that only arguments that are `$this`
-bind); any other return is an [InvalidReturnStatement](../running_psalm/issues/InvalidReturnStatement.md).
+only return `$this`, a call on it of another method returning its receiver or of a method whose
+conditional return type selects a `$this` branch, or a call giving back its `$this` argument or what
+its callback returning `$this` returns (the callee returns a template of its own that only these
+arguments bind); any other return is an [InvalidReturnStatement](../running_psalm/issues/InvalidReturnStatement.md).
 Psalm trusts the callee's template signature here: a templated function returning a clone of its
 argument is not caught.
 
@@ -742,6 +743,40 @@ final class Config {
     /** @return $this */
     public function copy(): static {
         return tap(clone $this, function (self $_config): void {}); // InvalidReturnStatement
+    }
+}
+```
+
+```php
+<?php
+final class Route {
+    /** @return ($seconds is null ? int : $this) */
+    public function lock(?int $seconds = null): int|static {
+        return $seconds ?? $this;
+    }
+
+    /** @return $this */
+    public function withoutLock(): static {
+        return $this->lock(0); // no issue
+    }
+
+    /** @return $this */
+    public function inCallback(): static {
+        return self::run(fn() => $this->withoutLock()); // no issue
+    }
+
+    /** @return $this */
+    public function copy(): static {
+        return self::run(fn() => clone $this); // InvalidReturnStatement
+    }
+
+    /**
+     * @template R
+     * @param callable(): R $callback
+     * @return R
+     */
+    private static function run(callable $callback): mixed {
+        return $callback();
     }
 }
 ```

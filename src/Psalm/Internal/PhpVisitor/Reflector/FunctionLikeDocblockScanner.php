@@ -16,6 +16,7 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
@@ -1468,6 +1469,34 @@ final class FunctionLikeDocblockScanner
                     && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
                         ? $docblock_return_type
                         : null;
+
+                $storage->conditional_this_return_type = null;
+
+                if (!$fake_method
+                    && !$storage->is_static
+                    && $storage->return_type->isSingleAtomic()
+                    && $storage->return_type->getSingleAtomic() instanceof TConditional
+                    && str_contains($docblock_return_type, '$this')
+                ) {
+                    $receiver_template = MethodCallPurityAnalyzer::RECEIVER_TEMPLATE;
+                    $storage->conditional_this_return_type = TypeParser::parseTokens(
+                        array_map(
+                            static function (array $token) use ($receiver_template): array {
+                                if ($token[0] === '$this') {
+                                    $token[0] = $receiver_template;
+                                }
+
+                                return $token;
+                            },
+                            array_values($fixed_type_tokens),
+                        ),
+                        null,
+                        $function_template_types + $class_template_types
+                            + [$receiver_template => [$receiver_template => Type::getObject()]],
+                        $type_aliases,
+                        true,
+                    );
+                }
             }
 
             if ($storage->signature_return_type) {

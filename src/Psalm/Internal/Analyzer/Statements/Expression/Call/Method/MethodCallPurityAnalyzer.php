@@ -25,6 +25,7 @@ use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\AssertionsFromInheritanceResolver;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -58,6 +59,7 @@ use function array_key_exists;
 use function array_pop;
 use function array_values;
 use function count;
+use function end;
 use function explode;
 use function preg_match;
 use function str_starts_with;
@@ -82,11 +84,17 @@ final class MethodCallPurityAnalyzer
     /** Set on a method call that gives back the caller's own `$this` */
     private const RETURNS_THIS = 'returns_this';
 
+    /** Set on a first-class callable of a method that gives back the caller's own `$this` when called */
+    private const CALLABLE_RETURNS_THIS = 'callable_returns_this';
+
     /**
      * Set on a call on the caller's own `$this` of a method with `$this` as a member of its return type, as `?$this`.
      * Callers don't treat the result as their receiver.
      */
     public const RETURNS_THIS_MEMBER = 'returns_this_member';
+
+    /** Stands for the receiver in a conditional return type with a `$this` branch */
+    public const RECEIVER_TEMPLATE = 'TPsalmReceiver';
 
     /** Stands in for a template that a conditional return type gives back as it is */
     private const RETURNED_TEMPLATE = 'returned ';
@@ -370,6 +378,25 @@ final class MethodCallPurityAnalyzer
     }
 
     /**
+     * A first-class callable of a method returning its receiver, taken on the caller's own `$this`, gives it back
+     */
+    public static function markCallableReturningThis(
+        Codebase $codebase,
+        Expr\MethodCall $stmt,
+        MethodIdentifier $method_id,
+        ?MethodStorage $method_storage,
+    ): void {
+        // with a receiver of several types, only if every method does
+        $stmt->setAttribute(
+            self::CALLABLE_RETURNS_THIS,
+            $stmt->getAttribute(self::CALLABLE_RETURNS_THIS, true) === true
+                && $method_storage !== null
+                && ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                && self::isReceiverThis($stmt->var),
+        );
+    }
+
+    /**
      * A function call giving back its argument that is `$this` gives back the caller's own `$this`
      *
      * @param list<PhpParser\Node\Arg> $args
@@ -411,7 +438,7 @@ final class MethodCallPurityAnalyzer
         $has_this_arg = false;
 
         foreach ($args as $arg) {
-            if (self::isReceiverThis($arg->value)) {
+            if (self::isReceiverThis($arg->value) || self::callableReturnsThis($arg->value)) {
                 $has_this_arg = true;
 
                 break;
@@ -503,12 +530,95 @@ final class MethodCallPurityAnalyzer
                 continue;
             }
 
+            // a callable returning the template, as in `@param callable(): R $callback`, provides what it returns,
+            // whatever the callee passes it
+            if (self::isTemplateReturningCallable($param->type, $return_template)) {
+                if (!isset($param_args[$offset])) {
+                    return false;
+                }
+
+                foreach ($param_args[$offset] as $arg_value) {
+                    if (!self::callableReturnsThis($arg_value)) {
+                        return false;
+                    }
+                }
+
+                $binds_template = true;
+
+                continue;
+            }
+
             if (self::providesTemplate($param->type, $return_template)) {
                 return false;
             }
         }
 
         return $binds_template;
+    }
+
+    /**
+     * Whether a callable of this type returns values of the template
+     *
+     * @psalm-pure
+     */
+    private static function isTemplateReturningCallable(Union $type, TTemplateParam $template): bool
+    {
+        if (!$type->isSingleAtomic()) {
+            return false;
+        }
+
+        $callable = $type->getSingleAtomic();
+
+        return ($callable instanceof TCallable || $callable instanceof TClosure)
+            && $callable->return_type !== null
+            && self::isTemplate($callable->return_type, $template);
+    }
+
+    /**
+     * Whether calling the closure or the first-class callable gives back the caller's own `$this`
+     */
+    private static function callableReturnsThis(Expr $callable): bool
+    {
+        if ($callable instanceof Expr\ArrowFunction) {
+            return self::isReceiverThis($callable->expr);
+        }
+
+        if ($callable instanceof Expr\Closure) {
+            $last_stmt = end($callable->stmts);
+
+            return $last_stmt instanceof PhpParser\Node\Stmt\Return_
+                && ThisReturnVisitor::returnsOnlyThis($callable->stmts, self::isReceiverThis(...));
+        }
+
+        return $callable instanceof Expr\MethodCall
+            && $callable->getAttribute(self::CALLABLE_RETURNS_THIS, false) === true;
+    }
+
+    /**
+     * Whether the arguments of a call select a `$this` branch of the conditional return type of the method
+     */
+    private static function selectsThisBranch(
+        Codebase $codebase,
+        MethodStorage $storage,
+        ?TemplateResult $template_result,
+    ): bool {
+        if ($template_result === null || $storage->conditional_this_return_type === null) {
+            return false;
+        }
+
+        $selected_type = TemplateInferredTypeReplacer::replace(
+            $storage->conditional_this_return_type,
+            clone $template_result,
+            $codebase,
+        );
+
+        if (!$selected_type->isSingleAtomic()) {
+            return false;
+        }
+
+        $selected_type = $selected_type->getSingleAtomic();
+
+        return $selected_type instanceof TTemplateParam && $selected_type->param_name === self::RECEIVER_TEMPLATE;
     }
 
     /**
@@ -632,7 +742,12 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && ((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
+                && (((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
+                            || self::selectsThisBranch(
+                                $statements_analyzer->getCodebase(),
+                                $method_storage,
+                                $template_result,
+                            ))
                         && !$method_storage->is_static
                         && $stmt->class instanceof PhpParser\Node\Name
                         && strtolower($stmt->class->getFirst()) === 'parent')
@@ -710,7 +825,8 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS,
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
-                && ((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                && (((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
+                            || self::selectsThisBranch($codebase, $method_storage, $template_result))
                         && self::isReceiverThis($stmt->var))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );
