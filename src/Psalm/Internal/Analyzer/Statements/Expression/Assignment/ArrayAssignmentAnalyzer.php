@@ -185,7 +185,9 @@ final class ArrayAssignmentAnalyzer
 
         $kept_types = self::getTypesKeptByTheWrite($statements_analyzer, $context, $child_stmts);
 
-        if ($root_type->hasMixed()) {
+        $root_is_mixed = $root_type->hasMixed();
+
+        if ($root_is_mixed) {
             self::readTheWrittenChain($statements_analyzer, $stmt, $context, $child_stmts);
         }
 
@@ -384,8 +386,8 @@ final class ArrayAssignmentAnalyzer
             || $root_array_expr instanceof PhpParser\Node\Expr\StaticCall
             || $root_array_expr instanceof PhpParser\Node\Expr\FuncCall
         ) {
-            // a function returning by reference returns the array itself
-            if ($root_type->hasArray() && !$root_type->by_ref) {
+            // a function returning by reference returns the array itself, and one of an unknown type may do so
+            if (!$root_is_mixed && $root_type->hasArray() && !$root_type->by_ref) {
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAssignment(
                         'Assigning to the output of a function has no effect',
