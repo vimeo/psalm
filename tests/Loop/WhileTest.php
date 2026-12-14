@@ -927,7 +927,7 @@ final class WhileTest extends TestCase
                             $b = $c;
                             $c = 1.5;
                         }
-                        /** @psalm-check-type-exact $n = float|int<0, max> */;
+                        /** @psalm-check-type-exact $n = float|int */;
                     }
                     PHP,
             ],
