@@ -9808,6 +9808,20 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'possiblyEmptyLiteralStringAfterFalsyBranch' => [
+                'code' => '<?php
+                    /**
+                     * @param literal-string $s
+                     * @return non-empty-string
+                     */
+                    function f(string $s): string {
+                        if (!$s) {
+                            echo "empty";
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'classOfAFinalClassObjectIsNeverAnotherOne' => [
                 'code' => '<?php
                     final class A {}
