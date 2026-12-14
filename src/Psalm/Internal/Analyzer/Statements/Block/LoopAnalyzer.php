@@ -458,7 +458,7 @@ final class LoopAnalyzer
                         $next_type = $type;
                         $clause_count = count($pre_loop_context->clauses);
 
-                        if (!$type->equals($original_parent_context->vars_in_scope[$var_id])) {
+                        if (!self::areEqual($type, $original_parent_context->vars_in_scope[$var_id])) {
                             // widen the foreach context type with the initial context type
                             $next_type = Type::combineUnionTypes(
                                 $next_type,
@@ -472,7 +472,7 @@ final class LoopAnalyzer
                         }
 
                         if (isset($loop_context->vars_in_scope[$var_id])
-                            && !$type->equals($loop_context->vars_in_scope[$var_id])
+                            && !self::areEqual($type, $loop_context->vars_in_scope[$var_id])
                         ) {
                             // widen the foreach context type with the initial context type
                             $next_type = Type::combineUnionTypes($next_type, $loop_context->vars_in_scope[$var_id]);
@@ -3256,6 +3256,17 @@ final class LoopAnalyzer
     }
 
     /**
+     * An item the loop assigns (`$a['k'] = rand()`) may get the type that a check before the loop left it with
+     * (`if (is_int($a['k']))`): the next pass starts with a value that the code gave
+     *
+     * @psalm-pure
+     */
+    private static function areEqual(Union $type, Union $other_type): bool
+    {
+        return $type->equals($other_type) && $type->only_narrows_mixed === $other_type->only_narrows_mixed;
+    }
+
+    /**
      * Whether a pass starting with either type goes the same way: each pass makes new data-flow nodes, with the
      * same ids
      *
@@ -3264,6 +3275,7 @@ final class LoopAnalyzer
     private static function startTheSame(Union $type, Union $other_type): bool
     {
         return $type->equals($other_type, true, false)
+            && $type->only_narrows_mixed === $other_type->only_narrows_mixed
             && !array_diff_key($type->parent_nodes, $other_type->parent_nodes)
             && !array_diff_key($other_type->parent_nodes, $type->parent_nodes);
     }
@@ -3286,6 +3298,7 @@ final class LoopAnalyzer
             || $type->possibly_filled_by_include !== $other_type->possibly_filled_by_include
             || $type->reference_free !== $other_type->reference_free
             || $type->closure_state !== $other_type->closure_state
+            || $type->only_narrows_mixed !== $other_type->only_narrows_mixed
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()

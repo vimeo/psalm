@@ -1832,10 +1832,6 @@ trait UnionTrait
             return false;
         }
 
-        if ($this->only_narrows_mixed !== $other_type->only_narrows_mixed) {
-            return false;
-        }
-
         if ($ensure_source_equality && $this->from_docblock !== $other_type->from_docblock) {
             return false;
         }

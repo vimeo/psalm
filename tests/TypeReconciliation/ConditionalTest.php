@@ -7849,6 +7849,38 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
             ],
+            'mixedItemCheckedTwiceForTheSameTypeIsOnlyMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (is_string($c["i"])) {
+                            echo 2;
+                        }
+
+                        return $c["i"];
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function inALoop(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        foreach ([1, 2] as $_) {
+                            if (is_string($c["i"])) {
+                                echo 2;
+                            }
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
             'mixedItemCheckedInIfIsOnlyMixedAfterAnIfThatLeaves' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $c */
@@ -10488,6 +10520,23 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'mixedItemCheckedInIfThenAssignedTheSameTypeInAnother' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, int $n): array {
+                        if (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (rand(0, 1)) {
+                            $c["i"] = $n;
+                        }
+
+                        return $c["i"];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+                'error_levels' => ['MixedReturnStatement'],
             ],
             'mixedItemCheckedInIfThenAssignedInALoop' => [
                 'code' => '<?php
