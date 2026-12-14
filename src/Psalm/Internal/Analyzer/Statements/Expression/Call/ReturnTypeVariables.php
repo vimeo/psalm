@@ -229,7 +229,8 @@ final class ReturnTypeVariables
             $arg_bounds,
             $arg_upper_bound,
             $constraint,
-            false,
+            bound_through_class_string: false,
+            from_call: true,
         );
     }
 

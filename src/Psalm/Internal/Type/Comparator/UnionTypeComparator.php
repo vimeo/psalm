@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -56,6 +57,7 @@ use function array_map;
 use function array_merge;
 use function array_push;
 use function array_shift;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function assert;
@@ -179,6 +181,23 @@ final class UnionTypeComparator
                 // bounds refer back to the variable, which can never be rendered
                 // or resolved to a finite type.
                 if (isset($container_type->getAtomicTypes()[$input_type_part->name])) {
+                    continue;
+                }
+
+                $failed_call_bounds = $input_type_part->bounds?->from_call
+                    ? self::getFailedCallBounds(
+                        $codebase,
+                        $input_type_part->bounds,
+                        $container_type,
+                        $ignore_null,
+                        $ignore_false,
+                        $allow_interface_equality,
+                        $allow_float_int_equality,
+                    )
+                    : [];
+
+                if ($failed_call_bounds) {
+                    array_push($failed_parts, ...$failed_call_bounds);
                     continue;
                 }
 
@@ -551,6 +570,59 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * What the arguments of a call gave the type variable of its result that the container doesn't accept: later uses
+     * can only widen it, so the result doesn't fit
+     *
+     * @return list<array{
+     *     coerced: bool,
+     *     to_string_cast: bool,
+     *     coerced_from_mixed: bool,
+     *     coerced_from_scalar: bool,
+     *     coerced_from_as_mixed: bool,
+     *     scalar_match: bool,
+     *     reasons: ?list<MismatchReason>,
+     * }>
+     */
+    private static function getFailedCallBounds(
+        Codebase $codebase,
+        TypeVariableBounds $bounds,
+        Union $container_type,
+        bool $ignore_null,
+        bool $ignore_false,
+        bool $allow_interface_equality,
+        bool $allow_float_int_equality,
+    ): array {
+        $failed_parts = [];
+
+        foreach (array_slice($bounds->lower_bounds, 0, $bounds->initial_lower_bound_count) as $call_bound) {
+            $comparison_result = new TypeComparisonResult();
+
+            if (!self::isContainedBy(
+                $codebase,
+                $call_bound->type,
+                $container_type,
+                $ignore_null,
+                $ignore_false,
+                $comparison_result,
+                $allow_interface_equality,
+                $allow_float_int_equality,
+            )) {
+                $failed_parts[] = [
+                    'coerced' => $comparison_result->type_coerced === true,
+                    'to_string_cast' => $comparison_result->to_string_cast === true,
+                    'coerced_from_mixed' => $comparison_result->type_coerced_from_mixed === true,
+                    'coerced_from_scalar' => $comparison_result->type_coerced_from_scalar === true,
+                    'coerced_from_as_mixed' => $comparison_result->type_coerced_from_as_mixed === true,
+                    'scalar_match' => $comparison_result->scalar_type_match_found === true,
+                    'reasons' => null,
+                ];
+            }
+        }
+
+        return $failed_parts;
     }
 
     /**

@@ -94,6 +94,16 @@ final class TypeVariableResolver extends MutableTypeVisitor
     }
 
     /**
+     * The type as a message shows it: `Box<int>` for a `Box<`_0>` whose variable holds an int
+     */
+    public static function resolveForMessage(Union $type, Codebase $codebase): Union
+    {
+        (new self($codebase, construction_site_only: false))->traverse($type);
+
+        return $type;
+    }
+
+    /**
      * Replaces every type variable among the given atomics with the atomics it
      * resolves to. A variable bound at its construction site by a value that
      * was itself carried as a type variable (e.g. `new Outer(new Inner($xs))`,

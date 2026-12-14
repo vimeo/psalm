@@ -39,6 +39,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\ConditionTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImplicitToStringCast;
 use Psalm\Issue\InvalidFalsableReturnType;
 use Psalm\Issue\InvalidNullableReturnType;
@@ -802,6 +803,9 @@ final class ReturnTypeAnalyzer
             }
 
             if (!$type_match_found) {
+                $inferred_return_type_id = TypeVariableResolver::resolveForMessage($inferred_return_type, $codebase)
+                    ->getId();
+
                 // is the declared return type more specific than the inferred one?
                 if ($union_comparison_results->type_coerced) {
                     if (!$union_comparison_results->type_coerced_from_mixed
@@ -814,7 +818,7 @@ final class ReturnTypeAnalyzer
                             $inferred_return_type,
                             $declared_return_type,
                         );
-                        $message = $before . $inferred_return_type->getId() . '\'' . $explanation->lines;
+                        $message = $before . $inferred_return_type_id . '\'' . $explanation->lines;
 
                         if (IssueBuffer::accepts(
                             TypeMismatchReporter::explained(
@@ -863,7 +867,7 @@ final class ReturnTypeAnalyzer
                     if (IssueBuffer::accepts(
                         TypeMismatchReporter::explained(
                             new InvalidReturnType(
-                                $before . $inferred_return_type->getId() . '\'' . $explanation->lines,
+                                $before . $inferred_return_type_id . '\'' . $explanation->lines,
                                 $return_type_location,
                             ),
                             $explanation,

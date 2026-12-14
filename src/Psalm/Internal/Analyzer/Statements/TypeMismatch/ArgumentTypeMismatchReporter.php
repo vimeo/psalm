@@ -79,7 +79,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
         $explanation = $this->explain();
         $issue = new MixedArgumentTypeCoercion(
-            $before . $this->value_type->getId() . ' provided' . $explanation->lines,
+            $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
             self::getOriginLocation($this->statements_analyzer, $this->value_type, $this->location),
@@ -97,7 +97,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         $before = $this->argument() . ' expects ' . $this->expected_type->getId() . ', but parent type ';
         $explanation = $this->explain();
         $issue = new ArgumentTypeCoercion(
-            $before . $this->value_type->getId() . ' provided' . $explanation->lines,
+            $before . $this->getValueTypeId() . ' provided' . $explanation->lines,
             $this->location,
             $this->cased_method_id,
         );
@@ -116,7 +116,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
 
         return new ImplicitToStringCast(
             $this->argument() . ' expects ' . $this->expected_type->getId()
-                . ', but ' . $this->value_type->getId() . ' provided with a __toString method',
+                . ', but ' . $this->getValueTypeId() . ' provided with a __toString method',
             $this->location,
         );
     }
@@ -132,7 +132,7 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
             . ($possibly && !$result->scalar_type_match_found ? ', but possibly different type ' : ', but ')
             . ($this->value_type->possibly_undefined ? 'possibly undefined ' : '');
         $explanation = $this->explain();
-        $message = $before . $this->value_type->getId() . ' provided' . $explanation->lines;
+        $message = $before . $this->getValueTypeId() . ' provided' . $explanation->lines;
 
         if ($result->scalar_type_match_found) {
             $issue = new InvalidScalarArgument($message, $this->location, $this->cased_method_id);
