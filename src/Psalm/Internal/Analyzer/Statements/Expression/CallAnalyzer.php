@@ -17,6 +17,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
@@ -37,6 +38,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TraitSelfResolver;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
@@ -116,7 +118,9 @@ use function preg_match;
 use function preg_replace;
 use function spl_object_id;
 use function str_contains;
+use function str_ends_with;
 use function str_starts_with;
+use function strlen;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -1909,22 +1913,27 @@ abstract class CallAnalyzer
             }
 
             $member_type = self::getAssertedMemberType($possibilities->var_id, $class_storage, $codebase);
-            $member_templates = $member_type !== null ? $template_result->getStarTemplates($member_type, true) : [];
+            $member_templates = $member_type !== null ? self::getTemplateIds($member_type, $class_storage) : [];
             $rules = [];
 
             foreach ($possibilities->rule as $rule) {
-                $is_negation = $rule instanceof IsNotType || $rule instanceof IsNotIdentical;
-                $type = $is_negation || $rule instanceof IsType || $rule instanceof IsIdentical ? $rule->type : null;
-
-                // not being of a type wider than X, which the `T` of a `contravariant X` is, is not being of X
-                $templates = $type !== null
-                    ? $template_result->getStarTemplates(new Union([$type]), !$is_negation)
-                    : [];
-
-                if ($type === null || array_diff_key($templates, $member_templates) === []) {
-                    $rules[] = $rule;
+                if (($rule instanceof IsType || $rule instanceof IsIdentical)
+                    && array_diff_key(
+                        self::getTemplateIds(new Union([$rule->type]), $class_storage, $template_result),
+                        $member_templates,
+                    ) !== []
+                ) {
+                    $rules[] = new IsType($rule->type, $call_id);
+                } elseif (($rule instanceof IsNotType || $rule instanceof IsNotIdentical)
+                    && array_diff_key(
+                        // not being of a type wider than X, as the `T` of a `contravariant X` is, is not being of X
+                        self::getTemplateIds(new Union([$rule->type]), $class_storage, $template_result, false),
+                        $member_templates,
+                    ) !== []
+                ) {
+                    $rules[] = new IsNotType($rule->type, $call_id);
                 } else {
-                    $rules[] = $is_negation ? new IsNotType($type, $call_id) : new IsType($type, $call_id);
+                    $rules[] = $rule;
                 }
             }
 
@@ -1932,6 +1941,42 @@ abstract class CallAnalyzer
         }
 
         return $assertions;
+    }
+
+    /**
+     * The templates a type names, each identified by the template of the called class it stands for, if any
+     *
+     * @param ?TemplateResult $unknown_in only those that this result binds to an unknown type argument
+     * @return array<string, true>
+     * @psalm-capabilities read-props
+     */
+    private static function getTemplateIds(
+        Union $type,
+        ClassLikeStorage $class_storage,
+        ?TemplateResult $unknown_in = null,
+        bool $with_contravariant = true,
+    ): array {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray($type->getAtomicTypes());
+        $ids = [];
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            if ($unknown_in !== null && !$unknown_in->isBoundToUnknownType($template, $with_contravariant)) {
+                continue;
+            }
+
+            $own_offset = ClassTemplateParamCollector::getOwnTemplateOffset(
+                $class_storage,
+                $template->defining_class,
+                $template->param_name,
+            );
+
+            $ids[$own_offset !== null
+                ? '#' . $own_offset
+                : $template->param_name . ':' . $template->defining_class] = true;
+        }
+
+        return $ids;
     }
 
     /**
@@ -1945,23 +1990,25 @@ abstract class CallAnalyzer
         ClassLikeStorage $class_storage,
         Codebase $codebase,
     ): ?Union {
-        if (preg_match('/^\$this->(\w+)(\(\))?$/D', (string) $var_id, $matches) !== 1) {
+        if (!is_string($var_id) || !str_starts_with($var_id, '$this->')) {
             return null;
         }
 
-        if (isset($matches[2])) {
+        $member = substr($var_id, strlen('$this->'));
+
+        if (str_ends_with($member, '()')) {
             $method_id = $codebase->methods->getDeclaringMethodId(
-                new MethodIdentifier($class_storage->name, strtolower($matches[1])),
+                new MethodIdentifier($class_storage->name, strtolower(substr($member, 0, -2))),
             );
 
             return $method_id !== null ? $codebase->methods->getStorage($method_id)->return_type : null;
         }
 
-        $declaring_class = $class_storage->declaring_property_ids[$matches[1]] ?? null;
+        $declaring_class = $class_storage->declaring_property_ids[$member] ?? null;
 
         return $declaring_class !== null
-            ? $codebase->properties->getStorage($declaring_class . '::$' . $matches[1])->type
-            : null;
+            ? $codebase->properties->getStorage($declaring_class . '::$' . $member)->type
+            : $class_storage->pseudo_property_get_types['$' . $member] ?? null;
     }
 
     /**
