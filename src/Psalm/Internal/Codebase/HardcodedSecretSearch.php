@@ -400,6 +400,8 @@ final class HardcodedSecretSearch
 
     /**
      * Whether $id is the id of what the calls of a function-like give it, rather than of what they get from it
+     *
+     * @psalm-pure
      */
     private static function isGiven(string $id): bool
     {
@@ -411,6 +413,8 @@ final class HardcodedSecretSearch
 
     /**
      * What tells the function-like of a node of a parameter, of its object or of what it returns from the others
+     *
+     * @psalm-pure
      */
     private static function getFunction(string $id): string
     {
@@ -436,6 +440,11 @@ final class HardcodedSecretSearch
         return substr($id, 0, $pos) . substr($id, $end);
     }
 
+    /**
+     * Whether the node $id is of what all the calls share: what one of them gives it, any other may get
+     *
+     * @psalm-mutation-free
+     */
     private function isShared(string $id): bool
     {
         return isset($this->shared_state[$id]) || $id === '$_SESSION' || DataFlowNode::isPropertyOrGlobal($id);
@@ -447,6 +456,7 @@ final class HardcodedSecretSearch
      *
      * @param list<string> $keys
      * @return list<string>|null
+     * @psalm-pure
      */
     private static function getKeysBefore(array $keys, string $path_type): ?array
     {
