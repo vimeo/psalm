@@ -389,6 +389,44 @@ final class IntersectionTypeTest extends TestCase
                     '$s===' => 'Foo&A&Bar|Foo&A&C|Foo&B&Bar|Foo&B&C',
                 ],
             ],
+            'templateInferredAsAUnionWithAMemberTheIntersectionHasKeepsTheIntersection' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @param T $t
+                     * @return Foo&A&T
+                     */
+                    function f(object $t): object {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function g(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab());
+                    $s = g(ab(), ab());',
+                'assertions' => [
+                    '$r===' => 'Foo&A',
+                    '$s===' => 'Foo&A|Foo&B',
+                ],
+            ],
             'templateInferredAsAUnionOfObjectsInAnIntersectionKeepsEachOfThem' => [
                 'code' => '<?php
                     interface Foo {}
