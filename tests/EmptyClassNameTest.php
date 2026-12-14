@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
-use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Context;
@@ -15,6 +14,7 @@ use RuntimeException;
 use function array_map;
 use function array_merge;
 use function array_values;
+use function error_reporting;
 use function restore_error_handler;
 use function set_error_handler;
 
@@ -23,25 +23,6 @@ use function set_error_handler;
  */
 final class EmptyClassNameTest extends TestCase
 {
-    #[Override]
-    public function setUp(): void
-    {
-        parent::setUp();
-
-        // a PHP warning ends the analysis, as in the command line
-        set_error_handler(static function (int $code, string $message, string $file, int $line): never {
-            throw new RuntimeException($message . ' in ' . $file . ':' . $line, $code);
-        });
-    }
-
-    #[Override]
-    public function tearDown(): void
-    {
-        restore_error_handler();
-
-        parent::tearDown();
-    }
-
     /**
      * @param list<string> $expected_issues
      */
@@ -51,7 +32,21 @@ final class EmptyClassNameTest extends TestCase
         Config::getInstance()->throw_exception = false;
 
         $this->addFile('somefile.php', $code);
-        $this->analyzeFile('somefile.php', new Context());
+
+        // a PHP warning ends the analysis, as in the command line
+        set_error_handler(static function (int $code, string $message, string $file, int $line): bool {
+            if (($code & error_reporting()) !== 0) {
+                throw new RuntimeException($message . ' in ' . $file . ':' . $line, $code);
+            }
+
+            return false;
+        });
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+        } finally {
+            restore_error_handler();
+        }
 
         $this->assertSame($expected_issues, array_map(
             static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
@@ -61,6 +56,7 @@ final class EmptyClassNameTest extends TestCase
 
     /**
      * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
      */
     public static function providerEmptyClassNames(): iterable
     {
@@ -110,6 +106,21 @@ final class EmptyClassNameTest extends TestCase
                         $a->foo();
                     }
                     $a->foo();
+                }
+                PHP,
+            'expected_issues' => ['ArgumentTypeCoercion:6', 'UndefinedClass:6'],
+        ];
+
+        yield 'isAOfTwoBackslashesInACondition' => [
+            'code' => <<<'PHP'
+                <?php
+                final class A {
+                    public function foo(): void {}
+                }
+                function f(A $a): void {
+                    if (is_a($a, '\\\\')) {
+                        $a->foo();
+                    }
                 }
                 PHP,
             'expected_issues' => ['ArgumentTypeCoercion:6', 'UndefinedClass:6'],

@@ -331,7 +331,7 @@ final class Scanner
             $fq_classlike_name = substr($fq_classlike_name, 1);
         }
 
-        // a literal string can name no class: is_a($value, '')
+        // the code may give an empty name: is_a($value, '')
         if ($fq_classlike_name === '') {
             return;
         }
