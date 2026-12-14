@@ -17,7 +17,6 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
-use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
@@ -105,6 +104,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
+use function array_pop;
 use function array_shift;
 use function array_unique;
 use function array_values;
@@ -1898,7 +1898,6 @@ abstract class CallAnalyzer
      *
      * @param array<int, Possibilities> $assertions
      * @return array<int, Possibilities>
-     * @psalm-capabilities read-props
      */
     private static function markUnknownTypeArguments(
         array $assertions,
@@ -1944,7 +1943,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The templates a type names, each identified by the template of the called class it stands for, if any
+     * The templates a type names. Those of a class that the called class extends are replaced by the ones of the type
+     * they stand for: `U` is `T` in a `Child<T>` that extends `Base<list<T>>`.
      *
      * @param ?TemplateResult $unknown_in only those that this result binds to an unknown type argument
      * @return array<string, true>
@@ -1958,22 +1958,38 @@ abstract class CallAnalyzer
     ): array {
         $collector = new TemplateTypeCollector(true);
         $collector->traverseArray($type->getAtomicTypes());
-        $ids = [];
+        $templates = [];
 
         foreach ($collector->getTemplateTypes() as $template) {
-            if ($unknown_in !== null && !$unknown_in->isBoundToUnknownType($template, $with_contravariant)) {
+            if ($unknown_in === null || $unknown_in->isBoundToUnknownType($template, $with_contravariant)) {
+                $templates[] = $template;
+            }
+        }
+
+        $ids = [];
+        $seen = [];
+
+        while ($templates !== []) {
+            $template = array_pop($templates);
+            $id = $template->param_name . ':' . $template->defining_class;
+
+            if (isset($seen[$id])) {
                 continue;
             }
 
-            $own_offset = ClassTemplateParamCollector::getOwnTemplateOffset(
-                $class_storage,
-                $template->defining_class,
-                $template->param_name,
-            );
+            $seen[$id] = true;
+            $extended_type = $template->defining_class !== $class_storage->name
+                ? $class_storage->template_extended_params[$template->defining_class][$template->param_name] ?? null
+                : null;
 
-            $ids[$own_offset !== null
-                ? '#' . $own_offset
-                : $template->param_name . ':' . $template->defining_class] = true;
+            if ($extended_type === null) {
+                $ids[$id] = true;
+                continue;
+            }
+
+            $collector = new TemplateTypeCollector(true);
+            $collector->traverseArray($extended_type->getAtomicTypes());
+            $templates = [...$templates, ...$collector->getTemplateTypes()];
         }
 
         return $ids;
@@ -1982,8 +1998,6 @@ abstract class CallAnalyzer
     /**
      * The declared type of the property or of the method of the called object an assertion is on (`$this->value`,
      * `$this->get()`), null if it is on anything else
-     *
-     * @psalm-capabilities read-props
      */
     private static function getAssertedMemberType(
         int|string $var_id,
@@ -1997,11 +2011,13 @@ abstract class CallAnalyzer
         $member = substr($var_id, strlen('$this->'));
 
         if (str_ends_with($member, '()')) {
-            $method_id = $codebase->methods->getDeclaringMethodId(
-                new MethodIdentifier($class_storage->name, strtolower(substr($member, 0, -2))),
-            );
+            $self_class = $class_storage->name;
 
-            return $method_id !== null ? $codebase->methods->getStorage($method_id)->return_type : null;
+            return $codebase->methods->getMethodReturnType(
+                $codebase,
+                new MethodIdentifier($class_storage->name, strtolower(substr($member, 0, -2))),
+                $self_class,
+            );
         }
 
         $declaring_class = $class_storage->declaring_property_ids[$member] ?? null;

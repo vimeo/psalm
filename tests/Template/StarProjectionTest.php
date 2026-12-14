@@ -1662,6 +1662,103 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'unknownTypeArgumentAssertedOnAMemberDocumentedByTheParent' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    interface Reads {
+                        /** @psalm-assert-if-true T $this->get() */
+                        public function has(): bool;
+
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         */
+                        public function get(): ?object;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @implements Reads<T>
+                     */
+                    final class NoDoc implements Reads {
+                        /** @param T|null $value */
+                        public function __construct(private readonly ?object $value) {}
+
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+                    }
+
+                    /**
+                     * @template T of object
+                     * @implements Reads<T>
+                     */
+                    final class InheritDoc implements Reads {
+                        /** @param T|null $value */
+                        public function __construct(private readonly ?object $value) {}
+
+                        /** {@inheritDoc} */
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** {@inheritDoc} */
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param NoDoc<*> $reads */
+                    function noDoc(NoDoc $reads): ?int {
+                        return $reads->has() ? 1 : $reads->get();
+                    }
+
+                    /** @param InheritDoc<covariant ArrayObject> $reads */
+                    function inheritDoc(InheritDoc $reads): ?int {
+                        return $reads->has() ? 1 : $reads->get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unknownTypeArgumentWithinTheTypeArgumentOfTheParent' => [
+                'code' => '<?php
+                    /** @template U */
+                    abstract class Base {
+                        /** @psalm-assert-if-true U $this->get() */
+                        abstract public function has(): bool;
+
+                        /**
+                         * @return U|null
+                         * @psalm-mutation-free
+                         */
+                        abstract public function get(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Base<list<T>>
+                     */
+                    abstract class ListChild extends Base {
+                        /**
+                         * @return list<T>|null
+                         * @psalm-mutation-free
+                         */
+                        abstract public function get(): ?array;
+                    }
+
+                    /** @param ListChild<*> $child */
+                    function f(ListChild $child): ?int {
+                        return $child->has() ? 1 : $child->get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'assertionOfAnUnknownTypeArgumentKeepsTruthiness' => [
                 'code' => '<?php
                     /** @template T */
