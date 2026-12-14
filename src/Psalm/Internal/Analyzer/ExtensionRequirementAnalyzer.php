@@ -197,18 +197,8 @@ final class ExtensionRequirementAnalyzer
         array $declared_extensions,
         ?Context $context,
     ): bool {
-        if (isset($declared_extensions[str_replace(' ', '-', $extension)])
+        return isset($declared_extensions[str_replace(' ', '-', $extension)])
             || ($extension === 'zend opcache' && isset($declared_extensions['opcache']))
-        ) {
-            return true;
-        }
-
-        $check = $context->vars_in_scope[Context::getExtensionVarId($extension)] ?? null;
-
-        // an exception may have left a try before the check
-        return $check !== null
-            && $check->isTrue()
-            && !$check->possibly_undefined
-            && !$check->possibly_undefined_from_try;
+            || ($context->vars_in_scope[Context::getExtensionVarId($extension)] ?? null)?->isTrue() === true;
     }
 }
