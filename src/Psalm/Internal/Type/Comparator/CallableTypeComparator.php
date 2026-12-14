@@ -163,7 +163,7 @@ final class CallableTypeComparator
             && (count($container_type_part->params) > count($input_type_part->params)
                 || end($container_type_part->params)->is_variadic)
             && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
-            && InternalCallMapHandler::inCallMap($input_type_part->callable_id)
+            && self::isKnownBuiltin($codebase, $input_type_part->callable_id)
         ) {
             return false;
         }
@@ -276,6 +276,26 @@ final class CallableTypeComparator
         }
 
         return true;
+    }
+
+    private static function isKnownBuiltin(Codebase $codebase, string $callable_id): bool
+    {
+        if (!InternalCallMapHandler::inCallMap($callable_id)) {
+            return false;
+        }
+
+        if (!str_contains($callable_id, '::')) {
+            return true;
+        }
+
+        // The declaring method may be implemented or overridden in user code.
+        $method = MethodIdentifier::fromMethodIdReference($callable_id);
+        if (!$codebase->classlike_storage_provider->has($method->fq_class_name)) {
+            return false;
+        }
+
+        $class = $codebase->classlike_storage_provider->get($method->fq_class_name);
+        return $class->final || ($class->methods[$method->method_name]->final ?? false);
     }
 
     /**
