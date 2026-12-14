@@ -1290,7 +1290,8 @@ final class GeneratorTest extends TestCase
                     $g = $arrow();',
                 'assertions' => [
                     '$r===' => '5',
-                    '$g===' => 'Generator[pure]<int, 1, mixed, 1>',
+                    // what `yield` gives is what is sent to the generator
+                    '$g===' => 'Generator[pure]<int, 1, mixed, mixed>',
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
