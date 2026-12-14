@@ -1960,6 +1960,52 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'funcNumArgsConditionalReturnCountsNamedArgumentsAsPhpDoes' => [
+                'code' => '<?php
+                    /** @return (func_num_args() is 1 ? int : string) */
+                    function count_args(int $a = 0, int $b = 0, int ...$rest): int|string {
+                        return func_num_args() === 1 ? $a : "";
+                    }
+
+                    class Base {
+                        /** @return (func_num_args() is 1 ? int : string) */
+                        public function count(int $a = 0, int $b = 0, int ...$rest): int|string {
+                            return func_num_args() === 1 ? $a : "";
+                        }
+
+                        /** @return (func_num_args() is 1 ? int : string) */
+                        public static function countStatic(int $a = 0, int $b = 0, int ...$rest): int|string {
+                            return func_num_args() === 1 ? $a : "";
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    $positional = count_args(1);
+                    $positional_two = count_args(1, 2);
+                    $skipped = count_args(b: 1);
+                    $collected = count_args(1, c: 1);
+                    $method_skipped = (new Base)->count(b: 1);
+                    $method_collected = (new Base)->count(1, c: 1);
+                    $static_skipped = Base::countStatic(b: 1);
+                    $static_collected = Base::countStatic(1, c: 1);
+                    $inherited_skipped = Child::countStatic(b: 1);
+                    $inherited_collected = (new Child)->count(1, c: 1);',
+                'assertions' => [
+                    '$positional===' => 'int',
+                    '$positional_two===' => 'string',
+                    '$skipped===' => 'string',
+                    '$collected===' => 'int',
+                    '$method_skipped===' => 'string',
+                    '$method_collected===' => 'int',
+                    '$static_skipped===' => 'string',
+                    '$static_collected===' => 'int',
+                    '$inherited_skipped===' => 'string',
+                    '$inherited_collected===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'invokeFirstClassCallableOfPhpVersionConditionalReturn' => [
                 'code' => '<?php
                     /**

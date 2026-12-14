@@ -1090,6 +1090,13 @@ final class ArrayAssignmentTest extends TestCase
                         return $arr;
                     }',
             ],
+            'unsetOfAnArrayOrAnArrayAccessOffsetIsNotAStringUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<int, int>> $a */
+                    function f(array $a, \ArrayAccess $o, ?array $n): void {
+                        unset($a["x"][0], $a["y"], $o[1], $n[2]);
+                    }',
+            ],
             'unsetInTheElseBranchOfACheckEmptiesTheArray' => [
                 'code' => '<?php
                     /** @var non-empty-array<string, int> $test */
@@ -6533,6 +6540,27 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unsetOfAStringOffsetIsInvalid' => [
+                'code' => '<?php
+                    function f(string $s, int $i): void {
+                        unset($s[$i]);
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - Cannot unset an offset of a string',
+            ],
+            'unsetOfALiteralStringOffsetIsInvalid' => [
+                'code' => '<?php
+                    $s = "abcdefghijkl";
+                    unset($s[0]);',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27',
+            ],
+            'unsetOfAnOffsetOfAStringOrAnArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param string|array<int, int> $u */
+                    function f($u): void {
+                        unset($u[0]);
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:31',
+            ],
             'nestedWriteToAListOffsetOtherThanTheOneIsset' => [
                 'code' => '<?php
                     /**
