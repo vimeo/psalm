@@ -137,40 +137,13 @@ final class IfAnalyzer
             }
 
             if ($changed_var_ids) {
-                $if_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
-                    $if_context->clauses,
-                    $changed_var_ids,
-                    $if_context->vars_in_scope,
+                self::forgetWhatDependsOnReconciledVars(
                     $statements_analyzer,
-                )[0];
-
-                foreach ($changed_var_ids as $changed_var_id => $_) {
-                    foreach ($if_context->vars_in_scope as $var_id => $_) {
-                        if (Reconciler::dependsOnNarrowedVar(
-                            $statements_analyzer->getCodebase(),
-                            $var_id,
-                            $changed_var_id,
-                            $if_context->vars_in_scope,
-                        )
-                            && !array_key_exists($var_id, $changed_var_ids)
-                            && !array_key_exists($var_id, $cond_referenced_var_ids)
-                            && !Reconciler::narrowingKeepsDescendant(
-                                $statements_analyzer->getCodebase(),
-                                $types_before[$changed_var_id] ?? null,
-                                $if_context->vars_in_scope[$changed_var_id] ?? null,
-                                $changed_var_id,
-                                $var_id,
-                            )
-                        ) {
-                            Reconciler::updateDependentVarOfBranch(
-                                $statements_analyzer->getCodebase(),
-                                $if_context,
-                                $var_id,
-                                $changed_var_id,
-                            );
-                        }
-                    }
-                }
+                    $if_context,
+                    $changed_var_ids,
+                    $types_before,
+                    $cond_referenced_var_ids,
+                );
             }
 
             $if_scope->if_cond_changed_var_ids = $changed_var_ids;
@@ -202,11 +175,13 @@ final class IfAnalyzer
 
         $outer_context->removeClausesOfVarsChangedIn($if_context, $statements_analyzer);
 
-        $final_actions = ScopeAnalyzer::getControlActions(
-            $stmt->stmts,
-            $statements_analyzer->node_data,
-            [],
-        );
+        $final_actions = $if_context->isUnreachableForThis()
+            ? [ScopeAnalyzer::ACTION_END]
+            : ScopeAnalyzer::getControlActions(
+                $stmt->stmts,
+                $statements_analyzer->node_data,
+                [],
+            );
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
 
@@ -372,13 +347,85 @@ final class IfAnalyzer
             $outer_context->mergeExceptions($if_context);
         }
 
-        // Track references set in the if to make sure they aren't reused later
-        $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $if_context,
+        self::trackReferencesOfBranch(
             $statements_analyzer,
+            $outer_context,
+            $old_if_context,
+            $if_context,
+            $has_ending_statements,
         );
 
         return null;
+    }
+
+    /**
+     * After the condition of a branch narrowed some variables, removes the clauses it settled and updates the other
+     * variables that depend on them
+     *
+     * @param array<string, bool> $reconciled_var_ids
+     * @param array<string, Union> $types_before
+     * @param array<string, bool> $cond_referenced_var_ids
+     */
+    public static function forgetWhatDependsOnReconciledVars(
+        StatementsAnalyzer $statements_analyzer,
+        Context $branch_context,
+        array $reconciled_var_ids,
+        array $types_before,
+        array $cond_referenced_var_ids,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $branch_context->clauses = AlgebraAnalyzer::removeReconciledClauses(
+            $branch_context->clauses,
+            $reconciled_var_ids,
+            $branch_context->vars_in_scope,
+            $statements_analyzer,
+        )[0];
+
+        foreach ($reconciled_var_ids as $changed_var_id => $_) {
+            foreach ($branch_context->vars_in_scope as $var_id => $_) {
+                if (Reconciler::dependsOnNarrowedVar(
+                    $codebase,
+                    $var_id,
+                    $changed_var_id,
+                    $branch_context->vars_in_scope,
+                )
+                    && !array_key_exists($var_id, $reconciled_var_ids)
+                    && !array_key_exists($var_id, $cond_referenced_var_ids)
+                    && !Reconciler::narrowingKeepsDescendant(
+                        $codebase,
+                        $types_before[$changed_var_id] ?? null,
+                        $branch_context->vars_in_scope[$changed_var_id] ?? null,
+                        $changed_var_id,
+                        $var_id,
+                    )
+                ) {
+                    Reconciler::updateDependentVarOfBranch($codebase, $branch_context, $var_id, $changed_var_id);
+                }
+            }
+        }
+    }
+
+    /**
+     * Track references set in a branch to make sure they aren't reused later: after a return or a throw, only a catch
+     * or a finally can reuse those of its body
+     *
+     * @param Context $old_branch_context the branch after its condition, before its body
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function trackReferencesOfBranch(
+        StatementsAnalyzer $statements_analyzer,
+        Context $outer_context,
+        Context $old_branch_context,
+        Context $branch_context,
+        bool $has_ending_statements,
+    ): void {
+        $outer_context->updateReferencesPossiblyFromConfusingScope(
+            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
+                ? $old_branch_context
+                : $branch_context,
+            $statements_analyzer,
+        );
     }
 
     /**
