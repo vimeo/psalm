@@ -56,6 +56,7 @@ use function count;
 use function strtolower;
 
 /**
+ * @psalm-import-type CallSpecializedOverride from TaintFlowGraph
  * @internal
  */
 final class MethodCallReturnTypeFetcher
@@ -1259,89 +1260,18 @@ final class MethodCallReturnTypeFetcher
             return null;
         }
 
-        $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node);
+        $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
+            // all the virtual calls go through what the first one adds
+            ?? InheritedMethodTaints::outsideOfBodies(static fn(): ?array => self::addReturnDispatch(
+                $codebase,
+                $taint_flow_graph,
+                $dispatch_node,
+                $class_storage->dependent_classlikes,
+                $method_id,
+            ));
 
         if ($call_specialized_overrides === null) {
-            $return_nodes = [];
-            $call_specialized_overrides = [];
-            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
-
-            foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-                $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
-
-                // the method the objects of the class run, which it may inherit from a class not extending this one
-                $dependent_appearing_method_id = $codebase->methods->getAppearingMethodId($dependent_method_id);
-                $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
-
-                if ($dependent_appearing_method_id === null
-                    || $dependent_declaring_method_id === null
-                    || (string) $dependent_appearing_method_id === (string) $appearing_method_id
-                ) {
-                    continue;
-                }
-
-                $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
-
-                // the body of a method of a trait is analyzed as one of each class using it
-                $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
-
-                // A method specialized by call, with a body, is entered by each virtual call with its own
-                // specialization, keyed by the location of the call, as its other calls are: the object, the
-                // arguments and what it returns of them stay that call's
-                if ($dependent_storage->specialize_call && $dependent_storage->location !== null) {
-                    $call_specialized_overrides[$cased_body_method_id] = [
-                        'cased_body_method_id' => $cased_body_method_id,
-                        'body_method_id' => (string) FunctionLikeAnalyzer::getBodyMethodId(
-                            $codebase,
-                            $dependent_method_id,
-                        ),
-                        'storage' => $dependent_storage,
-                        'offsets' => [],
-                        'variadic_offset' => null,
-                    ];
-
-                    continue;
-                }
-
-                // What the body of a method specialized speculatively returns leaves its return node through the
-                // specializations of the node, and only when the node has no path of its own: the dispatch is
-                // then one more call site of it, keyed by the location of the method
-                $specialization_location = $dependent_storage->location !== null
-                    && TaintFlowGraph::isCallSpecialized(
-                        $taint_flow_graph,
-                        $codebase,
-                        $dependent_storage,
-                        $dependent_storage->location,
-                    ) ? $dependent_storage->location : null;
-
-                $return_node = DataFlowNode::getForMethodReturn(
-                    $cased_body_method_id,
-                    $dependent_storage,
-                    $specialization_location,
-                );
-
-                $return_nodes[$return_node->id] = $return_node;
-            }
-
-            $call_specialized_overrides = array_values($call_specialized_overrides);
-
-            // no other method may run: the classes extending this one inherit the method
-            if ($return_nodes === [] && $call_specialized_overrides === []) {
-                $taint_flow_graph->addEmptyDispatch($dispatch_node);
-
-                return null;
-            }
-
-            $taint_flow_graph->addCallSpecializedDispatch($dispatch_node, $call_specialized_overrides);
-
-            if ($return_nodes !== []) {
-                $taint_flow_graph->addNode($dispatch_node);
-
-                foreach ($return_nodes as $return_node) {
-                    $taint_flow_graph->addNode($return_node);
-                    $taint_flow_graph->addPath($return_node, $dispatch_node, 'dispatch');
-                }
-            }
+            return null;
         }
 
         $call_node = DataFlowNode::getForAssignment($dispatch_node->label, $call_location);
@@ -1386,6 +1316,105 @@ final class MethodCallReturnTypeFetcher
         }
 
         return $call_node;
+    }
+
+    /**
+     * Links the return nodes of the methods that may run instead of $method_id to $dispatch_node, once, and returns
+     * those specialized by call, which each call enters with its own specialization (see getReturnDispatchNode()), or
+     * null if no other method may run.
+     *
+     * @param array<lowercase-string, bool> $dependent_classlikes
+     * @return list<CallSpecializedOverride>|null
+     */
+    private static function addReturnDispatch(
+        Codebase $codebase,
+        TaintFlowGraph $taint_flow_graph,
+        DataFlowNode $dispatch_node,
+        array $dependent_classlikes,
+        MethodIdentifier $method_id,
+    ): ?array {
+        $return_nodes = [];
+        $call_specialized_overrides = [];
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        foreach ($dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+
+            // the method the objects of the class run, which it may inherit from a class not extending this one
+            $dependent_appearing_method_id = $codebase->methods->getAppearingMethodId($dependent_method_id);
+            $dependent_declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+
+            if ($dependent_appearing_method_id === null
+                || $dependent_declaring_method_id === null
+                || (string) $dependent_appearing_method_id === (string) $appearing_method_id
+            ) {
+                continue;
+            }
+
+            $dependent_storage = $codebase->methods->getStorage($dependent_declaring_method_id);
+
+            // the body of a method of a trait is analyzed as one of each class using it
+            $cased_body_method_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
+
+            // A method specialized by call, with a body, is entered by each virtual call with its own
+            // specialization, keyed by the location of the call, as its other calls are: the object, the
+            // arguments and what it returns of them stay that call's
+            if ($dependent_storage->specialize_call && $dependent_storage->location !== null) {
+                $call_specialized_overrides[$cased_body_method_id] = [
+                    'cased_body_method_id' => $cased_body_method_id,
+                    'body_method_id' => (string) FunctionLikeAnalyzer::getBodyMethodId(
+                        $codebase,
+                        $dependent_method_id,
+                    ),
+                    'storage' => $dependent_storage,
+                    'offsets' => [],
+                    'variadic_offset' => null,
+                ];
+
+                continue;
+            }
+
+            // What the body of a method specialized speculatively returns leaves its return node through the
+            // specializations of the node, and only when the node has no path of its own: the dispatch is
+            // then one more call site of it, keyed by the location of the method
+            $specialization_location = $dependent_storage->location !== null
+                && TaintFlowGraph::isCallSpecialized(
+                    $taint_flow_graph,
+                    $codebase,
+                    $dependent_storage,
+                    $dependent_storage->location,
+                ) ? $dependent_storage->location : null;
+
+            $return_node = DataFlowNode::getForMethodReturn(
+                $cased_body_method_id,
+                $dependent_storage,
+                $specialization_location,
+            );
+
+            $return_nodes[$return_node->id] = $return_node;
+        }
+
+        $call_specialized_overrides = array_values($call_specialized_overrides);
+
+        // no other method may run: the classes extending this one inherit the method
+        if ($return_nodes === [] && $call_specialized_overrides === []) {
+            $taint_flow_graph->addEmptyDispatch($dispatch_node);
+
+            return null;
+        }
+
+        $taint_flow_graph->addCallSpecializedDispatch($dispatch_node, $call_specialized_overrides);
+
+        if ($return_nodes !== []) {
+            $taint_flow_graph->addNode($dispatch_node);
+
+            foreach ($return_nodes as $return_node) {
+                $taint_flow_graph->addNode($return_node);
+                $taint_flow_graph->addPath($return_node, $dispatch_node, 'dispatch');
+            }
+        }
+
+        return $call_specialized_overrides;
     }
 
     /**

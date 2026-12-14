@@ -3415,7 +3415,8 @@ final class ArgumentAnalyzer
         }
 
         $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
-            ?? self::addDispatch(
+            // all the virtual calls go through what the first one adds
+            ?? InheritedMethodTaints::outsideOfBodies(static fn(): ?array => self::addDispatch(
                 $codebase,
                 $taint_flow_graph,
                 $dispatch_node,
@@ -3427,7 +3428,7 @@ final class ArgumentAnalyzer
                 $specialize_taint,
                 $variadic_argument_name,
                 $any_following,
-            );
+            ));
 
         if ($call_specialized_overrides === null) {
             return [];
