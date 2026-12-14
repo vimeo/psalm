@@ -288,6 +288,34 @@ final class ReflectionTest extends TestCase
                 PHP,
             'assertions' => ['$b===' => 'list<ReflectionAttribute<Override>>'],
         ];
+        yield 'PHP80-ReflectionAttribute of a class is accepted for a ReflectionAttribute of a parent class' => [
+            'code' => <<<'PHP'
+                <?php
+                #[Attribute(Attribute::TARGET_CLASS)]
+                final class Route {}
+
+                #[Route]
+                final class HomeController {}
+
+                /** @param ReflectionAttribute<object> $attribute */
+                function attributeName(ReflectionAttribute $attribute): string
+                {
+                    return $attribute->getName();
+                }
+
+                /** @param list<ReflectionAttribute<object>> $attributes */
+                function attributeCount(array $attributes): int
+                {
+                    return count($attributes);
+                }
+
+                $class = new ReflectionClass(HomeController::class);
+                foreach ($class->getAttributes(Route::class) as $attribute) {
+                    echo attributeName($attribute);
+                }
+                echo attributeCount($class->getAttributes(Route::class));
+                PHP,
+        ];
         yield 'ReflectionClass of an object names its class' => [
             'code' => <<<'PHP'
                 <?php
@@ -318,6 +346,21 @@ final class ReflectionTest extends TestCase
                 new ReflectionObject('stdClass');
                 PHP,
             'error_message' => 'InvalidArgument',
+        ];
+        yield 'PHP80-ReflectionAttribute of a parent class is refused for a ReflectionAttribute of a child class' => [
+            'code' => <<<'PHP'
+                <?php
+                /** @param ReflectionAttribute<Override> $attribute */
+                function overrideName(ReflectionAttribute $attribute): string
+                {
+                    return $attribute->getName();
+                }
+
+                foreach ((new ReflectionClass(stdClass::class))->getAttributes() as $attribute) {
+                    echo overrideName($attribute);
+                }
+                PHP,
+            'error_message' => 'ArgumentTypeCoercion',
         ];
     }
 }
