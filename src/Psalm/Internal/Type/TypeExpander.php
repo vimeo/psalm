@@ -316,9 +316,11 @@ final class TypeExpander
         TTypeAlias $atomic,
         ?string $self_class,
     ): ?ClassTypeAlias {
-        $declaring_fq_classlike_name = $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
-            ? $self_class
-            : $atomic->declaring_fq_classlike_name;
+        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName(
+            $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
+                ? $self_class
+                : $atomic->declaring_fq_classlike_name,
+        );
 
         if (!$codebase->classlikes->doesClassLikeExist(strtolower($declaring_fq_classlike_name))) {
             return null;
