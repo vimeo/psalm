@@ -420,6 +420,7 @@ final class OrAnalyzer
         }
 
         $context->intersectNullArrayOffsets($right_context);
+        $context->intersectReleasedReferences($right_context);
 
         $context->cond_referenced_var_ids = [
             ...$right_context->cond_referenced_var_ids,

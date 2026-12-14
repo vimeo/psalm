@@ -205,6 +205,13 @@ final class LoopScope
     public ?array $null_array_offsets_read_at_jumps = null;
 
     /**
+     * The references released on every `break` and `continue` path so far, null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references_at_jumps = null;
+
+    /**
      * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
      * node) defines held where its last pass started, and the ones only possibly defined there
      *
@@ -220,6 +227,9 @@ final class LoopScope
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_jumps, $context->null_array_offsets_read);
+        $this->released_references_at_jumps = $this->released_references_at_jumps === null
+            ? $context->released_references
+            : array_intersect_key($this->released_references_at_jumps, $context->released_references);
     }
 
     /**

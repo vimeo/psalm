@@ -110,13 +110,24 @@ final class SwitchScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The references released on every way out of the cases so far, null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * @param array<string, true> $null_array_offsets_read
+     * @param array<string, array{string, string}> $released_references
      * @psalm-external-mutation-free
      */
-    public function addWayOut(array $null_array_offsets_read): void
+    public function addWayOut(array $null_array_offsets_read, array $released_references): void
     {
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $null_array_offsets_read);
+        $this->released_references = $this->released_references === null
+            ? $released_references
+            : array_intersect_key($this->released_references, $released_references);
     }
 }

@@ -246,6 +246,7 @@ final class AndAnalyzer
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
 
         $context->intersectNullArrayOffsets($right_context);
+        $context->intersectReleasedReferences($right_context);
         $context->removeClausesOfVarsChangedIn($left_context);
 
         // what a right side that never returns changes is never seen after the expression
