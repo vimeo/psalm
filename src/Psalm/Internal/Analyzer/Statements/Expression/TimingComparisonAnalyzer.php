@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
@@ -158,7 +157,7 @@ final class TimingComparisonAnalyzer
      * @param list<array{Union, bool}> $operand
      * @param list<array{Union, bool}> $other
      * @return array<string, non-empty-list<string>>
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getPaths(array $operand, array $other): array
     {
@@ -191,19 +190,14 @@ final class TimingComparisonAnalyzer
             }
 
             foreach ($path_types as $path_type => $_) {
-                foreach ($type->parent_nodes as $id => $parent_node) {
-                    // a value written in the code carries no taint the operands are sinks of
-                    if (!HardcodedSecrets::isSource($parent_node)) {
-                        $paths[$id][] = $path_type;
-                    }
+                foreach ($type->parent_nodes as $id => $_) {
+                    $paths[$id][] = $path_type;
                 }
 
                 if ($type->parent_nodes === [] && $path_type === 'arrayvalue-fetch') {
                     foreach (self::getValues($type) as $value) {
-                        foreach ($value->parent_nodes as $id => $parent_node) {
-                            if (!HardcodedSecrets::isSource($parent_node)) {
-                                $paths[$id][] = 'arg';
-                            }
+                        foreach ($value->parent_nodes as $id => $_) {
+                            $paths[$id][] = 'arg';
                         }
                     }
                 }

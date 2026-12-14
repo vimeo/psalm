@@ -29,7 +29,6 @@ use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
-use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
@@ -1825,36 +1824,6 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
-     * The taints to remove from the flows of the arguments a call joins into what it returns, those given to the
-     * parameters of `@psalm-flow` annotations, by the keys taintUsingFlows() takes (see
-     * HardcodedSecrets::removedFromJoined())
-     *
-     * @param array<int, PhpParser\Node\Arg> $args
-     * @return array<int, int>
-     * @psalm-capabilities read-props
-     */
-    public static function getJoinedArgRemovedTaints(
-        StatementsAnalyzer $statements_analyzer,
-        FunctionLikeStorage $function_storage,
-        array $args,
-    ): array {
-        $arg_types = [];
-
-        foreach ($function_storage->return_source_params as $i => $_) {
-            $is_variadic = $function_storage->params[$i]->is_variadic;
-
-            foreach (self::callableArgIndices($function_storage->params, $args, $i) as $arg_index) {
-                // the type of an unpacked array isn't that of the values it gives
-                $arg_types[$is_variadic ? $arg_index : $i] = $args[$arg_index]->unpack
-                    ? null
-                    : $statements_analyzer->node_data->getType($args[$arg_index]->value);
-            }
-        }
-
-        return HardcodedSecrets::removedFromJoinedArgs($arg_types);
-    }
-
-    /**
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
@@ -2235,18 +2204,6 @@ final class FunctionCallReturnTypeFetcher
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
-
-        // what the call joins into one value (see HardcodedSecrets::removedFromJoined())
-        $joined_arg_types = [];
-        foreach ($flows as $offset => $_) {
-            foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
-                $joined_arg_types[$arg_offset] = $args[$arg_offset]->unpack
-                    ? null
-                    : $statements_analyzer->node_data->getType($args[$arg_offset]->value);
-            }
-        }
-        $joined_removed_taints = HardcodedSecrets::removedFromJoinedArgs($joined_arg_types);
-
         $last_param = $params !== [] ? $params[array_key_last($params)] : null;
         foreach ($flows as $offset => $path_type) {
             $param = $params[$offset] ?? ($last_param && $last_param->is_variadic ? $last_param : null);
@@ -2283,8 +2240,7 @@ final class FunctionCallReturnTypeFetcher
                         $return_node,
                         $arg_path_type,
                         0,
-                        $removed_taints | $arg_type->getTaintsToRemove($input_taints)
-                            | ($joined_removed_taints[$arg_offset] ?? 0),
+                        $removed_taints | $arg_type->getTaintsToRemove($input_taints),
                         0,
                         self::getRestoredTaints($function_id, $args),
                     );
@@ -2806,11 +2762,6 @@ final class FunctionCallReturnTypeFetcher
 
                     ConcatAnalyzer::addPositionSinksForExpression($statements_analyzer, $arg_context, $arg->value);
                 }
-            }
-
-            $joined_removed_taints = self::getJoinedArgRemovedTaints($statements_analyzer, $function_storage, $args);
-            foreach ($joined_removed_taints as $key => $taints) {
-                $arg_removed_taints[$key] = ($arg_removed_taints[$key] ?? 0) | $taints;
             }
 
             if (!self::taintUndoneEncoding(

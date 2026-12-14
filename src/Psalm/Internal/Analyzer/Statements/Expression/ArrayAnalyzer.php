@@ -11,9 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
-use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -124,7 +122,7 @@ final class ArrayAnalyzer
             $stmt,
             $array_type instanceof TArray && $array_type->isEmptyArray()
                 ? Type::getEmptyArray()
-                : self::getArrayType($statements_analyzer, $stmt, $array_creation_info, $array_type),
+                : self::getArrayType($statements_analyzer, $array_creation_info, $array_type),
         );
 
         return true;
@@ -507,7 +505,7 @@ final class ArrayAnalyzer
                     'array',
                     new CodeLocation($statements_analyzer->getSource(), $item->value),
                 ),
-                $unpacked_array_type,
+                $unpacked_array_type->parent_nodes,
                 $has_items_at_unknown_keys,
             ];
         }
@@ -562,17 +560,12 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
             if ($item_value_type = $statements_analyzer->node_data->getType($item->value)) {
-                $key_path_suffix = $item_value_type->parent_nodes === []
-                    ? ''
-                    : ($item_key_value !== null && $item_key_type?->isFromTypeVariable() !== true
-                        ? '-\'' . $item_key_value . '\''
-                        : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '');
-
-                if (HardcodedSecrets::hasOnlySources($item_value_type)) {
-                    $array_creation_info->literal_items[]
-                        = [$item, $item_value_type->parent_nodes, $key_path_suffix];
-                } elseif ($item_value_type->parent_nodes) {
+                if ($item_value_type->parent_nodes) {
                     $var_location = new CodeLocation($statements_analyzer->getSource(), $item);
+
+                    $key_path_suffix = $item_key_value !== null && $item_key_type?->isFromTypeVariable() !== true
+                        ? '-\'' . $item_key_value . '\''
+                        : ArrayFetchAnalyzer::getKeyPrefixPathSuffix($statements_analyzer, $item->key) ?? '';
 
                     $new_parent_node = DataFlowNode::getForAssignment(
                         'array' . ($key_path_suffix !== '' ? '[' . substr($key_path_suffix, 1) . ']' : ''),
@@ -584,8 +577,8 @@ final class ArrayAnalyzer
                     $added_taints = 0;
                     $removed_taints = 0;
                     if ($item_value_type->allSpecificLiterals() && !$item_value_type->isFromTypeVariable()) {
-                        // literal values carry no taint, but are written in the code (see HardcodedSecrets)
-                        $removed_taints = TaintKind::ALL & ~TaintKind::HARDCODED_SECRET;
+                        // literal values carry no taint
+                        $removed_taints = TaintKind::ALL;
                     } elseif ($taint_flow_graph) {
                         $event = new AddRemoveTaintsEvent($item, $context, $statements_analyzer, $codebase);
 
@@ -1122,61 +1115,14 @@ final class ArrayAnalyzer
     }
 
     /**
-     * Adds the paths of the items holding a value written in the code (see ArrayCreationInfo::$literal_items): through
-     * one node for all those of the array, as a node for each would be most of the nodes of a table of strings.
-     *
-     * @param list<array{PhpParser\Node\ArrayItem, array<string, DataFlowNode>, string}> $items
-     * @return array<string, DataFlowNode>
-     */
-    private static function addPathsOfLiteralItems(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\Array_ $stmt,
-        array $items,
-    ): array {
-        $graph = $statements_analyzer->getDataFlowGraphWithSuppressed();
-
-        if ($graph === null || $items === []) {
-            return [];
-        }
-
-        [$first_item, , $first_suffix] = $items[0];
-        $node = count($items) === 1
-            ? DataFlowNode::getForAssignment(
-                'array' . ($first_suffix !== '' ? '[' . substr($first_suffix, 1) . ']' : ''),
-                new CodeLocation($statements_analyzer->getSource(), $first_item),
-            )
-            : DataFlowNode::getForAssignment(
-                HardcodedSecrets::ARRAY_LABEL,
-                new CodeLocation($statements_analyzer->getSource(), $stmt),
-            );
-        $graph->addNode($node);
-
-        foreach ($items as [, $sources, $key_path_suffix]) {
-            foreach ($sources as $source) {
-                $graph->addPath(
-                    $source,
-                    $node,
-                    'arrayvalue-assignment' . $key_path_suffix,
-                    0,
-                    TaintKind::ALL & ~TaintKind::HARDCODED_SECRET,
-                );
-            }
-        }
-
-        return [$node->id => $node];
-    }
-
-    /**
      * The type of the array created, of atomic type $array_type.
      */
     private static function getArrayType(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr\Array_ $stmt,
         ArrayCreationInfo $array_creation_info,
         TArray|TKeyedArray $array_type,
     ): Union {
-        $parent_nodes = $array_creation_info->parent_taint_nodes
-            + self::addPathsOfLiteralItems($statements_analyzer, $stmt, $array_creation_info->literal_items);
+        $parent_nodes = $array_creation_info->parent_taint_nodes;
 
         if ($array_creation_info->has_key_from_type_variable) {
             $array_type = $array_type->setFromTypeVariable(true);
@@ -1188,7 +1134,7 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_array_type, $unknown_keys]) {
+            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1198,22 +1144,15 @@ final class ArrayAnalyzer
                 // The unpacked items keep their taint under the keys they end up at, if they have parent
                 // nodes of their own. The paths from the array unpacked take its values at any key, so
                 // they only carry the taint it has when they don't, or when some of its items are not
-                // at a key of their own: the items that aren't unpacked, such as literals (see
-                // HardcodedSecrets), have their own paths and don't count.
+                // at a key of their own.
                 $has_item_paths = $taint_flow_graph?->addPathsFromNestedParentNodes(
                     $unpacked_node,
                     $type,
                     $location,
                 ) ?? false;
 
-                $unpacked_parent_nodes = $unpacked_array_type->parent_nodes;
-
                 if ($unpacked_parent_nodes) {
-                    $removed_taints = $has_item_paths
-                        && !$unknown_keys
-                        && TaintFlowGraph::hasNestedParentNodes($unpacked_array_type)
-                        ? TaintKind::ALL
-                        : 0;
+                    $removed_taints = $has_item_paths && !$unknown_keys ? TaintKind::ALL : 0;
 
                     $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
                     $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);
