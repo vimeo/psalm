@@ -2442,7 +2442,7 @@ final class TypeAlgebraTest extends TestCase
                             echo 1;
                         }
 
-                        if (is_int($x) && settype($x, "string") && is_string($x)) {
+                        if (is_int($x) && settype($x, "string") && $x === "5") {
                             echo 1;
                         }
                     }',

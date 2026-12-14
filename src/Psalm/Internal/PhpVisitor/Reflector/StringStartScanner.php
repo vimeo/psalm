@@ -41,7 +41,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use ReflectionProperty;
 
-use function array_values;
 use function count;
 use function explode;
 use function implode;
@@ -397,7 +396,7 @@ final class StringStartScanner
         ClassMethod|Function_ $function_like,
         StringStartBody $body,
     ): ?string {
-        $stmts = array_values($function_like->stmts ?? []);
+        $stmts = $function_like->stmts ?? [];
         $return = $stmts === [] ? null : $stmts[count($stmts) - 1];
         if (!$return instanceof Return_ || $return->expr === null) {
             return null;
@@ -545,7 +544,7 @@ final class StringStartScanner
                 continue;
             }
 
-            foreach (array_values($method->params) as $offset => $param) {
+            foreach ($method->params as $offset => $param) {
                 $argument = self::getArgument($call->getArgs(), $offset, $param);
                 if ($argument === false) {
                     unset($private[$name]);
