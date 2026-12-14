@@ -1028,7 +1028,7 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * @psalm-pure
+     * @psalm-mutation-free
      */
     private static function isConstant(PhpParser\Node\Expr $expr): bool
     {
@@ -1232,16 +1232,25 @@ final class ArgumentsAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
         $accepting = $array_types;
+        $seen_keys = [];
 
-        foreach ($key_types as $i => $key_type) {
-            $key = self::getLiteralKey($key_type);
-            $value = $array->items[$i]->value;
+        // an item after it may replace a value: the last one written for a key is the array's
+        foreach (array_reverse($array->items, true) as $i => $item) {
+            $key = isset($key_types[$i]) ? self::getLiteralKey($key_types[$i]) : null;
 
-            if ($key === null || $value instanceof PhpParser\Node\Expr\Array_) {
+            if ($key === null) {
+                break;
+            }
+
+            if (isset($seen_keys[$key])) {
                 continue;
             }
 
-            $value_type = self::inferTypeBeforeAnalysis($statements_analyzer, $context, $value);
+            $seen_keys[$key] = true;
+
+            $value_type = $item->value instanceof PhpParser\Node\Expr\Array_
+                ? null
+                : self::inferTypeBeforeAnalysis($statements_analyzer, $context, $item->value);
 
             if ($value_type === null || $value_type->hasMixed()) {
                 continue;
@@ -1249,15 +1258,29 @@ final class ArgumentsAnalyzer
 
             $accepting = array_values(array_filter(
                 $accepting,
-                static fn(TKeyedArray|TArray|TIterable $array_type): bool => !$array_type instanceof TKeyedArray
-                    || !isset($array_type->properties[$key])
-                    || UnionTypeComparator::canExpressionTypesBeIdentical(
+                static function (TKeyedArray|TArray|TIterable $array_type) use (
+                    $codebase,
+                    $context,
+                    $key,
+                    $value_type,
+                ): bool {
+                    if (!$array_type instanceof TKeyedArray || !isset($array_type->properties[$key])) {
+                        return true;
+                    }
+
+                    // `value-of<...>` is compared as the values it stands for
+                    $property = TypeExpander::expandUnion(
                         $codebase,
-                        $value_type,
                         $array_type->properties[$key],
-                    )
-                    // an int is accepted for a float
-                    || UnionTypeComparator::isContainedBy($codebase, $value_type, $array_type->properties[$key]),
+                        $context->self,
+                        $context->self,
+                        $context->parent,
+                    );
+
+                    return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $value_type, $property)
+                        // an int is accepted for a float
+                        || UnionTypeComparator::isContainedBy($codebase, $value_type, $property);
+                },
             ));
         }
 
