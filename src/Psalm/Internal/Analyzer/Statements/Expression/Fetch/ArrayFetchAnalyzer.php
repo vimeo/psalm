@@ -1069,8 +1069,10 @@ final class ArrayFetchAnalyzer
         }
 
         // an iterable is read and written as the array and the Traversable it may be, a callable as the string, the
-        // array and the object
-        $types = AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase);
+        // array and the object, an array-key, a numeric or a scalar as each kind of value it may be
+        $types = AtomicParts::splitKinds(
+            AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase),
+        );
         $changed = false;
         foreach ($types as $type_string => $type) {
             $original_type_real = $type;
@@ -1107,7 +1109,10 @@ final class ArrayFetchAnalyzer
             // the item read from or written to a template is the one each type of its bound gives
             if ($type instanceof TTemplateParam
                 && !$type->as->isMixed()
-                && (!$type->as->isSingleAtomic() || $type->as->hasIterable() || $type->as->getCallableTypes())
+                && (!$type->as->isSingleAtomic()
+                    || $type->as->hasIterable()
+                    || $type->as->getCallableTypes()
+                    || AtomicParts::getKindParts($type->as->getSingleAtomic()) !== null)
             ) {
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();

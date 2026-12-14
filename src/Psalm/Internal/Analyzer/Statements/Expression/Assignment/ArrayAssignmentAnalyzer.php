@@ -29,6 +29,7 @@ use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\ArrayTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -65,6 +66,7 @@ use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_fill;
 use function array_key_last;
 use function array_keys;
@@ -1415,7 +1417,12 @@ final class ArrayAssignmentAnalyzer
             ) {
                 // `$map[Foo::class] = new Foo()` is what the class-string-map holds
                 $has_matching_objectlike_property = true;
-            } elseif ($type instanceof TString) {
+            } elseif ($type instanceof TString
+                || array_any(
+                    AtomicParts::getKindParts($type) ?? [],
+                    static fn(Atomic $part): bool => $part instanceof TString,
+                )
+            ) {
                 foreach ($key_values as $key_value) {
                     if ($key_value instanceof TLiteralInt) {
                         $has_matching_string = true;
