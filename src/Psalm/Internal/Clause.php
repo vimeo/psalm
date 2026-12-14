@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\HasExactCount;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsClassEqual;
 use Psalm\Storage\Assertion\IsEqualIsset;
@@ -27,6 +29,7 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Union;
 use Stringable;
 
 use function array_diff_key;
@@ -189,7 +192,7 @@ final class Clause implements Stringable
             return '!~' . $assertion->type->getAssertionString();
         }
 
-        if (($assertion instanceof InArray || $assertion instanceof NotInArray) && $assertion->haystack !== null) {
+        if ($assertion instanceof InArray || $assertion instanceof NotInArray) {
             return (string) new ($assertion::class)($assertion->type);
         }
 
@@ -222,6 +225,11 @@ final class Clause implements Stringable
                     $comparand = $assertion->comparand;
                 } elseif ($assertion instanceof InArray || $assertion instanceof NotInArray) {
                     $comparand = $assertion->haystack;
+
+                    // `$a[$k]` is another array once `$k` changes (see Algebra::getTruthsFromFormula())
+                    if ($comparand !== null && ExpressionIdentifier::dependsOnVar($comparand, $var_id)) {
+                        return true;
+                    }
                 } else {
                     continue;
                 }
@@ -229,7 +237,8 @@ final class Clause implements Stringable
                 if ($comparand !== null
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
-                        || str_starts_with($comparand, $var_id . '->'))
+                        || str_starts_with($comparand, $var_id . '->')
+                        || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
                 }
@@ -305,12 +314,24 @@ final class Clause implements Stringable
      * of it. Where the variable may be unset and the clause only holds if it is set, it says that instead.
      *
      * @param array<string, bool> $mixed_vars whether each mixed variable may be unset
+     * @param array<string, Union> $tracked_var_ids the variables in scope before the condition: an item of a mixed
+     *                                              variable held there is tracked, as an earlier narrowing of it
+     *                                              (`isset($a[$k])`) is, and its clause is kept. `[]` forgets them all
      */
-    public function forgetItemsOfMixedVars(array $mixed_vars, int $cond_object_id): self
-    {
+    public function forgetItemsOfMixedVars(
+        array $mixed_vars,
+        int $cond_object_id,
+        array $tracked_var_ids,
+    ): self {
         $possibilities = [];
 
         foreach ($this->possibilities as $key => $assertions) {
+            if (isset($tracked_var_ids[$key])) {
+                $possibilities[$key] = $assertions;
+
+                continue;
+            }
+
             foreach ($mixed_vars as $mixed_var_id => $may_be_unset) {
                 if (!preg_match('/^' . preg_quote($mixed_var_id, '/') . '(\[|-)/', $key)) {
                     continue;
@@ -437,6 +458,8 @@ final class Clause implements Stringable
                     || ($type instanceof IsNotIdentical && $type->comparand !== null)
                     // an object whose class is not the one compared with: only a final class is then excluded
                     || $type instanceof IsClassEqual
+                    // a count is an integer: it is not the one compared with where the comparison fails
+                    || $type instanceof HasExactCount
                     || (($inner_type = $type->getAtomicType())
                         && ($inner_type instanceof TLiteralInt
                             || $inner_type instanceof TLiteralFloat

@@ -50,6 +50,26 @@ final class TemplateBound
     public bool $from_invariant_argument_mirror = false;
 
     /**
+     * True for an upper bound on a type that is only a part of a union
+     * (`T|null` given as a `Dog|null`): the bound leaves open which of the
+     * parts hold what, so it never says exactly what the type is.
+     */
+    public bool $from_union_part = false;
+
+    /**
+     * True for an upper bound imposed by an invariant type argument: the
+     * variable is required to be that type (`Box<`_0>` passed to
+     * `Box<string>`), not just to fit it.
+     */
+    public bool $from_invariant_argument = false;
+
+    /**
+     * True for an upper bound an argument of the constructor imposed on the type
+     * variable of the new object: the parameter of a callback, a class-string.
+     */
+    public bool $from_constructor_argument = false;
+
+    /**
      * True for an upper bound imposed by an argument position. Failures against
      * it are reported at the call site, not the construction site.
      */
