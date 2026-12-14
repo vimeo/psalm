@@ -7,6 +7,7 @@ namespace Psalm\Internal\Provider\ParamsProvider;
 use Override;
 use PhpParser\Node\Arg;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -39,20 +40,7 @@ final class ArrayUArrayParamsProvider implements FunctionParamsProviderInterface
     #[Override]
     public static function getFunctionIds(): array
     {
-        return [
-            'array_diff_ukey',
-            'array_diff_uassoc',
-            'array_intersect_ukey',
-            'array_intersect_uassoc',
-
-            'array_udiff_uassoc',
-            'array_uintersect_uassoc',
-
-            'array_udiff',
-            'array_udiff_assoc',
-            'array_uintersect',
-            'array_uintersect_assoc',
-        ];
+        return ArgumentsAnalyzer::ARRAY_USER_COMPARE;
     }
 
     private static ?FunctionLikeParameter $arr = null;

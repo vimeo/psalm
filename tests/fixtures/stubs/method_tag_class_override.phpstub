@@ -1,0 +1,7 @@
+<?php
+
+class TaggedForeignKey
+{
+    /** @param 'cascade'|'restrict' $action */
+    public function onDelete(string $action): TaggedForeignKey {}
+}

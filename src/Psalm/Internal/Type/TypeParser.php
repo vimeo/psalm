@@ -159,7 +159,7 @@ final class TypeParser
     /**
      * Parses a string type representation
      *
-     * @param  list<array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param  list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @param  array<string, array<string, Union>> $template_type_map
      * @param  array<string, TypeAlias> $type_aliases
      * @param  bool $allow_purity_wildcard whether the type may contain the `_` purity: only a
@@ -190,6 +190,11 @@ final class TypeParser
                     isset($only_token[2]) && $only_token[2] !== $only_token[0] ? $only_token[2] : null,
                     $from_docblock,
                 );
+
+                if (isset($only_token[3]) && $atomic instanceof TNamedObject) {
+                    /** @psalm-suppress InaccessibleProperty We just created this type */
+                    $atomic->imported_constant = $only_token[3];
+                }
 
                 return new Union([$atomic], ['from_docblock' => $from_docblock]);
             }
@@ -228,7 +233,7 @@ final class TypeParser
      * Whether `$this` is one member of the top-level union of the type, as in `?$this` or `$this|null`, not a type
      * argument or a callable's return type, and no other member is `static`, which would accept what `$this` does
      *
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @throws TypeParseTreeException
      */
     public static function hasThisUnionMember(array $type_tokens): bool
@@ -672,7 +677,7 @@ final class TypeParser
 
         $atomic_type_string = TypeTokenizer::fixScalarTerms($parse_tree->value, $analysis_php_version_id);
 
-        return Atomic::create(
+        $atomic = Atomic::create(
             $atomic_type_string,
             $analysis_php_version_id,
             $template_type_map,
@@ -682,6 +687,13 @@ final class TypeParser
             $parse_tree->text,
             $from_docblock,
         );
+
+        if ($parse_tree->imported_constant !== null && $atomic instanceof TNamedObject) {
+            /** @psalm-suppress InaccessibleProperty We just created this type */
+            $atomic->imported_constant = $parse_tree->imported_constant;
+        }
+
+        return $atomic;
     }
 
     /**
@@ -1485,7 +1497,7 @@ final class TypeParser
                         ? self::getIntMaskMember($member_type, $member_tree, $from_docblock)
                         : null;
 
-                    if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member)) {
+                    if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member, true)) {
                         throw new TypeParseTreeException('Union types are not allowed in value-of type');
                     }
 
@@ -1621,11 +1633,11 @@ final class TypeParser
      * @psalm-assert-if-true TLiteralInt|TGlobalConstant|TClassConstant $atomic_type
      * @psalm-pure
      */
-    private static function isIntMaskMember(Atomic $atomic_type): bool
+    private static function isIntMaskMember(Atomic $atomic_type, bool $allow_wildcard = false): bool
     {
         return $atomic_type instanceof TLiteralInt
             || (($atomic_type instanceof TGlobalConstant || $atomic_type instanceof TClassConstant)
-                && !str_contains($atomic_type->const_name, '*'));
+                && ($allow_wildcard || !str_contains($atomic_type->const_name, '*')));
     }
 
     /**
