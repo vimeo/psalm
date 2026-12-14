@@ -99,26 +99,55 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * The return type of a method before its templates are bound: `static` stays as it is, but a `static::NAME` read in
-     * a class known exactly is its value
+     * The return type of a method with its templates bound and its `static` resolved to the receiver
+     *
+     * @param TNamedObject|TTemplateParam|null $static_type
      */
-    private static function expandBeforeBindingTemplates(
-        Codebase $codebase,
+    private static function bindReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $stmt,
         Union $return_type,
-        string $fq_class_name,
+        TemplateResult $template_result,
+        MethodIdentifier $method_id,
+        ?FunctionLikeStorage $overload,
+        ?string $self_fq_class_name,
         ?Atomic $static_type,
         ?string $parent_class,
         bool $final_receiver,
     ): Union {
-        if ($static_type instanceof TNamedObject && $static_type->definite_class && !$static_type->is_static) {
-            (new StaticConstantClassSetter($static_type->value))->traverse($return_type);
+        $codebase = $statements_analyzer->getCodebase();
+
+        if ($template_result->lower_bounds) {
+            // the other `static` stay as they are until the templates are bound
+            if ($static_type instanceof TNamedObject && $static_type->definite_class && !$static_type->is_static) {
+                (new StaticConstantClassSetter($static_type->value))->traverse($return_type);
+            }
+
+            $return_type = TypeExpander::expandUnion(
+                $codebase,
+                $return_type,
+                $method_id->fq_class_name,
+                null,
+                $parent_class,
+                true,
+                false,
+                $final_receiver,
+                true,
+            );
         }
 
         return TypeExpander::expandUnion(
             $codebase,
-            $return_type,
-            $fq_class_name,
-            null,
+            self::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
+                $return_type,
+                $template_result,
+                $method_id,
+                $overload,
+            ),
+            $self_fq_class_name,
+            $static_type,
             $parent_class,
             true,
             false,
@@ -315,36 +344,17 @@ final class MethodCallReturnTypeFetcher
             $return_type_candidate = $overload->return_type ?? $return_type_candidate;
 
             if ($return_type_candidate) {
-                if ($template_result->lower_bounds) {
-                    $return_type_candidate = self::expandBeforeBindingTemplates(
-                        $codebase,
-                        $return_type_candidate,
-                        $fq_class_name,
-                        $static_type,
-                        $class_storage->parent_class,
-                        $final_receiver,
-                    );
-                }
-
-                $return_type_candidate = self::getCallReturnType(
+                $return_type_candidate = self::bindReturnType(
                     $statements_analyzer,
                     $stmt,
                     $return_type_candidate,
                     $template_result,
                     $method_id,
                     $overload,
-                );
-
-                $return_type_candidate = TypeExpander::expandUnion(
-                    $codebase,
-                    $return_type_candidate,
                     $self_fq_class_name,
                     $static_type,
                     $class_storage->parent_class,
-                    true,
-                    false,
                     $final_receiver,
-                    true,
                 );
 
                 self::checkExternallyDefinedReturnType(

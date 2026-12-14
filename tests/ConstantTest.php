@@ -966,6 +966,9 @@ final class ConstantTest extends TestCase
                         /** @psalm-assert static::NAME $name */
                         public function accept(string|int $name): void {}
 
+                        /** @psalm-assert static::NAME $name */
+                        public function acceptAny(mixed $name): void {}
+
                         /** @psalm-assert !static::NAME $name */
                         public function reject(string $name): void {}
 
@@ -988,6 +991,15 @@ final class ConstantTest extends TestCase
                         /** @psalm-check-type-exact $name = string */
                         $plugin->accept($mixed);
                         /** @psalm-check-type-exact $mixed = string */
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function acceptTemplate(Plugin $plugin, mixed $value): string {
+                        $plugin->acceptAny($value);
+                        return $value;
                     }
 
                     function reject(Plugin $plugin, string $name): void {
