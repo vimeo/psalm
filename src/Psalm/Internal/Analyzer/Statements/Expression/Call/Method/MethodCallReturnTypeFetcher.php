@@ -1257,7 +1257,7 @@ final class MethodCallReturnTypeFetcher
             return null;
         }
 
-        $cased_method_id = $class_storage->name . '::' . (string) $method_storage->cased_name;
+        $cased_method_id = $class_storage->name . '::' . $codebase->methods->getCasedMethodName($method_id);
         $dispatch_node = DataFlowNode::getForReturnDispatch($cased_method_id);
 
         if ($taint_flow_graph->isEmptyDispatch($dispatch_node)) {

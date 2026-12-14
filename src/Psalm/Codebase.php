@@ -72,7 +72,6 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
-use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -91,7 +90,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use ReflectionProperty;
 use ReflectionType;
 use RuntimeException;
 use UnexpectedValueException;
@@ -1146,6 +1144,21 @@ final class Codebase
     }
 
     /**
+     * Whether Psalter was asked to fix the issue type, and neither $suppressed_issues nor an issue handler of the
+     * config suppresses it in the file
+     *
+     * @internal
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function shouldFixIssueType(string $issue_type, string $file_path, array $suppressed_issues): bool
+    {
+        return $this->alter_code
+            && isset($this->issues_to_fix[$issue_type])
+            && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
+            && $this->config->getReportingLevelForFile($issue_type, $file_path) !== Config::REPORT_SUPPRESS;
+    }
+
+    /**
      * @param array<string, string> $files_to_analyze
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -2013,10 +2026,7 @@ final class Codebase
                 $reference->symbol,
             );
 
-            $class_constants = $this->classlikes->getConstantsForClass(
-                $fq_classlike_name,
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
 
             if (!isset($class_constants[$const_name])) {
                 return null;
@@ -2091,10 +2101,7 @@ final class Codebase
             $const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
 
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
-                $namespace_name,
-                ReflectionProperty::IS_PUBLIC,
-            );
+            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
             //Namespace Constant
             if (isset($namespace_constants[$const_name])) {
                 $type = $namespace_constants[$const_name];
@@ -2193,10 +2200,7 @@ final class Codebase
                     $reference->symbol,
                 );
 
-                $class_constants = $this->classlikes->getConstantsForClass(
-                    $fq_classlike_name,
-                    ReflectionProperty::IS_PRIVATE,
-                );
+                $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
 
                 if (!isset($class_constants[$const_name])) {
                     return null;

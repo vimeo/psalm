@@ -758,6 +758,27 @@ final class TraitTest extends TestCase
                     (new Plain)->overridden();
                     (new Narrowing)->exposed();',
             ],
+            'docblockOfATraitMethodLeftOutByInsteadofIsNotReported' => [
+                'code' => '<?php
+                    trait A {
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    trait B {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use A, B {
+                            A::run insteadof B;
+                        }
+                    }',
+            ],
             'insteadofPicksTheTraitListedSecond' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3128,6 +3149,42 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMismatch',
+            ],
+            'docblockOfAnAbstractTraitMethodIsChecked' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-taint-sink html $nope */
+                        abstract public function run(string $s): string;
+                    }
+
+                    final class U {
+                        use T;
+
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-sink names $nope, which is not a parameter in docblock for T::run',
+            ],
+            'docblockOfATraitMethodTheUsingClassOverridesIsChecked' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use T;
+
+                        public function run(string $s): string {
+                            return strtoupper($s);
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-sink names $nope, which is not a parameter in docblock for T::run',
             ],
             'dontReportImplementerErrorOnAbstractTraitMethodTwice' => [
                 'code' => '<?php

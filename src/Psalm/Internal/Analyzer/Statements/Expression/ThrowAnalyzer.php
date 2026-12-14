@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\TryScope;
@@ -75,6 +76,11 @@ final class ThrowAnalyzer
             }
 
             $try_scope->throws[] = ['type' => $thrown_type, 'nodes' => $throw_nodes];
+        }
+
+        // an exception a catch of a closure may not take ends the call like a return (see ReturnAnalyzer)
+        if (!self::isAlwaysCaught($statements_analyzer->getCodebase(), $try_scope, $thrown_type)) {
+            ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
         if ($context->finally_scope) {
@@ -151,6 +157,41 @@ final class ThrowAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * Whether a catch of the try or of one around it takes every exception of the thrown type
+     */
+    private static function isAlwaysCaught(Codebase $codebase, ?TryScope $try_scope, ?Union $thrown_type): bool
+    {
+        if ($try_scope === null || $thrown_type === null) {
+            return false;
+        }
+
+        $catch_classes = [];
+
+        for (; $try_scope !== null; $try_scope = $try_scope->outer) {
+            $catch_classes = [...$catch_classes, ...$try_scope->catch_classes];
+        }
+
+        foreach ($thrown_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject || !$codebase->classOrInterfaceExists($atomic_type->value)) {
+                return false;
+            }
+
+            $thrown_class = $atomic_type->value;
+
+            if (!array_any(
+                $catch_classes,
+                static fn(string $catch_class): bool => strtolower($thrown_class) === $catch_class
+                    || ($codebase->classOrInterfaceExists($catch_class)
+                        && $codebase->classExtendsOrImplements($thrown_class, $catch_class)),
+            )) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static function mayBeCaughtBy(Codebase $codebase, ?Union $thrown_type, string $catch_class): bool

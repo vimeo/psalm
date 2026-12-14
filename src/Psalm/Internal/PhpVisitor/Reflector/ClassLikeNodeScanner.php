@@ -14,6 +14,7 @@ use PhpParser\Node\IntersectionType;
 use PhpParser\Node\Name;
 use PhpParser\Node\NullableType;
 use PhpParser\Node\UnionType;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\DocblockTypeLocation;
@@ -75,7 +76,6 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -94,9 +94,11 @@ use function assert;
 use function count;
 use function end;
 use function explode;
+use function file_exists;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_string;
 use function ltrim;
 use function pathinfo;
 use function preg_match;
@@ -328,10 +330,8 @@ final class ClassLikeNodeScanner
             $this->codebase->classlikes->addFullyQualifiedClassName($fq_classlike_name, $this->file_path);
 
             if ($node->extends) {
-                $parent_fqcln = ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $this->aliases);
-                $parent_fqcln = $this->codebase->classlikes->getUnAliasedName($parent_fqcln);
-                $this->codebase->scanner->queueClassLikeForScanning(
-                    $parent_fqcln,
+                $parent_fqcln = $this->getExtendedClassLike(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($node->extends, $this->aliases),
                     $this->file_scanner->will_analyze,
                 );
                 $parent_fqcln_lc = strtolower($parent_fqcln);
@@ -344,10 +344,10 @@ final class ClassLikeNodeScanner
             $this->codebase->classlikes->addFullyQualifiedInterfaceName($fq_classlike_name, $this->file_path);
 
             foreach ($node->extends as $interface) {
-                $interface_fqcln = ClassLikeAnalyzer::getFQCLNFromNameObject($interface, $this->aliases);
-                $interface_fqcln = $this->codebase->classlikes->getUnAliasedName($interface_fqcln);
+                $interface_fqcln = $this->getExtendedClassLike(
+                    ClassLikeAnalyzer::getFQCLNFromNameObject($interface, $this->aliases),
+                );
                 $interface_fqcln_lc = strtolower($interface_fqcln);
-                $this->codebase->scanner->queueClassLikeForScanning($interface_fqcln);
                 $storage->parent_interfaces[$interface_fqcln_lc] = $interface_fqcln;
                 $storage->direct_interface_parents[$interface_fqcln_lc] = $interface_fqcln;
                 $this->file_storage->required_interfaces[$interface_fqcln_lc] = $interface_fqcln;
@@ -893,7 +893,6 @@ final class ClassLikeNodeScanner
             $storage->sealed_properties = $docblock_info->sealed_properties;
             $storage->sealed_methods = $docblock_info->sealed_methods;
 
-
             if ($docblock_info->inheritors) {
                 try {
                     $storage->inheritors = TypeParser::parseTokens(
@@ -916,7 +915,6 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-
 
             if ($docblock_info->properties) {
                 foreach ($docblock_info->properties as $property) {
@@ -1021,7 +1019,6 @@ final class ClassLikeNodeScanner
                     );
                 }
             }
-
 
             $storage->deprecated = $docblock_info->deprecated;
             $storage->named_arguments = $docblock_info->named_arguments;
@@ -1291,6 +1288,31 @@ final class ClassLikeNodeScanner
         }
 
         return null;
+    }
+
+    /**
+     * The class-like an `extends` names, queued for scanning. A class_alias() that gives a name with a file of its own
+     * to another class-like can only run where that file isn't loaded: which of the two exists is left to the
+     * populator.
+     */
+    private function getExtendedClassLike(string $fq_classlike_name, bool $analyze_too = false): string
+    {
+        $aliased_classlike_name = $this->codebase->classlikes->getUnAliasedName($fq_classlike_name);
+
+        if ($aliased_classlike_name !== $fq_classlike_name) {
+            $file_path = $this->codebase->config->getComposerFilePathForClassLike($fq_classlike_name);
+
+            if (is_string($file_path) && file_exists($file_path)) {
+                $this->codebase->scanner->queueClassLikeForScanning($fq_classlike_name, $analyze_too);
+                $this->codebase->scanner->queueClassLikeForScanning($aliased_classlike_name, $analyze_too, false);
+
+                return $fq_classlike_name;
+            }
+        }
+
+        $this->codebase->scanner->queueClassLikeForScanning($aliased_classlike_name, $analyze_too);
+
+        return $aliased_classlike_name;
     }
 
     public function finish(PhpParser\Node\Stmt\ClassLike $node): ClassLikeStorage
@@ -1909,15 +1931,10 @@ final class ClassLikeNodeScanner
             }
             $unresolved_node = null;
             if ($inferred_type
-                && !(
-                    $const->value instanceof Concat
-                    && $inferred_type->isSingleAtomic()
-                    && $inferred_type->getSingleAtomic()::class === TString::class
-                )
+                && !$this->hasConcatOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
             ) {
                 $exists = true;
             } else {
-                $exists = false;
                 $unresolved_const_expr = ExpressionResolver::getUnresolvedClassConstExpr(
                     $const->value,
                     $this->aliases,
@@ -1926,8 +1943,13 @@ final class ClassLikeNodeScanner
                 );
 
                 if ($unresolved_const_expr) {
+                    $exists = false;
                     $unresolved_node = $unresolved_const_expr;
+                } elseif ($inferred_type) {
+                    // the resolver can't express it, like a concat of a magic constant: the inferred type is all
+                    $exists = true;
                 } else {
+                    $exists = false;
                     $const_type = Type::getMixed();
                 }
             }
@@ -1974,6 +1996,7 @@ final class ClassLikeNodeScanner
             if ($this->codebase->analysis_php_version_id >= 8_03_00
                 && !$storage->final
                 && !$stmt->isFinal()
+                && !$stmt->isPrivate()
                 && $stmt->type === null
                 && !($var_comment && $var_comment->type !== null)
             ) {
@@ -1998,6 +2021,36 @@ final class ClassLikeNodeScanner
                 $existing_constants[$const->name->name] = $constant_storage;
             }
         }
+    }
+
+    /**
+     * Whether a concat in the expression has a part the scanner can't infer, like a constant of another class: it's a
+     * string that isn't a literal here, but may be once the constants it uses are known
+     *
+     * @param array<string, ClassConstantStorage> $existing_constants
+     */
+    private function hasConcatOfUnknownParts(
+        PhpParser\Node\Expr $expr,
+        array $existing_constants,
+        string $fq_classlike_name,
+    ): bool {
+        foreach ((new NodeFinder())->findInstanceOf($expr, Concat::class) as $concat) {
+            $concat_type = SimpleTypeInferer::infer(
+                $this->codebase,
+                new NodeDataProvider(),
+                $concat,
+                $this->aliases,
+                null,
+                $existing_constants,
+                $fq_classlike_name,
+            );
+
+            if (!$concat_type || !$concat_type->isSingleStringLiteral()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function visitEnumDeclaration(
@@ -2067,7 +2120,6 @@ final class ClassLikeNodeScanner
                 );
             }
         }
-
 
         if (!isset($storage->enum_cases[$stmt->name->name])) {
             $deprecated = false;
@@ -2370,6 +2422,13 @@ final class ClassLikeNodeScanner
             }
 
             $property_id = $fq_classlike_name . '::$' . $property->name->name;
+
+            if ($signature_type_location !== null && $this->codebase->analysis_php_version_id < 7_04_00) {
+                $storage->docblock_issues[] = new ParseError(
+                    'Typed properties are only available in PHP 7.4 and later, but ' . $property_id . ' uses one',
+                    $signature_type_location,
+                );
+            }
 
             PropertyVisibilityResolver::resolve(
                 $this->codebase,
@@ -2810,7 +2869,7 @@ final class ClassLikeNodeScanner
 
                 if (isset($template_names[$type_token[0]])
                     && !in_array($type_token[0], array_column($bound_templates, 0), true)
-                    && !self::isShapeKey($type_tokens, $i)
+                    && !TypeTokenizer::isShapeKey($type_tokens, $i)
                 ) {
                     throw new DocblockParseException(
                         'Type alias ' . $type_alias . ' cannot use the template ' . $type_token[0] . ' of its class',
@@ -2822,25 +2881,6 @@ final class ClassLikeNodeScanner
         }
 
         return $type_alias_tokens;
-    }
-
-    /**
-     * Whether the token at $i names a key of an array or object shape (`array{T: int}`), not a type
-     *
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
-     * @psalm-pure
-     */
-    private static function isShapeKey(array $type_tokens, int $i): bool
-    {
-        $previous = $type_tokens[$i - 1][0] ?? null;
-
-        if ($previous !== '{' && $previous !== ',') {
-            return false;
-        }
-
-        $next = $type_tokens[$i + 1][0] ?? null;
-
-        return $next === ':' || ($next === '?' && ($type_tokens[$i + 2][0] ?? null) === ':');
     }
 
     /**

@@ -435,6 +435,20 @@ final class CloneTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.5',
             ],
+            'cloneWithAShapeThatDoesNotFitNamesItsKeys' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @param array{id: int, name: string} $shape */
+                        public function __construct(public array $shape) {}
+                    }
+                    $o = new Foo(["id" => 1, "name" => "x"]);
+                    clone($o, ["shape" => ["id" => "bad"]]);',
+                'error_message' => 'cannot be assigned type \'array{id: \'bad\'}\'' . "\n"
+                    . '  key \'name\' is missing' . "\n"
+                    . '  offset \'id\' expects int, \'bad\' provided',
+                'error_levels' => [],
+                'php_version' => '8.5',
+            ],
             'cloneWithInaccessiblePrivateProperty' => [
                 'code' => '<?php
                     class Foo {

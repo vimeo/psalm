@@ -116,7 +116,6 @@ final class ArrayUArrayParamsProvider implements FunctionParamsProviderInterface
             );
         } else {
             // Value comparison
-            $array_cnt = max($array_cnt, 1);
             $args = array_fill(0, max($array_cnt, 1), $arr);
             $args []= $valCb;
         }

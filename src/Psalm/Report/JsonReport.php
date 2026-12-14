@@ -29,7 +29,13 @@ final class JsonReport extends Report
         $issues_data = array_map(
             static function (IssueData $issue_data): array {
                 $issue_data = (array) $issue_data;
-                unset($issue_data['dupe_key'], $issue_data['group_key'], $issue_data['is_fixable']);
+                unset(
+                    $issue_data['dupe_key'],
+                    $issue_data['group_key'],
+                    $issue_data['is_fixable'],
+                    $issue_data['headline'],
+                    $issue_data['headline_outline'],
+                );
                 return $issue_data;
             },
             $this->issues_data,

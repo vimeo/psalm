@@ -622,6 +622,45 @@ final class IssueSuppressionTest extends TestCase
                     break;
                 ',
             ],
+            'usedInaccessibleMethodSuppressionIsNotReported' => [
+                'code' => '<?php
+                    final class A {
+                        private function f(): void {}
+                    }
+
+                    function g(A $a): void {
+                        /** @psalm-suppress InaccessibleMethod */
+                        $a->f();
+                    }',
+            ],
+            'classInheritingAPrivateConstructorThatInitialisesItsProperties' => [
+                'code' => '<?php
+                    class Base {
+                        protected int $a;
+
+                        private function __construct() {
+                            $this->a = 5;
+                        }
+                    }
+
+                    final class Concrete extends Base {}',
+            ],
+            'classInheritingAPrivateConstructorOfATraitThatInitialisesItsProperties' => [
+                'code' => '<?php
+                    trait T {
+                        protected int $a;
+
+                        private function __construct() {
+                            $this->a = 5;
+                        }
+                    }
+
+                    class Base {
+                        use T;
+                    }
+
+                    final class Concrete extends Base {}',
+            ],
         ];
     }
 
@@ -678,6 +717,31 @@ final class IssueSuppressionTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedPsalmSuppress',
+            ],
+            'unusedInaccessibleMethodSuppressionIsReported' => [
+                'code' => '<?php
+                    final class A {
+                        public function f(): void {}
+                    }
+
+                    function g(A $a): void {
+                        /** @psalm-suppress InaccessibleMethod */
+                        $a->f();
+                    }',
+                'error_message' => 'UnusedPsalmSuppress - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:45',
+            ],
+            'explicitCallOfAPrivateParentConstructorIsInaccessible' => [
+                'code' => '<?php
+                    class Base {
+                        private function __construct() {}
+                    }
+
+                    final class Concrete extends Base {
+                        public function __construct() {
+                            parent::__construct();
+                        }
+                    }',
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
             ],
         ];
     }

@@ -242,13 +242,7 @@ final class BuiltinCallArguments
     private static function mayWrite(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Expr $expr): bool
     {
         foreach (self::getEvaluatedNodes($expr) as $node) {
-            if ($node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\PreInc
-                || $node instanceof PhpParser\Node\Expr\PreDec
-                || $node instanceof PhpParser\Node\Expr\PostInc
-                || $node instanceof PhpParser\Node\Expr\PostDec
+            if (ExpressionIdentifier::isVarWrite($node)
                 || $node instanceof PhpParser\Node\Expr\Include_
                 || $node instanceof PhpParser\Node\Expr\Eval_
                 || $node instanceof PhpParser\Node\Expr\Yield_

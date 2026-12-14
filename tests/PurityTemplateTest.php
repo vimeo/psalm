@@ -1723,6 +1723,50 @@ final class PurityTemplateTest extends TestCase
                     takesFilter(new CallbackFilterIterator(new ArrayIterator(["a"]), fn(string $s): bool => $s !== ""));
                     takesLimit(new LimitIterator(new ArrayIterator(["a"]), 0, 1));',
             ],
+            'bareRegexIteratorParamTakesANewRegexIterator' => [
+                'code' => '<?php
+                    function takesRegexIterator(RegexIterator $it): int {
+                        return $it->getFlags();
+                    }
+
+                    takesRegexIterator(new RegexIterator(new ArrayIterator(["a"]), "/a/"));',
+            ],
+            'bareRecursiveIteratorParamsTakeNewRecursiveWrappers' => [
+                'code' => '<?php
+                    function takesParent(ParentIterator $it): void {}
+                    function takesRecCaching(RecursiveCachingIterator $it): void {}
+                    function takesRecCallback(RecursiveCallbackFilterIterator $it): void {}
+                    function takesRecRegex(RecursiveRegexIterator $it): void {}
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        takesParent(new ParentIterator($a));
+                        takesRecCaching(new RecursiveCachingIterator($a));
+                        takesRecCallback(new RecursiveCallbackFilterIterator($a, fn(string $s): bool => $s !== ""));
+                        takesRecRegex(new RecursiveRegexIterator($a, "/a/"));
+                    }',
+            ],
+            'recursiveIteratorIteratorsAreCovariantInWhatTheyIterate' => [
+                'code' => '<?php
+                    function takesRii(RecursiveIteratorIterator $it): void {}
+                    function takesTree(RecursiveTreeIterator $it): void {}
+
+                    /** @param RecursiveIteratorIterator<RecursiveIterator<int, int|string>> $it */
+                    function takesWiderRii(RecursiveIteratorIterator $it): void {}
+
+                    /** @param RecursiveTreeIterator<int, int|string> $it */
+                    function takesWiderTree(RecursiveTreeIterator $it): void {}
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        takesRii(new RecursiveIteratorIterator($a));
+                        takesTree(new RecursiveTreeIterator($a));
+                        takesWiderRii(new RecursiveIteratorIterator($a));
+                        takesWiderTree(new RecursiveTreeIterator($a));
+                    }',
+            ],
             'forwardedClassPurityTemplateOverrideUsesTheTemplate' => [
                 'code' => '<?php
                     /** @psalm-purity-template P */
@@ -4317,6 +4361,44 @@ final class PurityTemplateTest extends TestCase
                 'error_message' => 'IncompatibleTypeParameters',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'recursiveIteratorIteratorOfOtherItemsIsRejected' => [
+                'code' => '<?php
+                    /** @param RecursiveIteratorIterator<RecursiveIterator<int, int>> $it */
+                    function takesInts(RecursiveIteratorIterator $it): void {}
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        takesInts(new RecursiveIteratorIterator($a));
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'recursiveTreeIteratorOfOtherItemsIsRejected' => [
+                'code' => '<?php
+                    /** @param RecursiveTreeIterator<int, int> $it */
+                    function takesInts(RecursiveTreeIterator $it): void {}
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        takesInts(new RecursiveTreeIterator($a));
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'recursiveIteratorIteratorDoesNotWidenTheItemsOfAMutableInnerIterator' => [
+                'code' => '<?php
+                    /** @param RecursiveIteratorIterator<RecursiveArrayIterator<int, int|string>> $it */
+                    function write(RecursiveIteratorIterator $it): void {
+                        $it->offsetSet(1, 5);
+                    }
+
+                    /** @param RecursiveArrayIterator<int, string> $a */
+                    function f(RecursiveArrayIterator $a): void
+                    {
+                        write(new RecursiveIteratorIterator($a));
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'purityTemplateInferredFromAClosureAndItsReturnMakesCallImpure' => [
                 'code' => '<?php

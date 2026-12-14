@@ -2156,6 +2156,74 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, ?string}>
+     * @psalm-pure
+     */
+    public static function providerStubIgnoringPartOfAReturnType(): iterable
+    {
+        yield 'false of the stubbed method' => ['echo strlen((new Storage())->read());', null];
+        yield 'null of the stubbed method' => ['echo strlen((new Storage())->find());', null];
+        yield 'false of another method' => ['echo strlen((new Storage())->readRaw());', 'PossiblyFalseArgument'];
+        yield 'null of another method' => ['echo strlen((new Storage())->findRaw());', 'PossiblyNullArgument'];
+        yield 'false of a function' => ['echo strlen(readFunction());', 'PossiblyFalseArgument'];
+        yield 'null of a param' => [
+            'function length(?string $s): int { return strlen($s); }',
+            'PossiblyNullArgument',
+        ];
+    }
+
+    /**
+     * The methods and functions declaring the same type share its instance when the stub is scanned
+     */
+    #[DataProvider('providerStubIgnoringPartOfAReturnType')]
+    public function testStubIgnoringPartOfAReturnType(string $code, ?string $error): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/ignoring_return.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        // stubs only override classes declared outside the project directories
+        $file_path = (string) getcwd() . '/vendor/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Foo;
+
+                class Storage {
+                    public function read(): string|false { return getenv("a"); }
+                    public function find(): ?string { return $_GET ? "a" : null; }
+                    public function readRaw(): string|false { return getenv("a"); }
+                    public function findRaw(): ?string { return $_GET ? "a" : null; }
+                }
+
+                function readFunction(): string|false { return getenv("a"); }
+
+                ' . $code,
+        );
+
+        if ($error !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($error);
+        }
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testStubFileWithPartialClassDefinitionWithMoreMethods(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2690,6 +2758,125 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->expectException(InvalidClasslikeOverrideException::class);
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testPreloadedStubOverridingALibraryClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/preloaded_library_class_override.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->visitPreloadedStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $comment = new PhpParser\Comment("/** x */");
+                $text = $comment->getText();
+                $reformatted = $comment->getReformattedText();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        // the stub overrides the method it declares, the others are those of the library
+        self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
+        self::assertSame('string', $context->vars_in_scope['$reformatted']->getId());
+    }
+
+    public function testPreloadedStubWithASyntaxErrorOverridesTheClassItDeclares(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/preloaded_library_class_override_with_a_syntax_error.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->visitPreloadedStubFiles($codebase);
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                $comment = new PhpParser\Comment("/** x */");
+                $text = $comment->getText();',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('non-empty-string', $context->vars_in_scope['$text']->getId());
+    }
+
+    public function testPreloadedStubWithAnUnknownPsalmAnnotationReportsIt(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/preloaded_unknown_psalm_annotation.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+
+        // reported like the other docblock issues of stubs, instead of crashing the search for overriding classes
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/InvalidDocblock.*Unrecognised annotation @psalm-retrun/');
+
+        $codebase->config->visitPreloadedStubFiles($codebase);
+    }
+
+    public function testPreloadedStubOverridingMissingClass(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <stubs>
+                        <file name="tests/fixtures/stubs/MissingClass.phpstub" preloadClasses="true" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+
+        $this->expectException(InvalidClasslikeOverrideException::class);
+
+        $codebase->config->visitPreloadedStubFiles($codebase);
     }
 
     public function testStubOverridingMissingMethod(): void
