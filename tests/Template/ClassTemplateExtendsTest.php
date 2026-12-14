@@ -111,6 +111,113 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'classImplementingADiamondOfInterfacesFitsTheirCommonParent' => [
+                'code' => '<?php
+                    /** @template A */
+                    interface Brand {}
+
+                    /** @implements Brand<Maybe> */
+                    final class MaybeBrand implements Brand {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultTraversable<MaybeBrand, A>
+                     */
+                    final class Maybe implements DefaultTraversable {}
+
+                    /** @param HK1<MaybeBrand, string> $_ */
+                    function foo(HK1 $_): void {}
+
+                    /** @var Maybe<string> $maybe */
+                    $maybe = new Maybe();
+
+                    foo($maybe);',
+            ],
+            'methodOfAClassImplementingADiamondOfInterfacesFitsTheCommonParentMethod' => [
+                'code' => '<?php
+                    interface Brand {}
+
+                    /**
+                     * @template F
+                     * @template A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {
+                        /**
+                         * @template B
+                         * @param callable(A): B $f
+                         * @return HK1<F, B>
+                         */
+                        public function map(callable $f): HK1;
+                    }
+
+                    /**
+                     * @template T of Brand
+                     * @template A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    final class EitherBrand implements Brand {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultFunctor<EitherBrand, A>
+                     * @implements DefaultTraversable<EitherBrand, A>
+                     */
+                    final class Either implements DefaultFunctor, DefaultTraversable {
+                        /**
+                         * @template B
+                         * @param callable(A): B $f
+                         * @return Either<B>
+                         */
+                        public function map(callable $f): Either {
+                            return new self();
+                        }
+                    }',
+            ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedType' => [
                 'code' => '<?php
                     /** @template A */
@@ -314,6 +421,117 @@ final class ClassTemplateExtendsTest extends TestCase
                     $child = (new Child())->get();',
                 'assertions' => ['$child===' => 'Child'],
                 'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
+            'templateBoundedByItselfIsFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Version> */
+                    final class VersionRepository extends Repository {}
+
+                    /** @param Repository<Version> $repository */
+                    function f(Repository $repository): void {}',
+            ],
+            'templateBoundedByItselfMayBeLeftOutInTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /**
+                     * @param Repository $b
+                     * @param list<Repository> $list
+                     * @param class-string<Repository> $class
+                     */
+                    function f(Repository $a, object $b, array $list, string $class): void {}',
+            ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInLaterBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @template V of list<U>
+                     */
+                    abstract class Foo {
+                        /** @param Foo<T, T, list<T>> $foo */
+                        public function take(Foo $foo): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Foo<T, T, list<T>>
+                     */
+                    abstract class Child extends Foo {}',
+            ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInEarlierBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template V of list<U>
+                     * @template U of T
+                     * @template T
+                     */
+                    abstract class Foo {
+                        /** @param Foo<list<T>, T, T> $foo */
+                        public function take(Foo $foo): void {}
+                    }',
+            ],
+            'templateBoundedByItselfLeftOutInExtendsIsOnlyMissing' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    final class ChildRepository extends Repository {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsFilledInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, int> */
+                    final class Child extends Base {}',
+            ],
+            'templatesBoundedByEachOtherAreFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @implements Node<Road> */
+                    final class City implements Node {}
+
+                    /** @implements Edge<City> */
+                    final class Road implements Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    /** @extends Graph<City, Road> */
+                    final class Map extends Graph {}
+
+                    /** @param Graph<City, Road> $graph */
+                    function f(Graph $graph): void {}',
             ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
@@ -7607,6 +7825,60 @@ final class ClassTemplateExtendsTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
+                'code' => '<?php
+                    /** @template A */
+                    interface Brand {}
+
+                    /** @implements Brand<Maybe> */
+                    final class MaybeBrand implements Brand {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     */
+                    interface HK1 {}
+
+                    /**
+                     * @template F of Brand
+                     * @template-covariant A
+                     * @extends HK1<F, A>
+                     */
+                    interface DefaultFunctor extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends HK1<T, A>
+                     */
+                    interface DefaultFoldable extends HK1 {}
+
+                    /**
+                     * @template T of Brand
+                     * @template-covariant A
+                     * @extends DefaultFunctor<T, A>
+                     * @extends DefaultFoldable<T, A>
+                     */
+                    interface DefaultTraversable extends DefaultFunctor, DefaultFoldable {}
+
+                    /**
+                     * @template A
+                     * @implements DefaultTraversable<MaybeBrand, A>
+                     */
+                    final class Maybe implements DefaultTraversable {}
+
+                    /** @implements Brand<Maybe> */
+                    final class OtherBrand implements Brand {}
+
+                    /** @param HK1<OtherBrand, string> $_ */
+                    function foo(HK1 $_): void {}
+
+                    /** @var Maybe<string> $maybe */
+                    $maybe = new Maybe();
+
+                    foo($maybe);',
+                'error_message' => 'InvalidArgument',
+            ],
             'inheritedConstructorBindsATemplateGivenInsideAnExtendedTypeOfACallback' => [
                 'code' => '<?php
                     /** @template A */
@@ -8583,6 +8855,54 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template-extends Base<int> */
                     class SpecializedByInheritance extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Other> */
+                    final class OtherRepository extends Repository {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:33 - Extended template param T expects type Comparable<Other>, type Other given',
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, string> */
+                    final class Child extends Base {}',
+                'error_message' => 'Extended template param TVal expects type int, type string given',
+            ],
+            'templateBoundedByItselfIsEnforcedInParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @param Repository<Other> $repository */
+                    function f(Repository $repository): void {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - Extended template param T of Repository<Other> expects type Comparable<Other>, type Other given',
             ],
             'selfAsTemplateArgInImplementsStillEnforcesBoundWhenViolated' => [
                 'code' => '<?php

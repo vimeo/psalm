@@ -183,20 +183,14 @@ final class CastAnalyzer
                 }
             }
 
-            $type = new Union([new TBool()]);
-
-            if ($statements_analyzer->data_flow_graph) {
-                $type = self::stripCastTaints(
-                    $statements_analyzer,
-                    $type,
-                    $stmt,
-                    $maybe_type->parent_nodes ?? [],
-                    'bool',
-                    $maybe_type,
-                );
-            }
-
-            $statements_analyzer->node_data->setType($stmt, $type);
+            $statements_analyzer->node_data->setType($stmt, self::stripCastTaints(
+                $statements_analyzer,
+                self::getBoolCastType($maybe_type),
+                $stmt,
+                $maybe_type->parent_nodes ?? [],
+                'bool',
+                $maybe_type,
+            ));
 
             return true;
         }
@@ -430,6 +424,27 @@ final class CastAnalyzer
     }
 
     /**
+     * What `(bool) $x` is, or with $negated what `!$x` and `empty($x)` are
+     *
+     * @psalm-pure
+     */
+    public static function getBoolCastType(?Union $operand_type, bool $negated = false): Union
+    {
+        $value = match (true) {
+            $operand_type === null => null,
+            $operand_type->isAlwaysTruthy() => !$negated,
+            $operand_type->isAlwaysFalsy() => $negated,
+            default => null,
+        };
+
+        return new Union([match ($value) {
+            true => new TTrue($operand_type->from_docblock ?? false),
+            false => new TFalse($operand_type->from_docblock ?? false),
+            null => new TBool(),
+        }]);
+    }
+
+    /**
      * @param 'int'|'float' $target
      */
     public static function castNumericAttempt(
@@ -507,8 +522,13 @@ final class CastAnalyzer
         }
 
         if ($invalid_casts) {
+            // each type that can't be cast makes one of the numbers
+            $issue_class = $castable_types !== [] || count($valid_numbers) > count($invalid_casts)
+                ? PossiblyInvalidCast::class
+                : InvalidCast::class;
+
             IssueBuffer::maybeAdd(
-                new InvalidCast(
+                new $issue_class(
                     $invalid_casts[0] . ' cannot be cast to ' . $target,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
@@ -543,7 +563,7 @@ final class CastAnalyzer
      *
      * @return list<Atomic>|null
      */
-    private static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
+    public static function castScalarToNumber(Codebase $codebase, Atomic $atomic_type, bool $is_int): ?array
     {
         if ($is_int ? $atomic_type instanceof TInt : $atomic_type instanceof TFloat) {
             return [$atomic_type];
@@ -1073,6 +1093,7 @@ final class CastAnalyzer
         $converted_atomics = 0;
         $to_string_atomics = 0;
         $escaping_atomics = 0;
+        $empty_atomics = 0;
         $escaped_taints = null;
 
         $atomic_types = $type->getAtomicTypes();
@@ -1087,6 +1108,13 @@ final class CastAnalyzer
             }
 
             $converted_atomics++;
+
+            // null and false convert to '': nothing of the value can reach the string
+            if ($atomic_type instanceof TNull || $atomic_type instanceof TFalse) {
+                $empty_atomics++;
+
+                continue;
+            }
 
             $to_string_id = self::getToStringMethodId($codebase, $atomic_type);
 
@@ -1127,7 +1155,7 @@ final class CastAnalyzer
             return $type->parent_nodes;
         }
 
-        if ($to_string_atomics === $converted_atomics) {
+        if ($to_string_atomics + $empty_atomics === $converted_atomics) {
             return self::getToStringConversionParentNodes(
                 $statements_analyzer,
                 $expr,
@@ -1136,7 +1164,9 @@ final class CastAnalyzer
             );
         }
 
-        if ($escaped_taints !== null && $to_string_atomics + $escaping_atomics === $converted_atomics) {
+        if ($escaped_taints !== null
+            && $to_string_atomics + $escaping_atomics + $empty_atomics === $converted_atomics
+        ) {
             return array_merge(
                 $to_string_parent_nodes,
                 self::getEscapedObjectParentNodes($statements_analyzer, $expr, $type->parent_nodes, $escaped_taints),
@@ -1379,7 +1409,6 @@ final class CastAnalyzer
         PhpParser\Node\Expr\Cast $stmt,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $project_analyzer = $statements_analyzer->getProjectAnalyzer();
 
         $cast = match (true) {
             $stmt instanceof PhpParser\Node\Expr\Cast\Int_ => 'int',
@@ -1412,9 +1441,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCastGivenDocblockType'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCastGivenDocblockType',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,
@@ -1427,9 +1458,11 @@ final class CastAnalyzer
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
 
-            if ($codebase->alter_code
-                && isset($project_analyzer->getIssuesToFix()['RedundantCast'])
-            ) {
+            if ($codebase->shouldFixIssueType(
+                'RedundantCast',
+                $statements_analyzer->getFilePath(),
+                $statements_analyzer->getSuppressedIssues(),
+            )) {
                 $file_manipulation = new FileManipulation(
                     $cast_start,
                     $cast_end,

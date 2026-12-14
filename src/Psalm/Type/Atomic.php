@@ -977,7 +977,10 @@ abstract class Atomic implements TypeNode, Stringable
 
         if ($this instanceof TNamedObject
             && $this->value !== 'SimpleXMLElement'
-            && $this->value !== 'SimpleXMLIterator') {
+            && $this->value !== 'SimpleXMLIterator'
+            // false when the number is 0
+            && $this->value !== 'BcMath\\Number'
+            && $this->value !== 'GMP') {
             return true;
         }
 

@@ -2573,10 +2573,16 @@ final class NewAnalyzer extends CallAnalyzer
                         $codebase,
                     );
 
+                    // later bounds widen the type variable, so an argument binds it to its deepest bounds, even
+                    // never ones: `[]` for `array<K, V>|V` leaves V open, as for `array<K, V>`
                     $generic_param_type = self::mintTypeVariable(
                         $statements_analyzer,
                         $stmt,
-                        $lower_bounds[$template_name][$fq_class_name],
+                        TemplateStandinTypeReplacer::getMostSpecificBounds(
+                            $lower_bounds[$template_name][$fq_class_name],
+                            $codebase,
+                            true,
+                        ),
                         $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
                         $constraint,
                         $method_storage

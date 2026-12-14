@@ -139,6 +139,7 @@ final class MissingMethodCallHandler
         ?array $mixin,
         ?Union $provided_return_type = null,
         bool $return_type_provider_asked = false,
+        bool $runs_on_mixin = false,
     ): ?AtomicCallContext {
         $fq_class_name = $method_id->fq_class_name;
         $method_name_lc = $method_id->method_name;
@@ -214,6 +215,14 @@ final class MissingMethodCallHandler
 
                 self::checkMagicCallArgs($statements_analyzer, $codebase, $stmt, $method_id, $context);
 
+                $call_template_params = ClassTemplateParamCollector::addMagicCallParams(
+                    $codebase,
+                    [],
+                    $class_storage,
+                    $lhs_type_part,
+                    $lhs_var_id === '$this',
+                );
+
                 self::analyzeMagicCallPurity(
                     $statements_analyzer,
                     $codebase,
@@ -226,9 +235,10 @@ final class MissingMethodCallHandler
                     $context,
                     $config,
                     $result,
-                    new TemplateResult([], []),
+                    new TemplateResult([], $call_template_params),
+                    $call_template_params,
                     [],
-                    [],
+                    $runs_on_mixin,
                 );
 
                 return null;
@@ -329,7 +339,14 @@ final class MissingMethodCallHandler
                 $config,
                 $result,
                 $template_result,
-                $found_generic_params ?? [],
+                ClassTemplateParamCollector::addMagicCallParams(
+                    $codebase,
+                    $found_generic_params ?? [],
+                    $class_storage,
+                    $lhs_type_part,
+                    $lhs_var_id === '$this',
+                ),
+                $runs_on_mixin,
             );
 
             if ($pseudo_method_storage->return_type) {
@@ -510,6 +527,7 @@ final class MissingMethodCallHandler
         AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         array $found_generic_params,
+        bool $runs_on_mixin,
     ): void {
         $cased_method_id = $class_storage->name . '::'
             . ($pseudo_method_storage->cased_name ?? $method_id->method_name);
@@ -547,6 +565,7 @@ final class MissingMethodCallHandler
             $template_result,
             $found_generic_params,
             $pseudo_method_storage->purity_from_templates,
+            $runs_on_mixin,
         );
     }
 
@@ -573,6 +592,7 @@ final class MissingMethodCallHandler
         TemplateResult $template_result,
         array $found_generic_params,
         array $purity_from_templates,
+        bool $runs_on_mixin,
     ): void {
         $magic_method_id = $codebase->methods->getDeclaringMethodId(
             new MethodIdentifier($class_storage->name, '__call'),
@@ -600,6 +620,7 @@ final class MissingMethodCallHandler
             $result,
             $template_result,
             $found_generic_params,
+            $runs_on_mixin,
         );
     }
 
@@ -790,7 +811,7 @@ final class MissingMethodCallHandler
                 return;
             }
 
-            if (ArgumentsAnalyzer::checkArgumentsMatch(
+            ArgumentsAnalyzer::checkArgumentsMatch(
                 $statements_analyzer,
                 $stmt->getArgs(),
                 null,
@@ -800,9 +821,7 @@ final class MissingMethodCallHandler
                 $template_result,
                 new CodeLocation($statements_analyzer, $stmt->name),
                 $context,
-            ) === false) {
-                return;
-            }
+            );
 
             if ($pseudo_method_storage->return_type) {
                 $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(

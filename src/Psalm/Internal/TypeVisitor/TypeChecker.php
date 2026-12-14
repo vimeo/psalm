@@ -518,6 +518,17 @@ final class TypeChecker extends TypeVisitor
             }
         }
       
+        // a bound may name the template itself (`T of Comparable<T>`) or one after it
+        $written_types = [];
+
+        foreach ($atomic->type_params as $i => $type_param) {
+            if (isset($expected_type_param_keys[$i]) && $atomic->getProjection($i) !== TypeArgumentProjection::Star) {
+                foreach ($expected_type_params[$expected_type_param_keys[$i]] as $defining_class => $_) {
+                    $written_types[$expected_type_param_keys[$i]][$defining_class] = $type_param;
+                }
+            }
+        }
+
         $param_variances = [];
         foreach ($atomic->type_params as $i => $type_param) {
             $declared_variance = $class_storage->getTemplateVariance($i);
@@ -546,6 +557,13 @@ final class TypeChecker extends TypeVisitor
                 $expected_template_name = $expected_type_param_keys[$i];
 
                 foreach ($expected_type_params[$expected_template_name] as $defining_class => $expected_type_param) {
+                    if (TemplateDefaults::isLeftToBound($type_param, $expected_type_param)) {
+                        continue;
+                    }
+
+                    $bound_result = new TemplateResult($expected_type_params, $written_types);
+                    $bound_result->lower_bounds = [...$bound_result->lower_bounds, ...$template_result->lower_bounds];
+
                     $expected_type_param = TemplateInferredTypeReplacer::replace(
                         TypeExpander::expandUnion(
                             $codebase,
@@ -554,7 +572,7 @@ final class TypeChecker extends TypeVisitor
                             null,
                             null,
                         ),
-                        $template_result,
+                        $bound_result,
                         $codebase,
                     );
 
