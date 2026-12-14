@@ -3926,6 +3926,51 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultsThatDifferByALiteralGivenToAGenericFunction' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_collection
+                     * @return T
+                     */
+                    function peek(Collection $_collection): mixed { throw new Exception(); }
+
+                    function f(int $id, bool $b): int
+                    {
+                        $ids = $b ? box($id) : box(5);
+
+                        return peek($ids) + 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultGivenToAParameterNamingATemplateInAClassStringOrAUnion' => [
                 'code' => '<?php
                     /** @template T */
@@ -6337,6 +6382,61 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:42:35 - Type string should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultsGivenAnotherTypeByAFunctionThatAddsToEach' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $second
+                     * @param T $item
+                     */
+                    function addToBoth(Collection $first, Collection $second, mixed $item): void
+                    {
+                        $first->add($item);
+                        $second->add($item);
+                    }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    function f(int $id, string $name): void
+                    {
+                        $first = box($id);
+                        $second = box($id);
+                        addToBoth($first, $second, $name);
+                        takesInts($second);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:48:35 - Type string should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

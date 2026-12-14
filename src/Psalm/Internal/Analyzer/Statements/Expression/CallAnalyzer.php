@@ -2394,13 +2394,19 @@ abstract class CallAnalyzer
                         continue;
                     }
 
+                    // `Coll<int>|Coll<5>` is a `Coll<int>`: a literal doesn't make the result of a call another type
+                    $has_call_result = array_any(
+                        $bounds_with_equality,
+                        static fn(TemplateBound $bound): bool => self::isVariableOfCallResult($bound->type),
+                    );
+
                     // type variables of different instantiations that stand for the same type are one type
                     $equality_types = array_unique(
                         array_map(
                             static fn($bound_with_equality) => TypeVariableTracker::resolveTypeVariables(
                                 $bound_with_equality->type,
                                 $statements_analyzer->getCodebase(),
-                            )->getId(),
+                            )->getId(!$has_call_result),
                             $bounds_with_equality,
                         ),
                     );
@@ -2418,31 +2424,35 @@ abstract class CallAnalyzer
                     } else {
                         foreach ($lower_bounds as $lower_bound) {
                             if ($lower_bound->equality_bound_classlike === null) {
+                                $is_contained = false;
+
                                 foreach ($bounds_with_equality as $bound_with_equality) {
                                     $comparison_result = new TypeComparisonResult();
 
-                                    if (UnionTypeComparator::isContainedBy(
+                                    if (!UnionTypeComparator::isContainedBy(
                                         $statements_analyzer->getCodebase(),
                                         $lower_bound->type,
                                         $bound_with_equality->type,
                                         union_comparison_result: $comparison_result,
                                     )) {
-                                        // the function may add the value to the `Coll<`_0>` a call returned
-                                        if ($bound_with_equality->type->isSingleAtomic()
-                                            && ($variable = $bound_with_equality->type->getSingleAtomic())
-                                                instanceof TTypeVariable
-                                            && $variable->bounds?->from_call
-                                        ) {
-                                            $statements_analyzer->type_variable_tracker->addBounds(
-                                                $comparison_result->type_variable_lower_bounds,
-                                                [],
-                                                $code_location,
-                                                $statements_analyzer->getSuppressedIssues(),
-                                            );
-                                        }
-
-                                        continue 2;
+                                        continue;
                                     }
+
+                                    $is_contained = true;
+
+                                    // the function may add the value to each `Coll<`_0>` a call returned
+                                    if (self::isVariableOfCallResult($bound_with_equality->type)) {
+                                        $statements_analyzer->type_variable_tracker->addBounds(
+                                            $comparison_result->type_variable_lower_bounds,
+                                            [],
+                                            $code_location,
+                                            $statements_analyzer->getSuppressedIssues(),
+                                        );
+                                    }
+                                }
+
+                                if ($is_contained) {
+                                    continue;
                                 }
 
                                 IssueBuffer::maybeAdd(
@@ -2461,6 +2471,20 @@ abstract class CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isVariableOfCallResult(Union $type): bool
+    {
+        if (!$type->isSingleAtomic()) {
+            return false;
+        }
+
+        $variable = $type->getSingleAtomic();
+
+        return $variable instanceof TTypeVariable && $variable->bounds?->from_call === true;
     }
 
     /**
