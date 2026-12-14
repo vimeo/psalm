@@ -129,11 +129,27 @@ final class FileStorageProvider
     }
 
     /**
-     * @param array<lowercase-string, FileStorage> $more the storages another process scanned
+     * Adds the storages scanned by other processes in the order a single process would have created them: the
+     * functions and constants the Populator gives a file depend on it.
+     *
+     * @param array<lowercase-string, FileStorage> $more
+     * @param array<string, mixed> $scanned_files the paths of the scanned files as keys, in the order of the scan
      * @psalm-capabilities read-props|write-props|write-refs|read-globals|write-globals
      */
-    public function addMore(array $more, Functions $functions): void
+    public function addMore(array $more, array $scanned_files, Functions $functions): void
     {
+        $ordered = [];
+
+        foreach ($scanned_files as $file_path => $_) {
+            $file_path_lc = strtolower($file_path);
+
+            if (isset($more[$file_path_lc])) {
+                $ordered[$file_path_lc] = $more[$file_path_lc];
+            }
+        }
+
+        $more = $ordered + $more;
+
         foreach ($more as $file_path_lc => $storage) {
             if (isset(self::$storage[$file_path_lc])) {
                 $functions->replaceGlobalFunctions(self::$storage[$file_path_lc], $storage);
