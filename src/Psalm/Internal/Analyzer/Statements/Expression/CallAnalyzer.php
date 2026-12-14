@@ -2211,6 +2211,42 @@ abstract class CallAnalyzer
                             $union_comparison_result,
                         );
 
+                        $source = $statements_analyzer->getSource();
+
+                        if (!$is_contained_by && $source instanceof FunctionLikeAnalyzer) {
+                            // a callable of a trait method takes, and the value given for its template is, what the
+                            // `@use` of the class gives the template
+                            $storage = $source->getFunctionLikeStorage($statements_analyzer);
+                            $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                                $statements_analyzer->getCodebase(),
+                                $storage,
+                                $context,
+                                $upper_bound_type,
+                            );
+                            $bound_lower_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                                $statements_analyzer->getCodebase(),
+                                $storage,
+                                $context,
+                                $lower_bound_type,
+                            );
+
+                            if ($bound_upper_bound_type !== $upper_bound_type
+                                || $bound_lower_bound_type !== $lower_bound_type
+                            ) {
+                                $upper_bound_type = $bound_upper_bound_type;
+                                $lower_bound_type = $bound_lower_bound_type;
+                                $union_comparison_result = new TypeComparisonResult();
+                                $is_contained_by = UnionTypeComparator::isContainedBy(
+                                    $statements_analyzer->getCodebase(),
+                                    $lower_bound_type,
+                                    $upper_bound_type,
+                                    false,
+                                    false,
+                                    $union_comparison_result,
+                                );
+                            }
+                        }
+
                         if ($is_contained_by
                             && ($union_comparison_result->type_variable_lower_bounds
                                 || $union_comparison_result->type_variable_upper_bounds)
@@ -2230,31 +2266,6 @@ abstract class CallAnalyzer
                                 $code_location,
                                 $statements_analyzer->getSuppressedIssues(),
                             );
-                        }
-
-                        $source = $statements_analyzer->getSource();
-
-                        if (!$is_contained_by && $source instanceof FunctionLikeAnalyzer) {
-                            // a callable of a trait method takes what the `@use` of the class gives the template
-                            $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
-                                $statements_analyzer->getCodebase(),
-                                $source->getFunctionLikeStorage($statements_analyzer),
-                                $context,
-                                $upper_bound_type,
-                            );
-
-                            if ($bound_upper_bound_type !== $upper_bound_type) {
-                                $upper_bound_type = $bound_upper_bound_type;
-                                $union_comparison_result = new TypeComparisonResult();
-                                $is_contained_by = UnionTypeComparator::isContainedBy(
-                                    $statements_analyzer->getCodebase(),
-                                    $lower_bound_type,
-                                    $upper_bound_type,
-                                    false,
-                                    false,
-                                    $union_comparison_result,
-                                );
-                            }
                         }
 
                         // elements that may be mixed say nothing about the type the callback takes, as for

@@ -110,26 +110,62 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         if (!$use_atomic_type instanceof TNamedObject
             || !$codebase->classOrInterfaceExists($use_atomic_type->value)
-            || (strtolower($use_atomic_type->value) !== strtolower($bound->value)
-                && !$codebase->classExtendsOrImplements($use_atomic_type->value, $bound->value))
         ) {
             return $bound;
         }
 
-        $type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams($codebase, $use_atomic_type, $bound);
+        $extra_types = [];
 
-        if ($type_params === []) {
-            return $bound;
+        foreach ($bound->extra_types as $key => $extra_type) {
+            $extra_types[$key] = $extra_type instanceof TNamedObject
+                ? self::mapBoundMemberToUse($codebase, $use_atomic_type, $extra_type)
+                : $extra_type;
         }
 
-        return $bound instanceof TGenericObject
-            ? $bound->setTypeParams($type_params)
+        $mapped_bound = self::mapBoundMemberToUse($codebase, $use_atomic_type, $bound);
+
+        return $extra_types === [] ? $mapped_bound : $mapped_bound->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * The member of a bound of a trait template with the type arguments the type of the `@use` has for it, or the
+     * member itself where the type is not one of its subtypes or says nothing certain about its arguments
+     */
+    private static function mapBoundMemberToUse(
+        Codebase $codebase,
+        TNamedObject $use_atomic_type,
+        TNamedObject $member,
+    ): TNamedObject {
+        if (strtolower($use_atomic_type->value) !== strtolower($member->value)
+            && !$codebase->classExtendsOrImplements($use_atomic_type->value, $member->value)
+            && !$codebase->interfaceExtends($use_atomic_type->value, $member->value)
+        ) {
+            return $member;
+        }
+
+        $input_star_offsets = [];
+        $input_unbound_offsets = [];
+
+        $type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $use_atomic_type,
+            $member,
+            input_star_offsets: $input_star_offsets,
+            input_unbound_offsets: $input_unbound_offsets,
+        );
+
+        if ($type_params === [] || $input_star_offsets !== [] || $input_unbound_offsets !== []) {
+            return $member;
+        }
+
+        return $member instanceof TGenericObject
+            ? $member->setTypeParams($type_params)
             : new TGenericObject(
-                $bound->value,
+                $member->value,
                 $type_params,
-                is_static: $bound->is_static,
-                extra_types: $bound->extra_types,
-                from_docblock: $bound->from_docblock,
+                is_static: $member->is_static,
+                extra_types: $member->extra_types,
+                from_docblock: $member->from_docblock,
             );
     }
 

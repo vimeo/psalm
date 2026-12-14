@@ -2273,6 +2273,20 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         Union $type,
     ): Union {
+        // a closure has the templates of the method it is written in
+        if (!$storage instanceof MethodStorage
+            && $context->calling_method_id !== null
+            && strpos($context->calling_method_id, '::') !== false
+        ) {
+            $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
+                MethodIdentifier::wrap($context->calling_method_id),
+            );
+
+            if ($enclosing_method_id !== null) {
+                $storage = $codebase->methods->getStorage($enclosing_method_id);
+            }
+        }
+
         if (!$storage instanceof MethodStorage
             || $storage->defining_fqcln === null
             || $storage->cased_name === null
@@ -2308,6 +2322,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class])
                 && !$atomic_type->as->equals(
                     $declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                    false,
+                    false,
+                    false,
                 )
             ) {
                 $narrowed_atomic_types[] = $atomic_type;
