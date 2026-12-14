@@ -4444,6 +4444,35 @@ final class ArrayAccessTest extends TestCase
                         echo isset($p["key"]) ? $p["key"] : "";
                     }',
             ],
+            'unsetOfAnElementOfAnArrayAccessItemReadsTheItemWithOffsetGet' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, ArrayObject<string, int>> $collections */
+                    function removeFromObject(ArrayObject $collections, string $collection, string $name): void
+                    {
+                        unset($collections[$collection][$name]);
+                    }
+
+                    /** @param ArrayObject<string, ArrayObject<string, ArrayObject<string, int>>> $collections */
+                    function removeFromDeepObject(ArrayObject $collections, string $a, string $b, string $c): void
+                    {
+                        unset($collections[$a][$b][$c]);
+                    }
+
+                    /** @param ArrayObject<string, array<string, int>> $collections */
+                    function removeFromArray(ArrayObject $collections, string $collection, string $name): void
+                    {
+                        unset($collections[$collection][$name]);
+                    }
+
+                    /** @param array<string, ArrayObject<string, int>> $collections */
+                    function removeFromArrayOfObjects(array $collections, string $collection, string $name): void
+                    {
+                        unset($collections[$collection][$name]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unsetTKeyedArrayOffset' => [
                 'code' => '<?php
                     $x1 = ["a" => "value"];
@@ -5947,6 +5976,17 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unsetOfAnElementOfAnArrayAccessItemThatIsNotAnArrayIsStillReported' => [
+                'code' => '<?php
+                    /** @param ArrayObject<string, int> $collection */
+                    function remove(ArrayObject $collection, string $name): void
+                    {
+                        unset($collection["x"][$name]);
+                    }',
+                'error_message' => 'InvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:31',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'keyOfAShapeOrANonEmptyArrayOfLiteralKeysMayBeMissing' => [
                 'code' => '<?php
                     /**
