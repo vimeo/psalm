@@ -43,6 +43,7 @@ use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
+use Psalm\Internal\Type\PatternGroups;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\InvalidDocblock;
@@ -1805,7 +1806,11 @@ final class AssertionFinder
                     }
 
                     if ($var_name) {
-                        $if_types[$var_name] = self::getAlternatives($assertion->rule);
+                        $if_types[$var_name] = self::getAlternatives(
+                            $expr instanceof PhpParser\Node\Expr\FuncCall
+                                ? self::withContainedNeedle($assertion->rule, $expr, $this_class_name, $source)
+                                : $assertion->rule,
+                        );
                     }
                 } elseif ($assertion->var_id === '$this') {
                     if ($expr instanceof PhpParser\Node\Expr\FuncCall) {
@@ -1886,6 +1891,39 @@ final class AssertionFinder
         }
 
         return $anded_types;
+    }
+
+    /**
+     * What `str_contains($haystack, $needle)` or `strpos($haystack, $needle)` asserts of `$haystack`, with the needle
+     * it contains
+     *
+     * @param list<Assertion> $rules
+     * @return list<Assertion>
+     */
+    private static function withContainedNeedle(
+        array $rules,
+        PhpParser\Node\Expr\FuncCall $expr,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): array {
+        $function_id = self::getCalledFunctionId($expr, $source);
+
+        if (count($rules) !== 1
+            || !$rules[0] instanceof IsIdentical
+            || ($function_id !== 'str_contains' && $function_id !== 'strpos')
+        ) {
+            return $rules;
+        }
+
+        $needle = ArgumentsAnalyzer::getCallMapArgs($function_id, $expr->getArgs())[1] ?? null;
+
+        if ($needle === null || $needle->unpack) {
+            return $rules;
+        }
+
+        $comparand = ExpressionIdentifier::getContainedComparand($needle->value, $this_class_name, $source);
+
+        return $comparand !== null ? [new IsIdentical($rules[0]->type, $comparand)] : $rules;
     }
 
     /**
@@ -2121,9 +2159,7 @@ final class AssertionFinder
      */
     public static function splitArgumentOffsetVarId(string $var_id): ?array
     {
-        if (preg_match('/^(\d+):(\w+)(\[.+)$/', $var_id, $matches) !== 1
-            || !isset($matches[1], $matches[2], $matches[3])
-        ) {
+        if (preg_match('/^(\d+):(\w+)(\[.+)$/', $var_id, $matches) !== 1) {
             return null;
         }
 
@@ -4432,7 +4468,7 @@ final class AssertionFinder
 
     /**
      * A string matching a pattern anchored at both ends holds only the characters it allows, so it can't carry some
-     * taints (see PatternCharacters)
+     * taints (see PatternCharacters). Where it matched, `$matches` holds the groups of the pattern (see PatternGroups).
      *
      * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
@@ -4446,8 +4482,7 @@ final class AssertionFinder
         $pattern_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 0, 'pattern', stop_at_unpack: false);
         $subject_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 1, 'subject', stop_at_unpack: false);
 
-        // from an offset, the start of the subject isn't matched
-        if ($pattern_arg === null || $subject_arg === null || self::hasNonZeroOffsetArg($expr, $source)) {
+        if ($pattern_arg === null || $subject_arg === null) {
             return [];
         }
 
@@ -4458,6 +4493,13 @@ final class AssertionFinder
         }
 
         $pattern = $pattern_type->getSingleStringLiteral()->value;
+        $matches_assertions = self::getMatchedGroupsAssertions($expr, $pattern, $source, $this_class_name, $negated);
+
+        // from an offset, the start of the subject isn't matched
+        if (self::hasNonZeroOffsetArg($expr, $source)) {
+            return $matches_assertions === [] ? [] : [$matches_assertions];
+        }
+
         $removed_taints = PatternCharacters::getTaintsRemoved($pattern)
             | PatternCharacters::getTaintsRemovedByStart($pattern);
         $whole_removed_taints = PatternCharacters::getTaintsRemovedWhileWhole($pattern) & ~$removed_taints;
@@ -4476,7 +4518,51 @@ final class AssertionFinder
             $assertions[$url_assertion[0]] = [[$url_assertion[1]]];
         }
 
+        $assertions = [...$assertions, ...$matches_assertions];
+
         return $assertions === [] ? [] : [$assertions];
+    }
+
+    /**
+     * @return array<string, non-empty-list<non-empty-list<Assertion>>>
+     */
+    private static function getMatchedGroupsAssertions(
+        PhpParser\Node\Expr\FuncCall $expr,
+        string $pattern,
+        StatementsAnalyzer $source,
+        ?string $this_class_name,
+        bool $negated,
+    ): array {
+        $args = $expr->getArgs();
+        $matches_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'matches');
+        $flags_arg = ArgumentsAnalyzer::getArgByPositionOrName($args, 3, 'flags', stop_at_unpack: false);
+
+        if ($matches_arg === null) {
+            return [];
+        }
+
+        if ($flags_arg !== null) {
+            $flags_type = $source->node_data->getType($flags_arg->value);
+
+            if ($flags_type === null
+                || !$flags_type->isSingleIntLiteral()
+                || $flags_type->getSingleIntLiteral()->value !== 0
+            ) {
+                return [];
+            }
+        }
+
+        $matches_var_id = ExpressionIdentifier::getExtendedVarId($matches_arg->value, $this_class_name, $source);
+
+        if ($matches_var_id === null) {
+            return [];
+        }
+
+        $matches = PatternGroups::getMatches($pattern);
+
+        return $matches === null
+            ? []
+            : [$matches_var_id => [[self::withPolarity(new IsType($matches), $negated)]]];
     }
 
     /**
@@ -4791,8 +4877,15 @@ final class AssertionFinder
             return [[$haystack_var_name => [[new HasArrayValue($needle_singleton, $strict)]]]];
         }
 
+        // the assertions on the needle already say it (see Algebra::getTruthsFromFormula())
+        $non_empty_haystack = $haystack_var_name !== null
+            && $second_arg_type->isArray()
+            && !$second_arg_type->isEmptyArray()
+            ? [[$haystack_var_name => [[new NonEmptyCountable(false)]]]]
+            : [];
+
         if (!$strict) {
-            return [];
+            return $non_empty_haystack;
         }
 
         $if_types = [];
@@ -4832,7 +4925,7 @@ final class AssertionFinder
             }
         }
 
-        return $if_types ? [$if_types] : [];
+        return $if_types ? [$if_types] : $non_empty_haystack;
     }
 
     /**
@@ -5926,9 +6019,7 @@ final class AssertionFinder
         ?string $this_class_name,
         FileSource $source,
     ): ?string {
-        if (preg_match('/^(\d+):(\w+)\[(\d+):(\w+)]$/', $var_id, $matches) !== 1
-            || !isset($matches[1], $matches[2], $matches[3], $matches[4])
-        ) {
+        if (preg_match('/^(\d+):(\w+)\[(\d+):(\w+)]$/', $var_id, $matches) !== 1) {
             return null;
         }
 

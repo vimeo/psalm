@@ -520,11 +520,6 @@ class DOMDocument extends DOMNode implements DOMParentNode
     /**
      * @return bool
      * @psalm-ignore-falsable-return
-     *
-     * @psalm-taint-sink file $filename
-     * @psalm-taint-sink ssrf $filename
-     * @psalm-taint-sink url_component $filename
-     * @psalm-taint-sink url_path $filename
      **/
     public function load(string $filename, int $options = 0) {}
 
@@ -553,11 +548,6 @@ class DOMDocument extends DOMNode implements DOMParentNode
 
     /**
      * @return bool
-     *
-     * @psalm-taint-sink file $filename
-     * @psalm-taint-sink ssrf $filename
-     * @psalm-taint-sink url_component $filename
-     * @psalm-taint-sink url_path $filename
      */
     public function loadHTMLFile(string $filename, int $options = 0) {}
 
@@ -577,7 +567,7 @@ class DOMDocument extends DOMNode implements DOMParentNode
     public function saveHTMLFile(string $filename) {}
 
     /**
-     * @return string|false
+     * @return ($node is null ? ($options is 0 ? non-empty-string|false : string|false) : string|false)
      * @psalm-ignore-falsable-return
      * @psalm-capabilities read-props
      * @psalm-flow ($node) -> return

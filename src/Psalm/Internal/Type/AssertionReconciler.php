@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -585,6 +586,17 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
+        if ($key === '$this'
+            && ($assertion instanceof IsType || $assertion instanceof IsAClass)
+            && ($other_class_type = self::getThisOfAnotherClass(
+                $statements_analyzer,
+                $existing_var_type,
+                $assertion_type,
+            ))
+        ) {
+            return $other_class_type;
+        }
+
         if ($assertion instanceof IsAClass) {
             $should_return = false;
 
@@ -664,6 +676,52 @@ final class AssertionReconciler extends Reconciler
             false,
             true,
         );
+    }
+
+    /**
+     * What `$this` is where only other classes running the same code reach the branch: `is_callable($this)` in a parent
+     * constructor or a trait is false for a final class without `__invoke()`, but not for another child or user.
+     * Null when the class itself may pass the check.
+     */
+    private static function getThisOfAnotherClass(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+        ?Atomic $asserted_type,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $this_object = $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        if (!$this_object instanceof TNamedObject
+            || !$codebase->classlike_storage_provider->has($this_object->value)
+            || !$codebase->classlike_storage_provider->get($this_object->value)->final
+            || !self::isAnalysedForAnotherClass($statements_analyzer, $this_type)
+            // the code itself narrowed `$this` to that class, e.g. with `$this instanceof FinalChild`
+            || (!$this_object->is_static
+                && !$statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
+        ) {
+            return null;
+        }
+
+        if ($asserted_type instanceof TCallable) {
+            if (CallableTypeComparator::getInvokeMember($codebase, $this_object) !== null) {
+                return null;
+            }
+
+            $asserted_type = new TCallableObject();
+        } elseif (!$asserted_type instanceof TNamedObject
+            || !$codebase->classOrInterfaceExists($asserted_type->value)
+            || strtolower($this_object->value) === strtolower($asserted_type->value)
+            || $codebase->classExtendsOrImplements($this_object->value, $asserted_type->value)
+        ) {
+            return null;
+        }
+
+        // the branch initialises nothing of this class, and the code is analysed as its own class elsewhere
+        if ($statements_analyzer->collects_initializations) {
+            return Type::getNever();
+        }
+
+        return new Union([$this_object->addIntersectionType($asserted_type)]);
     }
 
     /**

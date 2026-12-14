@@ -117,7 +117,12 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$lhs_type_part instanceof TNamedObject && !$lhs_type_part instanceof TObject) {
-            $invalid_fetch_types[] = (string)$lhs_type_part;
+            // isset(), empty() and ?? give no warning for the property of a value that is not an object, but null
+            if ($context->inside_isset) {
+                $missing_in_isset = true;
+            } else {
+                $invalid_fetch_types[] = (string)$lhs_type_part;
+            }
 
             return;
         }
@@ -898,10 +903,13 @@ final class AtomicPropertyFetchAnalyzer
             $statements_analyzer->addSuppressedIssues(['InternalMethod']);
         }
 
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is read directly: the call changes nothing
+            $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : $context,
             false,
         );
 

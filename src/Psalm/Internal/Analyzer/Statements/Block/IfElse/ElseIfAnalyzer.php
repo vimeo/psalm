@@ -75,6 +75,7 @@ final class ElseIfAnalyzer
 
         // the condition is evaluated whether or not the body runs: what its operands changed is changed after the if
         // too, whatever the types the body leaves
+        $outer_context->releaseKeysReleasedIn($elseif_context);
         $outer_context->removeClausesOfVarsChangedWith($elseif_context->parent_remove_vars);
 
         // the following elseifs and the else run where this condition is false
@@ -324,11 +325,13 @@ final class ElseIfAnalyzer
             $elseif,
         );
 
-        $final_actions = ScopeAnalyzer::getControlActions(
-            $elseif->stmts,
-            $statements_analyzer->node_data,
-            [],
-        );
+        $final_actions = $elseif_context->isUnreachableForThis()
+            ? [ScopeAnalyzer::ACTION_END]
+            : ScopeAnalyzer::getControlActions(
+                $elseif->stmts,
+                $statements_analyzer->node_data,
+                [],
+            );
         // has a return/throw at end
         $has_ending_statements = $final_actions === [ScopeAnalyzer::ACTION_END];
         $has_leaving_statements = $has_ending_statements

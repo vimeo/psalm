@@ -93,7 +93,6 @@ use function array_merge;
 use function array_pop;
 use function array_shift;
 use function array_values;
-use function assert;
 use function count;
 use function end;
 use function explode;
@@ -190,7 +189,6 @@ final class ClassLikeNodeScanner
 
             $fq_classlike_name =
                 ($this->aliases->namespace ? $this->aliases->namespace . '\\' : '') . $node->name->name;
-            assert($fq_classlike_name !== "");
 
             $fq_classlike_name_lc = strtolower($fq_classlike_name);
 
@@ -1093,6 +1091,8 @@ final class ClassLikeNodeScanner
                     $mixin_type = $mixin_type->getSingleAtomic();
 
                     if ($mixin_type instanceof TNamedObject) {
+                        /** @psalm-suppress InaccessibleProperty We just created this type, which can't be a constant */
+                        $mixin_type->offset_start = $mixin_type->offset_end = null;
                         $storage->namedMixins[] = $mixin_type;
                         $storage->declaredMixins[] = $mixin_type;
                     }
@@ -1610,6 +1610,9 @@ final class ClassLikeNodeScanner
         foreach ($union_type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TNamedObject
                 && !isset($related_classes[strtolower($atomic_type->value)])
+                && !isset($related_classes[
+                    strtolower($this->codebase->classlikes->getUnAliasedName($atomic_type->value))
+                ])
             ) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     $tag . ' must include the name of ' . $related_name . ', got ' . $atomic_type->getId(),
@@ -1723,9 +1726,7 @@ final class ClassLikeNodeScanner
 
         $since = trim((string) reset($comments->tags['since']));
 
-        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)
-            && isset($matches[1], $matches[2])
-        ) {
+        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)) {
             return (int) $matches[1] * 10_000 + (int) $matches[2] * 100;
         }
 
@@ -2819,10 +2820,8 @@ final class ClassLikeNodeScanner
 
         $template_names = [];
 
-        foreach (['template', 'psalm-template', 'phpstan-template', 'template-covariant',
-            'psalm-template-covariant', 'phpstan-template-covariant', 'template-contravariant',
-            'psalm-template-contravariant', 'phpstan-template-contravariant'] as $template_tag) {
-            foreach ($parsed_docblock->tags[$template_tag] ?? [] as $template_line) {
+        foreach (['template', 'template-covariant', 'template-contravariant'] as $template_tag) {
+            foreach ($parsed_docblock->combined_tags[$template_tag] ?? [] as $template_line) {
                 $template_name = strtok(trim($template_line), " \t\n");
 
                 if ($template_name !== false) {

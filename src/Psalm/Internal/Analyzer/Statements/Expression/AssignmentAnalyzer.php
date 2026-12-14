@@ -131,7 +131,6 @@ use function array_filter;
 use function array_map;
 use function array_pop;
 use function array_values;
-use function assert;
 use function count;
 use function end;
 use function implode;
@@ -845,6 +844,7 @@ final class AssignmentAnalyzer
         ) {
             // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
+            $assign_value_type = $context->assignKeyOfList($extended_var_id, $assign_value_type);
         }
 
         if ($extended_var_id && isset($context->vars_in_scope[$extended_var_id])) {
@@ -1571,7 +1571,6 @@ final class AssignmentAnalyzer
         // become a new taint source
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$flow_graph instanceof VariableUseGraph) {
-            assert($flow_graph instanceof CombinedFlowGraph || $flow_graph instanceof TaintFlowGraph);
             $flow_graph->addSource($new_parent_node->setTaints($taints));
         }
 
@@ -2577,6 +2576,7 @@ final class AssignmentAnalyzer
         bool $constrain_type = true,
         bool $prevent_null = false,
         bool $out_type_holds_value = false,
+        bool $may_keep_reference = false,
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
@@ -2645,6 +2645,7 @@ final class AssignmentAnalyzer
 
         if ($var_id !== null) {
             $context->releaseKeysBoundToList($var_id);
+            $by_ref_out_type = $context->assignKeyOfList($var_id, $by_ref_out_type);
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -2758,10 +2759,18 @@ final class AssignmentAnalyzer
         if ($var_id) {
             $var_not_in_scope = false;
 
-            if (!$by_ref_type->hasMixed() && $constrain_type) {
+            $declared_type = ($context->byref_constraints[$var_id] ?? null)?->declared_type;
+
+            // what the variable is assigned later is written to the parameter only if the function-like keeps the
+            // reference, but what the parameter is assigned is already written to what the variable references
+            if (!$by_ref_type->hasMixed()
+                && $constrain_type
+                && ($may_keep_reference
+                    || ($declared_type && !UnionTypeComparator::isContainedBy($codebase, $by_ref_type, $declared_type)))
+            ) {
                 $context->byref_constraints[$var_id] = new ReferenceConstraint(
                     $by_ref_type,
-                    declared_type: ($context->byref_constraints[$var_id] ?? null)?->declared_type,
+                    declared_type: $declared_type,
                 );
             }
 
@@ -2831,11 +2840,21 @@ final class AssignmentAnalyzer
                 // in the parameter, the value passed to it may still be there
                 if (!$out_type_holds_value) {
                     $by_ref_out_type = $by_ref_out_type->addParentNodes(
-                        $existing_type->parent_nodes,
+                        $statements_analyzer->data_flow_graph && $statements_analyzer->taint_flow_graph
+                            ? $statements_analyzer->taint_flow_graph->changeParameters(
+                                $statements_analyzer->data_flow_graph,
+                                $existing_type->parent_nodes,
+                                DataFlowNode::getForAssignment(
+                                    $var_id . ' after a call',
+                                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                ),
+                            )
+                            : $existing_type->parent_nodes,
                     );
                 }
 
-                if (!$context->inside_conditional) {
+                // `&&` gives its right operand only the variables its left one is recorded to assign
+                if (!$context->inside_conditional && !$context->inside_logical_operand) {
                     $context->possibly_assigned_var_ids[$var_id] = true;
                     $context->vars_in_scope[$var_id] = $by_ref_out_type;
                     $context->writeToReferencesPossiblyBound($var_id, $by_ref_out_type, $codebase);
@@ -3659,10 +3678,11 @@ final class AssignmentAnalyzer
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
 
-        // an iterable is destructured as the array and the Traversable it may be
-        if ($assign_value_type->hasIterable()) {
+        // an iterable is destructured as the array and the Traversable it may be, a callable as the string, the array
+        // and the object
+        if ($assign_value_type->hasIterable() || $assign_value_type->getCallableTypes()) {
             $assign_value_type = $assign_value_type->setTypes(
-                AtomicParts::splitIterables($assign_value_type->getAtomicTypes(), $codebase),
+                AtomicParts::splitIterablesAndCallables($assign_value_type->getAtomicTypes(), $codebase),
             );
         }
 
