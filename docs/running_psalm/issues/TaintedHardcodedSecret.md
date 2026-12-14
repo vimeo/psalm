@@ -208,6 +208,7 @@ Psalm also misses:
 - a string given to a closure or a first-class callable kept in a variable (`$sign('my secret key')`)
 - what `json_decode()`, `explode()` and other functions returning arrays parse out of a string, unless the item is fetched
   from the call itself
+- the value of an enum case kept in a variable (`$key->value`, unlike `Key::Current->value`)
 - a constant declared in several files, with a value in each
 
 ## Further resources
