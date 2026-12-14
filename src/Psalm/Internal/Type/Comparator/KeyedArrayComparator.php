@@ -167,6 +167,8 @@ final class KeyedArrayComparator
                             );
                         }
                     }
+
+                    continue;
                 }
 
                 // an unsealed input may hold the key, with a value of the type of its other items (a sealed
@@ -185,6 +187,9 @@ final class KeyedArrayComparator
                         $container_property_type,
                         $allow_interface_equality,
                         $atomic_comparison_result,
+                        false,
+                        $named_shape,
+                        $key,
                     )
                 ) {
                     $all_types_contain = false;

@@ -1479,6 +1479,32 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'unsealedShapeWithAnotherRequiredKeyForAnUnsealedShapeWithARequiredKeyIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, mixed>} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{b: int, ...<string, mixed>} $in */
+                    function f(array $in): void {
+                        takes($in);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array{a: int, ...<string, mixed>}, but array{b: int, ...<string, mixed>} provided' . "\n  key 'a' is possibly undefined",
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unsealedShapeWithARequiredKeyOfAnotherTypeForAShapeWithARequiredKeyNamesTheKey' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<string, string>} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{b: int, ...<string, string>} $in */
+                    function f(array $in): void {
+                        takes($in);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:31 - Argument 1 of takes expects array{a: int, ...<string, string>}, but array{b: int, ...<string, string>} provided' . "\n  key 'a' is possibly undefined\n  offset 'b' expects string, int provided",
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'unsealedShapeReturnedAsAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
                     /**
