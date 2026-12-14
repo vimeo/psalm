@@ -400,6 +400,8 @@ final class UnionTypeComparator
                         }
 
                         if ($union_comparison_result) {
+                            $union_comparison_result->addEmptyConstructionTypes($atomic_comparison_result);
+
                             if ($atomic_comparison_result->type_variable_lower_bounds
                                 || $atomic_comparison_result->type_variable_upper_bounds
                             ) {

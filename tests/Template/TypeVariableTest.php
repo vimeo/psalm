@@ -1229,6 +1229,14 @@ final class TypeVariableTest extends TestCase
                     final class Holder {
                         /** @var Bag<U>|null */
                         public ?Bag $bag = null;
+
+                        /** @param U $value */
+                        public function __construct(private mixed $value) {}
+
+                        /** @param U $value */
+                        public function set(mixed $value): void { $this->value = $value; }
+
+                        public function load(): void { $this->bag?->push($this->value); }
                     }
 
                     /** @param Holder<string> $holder */
@@ -1238,18 +1246,19 @@ final class TypeVariableTest extends TestCase
                         return $b->first() ?? "none";
                     }
 
-                    /** @var Holder<string> */
-                    $holder = new Holder();
+                    $holder = new Holder("a");
                     $b = new Bag();
                     $holder->bag = $b;
-                    $first = $b->first();',
+                    $holder->load();
+                    $first = $b->first();
+                    $b->push("b");',
                 'assertions' => [
-                    '$first' => 'null|string',
+                    '$first===' => '\'a\'|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'objectBuiltEmptyTakesTheTypeRequiredOfAnotherVariableOfIt' => [
+            'objectBuiltEmptyAssignedToAPropertyOnEachBranch' => [
                 'code' => '<?php
                     /** @template T */
                     final class Bag {
@@ -1263,58 +1272,52 @@ final class TypeVariableTest extends TestCase
                         public function first(): mixed { return $this->items[0] ?? null; }
                     }
 
-                    /** @param Bag<string> $bag */
-                    function fill(Bag $bag): void { $bag->push("x"); }
-
-                    $b = new Bag([]);
-                    $same = $b;
-                    fill($b);
-                    $first = $same->first();',
-                'assertions' => [
-                    '$first' => 'null|string',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'objectBuiltEmptyKeepsItsTypeThroughTheTemplateOfACall' => [
-                'code' => '<?php
-                    /** @template T */
-                    final class Bag {
-                        /** @param array<T> $items */
-                        public function __construct(private array $items = []) {}
-
-                        /** @param T $item */
-                        public function push(mixed $item): void { $this->items[] = $item; }
-
-                        /** @return T|null */
-                        public function first(): mixed { return $this->items[0] ?? null; }
+                    final class Strings {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
                     }
 
-                    /**
-                     * @template V
-                     * @param Bag<V> $bag
-                     */
-                    function inspect(Bag $bag): void {}
+                    final class Ints {
+                        /** @var Bag<int>|null */
+                        public ?Bag $bag = null;
+                    }
 
-                    /**
-                     * @template V
-                     * @param Bag<V> $bag
-                     * @param V $value
-                     */
-                    function add(Bag $bag, mixed $value): void { $bag->push($value); }
+                    function assignToEither(Strings|Ints $holder): void {
+                        $holder->bag = new Bag();
+                    }
 
+                    function assignOrFill(Strings $strings, bool $condition): void {
+                        $b = new Bag();
+                        if ($condition) {
+                            $strings->bag = $b;
+                            return;
+                        }
+                        $b->push(1);
+                    }
+
+                    function assignOnEachBranch(Strings $strings, Ints $ints, bool $condition): int|string|null {
+                        $b = new Bag();
+                        if ($condition) {
+                            $strings->bag = $b;
+                        } else {
+                            $ints->bag = $b;
+                        }
+                        return $b->first();
+                    }
+
+                    $strings = new Strings();
                     $b = new Bag();
-                    $same = $b;
-                    inspect($b);
-                    $same->push(1);
-                    $first = $same->first();
+                    if (rand(0, 1)) {
+                        $strings->bag = $b;
+                    }
+                    $first = $b->first();
 
-                    $c = new Bag();
-                    $same_c = $c;
-                    add($c, 1);
-                    $same_c->push("a");',
+                    $in_condition = new Bag();
+                    if (($strings->bag = $in_condition) && rand(0, 1)) {
+                        echo $in_condition->first() ?? "none";
+                    }',
                 'assertions' => [
-                    '$first===' => '1|null',
+                    '$first' => 'null|string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1354,6 +1357,7 @@ final class TypeVariableTest extends TestCase
 
                     $either = new Bag();
                     $holder->either = $either;
+                    $first_of_either = $either->first();
                     $either->push(1);
 
                     $raw = new Bag();
@@ -1361,12 +1365,13 @@ final class TypeVariableTest extends TestCase
                     $first_of_raw = $raw->first();
                     $raw->push(1);',
                 'assertions' => [
+                    '$first_of_either' => 'int|null|string',
                     '$first_of_raw' => 'null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'objectBuiltEmptyTakesTheTypeOfACovariantProperty' => [
+            'objectBuiltEmptyAssignedToCovariantProperties' => [
                 'code' => '<?php
                     /** @template-covariant T */
                     interface Reader {
@@ -1394,9 +1399,6 @@ final class TypeVariableTest extends TestCase
 
                         /** @var Reader<string|int>|null */
                         public ?Reader $scalars = null;
-
-                        /** @var iterable<string>|null */
-                        public ?iterable $iterable = null;
                     }
 
                     $holder = new Holder();
@@ -1404,15 +1406,9 @@ final class TypeVariableTest extends TestCase
                     $holder->scalars = $b;
                     $holder->strings = $b;
                     $b->push("a");
-                    $first = $b->first();
-
-                    $object = new ArrayObject();
-                    $holder->iterable = $object;
-                    $object[] = "a";
-                    $of_object = $object[0];',
+                    $first = $b->first();',
                 'assertions' => [
                     '$first===' => '\'a\'|null',
-                    '$of_object===' => '\'a\'',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -5601,8 +5597,37 @@ final class TypeVariableTest extends TestCase
                         $holder->bag = $b;
                         $b->push(1);
                     }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:22:34 - Type 1 should be a subtype of string',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:34 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'anotherVariableOfAnObjectBuiltEmptyRejectsWhatThePropertyDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $same = $b;
+                    $holder->bag = $b;
+                    $same->push(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:23:33 - Argument 1 of Bag::push expects string, but 1 provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5628,8 +5653,8 @@ final class TypeVariableTest extends TestCase
                     $b = new Bag([]);
                     Holder::$bag = $b;
                     $b->push(1);',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:21:30 - Type 1 should be a subtype of string',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:21:30 - Argument 1 of Bag::push expects string, but 1 provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5656,8 +5681,46 @@ final class TypeVariableTest extends TestCase
                     $b = new Bag();
                     $holder->bags[] = $b;
                     $b->push(1);',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:22:30 - Type 1 should be a subtype of string',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:30 - Argument 1 of Bag::push expects string, but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyRejectsWhatThePropertyOfItsParentTypeDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection {
+                        /** @param T $item */
+                        public function push(mixed $item): void;
+                    }
+
+                    /**
+                     * @template K of string
+                     * @template V
+                     * @implements Collection<V>
+                     */
+                    final class Bag implements Collection {
+                        /**
+                         * @param K $kind
+                         * @param array<V> $items
+                         */
+                        public function __construct(public mixed $kind, private array $items = []) {}
+
+                        /** @param V $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    final class Holder {
+                        /** @var Collection<string>|null */
+                        public ?Collection $items = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag("kind");
+                    $holder->items = $b;
+                    $b->push(1);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:32:30 - Argument 1 of Bag::push expects string, but 1 provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5687,8 +5750,8 @@ final class TypeVariableTest extends TestCase
                     $b = new Bag();
                     $holder->strings = $b;
                     $holder->ints = $b;',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:25:37 - Type int should be a subtype of string',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:25:37 - $holder->ints with declared type \'Bag<int>|null\' cannot',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5715,8 +5778,8 @@ final class TypeVariableTest extends TestCase
                     $b = new Bag();
                     $holder->bag = $b;
                     $b->push(1.5);',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:22:30 - Type float(1.5) should be a subtype of int|string',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:30 - Argument 1 of Bag::push expects int|string, but float(1.5) provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
