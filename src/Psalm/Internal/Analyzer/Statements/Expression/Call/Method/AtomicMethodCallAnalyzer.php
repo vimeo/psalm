@@ -1090,6 +1090,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context,
                 );
             }
+        } elseif (!$stmt->isFirstClassCallable()) {
+            // the callee is unknown: analyse the arguments without parameters
+            ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            );
         }
 
         if ($stmt->isFirstClassCallable()) {
