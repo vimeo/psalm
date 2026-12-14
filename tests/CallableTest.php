@@ -231,6 +231,44 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNonPublicCallbackGivenToAStubbedLibraryClassIsReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->addStubFile(
+            'collection.phpstub',
+            '<?php
+                namespace Lib;
+
+                final class Collection {
+                    /**
+                     * @param callable(int): int $callback
+                     * @return list<int>
+                     */
+                    public function map(callable $callback): array {}
+                }',
+        );
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                final class Job {
+                    /** @return list<int> */
+                    public function run(\Lib\Collection $c): array {
+                        return $c->map([$this, "double"]);
+                    }
+
+                    private function double(int $i): int {
+                        return $i * 2;
+                    }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -6056,6 +6094,30 @@ final class CallableTest extends TestCase
                         private function keep(mixed $current, mixed $key, Iterator $iterator): bool
                         {
                             return true;
+                        }
+
+                        private function compare(mixed $a, mixed $b): int
+                        {
+                            return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonPublicCallbackOfANativeMethodInheritedByAUserClassIsCalledInTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<int, int>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Sorted extends ArrayObject {}
+
+                    final class Job
+                    {
+                        public function run(Sorted $sorted): void
+                        {
+                            $sorted->uasort([$this, "compare"]);
                         }
 
                         private function compare(mixed $a, mixed $b): int

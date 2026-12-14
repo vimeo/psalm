@@ -1781,22 +1781,13 @@ final class ArgumentAnalyzer
         }
 
         if ($method_id) {
-            return !self::isNativeMethod($codebase, $method_id) && $method_id->fq_class_name !== $context->self;
+            return $method_id->fq_class_name !== $context->self
+                && !InternalCallMapHandler::inCallMap(
+                    (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+                );
         }
 
         return $cased_method_id !== null && !InternalCallMapHandler::inCallMap($cased_method_id);
-    }
-
-    /**
-     * @psalm-capabilities read-props
-     */
-    private static function isNativeMethod(Codebase $codebase, MethodIdentifier $method_id): bool
-    {
-        $declaring_class = $codebase->methods->getDeclaringMethodId($method_id)->fq_class_name
-            ?? $method_id->fq_class_name;
-
-        return $codebase->classlike_storage_provider->has($declaring_class)
-            && !$codebase->classlike_storage_provider->get($declaring_class)->user_defined;
     }
 
     /**
