@@ -187,6 +187,12 @@ final class GenericTypeComparator
                     $atomic_comparison_result_type_params[$i] = $container_param;
                 }
 
+                $input_variable = $input_param->getSingleAtomic();
+
+                if ($atomic_comparison_result && $input_variable instanceof TTypeVariable && !$container_is_covariant) {
+                    $atomic_comparison_result->empty_construction_types[$input_variable->name] = $container_param;
+                }
+
                 continue;
             }
 
