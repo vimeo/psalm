@@ -15,6 +15,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -160,6 +161,8 @@ final class IfConditionalAnalyzer
 
         $outer_context->inside_conditional = $was_inside_conditional;
 
+        $if_context_follows_cond = $if_context === null;
+
         if (!$if_context) {
             $if_context = clone $outer_context;
         }
@@ -225,6 +228,7 @@ final class IfConditionalAnalyzer
                 ...$outer_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
             ];
+            $if_context->releaseKeysReleasedIn($if_conditional_context);
             $if_context->parent_remove_vars = [
                 ...$if_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
@@ -342,6 +346,7 @@ final class IfConditionalAnalyzer
             $assigned_in_conditional_var_ids,
             $entry_clauses,
             $pre_condition_vars_in_scope,
+            $if_context_follows_cond,
         );
     }
 
@@ -469,7 +474,9 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            $if_scope->addNegatedClauses($context->clauses),
+            $if_scope->addNegatedClauses(
+                $context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+            ),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -678,6 +685,17 @@ final class IfConditionalAnalyzer
         PhpParser\Node\Expr $stmt,
         bool $emit_redundant_with_assignation = false,
     ): void {
+        $compared_stmt = $stmt;
+
+        while ($compared_stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+            $compared_stmt = $compared_stmt->expr;
+        }
+
+        // what a comparison asserts of its operands is checked where they are reconciled
+        if (BinaryOpAnalyzer::isComparison($compared_stmt)) {
+            return;
+        }
+
         $type = $statements_analyzer->node_data->getType($stmt);
 
         if ($type !== null) {
@@ -723,9 +741,7 @@ final class IfConditionalAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && !($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical)
-                && !($stmt instanceof PhpParser\Node\Expr\BooleanNot)) {
+            } elseif (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
                 ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
             }
         }

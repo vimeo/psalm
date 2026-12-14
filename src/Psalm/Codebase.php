@@ -258,6 +258,15 @@ final class Codebase
      */
     public array $global_constant_types_by_wildcard = [];
 
+    /**
+     * The names of the global constants, null until one is looked up since the files were last scanned
+     * (see ConstFetchAnalyzer::getDocblockConstant())
+     *
+     * @internal
+     * @var array<string, true>|null
+     */
+    public ?array $global_constant_names = null;
+
     public bool $server_mode = false;
 
     public bool $store_node_types = false;
@@ -1088,6 +1097,7 @@ final class Codebase
         $this->populator->populateCodebase();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     /**
@@ -1227,9 +1237,10 @@ final class Codebase
         if ($has_changes) {
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
-            $this->populator->populateCodebase();
+            $this->populator->populateCodebase(share_equal_values: $threads === 1);
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
+            $this->global_constant_names = null;
         }
 
         Perf\Collector::stage($previous_stage);
@@ -1899,6 +1910,7 @@ final class Codebase
 
         $this->file_storage_provider->remove($file_path);
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     public function getFunctionStorageForSymbol(string $file_path, string $symbol): ?FunctionLikeStorage
@@ -1974,7 +1986,6 @@ final class Codebase
                 );
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [, $symbol_name] = explode('::', $reference->symbol);
 
             //Class Property
@@ -2020,7 +2031,6 @@ final class Codebase
                 return null;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [$fq_classlike_name, $const_name] = explode(
                 '::',
                 $reference->symbol,
@@ -2194,7 +2204,6 @@ final class Codebase
                     return $storage->location;
                 }
 
-                /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                 [$fq_classlike_name, $const_name] = explode(
                     '::',
                     $reference->symbol,
@@ -2474,7 +2483,6 @@ final class Codebase
                 continue;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             $num_whitespace_bytes = preg_match('/\G\s+/', $file_contents, $matches, 0, $end_pos_excluding_whitespace)
                 ? strlen($matches[0])
                 : 0;
