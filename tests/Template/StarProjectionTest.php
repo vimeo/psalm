@@ -1419,6 +1419,27 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfAnUnknownTypeArgumentIsNotNegated' => [
+                'code' => '<?php
+                    /** @template T of array */
+                    interface Guard {
+                        /** @psalm-assert-if-true value-of<T> $value */
+                        public function has(mixed $value): bool;
+                    }
+
+                    /**
+                     * @param Guard<covariant array{a: 1, b: 2}> $guard
+                     * @param 1|2|3 $value
+                     */
+                    function f(int $value, Guard $guard): void {
+                        if (!$guard->has($value)) {
+                            /** @psalm-check-type-exact $value = 1|2|3 */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'commonAssertionOfAnUnknownTypeArgumentAndAKnownOne' => [
                 'code' => '<?php
                     class Leaf {}
@@ -1427,19 +1448,25 @@ final class StarProjectionTest extends TestCase
                     interface Guard {
                         /** @psalm-assert-if-true T $value */
                         public function is(mixed $value): bool;
+
+                        /** @psalm-assert-if-true =T $value */
+                        public function equals(mixed $value): bool;
                     }
 
                     /** @template T */
                     interface Filter {
                         /** @psalm-assert-if-true T $value */
                         public function is(mixed $value): bool;
+
+                        /** @psalm-assert-if-true =T $value */
+                        public function equals(mixed $value): bool;
                     }
 
                     /**
                      * @param Guard<covariant Leaf>|Filter<Leaf> $first
                      * @param Filter<Leaf>|Guard<covariant Leaf> $second
                      */
-                    function f(Leaf|int $a, Leaf|int $b, Guard|Filter $first, Filter|Guard $second): void {
+                    function f(Leaf|int $a, Leaf|int $b, Leaf|int $c, Guard|Filter $first, Filter|Guard $second): void {
                         if ($first->is($a)) {
                             /** @psalm-check-type-exact $a = Leaf */
                         } else {
@@ -1449,6 +1476,141 @@ final class StarProjectionTest extends TestCase
                             /** @psalm-check-type-exact $b = Leaf */
                         } else {
                             /** @psalm-check-type-exact $b = Leaf|int */
+                        }
+                        if ($first->equals($c)) {
+                            /** @psalm-check-type-exact $c = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $c = Leaf|int */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentAssertedOnTheReceiverIsItsOwn' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Box {
+                        /** @var T|null */
+                        public ?object $value = null;
+
+                        public ?object $other = null;
+
+                        /** @psalm-assert-if-true T $this->value */
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** @psalm-assert-if-true T $this->get() */
+                        public function hasGet(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         */
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+
+                        /** @psalm-assert-if-true T $this->other */
+                        public function hasOther(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @param Box<*> $box */
+                    function f(Box $box): void {
+                        if (!$box->has()) {
+                            $value = $box->value;
+                            /** @psalm-check-type-exact $value = null */
+                        }
+                        if (!$box->hasGet()) {
+                            $got = $box->get();
+                            /** @psalm-check-type-exact $got = null */
+                        }
+                        if (!$box->hasOther()) {
+                            $other = $box->other;
+                            /** @psalm-check-type-exact $other = null|object */
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @psalm-inheritors Some|None
+                     */
+                    abstract class Option {
+                        /** @psalm-assert-if-true Some<T> $this */
+                        abstract public function isSome(): bool;
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Option<T>
+                     */
+                    final class Some extends Option {
+                        public function isSome(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @extends Option<never> */
+                    final class None extends Option {
+                        public function isSome(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @param Option<*> $option */
+                    function none(Option $option): ?None {
+                        return $option->isSome() ? null : $option;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfAnUnknownTypeArgumentKeepsTruthiness' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert T $value */
+                        public function check(mixed $value): void;
+                    }
+
+                    /** @param Guard<covariant bool> $guard */
+                    function f(mixed $value, Guard $guard): void {
+                        if (!$value) {
+                            return;
+                        }
+                        $guard->check($value);
+                        /** @psalm-check-type-exact $value = true */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'contravariantTypeArgumentAssertions' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(int|string $value): bool;
+
+                        /** @psalm-assert-if-true !T $value */
+                        public function isNot(int|string $value): bool;
+                    }
+
+                    /**
+                     * @param Guard<contravariant 1> $guard
+                     * @param 1|string $a
+                     */
+                    function f(int|string $a, int|string $b, Guard $guard): void {
+                        if ($guard->isNot($a)) {
+                            /** @psalm-check-type-exact $a = string */
+                        }
+                        if (!$guard->is($b)) {
+                            /** @psalm-check-type-exact $b = int|string */
                         }
                     }',
                 'assertions' => [],
@@ -3660,6 +3822,22 @@ final class StarProjectionTest extends TestCase
                     function f(Branch $node, Handler $handler): void {
                         if ($handler->supports($node)) {
                             echo "supported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'unknownScalarTypeArgumentNeverOfTheTypeOfTheValue' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+                    }
+
+                    /** @param Guard<covariant int> $guard */
+                    function f(string $value, Guard $guard): void {
+                        if ($guard->is($value)) {
+                            echo "int";
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',

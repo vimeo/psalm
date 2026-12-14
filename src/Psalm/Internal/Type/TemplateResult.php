@@ -7,10 +7,8 @@ namespace Psalm\Internal\Type;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
-use function array_any;
 use function array_replace_recursive;
 
 /**
@@ -222,20 +220,36 @@ final class TemplateResult
     }
 
     /**
-     * Whether a type mentions a template the receiver bound to a `*`, a `covariant` or a `contravariant` argument
+     * The templates of a type that the receiver bound to an unknown type argument, by name and defining class
      *
+     * @param bool $with_contravariant whether those bound to a `contravariant` argument count
+     * @return array<string, true>
      * @psalm-mutation-free
      */
-    public function mentionsStarBinding(Union $type): bool
+    public function getStarTemplates(Union $type, bool $with_contravariant): array
     {
+        if ($this->star_bindings === []) {
+            return [];
+        }
+
         $collector = new TemplateTypeCollector(true);
         $collector->traverseArray($type->getAtomicTypes());
+        $star_templates = [];
 
-        return array_any(
-            $collector->getTemplateTypes(),
-            fn(TTemplateParam $template): bool
-                => isset($this->star_bindings[$template->param_name][$template->defining_class]),
-        );
+        foreach ($collector->getTemplateTypes() as $template) {
+            $binding = $this->star_bindings[$template->param_name][$template->defining_class] ?? null;
+
+            // a template standing for a type that wraps one has input bounds too
+            if ($binding !== null
+                && ($with_contravariant
+                    || $binding !== true
+                    || !isset($this->star_input_bounds[$template->param_name][$template->defining_class]))
+            ) {
+                $star_templates[$template->param_name . ':' . $template->defining_class] = true;
+            }
+        }
+
+        return $star_templates;
     }
 
     /**

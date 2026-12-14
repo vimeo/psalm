@@ -455,6 +455,7 @@ final class Clause implements Stringable
                 // `$a !== $b` being false makes the two identical, so `$a` has the type of `$b`: this is so for a
                 // comparison with an operand, not for `$a === $b` being false, nor for an assertion of a docblock
                 if (!$type->hasEquality()
+                    || $type instanceof IsNotType
                     || ($type instanceof IsNotIdentical && $type->comparand !== null)
                     // an object whose class is not the one compared with: only a final class is then excluded
                     || $type instanceof IsClassEqual
