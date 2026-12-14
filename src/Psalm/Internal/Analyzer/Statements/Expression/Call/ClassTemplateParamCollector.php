@@ -491,7 +491,7 @@ final class ClassTemplateParamCollector
      *
      * @psalm-mutation-free
      */
-    public static function getOwnTemplateOffset(
+    private static function getOwnTemplateOffset(
         ClassLikeStorage $static_class_storage,
         string $defining_class,
         string $template_name,
