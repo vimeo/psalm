@@ -254,6 +254,7 @@ final class UnionTypeComparator
             // than all being imposed at once.
             $alternative_bounds = [];
             $unconditional_match = false;
+            $matching_alternatives = [];
             $part_by_reference_mismatch = null;
 
             $container_parts_to_compare = $input_type_part::class === TLiteralInt::class
@@ -400,6 +401,8 @@ final class UnionTypeComparator
                         }
 
                         if ($union_comparison_result) {
+                            $matching_alternatives[] = $atomic_comparison_result;
+
                             if ($atomic_comparison_result->type_variable_lower_bounds
                                 || $atomic_comparison_result->type_variable_upper_bounds
                             ) {
@@ -418,6 +421,8 @@ final class UnionTypeComparator
                     $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
                 }
             }
+
+            $union_comparison_result?->addCommonEmptyConstructionTypes($matching_alternatives);
 
             if ($union_comparison_result && $part_by_reference_mismatch) {
                 $union_comparison_result->callable_by_reference_mismatch = true;
