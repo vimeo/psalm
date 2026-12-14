@@ -244,8 +244,7 @@ final class LoopAnalyzer
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
             if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
-                $loop_scope->keepReleasedReferences($continue_context->released_references);
-                $loop_scope->references_in_scope_at_exits[] = $continue_context->references_in_scope;
+                $loop_scope->addReferencesAtPassEnd($continue_context);
             }
         } else {
             $original_parent_context = clone $loop_parent_context;
@@ -590,8 +589,7 @@ final class LoopAnalyzer
                 self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
                 if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
-                    $loop_scope->keepReleasedReferences($continue_context->released_references);
-                    $loop_scope->references_in_scope_at_exits[] = $continue_context->references_in_scope;
+                    $loop_scope->addReferencesAtPassEnd($continue_context);
                 }
 
                 // if there are no changes to the types, no need to re-examine
@@ -830,6 +828,15 @@ final class LoopAnalyzer
 
             // the check before a pass adds what the previous one possibly defined: the last pass has none after it
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
+
+            if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+                if (!$settled) {
+                    $loop_scope->addReferencesAtPassEnd($continue_context);
+                } elseif ($i === 0) {
+                    // the body was only analysed with the references it starts the first iteration with
+                    $loop_scope->references_in_scope_at_iteration_ends[] = $pre_loop_context->references_in_scope;
+                }
+            }
 
             // kept for the next analysis of this loop when the variables it defines no longer change; a variable the
             // body unsets would also have to start possibly undefined
@@ -1271,6 +1278,13 @@ final class LoopAnalyzer
         bool $always_enters_loop,
     ): void {
         $released_references = $loop_scope->released_references ?? [];
+
+        // iterations that start with other references than the analysed ones may bind a released one back
+        foreach ($loop_scope->references_in_scope_at_iteration_ends as $references_in_scope) {
+            if ($references_in_scope != $loop_scope->references_in_scope_at_iteration_ends[0]) {
+                $released_references = [];
+            }
+        }
 
         if (!$always_enters_loop) {
             $released_references = array_intersect_key(

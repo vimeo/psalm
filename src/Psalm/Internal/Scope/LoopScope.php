@@ -133,6 +133,13 @@ final class LoopScope
     public array $references_in_scope_at_exits = [];
 
     /**
+     * The references at every `continue` and end of a pass over the body, which the next iteration starts with
+     *
+     * @var list<array<string, string>>
+     */
+    public array $references_in_scope_at_iteration_ends = [];
+
+    /**
      * @var array<string, Union>
      */
     public array $possibly_defined_loop_parent_vars = [];
@@ -235,10 +242,20 @@ final class LoopScope
     }
 
     /**
+     * @psalm-external-mutation-free
+     */
+    public function addReferencesAtPassEnd(Context $context): void
+    {
+        $this->keepReleasedReferences($context->released_references);
+        $this->references_in_scope_at_exits[] = $context->references_in_scope;
+        $this->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
+    }
+
+    /**
      * @param array<string, array{string, string}> $released_references
      * @psalm-external-mutation-free
      */
-    public function keepReleasedReferences(array $released_references): void
+    private function keepReleasedReferences(array $released_references): void
     {
         $this->released_references = $this->released_references === null
             ? $released_references

@@ -2049,6 +2049,92 @@ final class ReferenceTest extends TestCase
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|1|2"],
             ],
+            'referenceBoundToAnotherOneThatTheLoopRebindsWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $q = &$b;
+                    foreach ([1, 2] as $_) {
+                        $r = &$q;
+                        $q = &$a;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1|2"],
+            ],
+            'referenceBoundToAnotherOneThatTheLoopRebindsWritesToTheVariableOfTheSameTypeItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 1;
+                    $r = &$a;
+                    $q = &$b;
+                    foreach ([1, 2] as $_) {
+                        $r = &$q;
+                        $q = &$a;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceSwappedInADoWhileWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $q = &$b;
+                    do {
+                        $t = &$r;
+                        $r = &$q;
+                        $q = &$t;
+                        unset($t);
+                    } while (rand(0, 1));
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1|2"],
+            ],
+            'referencesRotatedInALoopWriteToTheVariableTheyWereBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $c = 3;
+                    $r = &$a;
+                    $q = &$b;
+                    $s = &$c;
+                    foreach ([1, 2, 3] as $_) {
+                        $t = &$r;
+                        $r = &$q;
+                        $q = &$s;
+                        $s = &$t;
+                        unset($t);
+                    }
+                    $r = "x";
+                    echo $b . $c;',
+                'assertions' => ['$a===' => "'x'|1|2|3"],
+            ],
+            'referenceBoundToAnotherOneThatAContinueRebindsWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$b;
+                        while (rand(0, 1)) {
+                            $r = &$q;
+                            if (rand(0, 1)) {
+                                $q = &$a;
+                                continue;
+                            }
+                            $q = &$b;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
             'referenceBoundBackThroughAReferenceWhoseTargetWasUnsetWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;
