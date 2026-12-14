@@ -583,6 +583,85 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'duplicatedParamTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param string $string
+                     * @param string $string
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     */
+                    function dup(string $string, array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        /** @psalm-check-type-exact $string = string */;
+                        echo $string, count($array);
+
+                        return [];
+                    }
+
+                    $returned = dup("a", []);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'list<int>',
+                ],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedParamTagsWithDifferentTypesLeaveTheTypeOfTheSignature' => [
+                'code' => '<?php
+                    /**
+                     * @param int $s
+                     * @param numeric-string $s
+                     * @param non-empty-string $other
+                     */
+                    function conflicting(string $s, string $other): void {
+                        /** @psalm-check-type-exact $s = string */;
+                        /** @psalm-check-type-exact $other = non-empty-string */;
+                        echo $s, $other;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedReturnTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     * @return list<string>
+                     */
+                    function dupReturn(array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        echo count($array);
+
+                        return [];
+                    }
+
+                    $returned = dupReturn([]);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
+            ],
+            'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @param string $string
+                         * @param string $string
+                         * @param array<int, string> $array
+                         */
+                        public function func(string $string, array $array): void;
+                    }
+
+                    final class C implements I {
+                        public function func(string $string, array $array): void {
+                            /** @psalm-check-type-exact $array = array<int, string> */;
+                            echo $string, count($array);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
             'nonEmptyMixedTakesTruthyValuesAndMixedReturnsAnything' => [
                 'code' => '<?php
                     /** @param non-empty-mixed $x */
@@ -751,6 +830,74 @@ final class AnnotationTest extends TestCase
 
                     function f(mixed $m): void {
                         take(/** @psalm-suppress MixedArgument */ $m, 'a');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInATraitUsedByTwoClasses' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    trait T {
+                        public function run(mixed $m): void {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInAConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    final class A {
+                        private int $i;
+
+                        public function __construct(mixed $m) {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                            $this->i = 1;
+                        }
+
+                        public function get(): int {
+                            return $this->i;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(int $times): void {
+                        $next = 1;
+                        for ($i = 0; $i < $times; $i++) {
+                            take(/** @psalm-suppress PossiblyNullArgument */ $next);
+                            $next = null;
+                        }
                     }
                     PHP,
                 'assertions' => [],
@@ -3362,6 +3509,71 @@ final class AnnotationTest extends TestCase
                     function dupVariadic(int ...$a): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:6:21 - Found duplicated @param or prefixed @param tag in docblock for dupVariadic',
+            ],
+            'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @return array<int, string, */
+                    function unterminated(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
+            'returnTypeUnionWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return int|array<int */
+                    function unterminated(): int|array {
+                        return 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeNullableWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return ?array{a: int */
+                    function unterminated(): ?array {
+                        return null;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
+            'extendsTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {}
+                    /** @extends Base<int, */
+                    final class Child extends Base {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:21 - Unterminated bracket in docblock for Child',
+            ],
+            'useTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Tr {}
+                    final class User {
+                        /** @use Tr<int, */
+                        use Tr;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:25 - Unterminated bracket in docblock for User',
+            ],
+            'varTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array{a: int, */
+                        public $v = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:25 - array{a: int, is not a valid type',
+            ],
+            'paramTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @param array{a: int, $x */
+                    function unterminated(array $x): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21',
             ],
             'suppressDocblockInFrontOfAnArgumentDoesNotCoverTheNextArgumentCheck' => [
                 'code' => <<<'PHP'

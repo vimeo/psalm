@@ -33,6 +33,7 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\PhpStormMetaScanner;
 use Psalm\Internal\Type\LegacyEmptyArrayFinder;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
@@ -46,7 +47,9 @@ use SplObjectStorage;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_last;
 use function array_pop;
+use function array_slice;
 use function array_unshift;
 use function count;
 use function defined;
@@ -86,6 +89,14 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
      * @var array<ClassLikeNodeScanner>
      */
     private array $classlike_node_scanners = [];
+
+    /**
+     * For each class-like being scanned, the number of function-likes around the innermost named one: a named class
+     * has no access to their templates
+     *
+     * @var list<int>
+     */
+    private array $hidden_functionlike_counts = [];
 
     private ?Name $namespace_name = null;
 
@@ -266,6 +277,11 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->classlike_node_scanners[] = $classlike_node_scanner;
+            $this->hidden_functionlike_counts[] = $node->name
+                ? count($this->functionlike_node_scanners)
+                : ($this->hidden_functionlike_counts
+                    ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
+                    : 0);
 
             if ($classlike_node_scanner->storage) {
                 $this->scanned_classlikes[strtolower($classlike_node_scanner->storage->name)] = true;
@@ -285,6 +301,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
+
+            foreach ($classlike_node_scanner->type_aliases as $type_alias) {
+                if ($type_alias instanceof LinkableTypeAlias) {
+                    $this->file_storage->type_imports[] = $type_alias;
+                }
+            }
         } elseif ($node instanceof PhpParser\Node\Stmt\TryCatch) {
             foreach ($node->catches as $catch) {
                 foreach ($catch->types as $catch_type) {
@@ -338,6 +360,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 // function-like
                 $this->closure_doc_comments->offsetSet($closure, $doc_comment);
 
+                if ($statement_doc_comment = $node->getDocComment()) {
+                    $this->queueClassLikesOfDocblock($statement_doc_comment);
+                }
+
                 return null;
             } elseif ($node instanceof PhpParser\Node\Arg || $node instanceof PhpParser\Node\ArrayItem) {
                 /** @var PhpParser\Node\FunctionLike */
@@ -358,7 +384,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $functionlike_types = [];
 
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
+            foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
                 $functionlike_storage = $functionlike_node_scanner->storage;
                 $functionlike_types += $functionlike_storage->template_types ?? [];
             }
@@ -556,6 +582,10 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 $this->if_chains[] = ['if' => $node, 'taken' => false, 'all_false' => true, 'certain' => false];
 
                 $this->enterBranch($node->cond, $node->elseifs[0] ?? $node->else ?? $node);
+
+                if ($node->cond instanceof Expr\ConstFetch && $node->cond->name->toLowerString() === 'false') {
+                    $this->addNeverDeclaredClassLikes($node->stmts);
+                }
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\ElseIf_ && !$this->skip_if_descendants) {
             $if_chain = end($this->if_chains);
@@ -603,60 +633,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         if ($doc_comment = $node->getDocComment()) {
-            $var_comments = [];
-
-            $template_types = [];
-
-            if ($this->classlike_node_scanners) {
-                $classlike_node_scanner = end($this->classlike_node_scanners);
-                $classlike_storage = $classlike_node_scanner->storage;
-                $template_types = $classlike_storage->template_types ?? [];
-            }
-
-            foreach ($this->functionlike_node_scanners as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $template_types += $functionlike_storage->template_types ?? [];
-            }
-
-            try {
-                $var_comments = CommentAnalyzer::getTypeFromComment(
-                    $this->codebase,
-                    $doc_comment,
-                    $this->file_scanner,
-                    $this->aliases,
-                    $template_types,
-                    $this->type_aliases,
-                );
-            } catch (DocblockParseException) {
-                // do nothing
-            }
-
-            foreach ($var_comments as $var_comment) {
-                if (!$var_comment->type) {
-                    continue;
-                }
-
-                $var_type = $var_comment->type;
-                /** @psalm-suppress UnusedMethodCall */
-                $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
-            }
-
-            // the class of `@psalm-scope-this` is needed to analyse the code it scopes, as the class of a `@var` is
-            if (str_contains($doc_comment->getText(), '@psalm-scope-this')) {
-                try {
-                    $scope_this = DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-scope-this'] ?? [];
-                } catch (DocblockParseException) {
-                    $scope_this = [];
-                }
-
-                $scope_class = $scope_this !== [] ? trim(reset($scope_this)) : '';
-                $scope_fqcn = $scope_class !== '' ? Type::getFQCLNFromString($scope_class, $this->aliases) : '';
-
-                if ($scope_fqcn !== '') {
-                    $this->codebase->scanner->queueClassLikeForScanning($scope_fqcn, false, false);
-                    $this->file_storage->referenced_classlikes[strtolower($scope_fqcn)] = $scope_fqcn;
-                }
-            }
+            $this->queueClassLikesOfDocblock($doc_comment);
         }
 
         if (ExpressionIdentifier::isVarWrite($node)) {
@@ -691,6 +668,67 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $this->recordExternalEffects($node);
 
         return null;
+    }
+
+    /**
+     * Queues the classes named by the `@var` and `@psalm-scope-this` tags of a docblock for scanning
+     */
+    private function queueClassLikesOfDocblock(PhpParser\Comment\Doc $doc_comment): void
+    {
+        $var_comments = [];
+
+        $template_types = [];
+
+        if ($this->classlike_node_scanners) {
+            $classlike_node_scanner = end($this->classlike_node_scanners);
+            $classlike_storage = $classlike_node_scanner->storage;
+            $template_types = $classlike_storage->template_types ?? [];
+        }
+
+        foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
+            $functionlike_storage = $functionlike_node_scanner->storage;
+            $template_types += $functionlike_storage->template_types ?? [];
+        }
+
+        try {
+            $var_comments = CommentAnalyzer::getTypeFromComment(
+                $this->codebase,
+                $doc_comment,
+                $this->file_scanner,
+                $this->aliases,
+                $template_types,
+                $this->type_aliases,
+            );
+        } catch (DocblockParseException) {
+            // do nothing
+        }
+
+        foreach ($var_comments as $var_comment) {
+            if (!$var_comment->type) {
+                continue;
+            }
+
+            $var_type = $var_comment->type;
+            /** @psalm-suppress UnusedMethodCall */
+            $var_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
+        }
+
+        // the class of `@psalm-scope-this` is needed to analyse the code it scopes, as the class of a `@var` is
+        if (str_contains($doc_comment->getText(), '@psalm-scope-this')) {
+            try {
+                $scope_this = DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-scope-this'] ?? [];
+            } catch (DocblockParseException) {
+                $scope_this = [];
+            }
+
+            $scope_class = $scope_this !== [] ? trim(reset($scope_this)) : '';
+            $scope_fqcn = $scope_class !== '' ? Type::getFQCLNFromString($scope_class, $this->aliases) : '';
+
+            if ($scope_fqcn !== '') {
+                $this->codebase->scanner->queueClassLikeForScanning($scope_fqcn, false, false);
+                $this->file_storage->referenced_classlikes[strtolower($scope_fqcn)] = $scope_fqcn;
+            }
+        }
     }
 
     private function reportLegacyEmptyArrays(PhpParser\Comment\Doc $comment): void
@@ -760,6 +798,19 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         return $suppressed_issues;
+    }
+
+    /**
+     * @return array<FunctionLikeNodeScanner> the function-likes whose templates can be used at this point
+     * @psalm-mutation-free
+     */
+    private function getVisibleFunctionLikeNodeScanners(): array
+    {
+        $hidden_count = $this->hidden_functionlike_counts
+            ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
+            : 0;
+
+        return array_slice($this->functionlike_node_scanners, $hidden_count);
     }
 
     /**
@@ -1132,6 +1183,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $classlike_node_scanner = array_pop($this->classlike_node_scanners);
+            array_pop($this->hidden_functionlike_counts);
 
             $classlike_storage = $classlike_node_scanner->finish($node);
 
@@ -1243,6 +1295,21 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         return null;
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $stmts the statements under an `if (false)`
+     */
+    private function addNeverDeclaredClassLikes(array $stmts): void
+    {
+        foreach ($stmts as $stmt) {
+            if ($stmt instanceof PhpParser\Node\Stmt\ClassLike && $stmt->name !== null) {
+                $fq_classlike_name_lc = strtolower(Type::getFQCLNFromString($stmt->name->name, $this->aliases));
+
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
+                $this->file_storage->never_declared_classlikes[$fq_classlike_name_lc] = true;
+            }
+        }
     }
 
     /**

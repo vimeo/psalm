@@ -15,9 +15,10 @@ use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Codebase\Methods;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
+use Psalm\Internal\Type\Comparator\CallableTypeComparator;
+use Psalm\Internal\Type\Comparator\ClassLikeStringComparator;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
-use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\DocblockTypeContradiction;
 use Psalm\Issue\TypeDoesNotContainNull;
@@ -66,6 +67,7 @@ use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyOf;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
@@ -110,6 +112,7 @@ use function is_int;
 use function is_nan;
 use function is_numeric;
 use function is_string;
+use function ltrim;
 use function reset;
 use function rtrim;
 use function strtolower;
@@ -583,6 +586,17 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
+        if ($key === '$this'
+            && ($assertion instanceof IsType || $assertion instanceof IsAClass)
+            && ($other_class_type = self::getThisOfAnotherClass(
+                $statements_analyzer,
+                $existing_var_type,
+                $assertion_type,
+            ))
+        ) {
+            return $other_class_type;
+        }
+
         if ($assertion instanceof IsAClass) {
             $should_return = false;
 
@@ -612,6 +626,7 @@ final class AssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $inside_loop,
+                $statements_analyzer->getFilePath(),
             );
 
             if ($simply_reconciled_type) {
@@ -661,6 +676,52 @@ final class AssertionReconciler extends Reconciler
             false,
             true,
         );
+    }
+
+    /**
+     * What `$this` is where only other classes running the same code reach the branch: `is_callable($this)` in a parent
+     * constructor or a trait is false for a final class without `__invoke()`, but not for another child or user.
+     * Null when the class itself may pass the check.
+     */
+    private static function getThisOfAnotherClass(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+        ?Atomic $asserted_type,
+    ): ?Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $this_object = $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        if (!$this_object instanceof TNamedObject
+            || !$codebase->classlike_storage_provider->has($this_object->value)
+            || !$codebase->classlike_storage_provider->get($this_object->value)->final
+            || !self::isAnalysedForAnotherClass($statements_analyzer, $this_type)
+            // the code itself narrowed `$this` to that class, e.g. with `$this instanceof FinalChild`
+            || (!$this_object->is_static
+                && !$statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer)
+        ) {
+            return null;
+        }
+
+        if ($asserted_type instanceof TCallable) {
+            if (CallableTypeComparator::getInvokeMember($codebase, $this_object) !== null) {
+                return null;
+            }
+
+            $asserted_type = new TCallableObject();
+        } elseif (!$asserted_type instanceof TNamedObject
+            || !$codebase->classOrInterfaceExists($asserted_type->value)
+            || strtolower($this_object->value) === strtolower($asserted_type->value)
+            || $codebase->classExtendsOrImplements($this_object->value, $asserted_type->value)
+        ) {
+            return null;
+        }
+
+        // the branch initialises nothing of this class, and the code is analysed as its own class elsewhere
+        if ($statements_analyzer->collects_initializations) {
+            return Type::getNever();
+        }
+
+        return new Union([$this_object->addIntersectionType($asserted_type)]);
     }
 
     /**
@@ -1469,6 +1530,17 @@ final class AssertionReconciler extends Reconciler
                 continue;
             }
 
+            if (SimpleAssertionReconciler::canBeLooselyEqualToObject(
+                $statements_analyzer->getCodebase(),
+                $existing_type_part,
+                $new_type_part,
+            )) {
+                $juggled = true;
+                $kept_types[] = $existing_type_part;
+
+                continue;
+            }
+
             $loosely_equal_type_part = SimpleAssertionReconciler::getLooselyEqualJuggledAtomic(
                 $existing_type_part,
                 $new_type_part,
@@ -1669,6 +1741,7 @@ final class AssertionReconciler extends Reconciler
         if ($type_1_parts === null && $type_2_parts === null) {
             // `instanceof` of an interface on a callable keeps what it did: only `===` makes the object a callable
             $refined_type = ($is_identity ? self::getCallableObject($codebase, $type_1_atomic, $type_2_atomic) : null)
+                ?? self::getClassStringOfLiteralName($codebase, $type_1_atomic, $type_2_atomic)
                 ?? self::getShapedObject($codebase, $type_1_atomic, $type_2_atomic)
                 ?? ($is_identity
                     ? ($type_1_atomic instanceof TKeyedArray && $type_2_atomic instanceof TKeyedArray
@@ -2134,14 +2207,23 @@ final class AssertionReconciler extends Reconciler
      *
      * @psalm-capabilities read-props
      */
-    private static function getCallableObject(Codebase $codebase, Atomic $type_1, Atomic $type_2): ?TNamedObject
-    {
-        if (AtomicTypeComparator::mayBeTheSameCallableObject($codebase, $type_1, $type_2)) {
-            return $type_2->addIntersectionType(new TCallableObject());
-        }
-
-        if (AtomicTypeComparator::mayBeTheSameCallableObject($codebase, $type_2, $type_1)) {
-            return $type_1->addIntersectionType(new TCallableObject());
+    private static function getCallableObject(
+        Codebase $codebase,
+        Atomic $type_1,
+        Atomic $type_2,
+        bool $objects_only = false,
+    ): ?TNamedObject {
+        foreach ([[$type_1, $type_2], [$type_2, $type_1]] as [$callable, $object]) {
+            if ((!$objects_only || $callable instanceof TCallableObject)
+                && AtomicTypeComparator::mayBeTheSameCallableObject($codebase, $callable, $object)
+            ) {
+                // a callable object keeps its signature
+                return $object->addIntersectionType(
+                    $callable instanceof TCallableObject && !$callable->extra_types
+                        ? $callable
+                        : new TCallableObject(),
+                );
+            }
         }
 
         return null;
@@ -2305,6 +2387,12 @@ final class AssertionReconciler extends Reconciler
             $acceptable_atomic_types[] = $shaped_object;
         }
 
+        $callable_object = self::getCallableObject($codebase, $existing_var_type_part, $new_type_part, true);
+
+        if ($callable_object !== null) {
+            $acceptable_atomic_types[] = $callable_object;
+        }
+
         return $acceptable_atomic_types;
     }
 
@@ -2406,6 +2494,79 @@ final class AssertionReconciler extends Reconciler
         return $type_2_atomic->setIntersectionTypes($type_1_atomic->extra_types);
     }
 
+    /**
+     * `static` of a generic class has the type arguments the object already has
+     *
+     * @psalm-pure
+     */
+    private static function getStaticOfGenericObject(Atomic $type_1_atomic, Atomic $type_2_atomic): ?TGenericObject
+    {
+        if ($type_1_atomic instanceof TGenericObject
+            && $type_2_atomic::class === TNamedObject::class
+            && $type_2_atomic->is_static
+            && !$type_1_atomic->extra_types
+            && !$type_2_atomic->extra_types
+            && strtolower($type_1_atomic->value) === strtolower($type_2_atomic->value)
+        ) {
+            return $type_1_atomic->setIsStatic(true);
+        }
+
+        return null;
+    }
+
+    /**
+     * An object that is callable stays callable when it turns out to be of a class
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function keepCallableObject(
+        Codebase $codebase,
+        Atomic $type_1_atomic,
+        ?Atomic $refined_atomic,
+    ): ?Atomic {
+        if (!$type_1_atomic instanceof TCallableObject || !$refined_atomic instanceof TNamedObject) {
+            return $refined_atomic;
+        }
+
+        return self::getCallableObject($codebase, $type_1_atomic, $refined_atomic, true) ?? $refined_atomic;
+    }
+
+    /**
+     * The name of an existing class passes `class_exists()`, that of an interface only `interface_exists()`; with a
+     * leading backslash it is a `class-string<Foo>`, as no `Foo::class` has one
+     */
+    private static function getClassStringOfLiteralName(
+        Codebase $codebase,
+        Atomic $literal,
+        Atomic $class_string,
+    ): ?Atomic {
+        if ($literal::class !== TLiteralString::class
+            || !$class_string instanceof TClassString
+            || $class_string instanceof TTemplateParamClass
+            || !ClassLikeStringComparator::canLiteralNameBeClassString($codebase, $literal, $class_string, false)
+        ) {
+            return null;
+        }
+
+        $class_name = ltrim($literal->value, '\\');
+        $named_storage = $codebase->classlike_storage_provider->get($class_name);
+
+        if ($named_storage->is_trait || ($named_storage->is_interface && !$class_string->is_interface)) {
+            return null;
+        }
+
+        if ($literal->value[0] !== '\\') {
+            return new TLiteralClassString($literal->value);
+        }
+
+        return new TClassString(
+            $class_name,
+            new TNamedObject($class_name),
+            is_interface: $named_storage->is_interface,
+            is_enum: $named_storage->is_enum,
+        );
+    }
+
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2427,6 +2588,11 @@ final class AssertionReconciler extends Reconciler
 
         if ($type_1_atomic instanceof TNamedObject) {
             $type_1_atomic = $type_1_atomic->setIsStatic(false);
+        }
+
+        $static_generic_object = self::getStaticOfGenericObject($type_1_atomic, $type_2_atomic);
+        if ($static_generic_object !== null) {
+            return $static_generic_object;
         }
 
         if ($type_1_atomic instanceof TNamedObject
@@ -2456,13 +2622,15 @@ final class AssertionReconciler extends Reconciler
         if ($atomic_contained_by && $atomic_comparison_results->to_string_cast === true) {
             $any_scalar_type_match_found = true;
         } elseif ($atomic_contained_by) {
-            return self::narrowInterfaceEqualityParams($type_1_atomic, $type_2_atomic, $codebase)
+            $refined_atomic = self::narrowInterfaceEqualityParams($type_1_atomic, $type_2_atomic, $codebase)
                 ?? self::refineContainedAtomicWithAnother(
                     $type_1_atomic,
                     $type_2_atomic,
                     $codebase,
                     $atomic_comparison_results->type_coerced ?? false,
                 );
+
+            return self::keepCallableObject($codebase, $type_1_atomic, $refined_atomic);
         }
 
         $atomic_comparison_results = new TypeComparisonResult();

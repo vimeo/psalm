@@ -8,7 +8,9 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
@@ -31,6 +33,9 @@ use function substr;
  */
 final class ParamPropertyMutationResolver
 {
+    /** Stands for what a builtin writes of an object: it has no body telling which properties */
+    public const UNKNOWN_PROPERTY = '{}';
+
     /**
      * Of the file being analyzed ($resolved_file): a function called by name resolves to the declaration that file
      * sees
@@ -72,10 +77,24 @@ final class ParamPropertyMutationResolver
             self::$resolved_file = $file_key;
         }
 
-        /** @var WeakMap<FunctionLikeStorage, true> */
-        $in_progress = new WeakMap();
+        return self::resolve($statements_analyzer, $storage, self::$resolved);
+    }
 
-        return self::resolve($statements_analyzer, $storage, self::$resolved, $in_progress);
+    /**
+     * The properties of `$this` a method writes, as MethodStorage::$this_property_mutations gives them, with those the
+     * calls it passes `$this` to write; null when it records none
+     *
+     * @return ?array<string, bool>
+     */
+    public static function getThisPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): ?array {
+        $passed_this = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+
+        return $passed_this === []
+            ? $storage->this_property_mutations
+            : self::mergeWrites($storage->this_property_mutations ?? [], $passed_this);
     }
 
     /**
@@ -114,16 +133,15 @@ final class ParamPropertyMutationResolver
                 ) as $method_storage) {
                     /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
                     $resolved = new WeakMap();
-                    /** @var WeakMap<FunctionLikeStorage, true> */
-                    $in_progress = new WeakMap();
+                    $param_name = self::getParamName($method_storage, $arg);
 
-                    $written = self::getWrittenByCall(
-                        $statements_analyzer,
-                        $method_storage,
-                        $arg,
-                        $resolved,
-                        $in_progress,
-                    );
+                    $written = match (true) {
+                        $arg === null => self::writesUnknownProperty($method_storage)
+                            ? [self::UNKNOWN_PROPERTY => true]
+                            : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
+                        $param_name === null => [],
+                        default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
+                    };
 
                     foreach ($written as $name => $writes_property) {
                         $mutations[$var_name][$name] = $writes_property || ($mutations[$var_name][$name] ?? false);
@@ -136,15 +154,36 @@ final class ParamPropertyMutationResolver
     }
 
     /**
+     * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
+     * anything, as `class_exists()` through the autoloader, isn't known to change them.
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function isBuiltinWritingItsArguments(string $function_id): bool
+    {
+        $capabilities = ImpureFunctionsList::getCapabilities($function_id);
+
+        return $capabilities !== Capabilities::ALL && ($capabilities & Capabilities::WRITE_PROPS) !== 0;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function writesUnknownProperty(MethodStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$storage->is_static
+            && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
+    }
+
+    /**
      * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
-     * @param WeakMap<FunctionLikeStorage, true> $in_progress
      * @return array<string, array<string, bool>>
      */
     private static function resolve(
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
         WeakMap $resolved,
-        WeakMap $in_progress,
     ): array {
         $memoized = $resolved[$storage] ?? null;
 
@@ -152,23 +191,97 @@ final class ParamPropertyMutationResolver
             return $memoized;
         }
 
-        // a call back into a function-like being resolved adds nothing it doesn't already write
-        if (!$storage->param_calls || isset($in_progress[$storage])) {
+        if (!$storage->param_calls) {
             return $storage->param_property_mutations;
         }
 
-        $in_progress[$storage] = true;
-        $mutations = $storage->param_property_mutations;
+        /** @var WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> */
+        $found = new WeakMap();
+
+        // calls may go back into a function-like being resolved: every one reached is resolved again with what
+        // was found for the others, until nothing is added
+        do {
+            $changed = false;
+            /** @var WeakMap<FunctionLikeStorage, true> */
+            $visited = new WeakMap();
+            $mutations = self::resolveOnce($statements_analyzer, $storage, $resolved, $found, $visited, $changed);
+        } while ($changed);
+
+        foreach ($found as $found_storage => $found_mutations) {
+            $resolved[$found_storage] = $found_mutations;
+        }
+
+        return $mutations;
+    }
+
+    /**
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
+     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $found what the passes found so far
+     * @param WeakMap<FunctionLikeStorage, true> $visited in this pass
+     * @return array<string, array<string, bool>>
+     */
+    private static function resolveOnce(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+        WeakMap $resolved,
+        WeakMap $found,
+        WeakMap $visited,
+        bool &$changed,
+    ): array {
+        $memoized = $resolved[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
+        if (!$storage->param_calls) {
+            return $storage->param_property_mutations;
+        }
+
+        $found_before = $found[$storage] ?? $storage->param_property_mutations;
+
+        if (isset($visited[$storage])) {
+            return $found_before;
+        }
+
+        $visited[$storage] = true;
+        $mutations = $found_before;
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
+            if ($arg !== null && self::isBuiltinWritingItsArguments($callee_id)) {
+                $mutations[$param_name][self::UNKNOWN_PROPERTY] = true;
+                continue;
+            }
+
             foreach (self::getCalleeStorages($statements_analyzer, $storage, $callee_id) as $callee_storage) {
-                $written = self::getWrittenByCall(
-                    $statements_analyzer,
-                    $callee_storage,
-                    $arg,
-                    $resolved,
-                    $in_progress,
-                );
+                $callee_param_name = self::getParamName($callee_storage, $arg);
+
+                $written = match (true) {
+                    $arg === null => $callee_storage instanceof MethodStorage
+                        ? self::mergeWrites(
+                            self::writesUnknownProperty($callee_storage)
+                                ? [self::UNKNOWN_PROPERTY => true]
+                                : $callee_storage->this_property_mutations ?? [],
+                            self::resolveOnce(
+                                $statements_analyzer,
+                                $callee_storage,
+                                $resolved,
+                                $found,
+                                $visited,
+                                $changed,
+                            )['this'] ?? [],
+                        )
+                        : [],
+                    $callee_param_name === null => [],
+                    default => self::resolveOnce(
+                        $statements_analyzer,
+                        $callee_storage,
+                        $resolved,
+                        $found,
+                        $visited,
+                        $changed,
+                    )[$callee_param_name] ?? [],
+                };
 
                 foreach ($written as $name => $writes_property) {
                     $mutations[$param_name][$name] = $writes_property || ($mutations[$param_name][$name] ?? false);
@@ -176,44 +289,46 @@ final class ParamPropertyMutationResolver
             }
         }
 
-        unset($in_progress[$storage]);
+        if ($mutations != $found_before) {
+            $changed = true;
+        }
 
-        return $resolved[$storage] = $mutations;
+        return $found[$storage] = $mutations;
     }
 
     /**
-     * What a call writes of the object passed as the argument at offset or name $arg, or of the object the method is
-     * called on when $arg is null
+     * The parameter that takes the argument at offset or name $arg, unless it is variadic
      *
-     * @param WeakMap<FunctionLikeStorage, array<string, array<string, bool>>> $resolved
-     * @param WeakMap<FunctionLikeStorage, true> $in_progress
-     * @return array<string, bool>
+     * @psalm-mutation-free
      */
-    private static function getWrittenByCall(
-        StatementsAnalyzer $statements_analyzer,
-        FunctionLikeStorage $callee_storage,
-        int|string|null $arg,
-        WeakMap $resolved,
-        WeakMap $in_progress,
-    ): array {
+    private static function getParamName(FunctionLikeStorage $callee_storage, int|string|null $arg): ?string
+    {
         if ($arg === null) {
-            return $callee_storage instanceof MethodStorage ? $callee_storage->this_property_mutations ?? [] : [];
+            return null;
         }
 
         foreach ($callee_storage->params as $offset => $callee_param) {
             if (is_int($arg) ? $offset === $arg : $callee_param->name === $arg) {
-                return $callee_param->is_variadic
-                    ? []
-                    : self::resolve(
-                        $statements_analyzer,
-                        $callee_storage,
-                        $resolved,
-                        $in_progress,
-                    )[$callee_param->name] ?? [];
+                return $callee_param->is_variadic ? null : $callee_param->name;
             }
         }
 
-        return [];
+        return null;
+    }
+
+    /**
+     * @param array<string, bool> $written
+     * @param array<string, bool> $more
+     * @return array<string, bool>
+     * @psalm-pure
+     */
+    private static function mergeWrites(array $written, array $more): array
+    {
+        foreach ($more as $name => $writes_property) {
+            $written[$name] = $writes_property || ($written[$name] ?? false);
+        }
+
+        return $written;
     }
 
     /**
