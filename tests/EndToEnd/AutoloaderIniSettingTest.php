@@ -9,12 +9,8 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
 use function array_map;
-use function array_unique;
-use function array_values;
 use function assert;
-use function explode;
 use function file;
-use function file_get_contents;
 use function file_put_contents;
 use function glob;
 use function is_dir;
@@ -23,7 +19,6 @@ use function realpath;
 use function rmdir;
 use function sys_get_temp_dir;
 use function tempnam;
-use function trim;
 use function unlink;
 
 use const FILE_IGNORE_NEW_LINES;
@@ -130,6 +125,8 @@ final class AutoloaderIniSettingTest extends TestCase
             [
                 PHP_BINARY,
                 '-d',
+                'opcache.enable_cli=0',
+                '-d',
                 'user_agent=from the command line',
                 $this->psalm,
                 '--output-format=console',
@@ -142,12 +139,9 @@ final class AutoloaderIniSettingTest extends TestCase
         $process->mustRun();
 
         self::assertStringContainsString('No errors found!', $process->getOutput());
-        self::assertSame(
-            ['from the command line'],
-            array_values(array_unique(explode("\n", trim((string) file_get_contents(
-                $this->project_dir . '/user_agents.txt',
-            ))))),
-        );
+        // the autoloader ran before the restart and in the restarted process
+        $user_agents = file($this->project_dir . '/user_agents.txt', FILE_IGNORE_NEW_LINES);
+        self::assertSame(['from the command line', 'from the command line'], $user_agents);
     }
 
     private static function removeDirectory(string $dir): void
