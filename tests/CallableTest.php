@@ -3199,6 +3199,94 @@ final class CallableTest extends TestCase
                         },
                     ]);',
             ],
+            'inferArgOfAClosureInAShapeByAConstantOrAVariable' => [
+                'code' => '<?php
+                    const ON_LOAD = "onLoad";
+
+                    /** @param array{onSave?: callable(int): void, onLoad?: callable(string): void, n?: callable(float): void} $options */
+                    function configure(array $options): void {}
+
+                    configure([ON_LOAD => function ($name): void {
+                        /** @psalm-check-type-exact $name = string */;
+                    }]);
+
+                    $key = "onSave";
+                    configure([$key => function ($id): void {
+                        /** @psalm-check-type-exact $id = int */;
+                    }]);
+
+                    /** @param "onSave"|"onLoad" $any */
+                    function any(string $any): void {
+                        configure([$any => function ($value): void {
+                            /** @psalm-check-type-exact $value = int|string */;
+                        }]);
+                    }',
+            ],
+            'closureInAnArrayAtAnUnknownKeyOfAnOpenShapeTakesAnyParam' => [
+                'code' => '<?php
+                    /** @param array{onSave: callable(int): void, ...} $options */
+                    function configure(array $options): void {}
+
+                    function any(string $key): void {
+                        configure(["onSave" => "dechex", $key => function (int|string $value): void {
+                            if (is_string($value)) {
+                                echo strlen($value);
+                            }
+                        }]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureInAnArrayKeepsTheTemplatesOfTheDocblockOfItsItem' => [
+                'code' => '<?php
+                    /** @param array{cb: callable(int): int} $options */
+                    function configure(array $options): void {}
+
+                    configure([
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return T
+                         */
+                        "cb" => function ($value) {
+                            return $value;
+                        },
+                    ]);',
+            ],
+            'inferArgOfAClosureInAnArrayWithADocblockThatDoesNotTypeIt' => [
+                'code' => '<?php
+                    /** @param array{cb: callable(int): void} $options */
+                    function configure(array $options): void {}
+
+                    configure(["cb" => /** @return void */ function ($value) {
+                        /** @psalm-check-type-exact $value = int */;
+                    }]);',
+            ],
+            'inferArgOfAClosureInAShapeWithATypedRest' => [
+                'code' => '<?php
+                    /** @param array{a?: callable(float): void, ...<int, callable(int): void>} $options */
+                    function openShape(array $options): void {}
+
+                    openShape(["a" => function ($value): void {
+                        /** @psalm-check-type-exact $value = float */;
+                    }]);
+                    openShape([5 => function ($value): void {
+                        /** @psalm-check-type-exact $value = int */;
+                    }]);',
+            ],
+            'inferArgOfAClosureInAShapeByItsLiteralProperty' => [
+                'code' => '<?php
+                    /** @param array{type: "a", cb: callable(int): void}|array{type: "b", cb: callable(string): void} $options */
+                    function configure(array $options): void {}
+
+                    configure(["type" => "b", "cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = string */;
+                    }]);
+                    configure(["cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = int */;
+                    }, "type" => "a"]);',
+            ],
             'inferArgOfAClosureInAnArrayOfAUnion' => [
                 'code' => '<?php
                     /** @param null|callable(int): void|array{cb: callable(int): void}|list<callable(string): void> $options */
@@ -3244,6 +3332,31 @@ final class CallableTest extends TestCase
                     function run(array $callbacks, $value): void {}
 
                     run([function (int $_) use (&$count): void { $count = 1; }], isset($count) ? 1 : 2);',
+            ],
+            'closureInAnArrayAssigningAVariableKeepsItsPlace' => [
+                'code' => '<?php
+                    final class Source
+                    {
+                        public const NAME = "a";
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{cb: callable(T): void, name: string} $options
+                     * @param T $value
+                     */
+                    function run(array $options, $value): void {}
+
+                    run(["cb" => function (string $_): void {}, "name" => ($class = Source::class)::NAME], $class);
+
+                    /**
+                     * @template T
+                     * @param array{cb: callable(T): void, found: int|false} $options
+                     * @param T $value
+                     */
+                    function find(array $options, $value): void {}
+
+                    find(["cb" => function (array $_): void {}, "found" => preg_match("/a/", "a", $matches)], $matches);',
             ],
             'closureInAnArrayKeepsItsDeclaredTypes' => [
                 'code' => '<?php
@@ -8742,6 +8855,14 @@ final class CallableTest extends TestCase
                     foo($y);',
                 'error_message' => 'PossiblyInvalidArgument',
             ],
+            'closureInAnArrayAppendedAfterTheLastKey' => [
+                'code' => '<?php
+                    /** @param array<int, int|callable(int): void> $options */
+                    function configure(array $options): void {}
+
+                    configure([9223372036854775807 => 1, function (int $id): void { echo $id; }]);',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'closureInAnArrayWhoseKeyTheShapeDoesNotHaveHasNoInferredParam' => [
                 'code' => '<?php
                     /** @param array{onSave: callable(int): void, ...} $options */
@@ -8749,6 +8870,15 @@ final class CallableTest extends TestCase
 
                     configure(["onSave" => "dechex", "other" => function ($id): void {}]);',
                 'error_message' => 'MissingClosureParamType',
+            ],
+            'closureInAnArrayWhoseKeyAListDoesNotHaveHasNoInferredParam' => [
+                'code' => '<?php
+                    /** @param list<callable(int): void> $listeners */
+                    function listen(array $listeners): void {}
+
+                    listen(["a" => function ($id): void {}]);',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => ['InvalidArgument'],
             ],
             'closureInAnArrayUsingItsInferredParamWrongly' => [
                 'code' => '<?php

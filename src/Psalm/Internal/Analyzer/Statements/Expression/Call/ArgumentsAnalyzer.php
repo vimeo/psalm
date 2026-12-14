@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -113,6 +114,8 @@ use function str_starts_with;
 use function strtolower;
 use function strtoupper;
 use function substr;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -1000,11 +1003,9 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * Whether the argument is a closure, or an array literal of closures and constant values, that can be analysed
-     * after the arguments written after it. Building a closure that captures by reference defines the variable
-     * (`use (&$n)`), which a later argument may read: it keeps its place.
-     *
-     * @psalm-mutation-free
+     * Whether a closure, or an array literal holding closures, can be analysed after the arguments written after it.
+     * Building a closure that captures by reference defines the variable (`use (&$n)`), and another item may assign
+     * one, which a later argument may read: it keeps its place.
      */
     private static function mayBeAnalyzedAfterOtherArguments(PhpParser\Node\Expr $expr): bool
     {
@@ -1017,26 +1018,34 @@ final class ArgumentsAnalyzer
             return !$expr->getDocComment();
         }
 
-        return $expr instanceof PhpParser\Node\Expr\Array_
-            && array_all(
+        if ($expr instanceof PhpParser\Node\Expr\Array_) {
+            return array_all(
                 $expr->items,
                 static fn(PhpParser\Node\ArrayItem $item): bool => !$item->byRef
-                    && !$item->unpack
-                    && ($item->key === null || self::isConstantOrVariable($item->key))
-                    && (self::isConstantOrVariable($item->value)
-                        || self::mayBeAnalyzedAfterOtherArguments($item->value)),
+                    && ($item->key === null || self::mayBeAnalyzedAfterOtherArguments($item->key))
+                    && self::mayBeAnalyzedAfterOtherArguments($item->value),
             );
+        }
+
+        // a call may write its arguments by reference
+        return !self::holdsAssignmentOrClosure($expr)
+            && (new PhpParser\NodeFinder())->findFirstInstanceOf($expr, PhpParser\Node\Expr\CallLike::class) === null;
     }
 
-    /**
-     * @psalm-pure
-     */
-    private static function isConstantOrVariable(PhpParser\Node\Expr $expr): bool
+    private static function holdsAssignmentOrClosure(PhpParser\Node\Expr $expr): bool
     {
-        return $expr instanceof PhpParser\Node\Scalar
-            || $expr instanceof PhpParser\Node\Expr\ConstFetch
-            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
-            || $expr instanceof PhpParser\Node\Expr\Variable;
+        return (new PhpParser\NodeFinder())->findFirst(
+            $expr,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
+                || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\AssignRef
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
+                || $node instanceof PhpParser\Node\Expr\Closure
+                || $node instanceof PhpParser\Node\Expr\ArrowFunction,
+        ) !== null;
     }
 
     /**
@@ -1073,31 +1082,19 @@ final class ArgumentsAnalyzer
         }
 
         $codebase = $statements_analyzer->getCodebase();
+        $key_types = self::getItemKeyTypes($statements_analyzer, $context, $expr);
+        $array_types = self::getArrayTypesAccepting(
+            $statements_analyzer,
+            $context,
+            $expr,
+            $key_types,
+            self::getArrayTypes($expected_type),
+        );
         $closures = [];
-        $offsets = new ArrayCreationInfo();
 
-        foreach ($expr->items as $item) {
-            if ($item->unpack) {
-                $offsets->int_offset_known = false;
-                continue;
-            }
-
-            $key = null;
-
-            if ($item->key !== null) {
-                $key = self::getLiteralItemKey($statements_analyzer, $context, $item->key);
-
-                if (is_int($key)) {
-                    $offsets->addExplicitIntKey($key, $codebase->analysis_php_version_id >= 8_00_00);
-                } elseif ($key === null) {
-                    $offsets->int_offset_known = false;
-                }
-            } elseif ($offsets->int_offset_known) {
-                $offsets->int_key_seen = true;
-                $key = ++$offsets->int_offset;
-            }
-
-            $item_type = self::getExpectedItemType($codebase, $expected_type, $key);
+        foreach ($key_types as $i => $key_type) {
+            $item = $expr->items[$i];
+            $item_type = self::getExpectedItemType($codebase, $array_types, $key_type);
 
             if ($item_type === null) {
                 continue;
@@ -1112,8 +1109,7 @@ final class ArgumentsAnalyzer
                 $closures[$id] = [
                     $closure,
                     $closure_type,
-                    $has_docblock
-                        || $closure === $item->value && $item->key === null && $item->getDocComment() !== null,
+                    $has_docblock || $closure === $item->value && $item->getDocComment() !== null,
                 ];
             }
         }
@@ -1122,59 +1118,217 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * The key of an item of an array literal that is not analysed yet, null when its value isn't known
+     * The type of the key of each item of an array literal that is not analysed yet, except the unpacked items
+     *
+     * @return array<int, Union>
      */
-    private static function getLiteralItemKey(
+    private static function getItemKeyTypes(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
-        PhpParser\Node\Expr $key,
-    ): int|string|null {
-        $key_type = SimpleTypeInferer::infer(
+        PhpParser\Node\Expr\Array_ $array,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $offsets = new ArrayCreationInfo();
+        $key_types = [];
+
+        foreach ($array->items as $i => $item) {
+            if ($item->unpack) {
+                $offsets->int_offset_known = false;
+            } elseif ($item->key !== null) {
+                $key_type = self::inferTypeBeforeAnalysis($statements_analyzer, $context, $item->key);
+                $key_type = $key_type === null || $key_type->hasMixed()
+                    ? Type::getArrayKey()
+                    : ArrayAnalyzer::castArrayKeyType($key_type);
+
+                if ($key_type->isSingleIntLiteral()) {
+                    $offsets->addExplicitIntKey(
+                        $key_type->getSingleIntLiteral()->value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
+                } elseif (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getInt(), $key_type)) {
+                    $offsets->int_offset_known = false;
+                }
+
+                $key_types[$i] = $key_type;
+            } elseif (!$offsets->int_offset_known) {
+                $key_types[$i] = Type::getInt();
+            } elseif ($offsets->int_offset !== PHP_INT_MAX) {
+                $offsets->int_key_seen = true;
+                $key_types[$i] = Type::getInt(false, ++$offsets->int_offset);
+            }
+        }
+
+        return $key_types;
+    }
+
+    /**
+     * The type of a constant expression or a variable of an argument that is not analysed yet
+     */
+    private static function inferTypeBeforeAnalysis(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+    ): ?Union {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return is_string($expr->name) ? $context->vars_in_scope['$' . $expr->name] ?? null : null;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            return ConstFetchAnalyzer::getConstType(
+                $statements_analyzer,
+                $expr->name->toString(),
+                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
+                $context,
+            );
+        }
+
+        return SimpleTypeInferer::infer(
             $statements_analyzer->getCodebase(),
             new NodeDataProvider(),
-            $key,
+            $expr,
             $statements_analyzer->getAliases(),
             $statements_analyzer,
             null,
             $context->self,
         );
-
-        if ($key_type?->isSingleIntLiteral()) {
-            return $key_type->getSingleIntLiteral()->value;
-        }
-
-        if ($key_type?->isSingleStringLiteral()) {
-            $value = $key_type->getSingleStringLiteral()->value;
-            $int_value = ArrayAnalyzer::getLiteralArrayKeyInt($value);
-
-            return $int_value === false ? $value : $int_value;
-        }
-
-        return null;
     }
 
     /**
-     * @param int|string|null $key null for an unknown key, which may be any of the array's
+     * The array types of a union, with the shapes it has kept apart
+     *
+     * @return list<TKeyedArray|TArray|TIterable>
+     * @psalm-pure
      */
-    private static function getExpectedItemType(Codebase $codebase, Union $array_type, int|string|null $key): ?Union
+    private static function getArrayTypes(Union $type): array
     {
-        $item_type = null;
+        $array_types = [];
 
-        foreach ($array_type->getAtomicTypes() as $atomic_type) {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray) {
-                $atomic_item_type = $key === null
-                    ? $atomic_type->getGenericValueType()
-                    : $atomic_type->properties[$key] ?? $atomic_type->fallback_params[1] ?? null;
+                $array_types = [...$array_types, ...$atomic_type->getDisjointMembers()];
             } elseif ($atomic_type instanceof TArray || $atomic_type instanceof TIterable) {
-                $atomic_item_type = $atomic_type->type_params[1];
+                $array_types[] = $atomic_type;
             } elseif ($atomic_type instanceof TTemplateParam) {
-                $atomic_item_type = self::getExpectedItemType($codebase, $atomic_type->as, $key);
-            } else {
-                $atomic_item_type = null;
+                $array_types = [...$array_types, ...self::getArrayTypes($atomic_type->as)];
+            }
+        }
+
+        return $array_types;
+    }
+
+    /**
+     * Without the shapes a literal value of the array is not one of: `['type' => 'b', 'cb' => fn($x) => ...]` is not
+     * an `array{type: 'a', cb: callable(int): void}`
+     *
+     * @param array<int, Union> $key_types
+     * @param list<TKeyedArray|TArray|TIterable> $array_types
+     * @return list<TKeyedArray|TArray|TIterable>
+     */
+    private static function getArrayTypesAccepting(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Array_ $array,
+        array $key_types,
+        array $array_types,
+    ): array {
+        if (count($array_types) < 2) {
+            return $array_types;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $accepting = $array_types;
+
+        foreach ($key_types as $i => $key_type) {
+            $key = self::getLiteralKey($key_type);
+            $value = $array->items[$i]->value;
+
+            if ($key === null || $value instanceof PhpParser\Node\Expr\Array_) {
+                continue;
             }
 
-            if ($atomic_item_type !== null) {
-                $item_type = Type::combineUnionTypes($item_type, $atomic_item_type, $codebase);
+            $value_type = self::inferTypeBeforeAnalysis($statements_analyzer, $context, $value);
+
+            if ($value_type === null || !$value_type->allLiterals()) {
+                continue;
+            }
+
+            $accepting = array_values(array_filter(
+                $accepting,
+                static fn(TKeyedArray|TArray|TIterable $array_type): bool => !$array_type instanceof TKeyedArray
+                    || !isset($array_type->properties[$key])
+                    || UnionTypeComparator::canExpressionTypesBeIdentical(
+                        $codebase,
+                        $value_type,
+                        $array_type->properties[$key],
+                    ),
+            ));
+        }
+
+        return $accepting;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getLiteralKey(Union $key_type): int|string|null
+    {
+        if ($key_type->isSingleIntLiteral()) {
+            return $key_type->getSingleIntLiteral()->value;
+        }
+
+        return $key_type->isSingleStringLiteral() ? $key_type->getSingleStringLiteral()->value : null;
+    }
+
+    /**
+     * The type the arrays have at a key, null when they have none there or when it may be anything
+     *
+     * @param list<TKeyedArray|TArray|TIterable> $array_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getExpectedItemType(Codebase $codebase, array $array_types, Union $key_type): ?Union
+    {
+        $key = self::getLiteralKey($key_type);
+        $item_type = null;
+
+        foreach ($array_types as $array_type) {
+            $properties = [];
+            $generic_params = $array_type instanceof TKeyedArray
+                ? $array_type->fallback_params
+                : $array_type->type_params;
+
+            if ($array_type instanceof TKeyedArray) {
+                if ($key !== null && isset($array_type->properties[$key])) {
+                    $properties = [$array_type->properties[$key]];
+                    $generic_params = null;
+                } elseif ($key === null) {
+                    foreach ($array_type->properties as $property_key => $property) {
+                        $property_key_type = is_int($property_key)
+                            ? Type::getInt(false, $property_key)
+                            : Type::getString($property_key);
+
+                        if (UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $codebase,
+                            $key_type,
+                            $property_key_type,
+                        )) {
+                            $properties[] = $property;
+                        }
+                    }
+                }
+            }
+
+            if ($generic_params !== null
+                && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, $generic_params[0])
+            ) {
+                $properties[] = $generic_params[1];
+            }
+
+            foreach ($properties as $property) {
+                if ($property->hasMixed()) {
+                    return null;
+                }
+
+                $item_type = Type::combineUnionTypes($item_type, $property, $codebase);
             }
         }
 
@@ -1213,18 +1367,7 @@ final class ArgumentsAnalyzer
             return true;
         }
 
-        return (new PhpParser\NodeFinder())->findFirst(
-            $arg->value,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\PreInc
-                || $node instanceof PhpParser\Node\Expr\PreDec
-                || $node instanceof PhpParser\Node\Expr\PostInc
-                || $node instanceof PhpParser\Node\Expr\PostDec
-                || $node instanceof PhpParser\Node\Expr\Closure
-                || $node instanceof PhpParser\Node\Expr\ArrowFunction,
-        ) !== null;
+        return self::holdsAssignmentOrClosure($arg->value);
     }
 
     /**
@@ -1635,10 +1778,6 @@ final class ArgumentsAnalyzer
             $arg->value,
             $untyped_replaced_type,
         ) as $id => [$closure, $closure_type, $has_docblock]) {
-            if ($closure->getDocComment() !== null) {
-                continue;
-            }
-
             // the array functions give their callback the elements of their other arguments, not a closure of an array
             self::typeClosureParams(
                 $statements_analyzer,
