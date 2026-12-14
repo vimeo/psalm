@@ -7,6 +7,7 @@ namespace Psalm\Internal\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNonEmptyArray;
@@ -75,6 +76,27 @@ final class ArrayType
         }
 
         return null;
+    }
+
+    /**
+     * The array part of a type whose other parts can never be arrays, as false in the result of file()
+     *
+     * @return TArray|TKeyedArray|TClassStringMap|null
+     * @psalm-mutation-free
+     */
+    public static function getOnlyArray(Union $type): ?Atomic
+    {
+        if (!$type->hasArray()) {
+            return null;
+        }
+
+        foreach ($type->getAtomicTypes() as $key => $atomic) {
+            if ($key !== 'array' && !AtomicKind::isNeverArray($atomic)) {
+                return null;
+            }
+        }
+
+        return $type->getArray();
     }
 
     // Reconciliation widens unsupported keys; containment must intersect with array-key instead.
