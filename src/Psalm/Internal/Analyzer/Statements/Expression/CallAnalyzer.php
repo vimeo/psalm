@@ -57,11 +57,13 @@ use Psalm\Node\VirtualName;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterMethodCallAnalysisEvent;
 use Psalm\StatementsSource;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
@@ -116,7 +118,6 @@ use function str_contains;
 use function str_starts_with;
 use function strrpos;
 use function strtolower;
-use function strval;
 use function substr;
 
 /**
@@ -1530,7 +1531,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The assertions made by every possible target of a call
+     * The assertions made by every possible target of a call: one that only some of the targets make with an unknown
+     * type argument says no more than they do (see compareWithUnknownTypeArguments())
      *
      * @param non-empty-list<array<int, Possibilities>> $targets_assertions
      * @return list<Possibilities>
@@ -1541,13 +1543,35 @@ abstract class CallAnalyzer
         $common = array_values(array_shift($targets_assertions));
 
         foreach ($targets_assertions as $assertions) {
-            $ids = array_map(self::getPossibilitiesId(...), $assertions);
+            $assertions_by_id = [];
 
-            $common = array_values(array_filter(
-                $common,
-                static fn(Possibilities $possibilities): bool
-                    => in_array(self::getPossibilitiesId($possibilities), $ids, true),
-            ));
+            foreach ($assertions as $possibilities) {
+                $assertions_by_id[self::getPossibilitiesId($possibilities)] = $possibilities;
+            }
+
+            $still_common = [];
+
+            foreach ($common as $possibilities) {
+                $other_possibilities = $assertions_by_id[self::getPossibilitiesId($possibilities)] ?? null;
+
+                if ($other_possibilities === null) {
+                    continue;
+                }
+
+                $rules = [];
+
+                foreach ($possibilities->rule as $offset => $rule) {
+                    $other_rule = $other_possibilities->rule[$offset] ?? $rule;
+                    $rules[] = ($other_rule instanceof IsIdentical || $other_rule instanceof IsNotIdentical)
+                        && $other_rule->of_operands
+                        ? $other_rule
+                        : $rule;
+                }
+
+                $still_common[] = new Possibilities($possibilities->var_id, $rules);
+            }
+
+            $common = $still_common;
         }
 
         return $common;
@@ -1558,7 +1582,14 @@ abstract class CallAnalyzer
      */
     private static function getPossibilitiesId(Possibilities $possibilities): string
     {
-        return $possibilities->var_id . ':' . implode('|', array_map(strval(...), $possibilities->rule));
+        return $possibilities->var_id . ':' . implode('|', array_map(
+            static fn(Assertion $rule): string => (string) match (true) {
+                $rule instanceof IsIdentical && $rule->of_operands => new IsType($rule->type),
+                $rule instanceof IsNotIdentical && $rule->of_operands => new IsNotType($rule->type),
+                default => $rule,
+            },
+            $possibilities->rule,
+        ));
     }
 
     /**
@@ -1753,9 +1784,21 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
-        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
-        $if_true_assertions = $assertions_resolver->resolveIfTrue($method_storage, $class_storage);
-        $if_false_assertions = $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+        $assertions = self::compareWithUnknownTypeArguments(
+            $assertions_resolver->resolve($method_storage, $class_storage),
+            $template_result,
+            $stmt,
+        );
+        $if_true_assertions = self::compareWithUnknownTypeArguments(
+            $assertions_resolver->resolveIfTrue($method_storage, $class_storage),
+            $template_result,
+            $stmt,
+        );
+        $if_false_assertions = self::compareWithUnknownTypeArguments(
+            $assertions_resolver->resolveIfFalse($method_storage, $class_storage),
+            $template_result,
+            $stmt,
+        );
 
         if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
             return;
@@ -1828,6 +1871,49 @@ abstract class CallAnalyzer
             $context,
             $statements_analyzer,
         );
+    }
+
+    /**
+     * The assertions with those on a template that the receiver binds to an unknown type argument (`Handler<*>`,
+     * `Handler<covariant Node>`) made comparisons with some value of the bound that replaces the template: a value of
+     * the unknown type is of the bound, but one that is not of it may still be
+     *
+     * @param array<int, Possibilities> $assertions
+     * @return array<int, Possibilities>
+     * @psalm-capabilities read-props
+     */
+    private static function compareWithUnknownTypeArguments(
+        array $assertions,
+        TemplateResult $template_result,
+        PhpParser\Node\Expr $stmt,
+    ): array {
+        if ($template_result->star_bindings === []) {
+            return $assertions;
+        }
+
+        $comparand = '*' . (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
+
+        foreach ($assertions as $offset => $possibilities) {
+            $rules = [];
+
+            foreach ($possibilities->rule as $rule) {
+                $type = $rule->getAtomicType();
+
+                if ($type === null || !$template_result->mentionsStarBinding(new Union([$type]))) {
+                    $rules[] = $rule;
+                } elseif ($rule instanceof IsType || $rule instanceof IsIdentical) {
+                    $rules[] = new IsIdentical($type, $comparand, true);
+                } elseif ($rule instanceof IsNotType || $rule instanceof IsNotIdentical) {
+                    $rules[] = new IsNotIdentical($type, $comparand, true);
+                } else {
+                    $rules[] = $rule;
+                }
+            }
+
+            $assertions[$offset] = new Possibilities($possibilities->var_id, $rules);
+        }
+
+        return $assertions;
     }
 
     /**
@@ -2020,6 +2106,7 @@ abstract class CallAnalyzer
                                         || $assertion_rule instanceof IsNotIdentical
                                         || $assertion_rule instanceof IsLooselyEqual
                                         || $assertion_rule instanceof IsNotLooselyEqual)
+                                    && $assertion_rule->comparand === null
                                 ) {
                                     // =T and !=T compare with one value of the type T stands for, not with all of them
                                     $assertion_rule = new ($assertion_rule::class)(
@@ -2037,7 +2124,9 @@ abstract class CallAnalyzer
 
                                 $orred_rules[] = $assertion_rule;
                             }
-                        } elseif ($assertion_rule instanceof IsType) {
+                        } elseif ($assertion_rule instanceof IsType
+                            || ($assertion_rule instanceof IsIdentical && $assertion_rule->of_operands)
+                        ) {
                             $asserted_type = $context->vars_in_scope[$assertion_var_id] ?? null;
                             if ($asserted_type
                                 && !UnionTypeComparator::canExpressionTypesBeIdentical(
@@ -2060,7 +2149,7 @@ abstract class CallAnalyzer
                             // being of a union is being of one of its types, as for a union written out
                             // in the docblock, whether or not the variable is in scope yet
                             foreach ($assertion_type->getAtomicTypes() as $atomic_type) {
-                                $orred_rules[] = new IsType($atomic_type);
+                                $orred_rules[] = $assertion_rule->setAtomicType($atomic_type);
                             }
                         } elseif (isset($context->vars_in_scope[$assertion_var_id])) {
                             $asserted_type = $context->vars_in_scope[$assertion_var_id];
