@@ -856,39 +856,131 @@ final class ConstantTest extends TestCase
             ],
             'staticConstantAsTheConditionOfAMethodASubclassInherits' => [
                 'code' => '<?php
+                    /** @psalm-type Name = static::NAME */
                     class Plugin {
                         const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public function get(string|int $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+
+                        /**
+                         * @param list<string> $names
+                         * @return ($names is list<static::NAME> ? int : string)
+                         */
+                        public function inList(array $names): int|string {
+                            return $names === [static::NAME] ? 1 : "";
+                        }
+
+                        /** @return ($name is Name ? int : string) */
+                        public function alias(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+                    }
+
+                    final class Seo extends Plugin {
+                        const string NAME = "seo";
+                    }
+
+                    function check(Plugin $plugin, Seo $seo): void {
+                        $late = $plugin->get("other");
+                        /** @psalm-check-type-exact $late = int|string */
+                        $never_the_constant = $plugin->get(1);
+                        /** @psalm-check-type-exact $never_the_constant = string */
+                        $nested = $plugin->inList(["other"]);
+                        /** @psalm-check-type-exact $nested = int|string */
+                        $alias = $plugin->alias("other");
+                        /** @psalm-check-type-exact $alias = int|string */
+
+                        $exact = (new Plugin())->get("default");
+                        /** @psalm-check-type-exact $exact = int */
+                        $exact_other = (new Plugin())->get("other");
+                        /** @psalm-check-type-exact $exact_other = string */
+                        $final = $seo->get("seo");
+                        /** @psalm-check-type-exact $final = int */
+                        $final_other = $seo->get("default");
+                        /** @psalm-check-type-exact $final_other = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantOfADocblockOfAMethodWithATemplateCalledOnANewObject' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return array{static::NAME, T}
+                         */
+                        public function with(mixed $value): array {
+                            throw new Exception();
+                        }
+                    }
+
+                    function plugin(): Plugin {
+                        return new Plugin();
+                    }
+
+                    $exact = (new Plugin())->with(1);
+                    $late = plugin()->with(1);',
+                'assertions' => [
+                    '$exact===' => "list{'default', 1}",
+                    '$late===' => 'list{string, 1}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantAssertedByAMethodASubclassInherits' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(string|int $name): void {}
+
+                        /** @psalm-assert !static::NAME $name */
+                        public function reject(string $name): void {}
+
+                        /** @psalm-assert !static::NAME $name */
+                        public static function rejectStatically(string $name): void {}
 
                         /** @psalm-assert-if-true static::NAME $name */
                         public function isName(string $name): bool {
                             return $name === static::NAME;
                         }
 
-                        /** @return ($name is static::NAME ? int : string) */
-                        public function get(string $name): int|string {
-                            return $name === static::NAME ? 1 : "";
+                        public function inside(string $name): void {
+                            static::rejectStatically($name);
+                            echo $name;
                         }
                     }
 
-                    function check(Plugin $plugin, string $name): void {
+                    function accept(Plugin $plugin, string $name, string|int $mixed): void {
+                        $plugin->accept($name);
+                        /** @psalm-check-type-exact $name = string */
+                        $plugin->accept($mixed);
+                        /** @psalm-check-type-exact $mixed = string */
+                    }
+
+                    function reject(Plugin $plugin, string $name): void {
+                        $plugin->reject($name);
+                        /** @psalm-check-type-exact $name = string */
+                        echo $name;
+                    }
+
+                    function check(Plugin $plugin, bool $seo): void {
+                        $name = $seo ? "seo" : "default";
                         if ($plugin->isName($name)) {
+                            /** @psalm-check-type-exact $name = "seo"|"default" */
                             echo $name;
                         } else {
-                            /** @psalm-check-type-exact $name = string */
+                            /** @psalm-check-type-exact $name = "seo"|"default" */
                             echo $name;
                         }
-
-                        $seo = $name === "seo" ? "seo" : "default";
-                        if ($plugin->isName($seo)) {
-                            /** @psalm-check-type-exact $seo = "seo"|"default" */
-                            echo $seo;
-                        } else {
-                            /** @psalm-check-type-exact $seo = "seo"|"default" */
-                            echo $seo;
-                        }
-
-                        $got = $plugin->get("other");
-                        /** @psalm-check-type-exact $got = int|string */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5676,6 +5768,20 @@ final class ConstantTest extends TestCase
                         const FOO = A::FOO;
                     }',
                 'error_message' => 'CircularReference',
+            ],
+            'circularConstantNamedByStaticInADocblock' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = self::NAME;
+
+                        /** @return static::NAME */
+                        public function name(): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'CircularReference',
+                'error_levels' => ['MismatchingDocblockReturnType'],
+                'php_version' => '8.3',
             ],
             'cyclicConstReferenceInTernaryBranchTaken' => [
                 'code' => '<?php
