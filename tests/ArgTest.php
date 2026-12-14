@@ -405,6 +405,40 @@ final class ArgTest extends TestCase
                         return getId($counts) + (isset($checked["id"]) ? getId($checked) : 0);
                     }',
             ],
+            'nonEmptyArrayWithATruthyOffsetIsAnUnsealedShapeWithARequiredKey' => [
+                'code' => '<?php
+                    /** @param array{id: int, ...} $row */
+                    function getId(array $row): int {
+                        return $row["id"];
+                    }
+
+                    /** @param non-empty-array<string, int> $a */
+                    function truthy(array $a): int {
+                        if ($a["id"]) {
+                            return getId($a);
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param non-empty-array<string, int> $a */
+                    function negatedFalsy(array $a): int {
+                        if (!$a["id"]) {
+                            return 0;
+                        }
+
+                        return getId($a);
+                    }
+
+                    /** @param array<string, int> $a */
+                    function ofAnArrayThatMayBeEmpty(array $a): int {
+                        if ($a["id"]) {
+                            return getId($a);
+                        }
+
+                        return 0;
+                    }',
+            ],
             'arrayKeyAndNumericForTheWholeIntAndStringTypes' => [
                 'code' => '<?php
                     /** @param int|string $x */
@@ -1469,7 +1503,7 @@ final class ArgTest extends TestCase
                     function f(array $counts): int {
                         return getId($counts);
                     }',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Argument 1 of getId expects array{id: int, ...<array-key, mixed>}, but parent type non-empty-array<string, int> provided',
             ],
             'nonEmptyArrayReturnedAsAnUnsealedShapeWithARequiredKey' => [
                 'code' => '<?php
@@ -1480,28 +1514,7 @@ final class ArgTest extends TestCase
                     function f(array $counts): array {
                         return $counts;
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
-            ],
-            'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
-                'code' => '<?php
-                    /** @param array{a?: int, b?: string} $x */
-                    function g(array $x): void {}
-                    function h(array $o): void { g($o + ["a" => 1]); }',
-                'error_message' => 'MixedArgumentTypeCoercion',
-            ],
-            'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
-                'code' => '<?php
-                    /** @return array{0: string, 1?: array<int, int>} */
-                    function foo(): array {
-                        return ["test"];
-                    }
-
-                    function bar(int $first): void {
-                        echo $first;
-                    }
-
-                    bar(...foo());',
-                'error_message' => 'InvalidScalarArgument',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - The type \'non-empty-array<string, int>\' is more general than the declared return type \'array{id: int, ...<string, int>}\' for f',
             ],
             'arrayKeyForAnIntRangeOrAString' => [
                 'code' => '<?php
@@ -1546,6 +1559,20 @@ final class ArgTest extends TestCase
                         takes($n);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
+                'code' => '<?php
+                    /** @return array{0: string, 1?: array<int, int>} */
+                    function foo(): array {
+                        return ["test"];
+                    }
+
+                    function bar(int $first): void {
+                        echo $first;
+                    }
+
+                    bar(...foo());',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'unpackedShapeWithALeadingOptionalIntKeyMayPassTheNextItemInItsPlace' => [
                 'code' => '<?php
@@ -1593,6 +1620,13 @@ final class ArgTest extends TestCase
                         takes($a);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arrayUnionPassedToASealedShapeParamIsAMixedCoercion' => [
+                'code' => '<?php
+                    /** @param array{a?: int, b?: string} $x */
+                    function g(array $x): void {}
+                    function h(array $o): void { g($o + ["a" => 1]); }',
+                'error_message' => 'MixedArgumentTypeCoercion',
             ],
             'splObjectStorageSubclassKeepingTheLegacyUnserializeParameterNameIsAMismatch' => [
                 'code' => '<?php

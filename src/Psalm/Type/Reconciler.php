@@ -103,6 +103,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_any;
 use function array_intersect;
 use function array_key_first;
 use function array_keys;
@@ -903,7 +904,9 @@ class Reconciler
                 // the array has the item now
                 || $result_type->possibly_missing_offset !== $before_adjustment->possibly_missing_offset
                 // a truthy offset the array was not known to have exists
-                || ($has_truthy && !$did_type_exist && str_ends_with($key, ']'));
+                || ($has_truthy
+                    && str_ends_with($key, ']')
+                    && (!$did_type_exist || self::isOffsetOfGenericArray($key, $existing_types)));
 
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
@@ -1945,6 +1948,27 @@ class Reconciler
         }
 
         return true;
+    }
+
+    /**
+     * Whether the array an offset is read from has no keys of its own, so that it is not known to have the offset
+     *
+     * @param array<string, Union> $existing_types
+     * @psalm-external-mutation-free
+     */
+    private static function isOffsetOfGenericArray(string $key, array $existing_types): bool
+    {
+        $key_parts = self::breakUpPathIntoParts($key);
+        array_pop($key_parts);
+        array_pop($key_parts);
+        array_pop($key_parts);
+
+        $holder = $existing_types[implode('', $key_parts)] ?? null;
+
+        return $holder !== null && array_any(
+            $holder->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => $atomic instanceof TArray,
+        );
     }
 
     /**
