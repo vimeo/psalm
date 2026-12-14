@@ -6221,14 +6221,6 @@ final class CallableTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'argumentOfAnExplicitInvokeOnASignaturelessCallableObjectIsAnalyzed' => [
-                'code' => '<?php
-                    /** @param callable-object $o */
-                    function viaInvoke(object $o): void {
-                        $o->__invoke(undefined_in_explicit_form());
-                    }',
-                'error_message' => 'UndefinedFunction',
-            ],
             'invokableObjectOfAnotherSignatureGivenForAnIntersectionWithACallable' => [
                 'code' => '<?php
                     final class CountedString implements Countable {
@@ -6292,6 +6284,14 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type callable-object provided',
+            ],
+            'argumentOfAnExplicitInvokeOnASignaturelessCallableObjectIsAnalyzed' => [
+                'code' => '<?php
+                    /** @param callable-object $o */
+                    function viaInvoke(object $o): void {
+                        $o->__invoke(undefined_in_explicit_form());
+                    }',
+                'error_message' => 'UndefinedFunction',
             ],
             'interfaceAndCallableOfAnotherSignatureForACallable' => [
                 'code' => '<?php
