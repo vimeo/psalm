@@ -231,6 +231,44 @@ final class CallableTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testNonPublicCallbackGivenToAStubbedLibraryClassIsReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->addStubFile(
+            'collection.phpstub',
+            '<?php
+                namespace Lib;
+
+                final class Collection {
+                    /**
+                     * @param callable(int): int $callback
+                     * @return list<int>
+                     */
+                    public function map(callable $callback): array {}
+                }',
+        );
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                namespace App;
+
+                final class Job {
+                    /** @return list<int> */
+                    public function run(\Lib\Collection $c): array {
+                        return $c->map([$this, "double"]);
+                    }
+
+                    private function double(int $i): int {
+                        return $i * 2;
+                    }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidArgument');
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -6600,6 +6638,92 @@ final class CallableTest extends TestCase
                     }
                 }',
             ],
+            'nonPublicCallbackOfANativeClassConstructorIsCalledInTheClass' => [
+                'code' => '<?php
+                    final class Job
+                    {
+                        public function run(): void
+                        {
+                            (new Fiber([$this, "work"]))->start();
+                            $keep = new CallbackFilterIterator(new ArrayIterator([1]), [$this, "keep"]);
+                            echo iterator_count($keep);
+                            Closure::fromCallable([$this, "work"]);
+                            (new ArrayObject([2, 1]))->uasort([$this, "compare"]);
+                        }
+
+                        private function work(): void {}
+
+                        private function keep(mixed $current, mixed $key, Iterator $iterator): bool
+                        {
+                            return true;
+                        }
+
+                        private function compare(mixed $a, mixed $b): int
+                        {
+                            return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonPublicCallbackOfANativeMethodInheritedByAUserClassIsCalledInTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @extends ArrayObject<int, int>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class Sorted extends ArrayObject {}
+
+                    final class Job
+                    {
+                        public function run(Sorted $sorted): void
+                        {
+                            $sorted->uasort([$this, "compare"]);
+                        }
+
+                        private function compare(mixed $a, mixed $b): int
+                        {
+                            return 0;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nonPublicCallbackOfHeaderRegisterCallbackIsCalledInTheClass' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct() {
+                            header_register_callback(array($this, "hello"));
+                        }
+
+                        private function hello(): void {
+                            header("X-Test: hello");
+                        }
+                    }',
+            ],
+            'nonPublicCallbackOfANativeFunctionOutsideTheCallbackListIsCalledInTheClass' => [
+                'code' => '<?php
+                    final class Job
+                    {
+                        public function run(): int
+                        {
+                            return iterator_apply(new ArrayIterator([1, 2, 3]), [$this, "tick"])
+                                + iterator_apply(new ArrayIterator([1]), [self::class, "staticTick"]);
+                        }
+
+                        private function tick(): bool
+                        {
+                            return true;
+                        }
+
+                        private static function staticTick(): bool
+                        {
+                            return true;
+                        }
+                    }',
+            ],
             'callableClassConstantArrayMethodClassContextStaticNonPublic' => [
                 'code' => '<?php
                 class Foo {
@@ -8623,17 +8747,6 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
-            'privateStaticCallbackByClassStringToANativeFunctionOutsideTheNonPublicList' => [
-                'code' => '<?php
-                    final class Sorter {
-                        public function run(): void {
-                            iterator_apply(new ArrayIterator([]), [self::class, "cleanup"]);
-                        }
-
-                        private static function cleanup(): void {}
-                    }',
-                'error_message' => 'InvalidArgument',
-            ],
             'privateStaticCallbackOfASubclassByClassStringGivenToAParentMethod' => [
                 'code' => '<?php
                     class Command
@@ -9768,19 +9881,6 @@ final class CallableTest extends TestCase
                 }',
                 'error_message' => 'InvalidArgument',
             ],
-            'callableInstanceArrayMethodClassContextPhpNativeUnsupportedNonStaticNonPublic' => [
-                'code' => '<?php
-                class Foo {
-                    public function __construct() {
-                        header_register_callback(array($this, "hello"));
-                    }
-
-                    private function hello(): void {
-                        header("X-Test: hello");
-                    }
-                }',
-                'error_message' => 'InvalidArgument',
-            ],
             'callableInstanceArrayMethodOutOfClassContextNonStaticNonPublic' => [
                 'code' => '<?php
                 /**
@@ -10352,6 +10452,49 @@ final class CallableTest extends TestCase
                         private function runLoop(): void {}
                     }',
                 'error_message' => 'expects a public callable',
+            ],
+            'nonPublicCallbackGivenToANativeClassFromAnotherClass' => [
+                'code' => '<?php
+                    final class A {
+                        private function work(): void {}
+                    }
+                    final class B {
+                        public function run(A $a): void {
+                            (new Fiber([$a, "work"]))->start();
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'nonPublicCallbackGivenToANativeFunctionFromAnotherClass' => [
+                'code' => '<?php
+                    final class A {
+                        private function tick(): bool {
+                            return true;
+                        }
+                    }
+                    final class B {
+                        public function run(A $a): int {
+                            return iterator_apply(new ArrayIterator([1]), [$a, "tick"]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'nonPublicCallbackGivenToAUserFunctionFromTheClass' => [
+                'code' => '<?php
+                    function runIt(callable $callback): void {
+                        $callback();
+                    }
+
+                    final class Job {
+                        public function run(): void {
+                            runIt([$this, "work"]);
+                        }
+
+                        private function work(): void {}
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'protectedCallbackGivenToAnUnrelatedClassMethod' => [
                 'code' => '<?php
