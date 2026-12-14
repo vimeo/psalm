@@ -848,6 +848,8 @@ final class Context
 
     /**
      * The variable was bound to an unknown one: it may be bound back to what it was released from
+     *
+     * @psalm-external-mutation-free
      */
     public function forgetReleasedReferencesOf(string $var_id): void
     {
@@ -1483,26 +1485,7 @@ final class Context
      */
     public function removePossibleReference(string $remove_var_id): void
     {
-        if (isset($this->referenced_counts[$remove_var_id]) && $this->referenced_counts[$remove_var_id] > 0) {
-            // If a referenced variable goes out of scope, we need to update the references.
-            // All of the references to this variable are still references to the same value,
-            // so we pick the first one and make the rest of the references point to it.
-            $references = [];
-            foreach ($this->references_in_scope as $reference => $referenced) {
-                if ($referenced === $remove_var_id) {
-                    $references[] = $reference;
-                    unset($this->references_in_scope[$reference]);
-                }
-            }
-            assert(!empty($references));
-            $first_reference = array_shift($references);
-            if (!empty($references)) {
-                $this->referenced_counts[$first_reference] = count($references);
-                foreach ($references as $reference) {
-                    $this->references_in_scope[$reference] = $first_reference;
-                }
-            }
-        }
+        $this->detachReferencesTo($remove_var_id);
         if (isset($this->references_in_scope[$remove_var_id])) {
             $this->decrementReferenceCount($remove_var_id);
         }
@@ -1514,6 +1497,39 @@ final class Context
             $this->references_in_scope[$remove_var_id],
             $this->references_to_external_scope[$remove_var_id],
         );
+    }
+
+    /**
+     * The variable goes out of scope or is bound to something else: the references to it are still bound to each other,
+     * and to the variable it was a reference to.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function detachReferencesTo(string $var_id): void
+    {
+        if (!($this->referenced_counts[$var_id] ?? 0)) {
+            return;
+        }
+
+        $references = array_keys($this->references_in_scope, $var_id, true);
+        unset($this->referenced_counts[$var_id]);
+
+        if (!$references) {
+            return;
+        }
+
+        $referenced_id = $this->references_in_scope[$var_id] ?? null;
+
+        if ($referenced_id === null) {
+            // the first one becomes the variable the other ones reference
+            $referenced_id = array_shift($references);
+            unset($this->references_in_scope[$referenced_id]);
+        }
+
+        foreach ($references as $reference_id) {
+            $this->references_in_scope[$reference_id] = $referenced_id;
+            $this->referenced_counts[$referenced_id] = ($this->referenced_counts[$referenced_id] ?? 0) + 1;
+        }
     }
 
     /**

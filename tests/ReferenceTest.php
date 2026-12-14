@@ -2033,6 +2033,143 @@ final class ReferenceTest extends TestCase
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|int<0, 1>"],
             ],
+            'referenceSwappedTwiceInALoopWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $q = &$b;
+                    while (rand(0, 1)) {
+                        $t = &$r;
+                        $r = &$q;
+                        $q = &$t;
+                        unset($t);
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1|2"],
+            ],
+            'referenceBoundBackThroughAReferenceWhoseTargetWasUnsetWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $s = &$q;
+                        unset($q);
+                        $r = &$s;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackThroughAReferenceWhoseTargetWasReboundWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $s = &$q;
+                        $q = &$b;
+                        $r = &$s;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackThroughAReferenceWhoseTargetWasBoundToACallWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    function &same(int &$i): int {
+                        return $i;
+                    }
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $q = &$a;
+                        $s = &$q;
+                        $q = &same($b);
+                        $r = &$s;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundToTheItemsOfAForeachWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $l = [1];
+                        $l[0] = &$a;
+                        foreach ($l as &$r) {
+                            echo 1;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundToADestructuredItemWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        $l = [1];
+                        $l[0] = &$a;
+                        [&$r] = $l;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'variableReboundInEveryBranchIsNotWrittenToThroughTheReferencesToIt' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $a = &$b;
+                    } else {
+                        $a = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "2"],
+            ],
+            'referenceReboundInTheLeftOperandOfAnOrDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $c = rand(0, $r = &$b) || rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "1"],
+            ],
             'referenceReboundInALoopThatMayNotRunWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;

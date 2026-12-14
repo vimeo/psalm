@@ -245,6 +245,7 @@ final class LoopAnalyzer
 
             if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
                 $loop_scope->keepReleasedReferences($continue_context->released_references);
+                $loop_scope->references_in_scope_at_exits[] = $continue_context->references_in_scope;
             }
         } else {
             $original_parent_context = clone $loop_parent_context;
@@ -590,6 +591,7 @@ final class LoopAnalyzer
 
                 if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
                     $loop_scope->keepReleasedReferences($continue_context->released_references);
+                    $loop_scope->references_in_scope_at_exits[] = $continue_context->references_in_scope;
                 }
 
                 // if there are no changes to the types, no need to re-examine
@@ -877,13 +879,9 @@ final class LoopAnalyzer
         $loop_nodes = [...$pre_conditions, ...$stmts, ...$post_expressions];
 
         // the body is analysed in the continue context: the loop context does not get what it rebinds
-        if (!$does_always_break) {
-            $loop_parent_context->detachReferencesReboundIn($continue_context, $statements_analyzer, $loop_nodes);
-        }
-
-        foreach ($loop_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
+        foreach ($loop_scope->references_in_scope_at_exits as $references_in_scope_at_exit) {
             $loop_parent_context->detachReferencesReboundWhere(
-                $references_in_scope_at_break,
+                $references_in_scope_at_exit,
                 $statements_analyzer,
                 $loop_nodes,
             );
