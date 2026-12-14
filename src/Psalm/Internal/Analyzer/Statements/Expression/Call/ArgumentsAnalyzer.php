@@ -1003,9 +1003,9 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * Whether a closure, or an array literal holding closures, can be analysed after the arguments written after it.
-     * Building a closure that captures by reference defines the variable (`use (&$n)`), and another item may assign
-     * one, which a later argument may read: it keeps its place.
+     * Whether the argument is a closure, or an array literal of closures and constants, that can be analysed after the
+     * arguments written after it. Building a closure that captures by reference defines the variable (`use (&$n)`),
+     * which a later argument may read, and a later argument may change what another item reads: they keep their place.
      */
     private static function mayBeAnalyzedAfterOtherArguments(PhpParser\Node\Expr $expr): bool
     {
@@ -1018,34 +1018,27 @@ final class ArgumentsAnalyzer
             return !$expr->getDocComment();
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\Array_) {
-            return array_all(
+        return $expr instanceof PhpParser\Node\Expr\Array_
+            && array_all(
                 $expr->items,
-                static fn(PhpParser\Node\ArrayItem $item): bool => !$item->byRef
-                    && ($item->key === null || self::mayBeAnalyzedAfterOtherArguments($item->key))
-                    && self::mayBeAnalyzedAfterOtherArguments($item->value),
+                static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                    && ($item->key === null || self::isConstant($item->key))
+                    && (self::isConstant($item->value) || self::mayBeAnalyzedAfterOtherArguments($item->value)),
             );
-        }
-
-        // a call may write its arguments by reference
-        return !self::holdsAssignmentOrClosure($expr)
-            && (new PhpParser\NodeFinder())->findFirstInstanceOf($expr, PhpParser\Node\Expr\CallLike::class) === null;
     }
 
-    private static function holdsAssignmentOrClosure(PhpParser\Node\Expr $expr): bool
+    /**
+     * @psalm-pure
+     */
+    private static function isConstant(PhpParser\Node\Expr $expr): bool
     {
-        return (new PhpParser\NodeFinder())->findFirst(
-            $expr,
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
-                || $node instanceof PhpParser\Node\Expr\AssignOp
-                || $node instanceof PhpParser\Node\Expr\AssignRef
-                || $node instanceof PhpParser\Node\Expr\PreInc
-                || $node instanceof PhpParser\Node\Expr\PreDec
-                || $node instanceof PhpParser\Node\Expr\PostInc
-                || $node instanceof PhpParser\Node\Expr\PostDec
-                || $node instanceof PhpParser\Node\Expr\Closure
-                || $node instanceof PhpParser\Node\Expr\ArrowFunction,
-        ) !== null;
+        return $expr instanceof PhpParser\Node\Scalar\String_
+            || $expr instanceof PhpParser\Node\Scalar\Int_
+            || $expr instanceof PhpParser\Node\Scalar\Float_
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+                && $expr->class instanceof PhpParser\Node\Name
+                && $expr->name instanceof PhpParser\Node\Identifier;
     }
 
     /**
@@ -1173,16 +1166,7 @@ final class ArgumentsAnalyzer
             return is_string($expr->name) ? $context->vars_in_scope['$' . $expr->name] ?? null : null;
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
-            return ConstFetchAnalyzer::getConstType(
-                $statements_analyzer,
-                $expr->name->toString(),
-                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
-                $context,
-            );
-        }
-
-        return SimpleTypeInferer::infer(
+        $type = SimpleTypeInferer::infer(
             $statements_analyzer->getCodebase(),
             new NodeDataProvider(),
             $expr,
@@ -1191,6 +1175,17 @@ final class ArgumentsAnalyzer
             null,
             $context->self,
         );
+
+        if ($type === null && $expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            return ConstFetchAnalyzer::getConstType(
+                $statements_analyzer,
+                $expr->name->toString(),
+                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
+                $context,
+            );
+        }
+
+        return $type;
     }
 
     /**
@@ -1217,8 +1212,8 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * Without the shapes a literal value of the array is not one of: `['type' => 'b', 'cb' => fn($x) => ...]` is not
-     * an `array{type: 'a', cb: callable(int): void}`
+     * Without the shapes the array can't be one of, given the values known before it is analysed:
+     * `['type' => 'b', 'cb' => fn($x) => ...]` is not an `array{type: 'a', cb: callable(int): void}`
      *
      * @param array<int, Union> $key_types
      * @param list<TKeyedArray|TArray|TIterable> $array_types
@@ -1248,7 +1243,7 @@ final class ArgumentsAnalyzer
 
             $value_type = self::inferTypeBeforeAnalysis($statements_analyzer, $context, $value);
 
-            if ($value_type === null || !$value_type->allLiterals()) {
+            if ($value_type === null || $value_type->hasMixed()) {
                 continue;
             }
 
@@ -1260,7 +1255,9 @@ final class ArgumentsAnalyzer
                         $codebase,
                         $value_type,
                         $array_type->properties[$key],
-                    ),
+                    )
+                    // an int is accepted for a float
+                    || UnionTypeComparator::isContainedBy($codebase, $value_type, $array_type->properties[$key]),
             ));
         }
 
@@ -1283,7 +1280,6 @@ final class ArgumentsAnalyzer
      * The type the arrays have at a key, null when they have none there or when it may be anything
      *
      * @param list<TKeyedArray|TArray|TIterable> $array_types
-     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getExpectedItemType(Codebase $codebase, array $array_types, Union $key_type): ?Union
     {
@@ -1367,7 +1363,18 @@ final class ArgumentsAnalyzer
             return true;
         }
 
-        return self::holdsAssignmentOrClosure($arg->value);
+        return (new PhpParser\NodeFinder())->findFirst(
+            $arg->value,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
+                || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\AssignRef
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
+                || $node instanceof PhpParser\Node\Expr\Closure
+                || $node instanceof PhpParser\Node\Expr\ArrowFunction,
+        ) !== null;
     }
 
     /**
@@ -1765,12 +1772,15 @@ final class ArgumentsAnalyzer
             return;
         }
 
-        $typed_closures = self::getClosuresWithExpectedType(
-            $statements_analyzer,
-            $context,
-            $arg->value,
-            $typed_replaced_type,
-        );
+        // both are the same unless `static` is in the type
+        $typed_closures = $typed_replaced_type === $untyped_replaced_type
+            ? []
+            : self::getClosuresWithExpectedType(
+                $statements_analyzer,
+                $context,
+                $arg->value,
+                $typed_replaced_type,
+            );
 
         foreach (self::getClosuresWithExpectedType(
             $statements_analyzer,
