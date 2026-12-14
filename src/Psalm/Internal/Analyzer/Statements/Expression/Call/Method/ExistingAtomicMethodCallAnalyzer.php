@@ -72,6 +72,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
      * @param  list<MethodIdentifier> $intersection_method_ids the method as the other members of an intersection
      *                                                         receiver declare it
      * @param  ?non-empty-list<Union> $mixin_user_type_params the template params of `$mixin_user_class` on the receiver
+     * @param  bool $runs_on_mixin the method runs on the object as the mixin, not through the __call() of the class
+     *                             using the mixin
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -90,6 +92,7 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         ?string $mixin_user_class = null,
         array $intersection_method_ids = [],
         ?array $mixin_user_type_params = null,
+        bool $runs_on_mixin = false,
     ): Union {
         $fq_class_name = $lhs_type_part->value;
 
@@ -372,11 +375,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $lhs_type_part,
             $static_type,
             $args,
-            $result,
             $template_result,
             $overload,
             $premixin_type_params,
         );
+
+        // set here rather than in fetch(), whose early returns (e.g. for a return type provider) would skip it
+        if (!$is_first_class_callable && $codebase->methods->getMethodReturnsByRef($method_id)) {
+            $result->returns_by_ref = true;
+        }
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
@@ -503,21 +510,46 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if (!$context->collect_initializations) {
-                // a method of a mixin runs through the __call() of the class using the mixin
-                $magic_method_id = $mixin_user_class !== null
-                    ? $codebase->methods->getDeclaringMethodId(new MethodIdentifier($mixin_user_class, '__call'))
-                    : null;
-                $purity_method_storage = $method_storage;
-                $purity_class_storage = $class_storage;
+            // a method of a mixin runs through the __call() of the class using the mixin
+            $magic_method_id = $mixin_user_class !== null
+                ? $codebase->methods->getDeclaringMethodId(new MethodIdentifier($mixin_user_class, '__call'))
+                : null;
+            $purity_method_storage = $method_storage;
+            $purity_class_storage = $class_storage;
+            $purity_class_template_params = $class_template_params ?? [];
 
-                if ($magic_method_id !== null && $mixin_user_class !== null) {
-                    $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
-                    $purity_method_storage->setParams($method_storage->params);
-                    $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
-                    $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
-                }
+            if ($magic_method_id !== null && $mixin_user_class !== null) {
+                $purity_method_storage = clone $codebase->methods->getStorage($magic_method_id);
+                $purity_method_storage->setParams($method_storage->params);
+                $purity_method_storage->purity_from_templates = $method_storage->purity_from_templates;
+                $purity_class_storage = $codebase->classlike_storage_provider->get($mixin_user_class);
+                $purity_class_template_params = ClassTemplateParamCollector::addMagicCallParams(
+                    $codebase,
+                    $purity_class_template_params,
+                    $purity_class_storage,
+                    $mixin_user_type_params !== null
+                        ? new TGenericObject($purity_class_storage->name, $mixin_user_type_params)
+                        : new TNamedObject($purity_class_storage->name),
+                    $lhs_var_id === '$this',
+                );
+            }
 
+            if ($context->collect_initializations) {
+                MethodCallPurityAnalyzer::analyzeMemoization(
+                    $statements_analyzer,
+                    $codebase,
+                    $stmt,
+                    $lhs_var_id,
+                    $method_id,
+                    $purity_method_storage,
+                    $purity_class_storage,
+                    $context,
+                    $codebase->config,
+                    $result,
+                    $template_result,
+                    $purity_class_template_params,
+                );
+            } else {
                 MethodCallPurityAnalyzer::analyze(
                     $statements_analyzer,
                     $codebase,
@@ -531,7 +563,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                     $codebase->config,
                     $result,
                     $template_result,
-                    $class_template_params ?? [],
+                    $purity_class_template_params,
+                    $runs_on_mixin,
                 );
             }
 
@@ -545,18 +578,6 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
                 foreach ($method_storage->params as $param) {
                     $has_variadic_param = $has_variadic_param || $param->is_variadic;
-                }
-
-                for ($i = count($args), $j = count($method_storage->params); $i < $j; ++$i) {
-                    $param = $method_storage->params[$i];
-
-                    if (!$param->is_optional
-                        && !$param->is_variadic
-                        && !$in_call_map
-                    ) {
-                        $result->too_few_arguments = true;
-                        $result->too_few_arguments_method_ids[] = $declaring_method_id ?? $method_id;
-                    }
                 }
 
                 if ($has_variadic_param || count($method_storage->params) >= count($args) || $in_call_map) {

@@ -9,6 +9,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -587,11 +588,20 @@ final class ArrayFunctionArgumentsAnalyzer
                     return false;
                 }
 
+                $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
+
+                if ($arg_value_type && $arg->unpack) {
+                    $arg_value_type = ArrayAnalyzer::getUnpackedType(
+                        $statements_analyzer->getCodebase(),
+                        $arg_value_type,
+                    );
+                }
+
                 // array_push() adds at the end of a list, so the items it already has keep their offsets
                 if ($method_id === 'array_push' && ($objectlike_list || $is_empty_array)) {
                     $objectlike_list = self::appendToList(
                         $objectlike_list,
-                        $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed(),
+                        $arg_value_type ?? Type::getMixed(),
                         $arg->unpack,
                     );
                     $is_empty_array = !$objectlike_list;
@@ -610,8 +620,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 }
 
                 // a value of unknown type still goes to the front of a list, which stays a list
-                if ((!($arg_value_type = $statements_analyzer->node_data->getType($arg->value))
-                        || $arg_value_type->hasMixed())
+                if ((!$arg_value_type || $arg_value_type->hasMixed())
                     && !(($objectlike_list || ($is_empty_array && !$unpacked_args)) && !$arg->unpack)
                 ) {
                     $by_ref_type = Type::combineUnionTypes(
@@ -778,8 +787,10 @@ final class ArrayFunctionArgumentsAnalyzer
                     $array_type = Type::getListAtomic($array_type->type_params[1]);
                 }
             } elseif ($array_type instanceof TNonEmptyArray) {
-                // removing elements can leave none, only a non-empty replacement makes the result non-empty
-                $array_type = new TArray($array_type->type_params);
+                $array_type = isset($args[3])
+                    ? new TNonEmptyArray($array_type->type_params)
+                    // removing elements can leave none
+                    : new TArray($array_type->type_params);
             }
         }
         $offset_arg = $args[1]->value;
