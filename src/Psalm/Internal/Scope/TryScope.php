@@ -115,13 +115,15 @@ final class TryScope
      */
     public function addChanges(Context $context): void
     {
-        $this->item_writes[] = $context->getItemWrites();
+        $item_writes = $context->getItemWrites();
 
-        foreach ($context->parent_remove_vars as $var_id => $stamp) {
-            $this->parent_remove_vars[$var_id] = max($stamp, $this->parent_remove_vars[$var_id] ?? 0);
+        for ($try_scope = $this; $try_scope !== null; $try_scope = $try_scope->outer) {
+            $try_scope->item_writes[] = $item_writes;
+
+            foreach ($context->parent_remove_vars as $var_id => $stamp) {
+                $try_scope->parent_remove_vars[$var_id] = max($stamp, $try_scope->parent_remove_vars[$var_id] ?? 0);
+            }
         }
-
-        $this->outer?->addChanges($context);
     }
 
     /**

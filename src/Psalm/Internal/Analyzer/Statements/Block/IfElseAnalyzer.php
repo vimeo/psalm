@@ -623,7 +623,6 @@ final class IfElseAnalyzer
         );
     }
 
-
     /**
      * Whether a branch that no longer has the variable forgot it since the stamps $parent_remove_vars were taken: it
      * changed something the variable depends on (its variable, a key), or forgot it after a call. A variable it unset

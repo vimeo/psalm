@@ -6608,12 +6608,27 @@ final class ArrayAssignmentTest extends TestCase
                         $seen_in_an_iteration = $in_an_iteration;
                         $in_an_iteration[$j] = (bool) rand(0, 1);
                     }
+
+                    $in_the_condition_of_a_for = [];
+                    $in_the_condition_of_a_for[trim($k)] = true;
+                    for ($i = 0; $in_the_condition_of_a_for[trim($j)] = $i < 3; $i++) {
+                        $in_the_condition_of_a_for[trim($k)] = true;
+                    }
+                    $in_the_condition_of_a_for[trim($k)] = 's';
+
+                    $in_the_condition_of_a_do_while = [];
+                    do {
+                        $in_the_condition_of_a_do_while[trim($k)] = true;
+                    } while ($in_the_condition_of_a_do_while[trim($j)] = (bool) rand(0, 1));
+                    $in_the_condition_of_a_do_while[trim($k)] = 's';
                 PHP,
                 'assertions' => [
                     '$break_through_a_finally===' => 'non-empty-array<string, bool>',
                     '$by_reference===' => 'non-empty-array<string, bool>',
                     '$sub_array_by_reference===' => 'array{a: non-empty-array<string, bool>}',
                     '$seen_in_an_iteration===' => 'array<string, bool>',
+                    '$in_the_condition_of_a_for===' => 'non-empty-array<string, \'s\'|bool>',
+                    '$in_the_condition_of_a_do_while===' => 'non-empty-array<string, \'s\'|bool>',
                 ],
             ],
             'nestedWritesAroundALoopOrASwitchThatWritesToTheSameItemKeepTheirKeysDefined' => [
@@ -6690,6 +6705,54 @@ final class ArrayAssignmentTest extends TestCase
                         }
                         foreach ($items as $item) {
                             echo $item['y'];
+                        }
+                    }
+
+                    /** @param list<string> $keys */
+                    function afterAForThatAlwaysRuns(array $keys): void {
+                        $items = [];
+                        foreach ($keys as $k) {
+                            $items[$k] = ['total' => 0, 'months' => []];
+                            for ($month = 1; $month <= 12; $month++) {
+                                $items[$k]['months'][$month] = 0;
+                            }
+                            $items[$k]['label'] = $k;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['total'] . $item['label'];
+                        }
+                    }
+
+                    /** @param list<string> $keys */
+                    function afterAWhileThatAlwaysRuns(array $keys): void {
+                        $items = [];
+                        foreach ($keys as $k) {
+                            $n = 3;
+                            while ($n > 0) {
+                                $items[$k]['t'][] = $n;
+                                $n--;
+                            }
+                            $items[$k]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo count($item['t']) + $item['y'];
+                        }
+                    }
+
+                    /** @param list<string> $keys */
+                    function afterAWhileLeftByABreak(array $keys): void {
+                        $items = [];
+                        foreach ($keys as $k) {
+                            while (true) {
+                                $items[$k]['t'] = random_int(0, 9);
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                            }
+                            $items[$k]['y'] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item['t'] + $item['y'];
                         }
                     }
 

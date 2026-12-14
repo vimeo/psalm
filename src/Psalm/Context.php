@@ -1815,6 +1815,7 @@ final class Context
      * @internal
      * @param list<array{array<string, array{Union, string}>, array<string, Union>}> $paths see getItemWrites()
      * @param array<string, Union> $vars_before the variables where the paths start
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function mergeItemWrites(array $paths, array $vars_before, Codebase $codebase): void
     {
@@ -2419,8 +2420,6 @@ final class Context
     {
         foreach ($parent_remove_vars as $var_id => $stamp) {
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
-                $this->forgetArrayBeforeItemWrites($var_id);
-
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } else {

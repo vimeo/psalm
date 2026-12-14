@@ -129,7 +129,6 @@ final class LoopAnalyzer
 
         $pre_condition_clauses = [];
 
-
         $inner_do_context = null;
 
         // the variables evaluating the condition writes, with what they hold once it is evaluated
@@ -434,6 +433,8 @@ final class LoopAnalyzer
                     $has_changes = true;
                 }
 
+                $has_changed_items = false;
+
                 // the pass took the other items of an array to be as they were where it started
                 foreach ($items_at_pass_start as $item_var_id => [$array_before, $array_var_id]) {
                     $array_before_at_end = $item_writes_at_end[0][$item_var_id][0]
@@ -445,9 +446,13 @@ final class LoopAnalyzer
                             !== $array_before->getId()
                     ) {
                         $changed_item_var_ids[$item_var_id] = ($changed_item_var_ids[$item_var_id] ?? 0) + 1;
-                        $has_changes = true;
-                        ++$max_passes;
+                        $has_changed_items = true;
                     }
+                }
+
+                if ($has_changed_items) {
+                    $has_changes = true;
+                    ++$max_passes;
                 }
 
                 $parent_remove_vars_before_pass = $pre_loop_context->parent_remove_vars;
@@ -1457,6 +1462,8 @@ final class LoopAnalyzer
             throw new UnexpectedValueException('There should be an inner loop context');
         }
 
+        $item_writes = $context->getItemWrites();
+
         $always_enters_loop = $while_true
             || self::doesEnterLoop($statements_analyzer, $stmt, $init_var_types)
             || self::isConditionTrueOnEntry(
@@ -1513,6 +1520,8 @@ final class LoopAnalyzer
                     $is_only_left_by_the_condition,
                 );
             }
+
+            $context->mergeItemWrites([$item_writes], [], $codebase);
         }
 
         $for_context->loop_scope = null;
