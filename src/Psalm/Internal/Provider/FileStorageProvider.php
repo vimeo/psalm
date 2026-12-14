@@ -155,7 +155,7 @@ final class FileStorageProvider
      * @param array<lowercase-string, FileStorage> $earlier the storages from before the scanning processes started
      * @param array<string, FileStorage> $earlier_new the new ones among them
      * @param array<string, string> $scanned_files the paths of the scanned files as keys, in the order of the scan
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public function orderScanned(array $earlier, array $earlier_new, array $scanned_files): void
     {
