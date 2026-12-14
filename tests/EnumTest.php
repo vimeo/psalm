@@ -1254,6 +1254,10 @@ final class EnumTest extends TestCase
                         return $l->label;
                     }
 
+                    function viaMagicOnUnitEnum(Magic&UnitEnum $l): mixed {
+                        return $l->label;
+                    }
+
                     /**
                      * @template T of object
                      * @param HasLabel&T $l
@@ -1263,6 +1267,17 @@ final class EnumTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnInterfaceExtendingBackedEnumWrittenInAnotherCase' => [
+                'code' => '<?php
+                    interface Labelled extends backedenum {}
+
+                    function f(Labelled $l): int|string {
+                        return $l->value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidClass'],
                 'php_version' => '8.1',
             ],
             'allowPropertiesOnIntersectionsWithEnumInterfaces' => [
@@ -1735,7 +1750,7 @@ final class EnumTest extends TestCase
                     function f(UnitEnum $u): mixed {
                         return $u->value;
                     }',
-                'error_message' => 'UndefinedPropertyFetch',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Instance property UnitEnum::$value is not defined',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -1746,7 +1761,7 @@ final class EnumTest extends TestCase
                     function f(HasLabel $l): mixed {
                         return $l->label;
                     }',
-                'error_message' => 'UndefinedPropertyFetch',
+                'error_message' => 'UndefinedPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32 - Instance property HasLabel::$label is not defined',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
