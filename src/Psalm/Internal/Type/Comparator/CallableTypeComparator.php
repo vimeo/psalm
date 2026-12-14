@@ -143,6 +143,20 @@ final class CallableTypeComparator
 
         $input_variadic_param_idx = null;
 
+        // Unlike user-defined closures, first-class builtins reject excess arguments.
+        if ($input_type_part instanceof TClosure
+            && $input_type_part->callable_id !== null
+            && $input_type_part->params !== null
+            && $container_type_part->params !== null
+            && $container_type_part->params !== []
+            && (count($container_type_part->params) > count($input_type_part->params)
+                || end($container_type_part->params)->is_variadic)
+            && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
+            && InternalCallMapHandler::inCallMap($input_type_part->callable_id)
+        ) {
+            return false;
+        }
+
         if ($input_type_part->params !== null && $container_type_part->params !== null) {
             foreach ($input_type_part->params as $i => $input_param) {
                 $container_param = null;
