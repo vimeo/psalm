@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
-use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
@@ -220,36 +220,20 @@ final class TemplateResult
     }
 
     /**
-     * The templates of a type that the receiver bound to an unknown type argument, by name and defining class
+     * Whether the receiver bound a template to a type argument that is not known
      *
-     * @param bool $with_contravariant whether those bound to a `contravariant` argument count
-     * @return array<string, true>
+     * @param bool $with_contravariant whether a `contravariant` argument counts
      * @psalm-mutation-free
      */
-    public function getStarTemplates(Union $type, bool $with_contravariant): array
+    public function isBoundToUnknownType(TTemplateParam $template, bool $with_contravariant): bool
     {
-        if ($this->star_bindings === []) {
-            return [];
-        }
+        $binding = $this->star_bindings[$template->param_name][$template->defining_class] ?? null;
 
-        $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($type->getAtomicTypes());
-        $star_templates = [];
-
-        foreach ($collector->getTemplateTypes() as $template) {
-            $binding = $this->star_bindings[$template->param_name][$template->defining_class] ?? null;
-
-            // a template standing for a type that wraps one has input bounds too
-            if ($binding !== null
-                && ($with_contravariant
-                    || $binding !== true
-                    || !isset($this->star_input_bounds[$template->param_name][$template->defining_class]))
-            ) {
-                $star_templates[$template->param_name . ':' . $template->defining_class] = true;
-            }
-        }
-
-        return $star_templates;
+        // a template standing for a type that wraps one has input bounds too
+        return $binding !== null
+            && ($with_contravariant
+                || $binding !== true
+                || !isset($this->star_input_bounds[$template->param_name][$template->defining_class]));
     }
 
     /**

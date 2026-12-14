@@ -20,8 +20,8 @@ final class IsType extends Assertion
 {
     use UnserializeMemoryUsageSuppressionTrait;
     /**
-     * @param ?string $comparand the check that says the value is of a type within $type that is not known (the `T` of
-     *  a `Handler<covariant Node>`), null when $type is the type checked: the negation says nothing then
+     * @param ?string $comparand when set, the check that says the value is of some unknown type within $type (the `T`
+     *  of a `Handler<covariant Node>`): not being of it says nothing
      */
     public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
     {

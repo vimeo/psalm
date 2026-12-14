@@ -1237,6 +1237,9 @@ final class StarProjectionTest extends TestCase
                     interface Handler {
                         /** @psalm-assert-if-true T $node */
                         public function supports(Node $node): bool;
+
+                        /** @psalm-assert-if-true !T $node */
+                        public function refuses(Node $node): bool;
                     }
 
                     /** @param Handler<*> $handler */
@@ -1258,6 +1261,13 @@ final class StarProjectionTest extends TestCase
                             /** @psalm-check-type-exact $node = Leaf */
                         } else {
                             /** @psalm-check-type-exact $node = Branch|Leaf */
+                        }
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function doesNotRefuse(Leaf|Branch $node, Handler $handler): void {
+                        if (!$handler->refuses($node)) {
+                            /** @psalm-check-type-exact $node = Leaf */
                         }
                     }',
                 'assertions' => [],
@@ -1565,6 +1575,88 @@ final class StarProjectionTest extends TestCase
                     /** @param Option<*> $option */
                     function none(Option $option): ?None {
                         return $option->isSome() ? null : $option;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentAssertedOnAnInheritedMemberIsItsOwn' => [
+                'code' => '<?php
+                    /** @template U of object */
+                    abstract class Base {
+                        /** @var U|null */
+                        public ?object $value = null;
+
+                        /** @psalm-assert-if-true U $this->get() */
+                        abstract public function hasGet(): bool;
+
+                        /**
+                         * @return U|null
+                         * @psalm-mutation-free
+                         */
+                        abstract public function get(): ?object;
+                    }
+
+                    /**
+                     * @template K
+                     * @template T of object
+                     * @extends Base<T>
+                     * @property-read T|null $magic
+                     */
+                    final class Child extends Base {
+                        /** @var K|null */
+                        public mixed $key = null;
+
+                        /** @psalm-assert-if-true T $this->value */
+                        public function has(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** @psalm-assert-if-true T $this->magic */
+                        public function hasMagic(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /** @psalm-assert-if-true T $this->key */
+                        public function keyIsValue(): bool {
+                            return $this->key === $this->value;
+                        }
+
+                        public function hasGet(): bool {
+                            return $this->value !== null;
+                        }
+
+                        /**
+                         * @return T|null
+                         * @psalm-mutation-free
+                         */
+                        public function get(): ?object {
+                            return $this->value;
+                        }
+
+                        public function __get(string $name): mixed {
+                            return $this->value;
+                        }
+                    }
+
+                    /** @param Child<covariant object, *> $child */
+                    function f(Child $child): void {
+                        if (!$child->has()) {
+                            $value = $child->value;
+                            /** @psalm-check-type-exact $value = null */
+                        }
+                        if (!$child->hasGet()) {
+                            $got = $child->get();
+                            /** @psalm-check-type-exact $got = null */
+                        }
+                        if (!$child->hasMagic()) {
+                            $magic = $child->magic;
+                            /** @psalm-check-type-exact $magic = null */
+                        }
+                        if (!$child->keyIsValue()) {
+                            $key = $child->key;
+                            /** @psalm-check-type-exact $key = null|object */
+                        }
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
