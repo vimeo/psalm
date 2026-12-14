@@ -69,8 +69,6 @@ final class MixinLookup
     /**
      * @param Closure(ClassLikeStorage): bool $has_member whether a mixin class has the member
      * @param bool $self_call whether the receiver is `$this`, whose templates stay unbound
-     * @param ?Atomic $unbound_receiver the receiver without the template params a `@mixin T` is looked up through
-     *     when the receiver binds `T` to what doesn't have the member, as `class-string<Host<A|B>>` does
      * @return array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam}|null
      *     the mixin with the member, bound for the receiver, its storage, and the mixin, as declared, of the class
      *     or of its traits or parent classes the member was reached through
@@ -81,7 +79,6 @@ final class MixinLookup
         Atomic $receiver,
         Closure $has_member,
         bool $self_call = false,
-        ?Atomic $unbound_receiver = null,
     ): ?array {
         $ancestors = [];
         $seen_scopes = [];
@@ -97,7 +94,6 @@ final class MixinLookup
             $seen_scopes,
             $looked_up,
             [],
-            $unbound_receiver,
         );
     }
 
@@ -152,7 +148,6 @@ final class MixinLookup
         array &$seen_scopes,
         array &$looked_up,
         array $path,
-        ?Atomic $unbound_receiver = null,
     ): ?array {
         $looked_up[$receiver->getId()] = true;
         $path[strtolower($storage->name)][] = $receiver;
@@ -184,19 +179,20 @@ final class MixinLookup
                     continue;
                 }
 
-                $mixin_receivers = $mixin instanceof TTemplateParam && $unbound_receiver !== null
-                    ? [$receiver, $unbound_receiver]
-                    : [$receiver];
+                // a `@mixin T` the receiver binds to what doesn't have the member (`Host<A|B>`, `Host<Tagged&Reader>`)
+                // is looked up through T's bound next, at its place among the mixins
+                $through_bounds = $mixin instanceof TTemplateParam ? [false, true] : [false];
 
-                foreach ($mixin_receivers as $mixin_receiver) {
+                foreach ($through_bounds as $through_bound) {
                     $bound_mixin = self::bind(
                         $codebase,
                         $mixin,
                         $scope,
                         $self_storage,
                         $storage,
-                        $mixin_receiver,
+                        $receiver,
                         $self_call,
+                        $through_bound,
                     );
 
                     if ($bound_mixin === null) {
@@ -291,6 +287,8 @@ final class MixinLookup
      * that is not a single class.
      *
      * @param ClassLikeStorage $self_storage the class declaring the mixin, or using the trait declaring it
+     * @param bool $through_bound whether a `@mixin T` is bound to T's bound instead of to the type the receiver gives
+     *     T
      */
     private static function bind(
         Codebase $codebase,
@@ -300,6 +298,7 @@ final class MixinLookup
         ClassLikeStorage $storage,
         Atomic $receiver,
         bool $self_call,
+        bool $through_bound = false,
     ): ?TNamedObject {
         if ($mixin instanceof TTemplateParam) {
             try {
@@ -330,8 +329,10 @@ final class MixinLookup
                 return null;
             }
 
+            // the bound may name other templates of the class, which the receiver binds (`Coll<V>` of a
+            // `Host<int, IntColl|IntColl2>`)
             $bound_mixin = TemplateInferredTypeReplacer::replace(
-                new Union([$mixin]),
+                $through_bound ? $mixin->as : new Union([$mixin]),
                 new TemplateResult([], $template_params),
                 $codebase,
             );
