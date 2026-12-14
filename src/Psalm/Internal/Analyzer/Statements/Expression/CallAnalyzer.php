@@ -1124,7 +1124,9 @@ abstract class CallAnalyzer
         }
 
         if ($class_arg instanceof PhpParser\Node\Scalar\String_) {
-            return [preg_replace('/^\\\/', '', $class_arg->value, 1) . '::' . $method_name_arg->value];
+            $class_name = (string) preg_replace('/^\\\/', '', $class_arg->value, 1);
+
+            return $class_name === '' ? [] : [$class_name . '::' . $method_name_arg->value];
         }
 
         if ($class_arg instanceof PhpParser\Node\Expr\ClassConstFetch
