@@ -46,6 +46,7 @@ use function substr;
  *   the call, and the sink then depends on its site.
  *
  * @internal
+ * @psalm-capabilities read-props|write-this-props|write-refs
  */
 final class HardcodedSecretReach
 {
