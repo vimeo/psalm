@@ -809,12 +809,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 ))->traverse($return_type_candidate);
             }
 
-            $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
                 $return_type_candidate,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
-                $codebase,
+                $overload,
                 $class_storage,
             );
 

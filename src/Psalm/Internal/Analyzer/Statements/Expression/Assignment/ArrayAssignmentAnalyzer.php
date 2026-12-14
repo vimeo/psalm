@@ -2819,11 +2819,13 @@ final class ArrayAssignmentAnalyzer
             }
             if ($new_child_type->hasNull()
                 || $new_child_type->possibly_undefined
+                || $new_child_type->possibly_undefined_from_try
                 || $new_child_type->possibly_missing_offset
             ) {
                 $new_child_type = $new_child_type->getBuilder();
                 $new_child_type->removeType('null');
                 $new_child_type->possibly_undefined = false;
+                $new_child_type->possibly_undefined_from_try = false;
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
