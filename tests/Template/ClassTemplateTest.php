@@ -7752,6 +7752,33 @@ final class ClassTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'indexedAccessOfClassTemplatesKeepsItsTypeAfterAConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        /** @return Values[Key] */
+                        public function get() {
+                            $v = $this->values[$this->key];
+                            if ($v === "") {
+                                echo "empty";
+                            }
+
+                            return $v;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templateOfANullableOrFalsableBoundIsWithinTheNullableOrFalsableType' => [
                 'code' => '<?php
                     /**

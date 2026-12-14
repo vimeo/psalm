@@ -156,6 +156,40 @@ final class KeyOfTemplateTest extends TestCase
                         return "x" . (string) $t[$k];
                     }',
             ],
+            'itemOfATemplateAtATemplateKeyOfItKeepsItsTypeAfterAConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function truthy(array $t, string $k) {
+                        $x = $t[$k];
+                        if ($x) {
+                            echo "set";
+                        }
+
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of array<string, string>
+                     * @template K of key-of<T>
+                     * @param T $t
+                     * @param K $k
+                     * @return T[K]
+                     */
+                    function emptiness(array $t, string $k) {
+                        $x = $t[$k];
+                        if (empty($x)) {
+                            echo "empty";
+                        }
+
+                        return $x;
+                    }',
+            ],
             'offsetOfAnItemOfATemplateAtATemplateKeyOfIt' => [
                 'code' => '<?php
                     /**
