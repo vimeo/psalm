@@ -109,11 +109,30 @@ final class ConstantTypeResolver
             $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, true, null);
 
             if ($found_type) {
-                return $found_type->getSingleAtomic();
+                return self::getAtomicOfConstantType($found_type);
             }
         }
 
         return new TMixed;
+    }
+
+    /**
+     * A constant of several types is not any of its literals: an operation on its first one would be wrong for the
+     * others
+     *
+     * @psalm-pure
+     */
+    private static function getAtomicOfConstantType(Union $type): Atomic
+    {
+        if ($type->isSingleAtomic()) {
+            return $type->getSingleAtomic();
+        }
+
+        if ($type->isInt()) {
+            return new TInt();
+        }
+
+        return $type->isString() ? new TString() : new TMixed();
     }
 
     /**
@@ -137,7 +156,7 @@ final class ConstantTypeResolver
                 }
 
                 if (isset($file_storage->constants[$name])) {
-                    return $file_storage->constants[$name]->getSingleAtomic();
+                    return self::getAtomicOfConstantType($file_storage->constants[$name]);
                 }
             }
         }
@@ -482,7 +501,7 @@ final class ConstantTypeResolver
                 // the atomic loses the flag of a constant that may be a float from an overflow
                 $from_calculation = $found_type->from_calculation;
 
-                return $found_type->getSingleAtomic();
+                return self::getAtomicOfConstantType($found_type);
             }
         }
 
