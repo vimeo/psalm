@@ -2291,6 +2291,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arrayMergeKeepsTheEmptyArraysItMerges' => [
+                'code' => '<?php
+                    /** @param list<array{name: string}> $rows */
+                    function f(array $rows): void {
+                        $all = array_merge($rows, [[]]);
+                        /** @psalm-check-type-exact $all = non-empty-list<array{name?: string}> */;
+                    }
+
+                    $merged = array_merge(["c" => 0, 0 => ["c" => null], 1 => []], [1 => 1.5]);',
+                'assertions' => [
+                    '$merged===' => 'array{c: 0, ...<int, array{c?: null}|float(1.5)>}',
+                ],
+            ],
             'arrayMergeOfShapesPastTheSizeLimitKeepsThemWhenItAppendsNoItem' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int} */
