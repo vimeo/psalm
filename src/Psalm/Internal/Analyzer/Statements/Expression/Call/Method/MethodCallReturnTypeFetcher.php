@@ -112,7 +112,6 @@ final class MethodCallReturnTypeFetcher
         Atomic $lhs_type_part,
         ?Atomic $static_type,
         array $args,
-        AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
         ?array $premixin_type_params = null,
@@ -177,10 +176,6 @@ final class MethodCallReturnTypeFetcher
             );
 
             if ($return_type_candidate) {
-                // a provider gives the type of the call, not whether the method returns by reference
-                $result->returns_by_ref = $result->returns_by_ref
-                    || $codebase->methods->getMethodReturnsByRef($method_id);
-
                 return self::taintReturnType(
                     $statements_analyzer,
                     $stmt,
@@ -214,9 +209,6 @@ final class MethodCallReturnTypeFetcher
         );
 
         if ($return_type_candidate) {
-            $result->returns_by_ref = $result->returns_by_ref
-                || $codebase->methods->getMethodReturnsByRef($method_id);
-
             return self::taintReturnType(
                 $statements_analyzer,
                 $stmt,
@@ -335,10 +327,6 @@ final class MethodCallReturnTypeFetcher
                     $method_id,
                     $return_type_candidate,
                 );
-            } else {
-                $result->returns_by_ref =
-                    $result->returns_by_ref
-                    || $codebase->methods->getMethodReturnsByRef($method_id);
             }
         }
 

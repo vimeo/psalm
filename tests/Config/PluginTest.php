@@ -2753,6 +2753,55 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testAMethodTypedByTheProviderOfItsDeclaringClassStillReturnsByReference(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Base',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'read'
+                ? Type::getString()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            class Base {
+                public string $value = "";
+
+                public function &read(): string {
+                    return $this->value;
+                }
+            }
+
+            final class Child extends Base {}
+
+            function setValue(string &$value): void {
+                $value = "changed";
+            }
+
+            setValue((new Child())->read());
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testAfterMethodCallPluginsRefineTheTypeTheProviderOfTheHostGivesAStaticCall(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
