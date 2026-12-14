@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Psalm\Internal\BaselineMatcher;
 use Psalm\Tests\TestConfig;
 
+use function array_keys;
+
 final class BaselineMatcherTest extends TestCase
 {
     public function testTheSnippetPicksTheEntry(): void
@@ -85,5 +87,38 @@ final class BaselineMatcherTest extends TestCase
 
         self::assertFalse(BaselineMatcher::consume($config, $baseline, 'src/A.php', 'UndefinedFunction', 'a()'));
         self::assertSame(['src/A.php' => ['UndefinedFunction' => ['o' => 1, 's' => ['a()']]]], $baseline);
+    }
+
+    public function testARunOfSomePathsKeepsTheEntriesOfTheFilesItChecks(): void
+    {
+        $entries = ['UndefinedClass' => ['o' => 1, 's' => ['Gone']]];
+        $baseline = [
+            'src/A.php' => $entries,
+            'src/AB.php' => $entries,
+            'src/Sub/C.php' => $entries,
+            'tests/T.php' => $entries,
+        ];
+
+        self::assertSame(
+            ['src/A.php'],
+            array_keys(BaselineMatcher::getEntriesOfPaths($baseline, '/project', ['/project/src/A.php'])),
+        );
+        self::assertSame(
+            ['src/Sub/C.php', 'tests/T.php'],
+            array_keys(BaselineMatcher::getEntriesOfPaths($baseline, '/project/', ['/project/src/Sub', '/project/tests'])),
+        );
+        self::assertSame(
+            ['src/A.php', 'src/AB.php'],
+            array_keys(BaselineMatcher::getEntriesOfPaths(
+                $baseline,
+                'C:\\project',
+                ['C:\\project\\src\\A.php', 'C:\\project\\src\\AB.php'],
+            )),
+        );
+        self::assertSame(
+            array_keys($baseline),
+            array_keys(BaselineMatcher::getEntriesOfPaths($baseline, '/project', ['/project'])),
+        );
+        self::assertSame([], BaselineMatcher::getEntriesOfPaths($baseline, '/project', ['/elsewhere/src/A.php']));
     }
 }
