@@ -412,7 +412,7 @@ final class InstancePropertyAssignmentAnalyzer
             $context->include_location,
         );
 
-        $matched_results = new TypeComparisonResult();
+        $matching_results = [];
         $replacement_type = null;
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
@@ -459,7 +459,7 @@ final class InstancePropertyAssignmentAnalyzer
             }
 
             if ($type_match_found) {
-                $matched_results->addEmptyConstructionTypes($union_comparison_results);
+                $matching_results[] = $union_comparison_results;
             }
 
             if ($type_match_found
@@ -502,7 +502,9 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
-        self::bindObjectsBuiltEmpty($codebase, $context, $matched_results);
+        $common_result = new TypeComparisonResult();
+        $common_result->addCommonEmptyConstructionTypes($matching_results);
+        self::bindObjectsBuiltEmpty($codebase, $context, $common_result);
 
         // the value may fit the property of another of the classes the object can be of
         foreach ($mismatch_reporters as $mismatch_reporter) {

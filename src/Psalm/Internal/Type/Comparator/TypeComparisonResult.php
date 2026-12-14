@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Internal\Type\TemplateBound;
-use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
@@ -112,22 +111,26 @@ final class TypeComparisonResult
             $part_comparison_result->type_variable_upper_bounds,
         );
 
-        $this->addEmptyConstructionTypes($part_comparison_result);
+        $this->empty_construction_types += $part_comparison_result->empty_construction_types;
     }
 
     /**
-     * Takes what the comparison with a part of the container declares: an object can be used as any of them
-     * (`Bag<int>|Bag<string>`).
+     * Takes the types that every alternative accepting the same input declares: a `Bag<int>|Bag<string>` or a
+     * `Bag<int>|object` doesn't tell what the object holds.
      *
+     * @param list<self> $alternatives
      * @psalm-external-mutation-free
      */
-    public function addEmptyConstructionTypes(self $part_comparison_result): void
+    public function addCommonEmptyConstructionTypes(array $alternatives): void
     {
-        foreach ($part_comparison_result->empty_construction_types as $name => $type) {
-            $this->empty_construction_types[$name] = Type::combineUnionTypes(
-                $this->empty_construction_types[$name] ?? null,
-                $type,
-            );
+        foreach ($alternatives[0]->empty_construction_types ?? [] as $name => $type) {
+            foreach ($alternatives as $alternative) {
+                if (($alternative->empty_construction_types[$name] ?? null)?->getId() !== $type->getId()) {
+                    continue 2;
+                }
+            }
+
+            $this->empty_construction_types[$name] ??= $type;
         }
     }
 
