@@ -3287,6 +3287,45 @@ final class CallableTest extends TestCase
                         /** @psalm-check-type-exact $value = int */;
                     }, "type" => "a"]);',
             ],
+            'inferArgOfAClosureInAShapeByItsBoolNullOrEnumProperty' => [
+                'code' => '<?php
+                    enum Mode
+                    {
+                        case Read;
+                        case Write;
+                    }
+
+                    /** @param array{m: true, cb: callable(int): void}|array{m: false, cb: callable(string): void} $options */
+                    function byBool(array $options): void {}
+
+                    byBool(["m" => false, "cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = string */;
+                    }]);
+
+                    /** @param array{m: null, cb: callable(int): void}|array{m: string, cb: callable(string): void} $options */
+                    function byNull(array $options): void {}
+
+                    byNull(["m" => null, "cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = int */;
+                    }]);
+
+                    /** @param array{m: Mode::Read, cb: callable(int): void}|array{m: Mode::Write, cb: callable(string): void} $options */
+                    function byEnum(array $options): void {}
+
+                    byEnum(["m" => Mode::Write, "cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = string */;
+                    }]);
+
+                    /** @param array{m: float, cb: callable(int): void}|array{m: string, cb: callable(string): void} $options */
+                    function byFloat(array $options): void {}
+
+                    byFloat(["m" => 1, "cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = int */;
+                    }]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'inferArgOfAClosureInAnArrayOfAUnion' => [
                 'code' => '<?php
                     /** @param null|callable(int): void|array{cb: callable(int): void}|list<callable(string): void> $options */
@@ -3357,6 +3396,36 @@ final class CallableTest extends TestCase
                     function find(array $options, $value): void {}
 
                     find(["cb" => function (array $_): void {}, "found" => preg_match("/a/", "a", $matches)], $matches);',
+            ],
+            'closureInAnArrayBesideAValueALaterArgumentChangesKeepsItsPlace' => [
+                'code' => '<?php
+                    final class Holder
+                    {
+                        public ?string $name = null;
+
+                        public function reset(): int
+                        {
+                            $this->name = null;
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param array{name: string, cb: callable(T): void} $options
+                     * @param T $value
+                     */
+                    function run(array $options, $value): void {}
+
+                    function find(string $matches): void {
+                        run(["name" => $matches, "cb" => function (int $_): void {}], (int) preg_match("/a/", "b", $matches));
+                    }
+
+                    function reset_holder(Holder $holder): void {
+                        if ($holder->name !== null) {
+                            run(["name" => $holder->name, "cb" => function (int $_): void {}], $holder->reset());
+                        }
+                    }',
             ],
             'closureInAnArrayKeepsItsDeclaredTypes' => [
                 'code' => '<?php
