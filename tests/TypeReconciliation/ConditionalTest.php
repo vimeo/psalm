@@ -2986,6 +2986,71 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
+            'redundantOperandDoesNotNarrowTheTypeAfterTheIf' => [
+                'code' => '<?php
+                    function int_(int $i): void {
+                        if (is_int($i) && $i > 0) {
+                            echo "positive";
+                        }
+                        if ($i === 0) {
+                            echo "zero";
+                        }
+                    }
+
+                    /** @param string $name */
+                    function string_($name): void {
+                        if (is_string($name) && $name !== "") {
+                            echo $name;
+                        } else {
+                            /** @psalm-check-type-exact $name = "" */;
+                            echo "empty";
+                        }
+                        /** @psalm-check-type-exact $name = string */;
+                    }
+
+                    /** @param "a"|"b"|"" $option */
+                    function literal($option): void {
+                        if (!is_string($option) || $option === "") {
+                            echo "empty";
+                        }
+                        /** @psalm-check-type-exact $option = ""|"a"|"b" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'RedundantCondition',
+                    'RedundantConditionGivenDocblockType',
+                    'DocblockTypeContradiction',
+                ],
+            ],
+            'redundantNotInArrayDoesNotDiscardTheBranchWhereItHolds' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function strings(): array {
+                        return [];
+                    }
+
+                    function number(): int {
+                        return 0;
+                    }
+
+                    $strings = strings();
+                    $i = number();
+
+                    $a = (in_array($i, $strings, true) || $i > 0) ? 1 : $i;
+                    $b = ($i > 0 || in_array($i, $strings, true)) ? 1 : $i;
+
+                    if (in_array($i, $strings, true) || $i > 0) {
+                        $c = 1;
+                    } else {
+                        $c = $i;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int<min, 1>',
+                    '$b===' => 'int<min, 1>',
+                    '$c===' => 'int<min, 1>',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'typeResolutionFromDocblockInside' => [
                 'code' => '<?php
                     /**

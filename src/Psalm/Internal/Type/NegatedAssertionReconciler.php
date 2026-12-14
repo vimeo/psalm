@@ -538,7 +538,10 @@ final class NegatedAssertionReconciler extends Reconciler
                 );
             }
 
-            $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
+            // a needle that is never in the array leaves the type as it is: the check is only redundant
+            $failed_reconciliation = $result_type->isUnionEmpty() || $result_type->isNever()
+                ? Reconciler::RECONCILIATION_EMPTY
+                : Reconciler::RECONCILIATION_REDUNDANT;
         }
 
         return $result_type;

@@ -606,7 +606,7 @@ final class ArgumentAnalyzer
             }
 
             if ($arg_value_type->hasArray()) {
-                $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray());
+                $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray(), $function_param);
                 $arg_value_type = self::analyzeUnpackedArrayArgument(
                     $statements_analyzer,
                     $cased_method_id,
@@ -1162,11 +1162,14 @@ final class ArgumentAnalyzer
      * A sealed shape with integer keys that is not a list passes its values in the order of the shape, whatever the
      * keys are, as the list of them. Optional items after the required ones are taken to be left out from the end, as
      * those of a list are; one before a required item leaves its position to the items after it.
+     * Each shape of a union gives its own positions, as `array{0: int, 1?: int}|array{0?: int, 1: int}` always has a
+     * first value.
      *
      * @psalm-capabilities read-props|write-this-props
      */
     private static function getPositionalShape(
         TKeyedArray|TArray|TClassStringMap $array,
+        FunctionLikeParameter $function_param,
     ): TKeyedArray|TArray|TClassStringMap {
         if (!$array instanceof TKeyedArray
             || $array->is_list
@@ -1174,6 +1177,31 @@ final class ArgumentAnalyzer
             || !array_all(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
         ) {
             return $array;
+        }
+
+        if ($array->hasDisjointMembers()) {
+            $positional_type = null;
+
+            foreach ($array->getDisjointMembers() as $member) {
+                $positional_type = Type::combineUnionTypes(
+                    $positional_type,
+                    new Union([self::getPositionalShape($member, $function_param)]),
+                );
+            }
+
+            $positional_array = $positional_type->getArray();
+
+            // a parameter that no shape of the union reaches has its default value
+            if ($function_param->is_optional) {
+                return $positional_array;
+            }
+
+            $merged_array = self::getPositionalShape($array->setDisjointShapes([]), $function_param);
+
+            // a required one is possibly undefined
+            return $positional_array instanceof TKeyedArray && $merged_array instanceof TKeyedArray
+                ? TKeyedArray::make($positional_array->properties + $merged_array->properties, null, null, true)
+                : $positional_array;
         }
 
         $properties = array_values($array->properties);
@@ -2486,7 +2514,7 @@ final class ArgumentAnalyzer
         if ($unpacked_type->hasMixed()) {
             $element_type = $unpacked_type;
         } elseif ($unpacked_type->hasArray()) {
-            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray());
+            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray(), $function_param);
             if ($unpacked_atomic_array instanceof TKeyedArray) {
                 $element_type = self::getUnpackedElementType(
                     $statements_analyzer,
