@@ -1123,6 +1123,19 @@ final class FunctionTemplateTest extends TestCase
                         return $again ? recursive($a, false) : $a;
                     }',
             ],
+            'intOffsetOfATemplateBoundToAListShapeReadsTheItemAtThatOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template S of array{string, int}
+                     * @param S $s
+                     */
+                    function tpl(array $s, int $i): void {
+                        echo strlen($s[0]);
+                        echo $s[1] + 1;
+                        /** @psalm-check-type-exact $any = int|string */
+                        $any = $s[$i];
+                    }',
+            ],
             'covariantTemplateBoundedByItselfIsAUnion' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -7648,6 +7661,17 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template S of array{string, int}
+                     * @param S $s
+                     */
+                    function tpl(array $s): void {
+                        echo $s[2];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
                 'code' => '<?php
                     /**
