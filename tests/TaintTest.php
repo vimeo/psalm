@@ -5069,6 +5069,182 @@ final class TaintTest extends TestCase
                 $literals = ["key" => literal()];
                 openssl_encrypt("data", "aes-256-cbc", $literals["key"], 0, $iv); // TaintedHardcodedSecret
                 openssl_encrypt("data", "aes-256-cbc", hash("xxh128", Keys::get()), 0, $iv); // TaintedHardcodedSecret',
+            // a string written in the code has no node in the graph: what else goes into the array it is in, does
+            'otherTaintsOfArraysOfLiterals' => '
+                /** @psalm-taint-sink shell $command */
+                function run(string $command): void {} // TaintedShell
+                final class Process {
+                    /** @psalm-taint-sink shell $command */
+                    public function __construct(string $command) {} // TaintedShell
+                    /** @psalm-taint-sink shell $command */
+                    public function start(string $command): void {} // TaintedShell
+                }
+                $args = ["safe"];
+                foreach ($args as &$v) { $v = (string) $_GET["x"]; }
+                unset($v);
+                call_user_func_array("system", $args); // TaintedShell
+                run(...$args);
+                new Process(...$args);
+                $process = new Process("ls");
+                $process->start(...$args);
+                $all = [...$args];
+                system($all[0]); // TaintedShell
+                $more = ["q", ...$args];
+                system($more[1]); // TaintedShell
+                $joined = ["safe"];
+                foreach ($joined as &$w) { $w .= (string) $_GET["x"]; }
+                unset($w);
+                call_user_func_array("system", $joined); // TaintedShell',
+            'configurationObjects' => '
+                final class Config {
+                    /** @param array<string, string> $values */
+                    public function __construct(private array $values) {}
+                    public function get(string $name): string {
+                        return $this->values[$name] ?? "";
+                    }
+                }
+                $config = new Config(["locale" => "en", "host" => "127.0.0.1", "key" => (string) getenv("K")]);
+                hash_hmac("sha256", "data", $config->get("key"));',
+            'configurationObjectsOfLiterals' => '
+                final class Config {
+                    /** @param array<string, string> $values */
+                    public function __construct(private array $values) {}
+                    public function get(string $name): string {
+                        return $this->values[$name] ?? "";
+                    }
+                }
+                $config = new Config(["id" => "first", "key" => "second"]);
+                hash_hmac("sha256", "data", $config->get("key")); // TaintedHardcodedSecret',
+            'constantArraysAndEnumValues' => '
+                enum Key: string {
+                    case Current = "0123456789abcdef";
+                }
+                final class Keys {
+                    private const KEYS = ["v1" => "0123456789abcdef", "v2" => "fedcba9876543210"];
+                    private const OPTIONS = ["cipher" => "aes-256-gcm", "lengths" => [16, 32]];
+                    public static function get(string $version): void {
+                        hash_hmac("sha256", "data", self::KEYS["v1"]); // TaintedHardcodedSecret
+                        hash_hmac("sha256", "data", static::KEYS[$version]); // TaintedHardcodedSecret
+                        hash_hmac(self::OPTIONS["cipher"], "data", (string) getenv(self::OPTIONS["cipher"]));
+                    }
+                }
+                hash_hmac("sha256", "data", Key::Current->value); // TaintedHardcodedSecret
+                $key = Key::Current;
+                hash_hmac("sha256", "data", hash("sha256", Key::Current->value)); // TaintedHardcodedSecret',
+            'mergedOptions' => '
+                /** @param array{key?: string, cipher?: string} $options */
+                function merge(array $options): void {
+                    $options = array_merge(["key" => "default key", "cipher" => "aes-256-cbc"], $options);
+                    hash_hmac("sha256", "data", $options["key"]); // TaintedHardcodedSecret
+                }
+                /** @param array{key?: string, cipher?: string} $options */
+                function replace(array $options): void {
+                    $options = array_replace(["key" => "default key", "cipher" => "aes-256-cbc"], $options);
+                    hash_hmac("sha256", "data", $options["key"]); // TaintedHardcodedSecret
+                }
+                /** @param array{key: string, cipher?: string} $options */
+                function mergeOthers(array $options): void {
+                    $options = array_merge(["cipher" => "aes-256-cbc"], $options);
+                    hash_hmac("sha256", "data", $options["key"]);
+                }
+                merge([]);
+                replace(["key" => (string) getenv("K")]);
+                mergeOthers(["key" => (string) getenv("K")]);',
+            'computedFromLiterals' => '
+                $key = (string) getenv("K");
+                openssl_encrypt("data", "aes-256-cbc", $key, 0, str_repeat(chr(0), 16)); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", $key, 0, str_repeat("\\0", 16)); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", $key, 0, substr(md5("iv"), 0, 16)); // TaintedHardcodedSecret',
+            // a key another one is derived from makes it one that isn\'t written in the code, as does what is random
+            'computedFromOthers' => '
+                $key = (string) getenv("K");
+                hash_hmac("sha256", "data", sodium_crypto_generichash("label", $key));
+                hash_hmac("sha256", "data", hash_hmac("sha256", "label", $key, true));
+                hash_hmac("sha256", "data", md5(uniqid("prefix", true)));
+                hash_hmac("sha256", "data", date("Y-m-d") . "suffix");',
+            // an ETag isn\'t a secret, whatever its default value is given to
+            'defaultOfAnEtag' => '
+                $etag = (string) ($_SERVER["HTTP_IF_NONE_MATCH"] ?? "default");
+                if (md5("a") === $etag) {}
+                hash_hmac("sha256", "data", $etag); // TaintedHardcodedSecret',
+            'defaultValues' => '
+                final class Signer {
+                    private string $key = "default of a property";
+                    private static string $shared_key = "default of a static property";
+                    public function sign(): void {
+                        hash_hmac("sha256", "data", $this->key); // TaintedHardcodedSecret
+                        hash_hmac("sha256", "data", self::$shared_key); // TaintedHardcodedSecret
+                    }
+                    public static function signWith(string $key = "default of a parameter"): void {
+                        hash_hmac("sha256", "data", $key); // TaintedHardcodedSecret
+                    }
+                }
+                function same(string $key = "default"): string {
+                    return $key;
+                }
+                function remembered(): string {
+                    static $key = "default of a static variable";
+                    return $key;
+                }
+                Signer::signWith((string) getenv("K"));
+                hash_hmac("sha256", "data", same((string) getenv("K")));
+                hash_hmac("sha256", "data", same()); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", remembered()); // TaintedHardcodedSecret',
+            // the calls of a wrapper are told apart, also when it isn\'t pure
+            'callsOfWrappers' => '
+                function same(string $value): string {
+                    echo 1;
+                    return $value;
+                }
+                hash_hmac("sha256", "data", same((string) getenv("K")));
+                same("127.0.0.1");
+                hash_hmac("sha256", "data", same("0123456789abcdef")); // TaintedHardcodedSecret',
+            'calledWithArrays' => '
+                function unpacked(string $key, string $data): void {
+                    hash_hmac("sha256", $data, $key); // TaintedHardcodedSecret
+                }
+                function unpackedFromTheEnvironment(string $key, string $data): void {
+                    hash_hmac("sha256", $data, $key);
+                }
+                function mapped(string $key): string {
+                    return hash_hmac("sha256", "data", $key); // TaintedHardcodedSecret
+                }
+                unpacked(...["key", "data"]);
+                unpackedFromTheEnvironment(...[(string) getenv("K"), "data"]);
+                array_map(mapped(...), ["key"]);',
+            'acceptedLiterals' => '
+                final class Cache {
+                    /**
+                     * Not a secret: it only tells the entries of this cache apart
+                     *
+                     * @psalm-taint-escape hardcoded_secret
+                     */
+                    private static function getNamespace(): string {
+                        return "cache";
+                    }
+                    /** @psalm-taint-escape hardcoded_secret */
+                    private static function accept(string $value): string {
+                        return $value;
+                    }
+                    public static function getKey(string $name): string {
+                        hash_hmac("sha256", $name, self::accept("cache"));
+                        return hash_hmac("sha256", $name, self::getNamespace());
+                    }
+                }
+                Cache::getKey("name");',
+            'opensslKeys' => '
+                $private_key = "-----BEGIN PRIVATE KEY-----";
+                openssl_csr_new(["commonName" => "example.com"], $private_key); // TaintedHardcodedSecret
+                $other_key = (string) getenv("K");
+                openssl_csr_new(["commonName" => "example.com"], $other_key);
+                openssl_pkcs12_read((string) getenv("P"), $certificates, "passphrase"); // TaintedHardcodedSecret
+                openssl_pkcs12_read("data", $certificates, $other_key);',
+            // see HardcodedSecretSearch::MAX_KEYS
+            'deeplyNestedArrays' => '
+                $a = [[[[[[[["key"]]]]]]]];
+                hash_hmac("sha256", "data", $a[0][0][0][0][0][0][0][0]); // TaintedHardcodedSecret
+                $b = [[[[[[[[["key"]]]]]]]]];
+                hash_hmac("sha256", "data", $b[0][0][0][0][0][0][0][0][0]);',
         ];
 
         $data = [];
