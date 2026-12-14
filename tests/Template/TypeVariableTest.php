@@ -3971,6 +3971,61 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultThatFitsADeclaredTypeMergedWithIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $_second
+                     * @param T $item
+                     */
+                    function merge(Collection $first, Collection $_second, mixed $item): void { $first->add($item); }
+
+                    /** @param Collection<non-empty-string> $names */
+                    function f(Collection $names): void { merge($names, box("a"), "b"); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_collection
+                     * @return T
+                     */
+                    function peek(Collection $_collection): mixed { throw new Exception(); }
+
+                    /**
+                     * @param list<int> $ids
+                     * @return list<int>
+                     */
+                    function g(array $ids, bool $b): array { return peek($b ? box($ids) : box([])); }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultGivenToAParameterNamingATemplateInAClassStringOrAUnion' => [
                 'code' => '<?php
                     /** @template T */
@@ -6437,6 +6492,98 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:48:35 - Type string should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultThatDoesNotFitADeclaredTypeMergedWithIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $_second
+                     * @param T $item
+                     */
+                    function merge(Collection $first, Collection $_second, mixed $item): void { $first->add($item); }
+
+                    /** @param Collection<non-empty-string> $names */
+                    function f(Collection $names): void
+                    {
+                        merge($names, box(""), "b");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:39:25 - Incompatible types found for T (must have only one of non-empty-string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'valueThatDoesNotFitADeclaredTypeGivenWithACallResult' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $first
+                     * @param Collection<T> $_second
+                     * @param T $item
+                     */
+                    function merge(Collection $first, Collection $_second, mixed $item): void { $first->add($item); }
+
+                    /** @param Collection<non-empty-string> $names */
+                    function f(Collection $names): void
+                    {
+                        merge($names, box("a"), "");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:39:25 - Incompatible types found for T',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
