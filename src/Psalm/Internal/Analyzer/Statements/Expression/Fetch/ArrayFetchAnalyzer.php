@@ -2724,6 +2724,12 @@ final class ArrayFetchAnalyzer
                         $properties[$key_value->value],
                     );
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
+                    $has_valid_offset = $has_valid_offset || UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        new Union([$key_value]),
+                        $type->fallback_params[0],
+                    );
+
                     $offset_possibly_missing = false;
 
                     if ($codebase->config->ensure_array_string_offsets_exist) {

@@ -5901,6 +5901,25 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyInvalidArrayOffset'],
             ],
+            'offsetOfTheFallbackOfAShapeOrAScalarIsNotInvalid' => [
+                'code' => '<?php
+                    /** @param array|bool|string|int|float|null $t */
+                    function writeTwice($t): void {
+                        if (!isset($t["uuid"])) {
+                            $t["uuid"] = ["class" => "A"];
+                        }
+                        if (!isset($t["ulid"])) {
+                            $t["ulid"] = ["class" => "B"];
+                        }
+                    }
+
+                    /** @param array{uuid: string, ...<array-key, mixed>}|string $t */
+                    function inIsset($t): bool {
+                        return isset($t["ulid"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment', 'PossiblyInvalidArrayOffset'],
+            ],
             'offsetOfANumericOrAScalarIsACharacterOfItsString' => [
                 'code' => '<?php
                     /** @param numeric $n */
@@ -6774,6 +6793,22 @@ final class ArrayAccessTest extends TestCase
                     $x = rand(0, 5) > 2 ? ["a" => 5] : "hello";
                     $y = $x["a"];',
                 'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'offsetOfTheFallbackOfAShapeOrAStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param array{uuid: string, ...<array-key, mixed>}|string $t */
+                    function read($t): void {
+                        echo (string) $t["ulid"];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'offsetOutsideTheFallbackOfAShapeOrAStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<int, string>}|string $t */
+                    function read($t): void {
+                        echo $t["foo"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'possiblyInvalidArrayAccessWithNestedArray' => [
                 'code' => '<?php
