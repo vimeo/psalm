@@ -157,6 +157,53 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'variableReassignedInAnElseifConditionKeepsTheValueOfTheBranch' => [
+                'code' => '<?php
+                    function validate(string $name): ?string {
+                        return $name === "" ? "The name is empty" : null;
+                    }
+
+                    function save(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        }
+
+                        if ($error !== null) {
+                            echo $error;
+                        }
+                    }
+
+                    function withElse(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        } else {
+                            /** @psalm-check-type-exact $error = null */;
+                            echo "valid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }
+
+                    function narrowedByALaterElseif(string $name, bool $force, bool $strict): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null && $strict) {
+                            return;
+                        } elseif ($error !== null) {
+                            echo "invalid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }',
+            ],
             'globalBoundToAVariableSomeBranchesDefineIsNullWhenUnset' => [
                 'code' => '<?php
                     if (rand(0, 1)) {

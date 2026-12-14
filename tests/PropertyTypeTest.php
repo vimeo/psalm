@@ -1405,6 +1405,18 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
+                'code' => '<?php
+                    function f(DateInterval $i, DOMDocument $d, DOMNode $n, DOMElement $e, stdClass $s): void {
+                        $i->d = 3;
+                        $i->f = 0.5;
+                        $i->invert = 1;
+                        $d->formatOutput = true;
+                        $n->nodeValue = "x";
+                        $e->nodeValue = "y";
+                        $s->anything = 1;
+                    }',
+            ],
             'initializationCheckInUnserialize' => [
                 'code' => '<?php
                     final class Some {
@@ -8880,6 +8892,41 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantPropertyInitializationCheck',
             ],
+            'daysOfDateIntervalAreNotWritable' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->days = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - DateInterval::$days is marked readonly',
+            ],
+            'undefinedPropertyIsNotWritableOnDateInterval' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DateInterval::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMDocument' => [
+                'code' => '<?php
+                    function f(DOMDocument $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMDocument::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMNode' => [
+                'code' => '<?php
+                    function f(DOMNode $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMNode::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMElement' => [
+                'code' => '<?php
+                    function f(DOMElement $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMElement::$undefinedProperty is not defined',
+            ],
             'initializationCheckInAMethodNamedUnserializeOfAClassThatIsNotSerializable' => [
                 'code' => '<?php
                     final class Cache {
@@ -10802,6 +10849,23 @@ final class PropertyTypeTest extends TestCase
                     $a = rand(0, 5) > 3 ? "hello" : new stdClass;
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'possiblyBadFetchOnObjectShapeUnionUnnamedProperty' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): void {
+                        echo (string) $cur->current;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'unnamedPropertyOnObjectShapeInUnionGivesMixed' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): string {
+                        return $cur->current;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['PossiblyInvalidPropertyFetch'],
             ],
             'possiblyBadFetchOnMixedOrFalse' => [
                 'code' => '<?php
