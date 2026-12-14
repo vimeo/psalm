@@ -29,6 +29,9 @@ use ReflectionClass;
 use ReflectionNamedType;
 use ReflectionProperty;
 
+use function hash;
+use function str_repeat;
+
 final class UnionTest extends TestCase
 {
 
@@ -149,6 +152,74 @@ final class UnionTest extends TestCase
             Type::parseString($type)->getSingleAtomic(),
             true,
         ));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, string}>
+     */
+    public static function callablesDifferingByALongLiteral(): iterable
+    {
+        $long = str_repeat('a', 80);
+
+        yield 'return type of a closure' => ["Closure(): '{$long}1'", "Closure(): '{$long}2'"];
+        yield 'return type of a callable' => ["callable(): '{$long}1'", "callable(): '{$long}2'"];
+        yield 'return type of a callable-object' => ["callable-object(): '{$long}1'", "callable-object(): '{$long}2'"];
+        yield 'parameter' => ["Closure('{$long}1'): void", "Closure('{$long}2'): void"];
+        yield 'bound of a template' => ["Closure<T of '{$long}1'>(T): T", "Closure<T of '{$long}2'>(T): T"];
+        yield 'literal with a control character' => ["Closure(): \"{$long}\\n1\"", "Closure(): \"{$long}\\n2\""];
+        yield 'element of a list' => ["Closure(): list<'{$long}1'>", "Closure(): list<'{$long}2'>"];
+        yield 'callable-object intersected with a class' => [
+            "Countable&(callable-object(): '{$long}1')",
+            "Countable&(callable-object(): '{$long}2')",
+        ];
+    }
+
+    #[DataProvider('callablesDifferingByALongLiteral')]
+    public function testCallablesDifferingByALongLiteralAreKeptApart(string $a, string $b): void
+    {
+        $this->assertSame(Type::parseString($a)->getId(), Type::parseString($b)->getId());
+        self::assertEquality(false, Type::parseString($a), Type::parseString($b));
+        self::assertEquality(false, Type::parseString($b), Type::parseString($a));
+        $this->assertCount(2, Type::parseString('(' . $a . ')|(' . $b . ')')->getAtomicTypes());
+    }
+
+    public function testCallableObjectsDifferingByALongLiteralAreKeptApartInIntersections(): void
+    {
+        $long = str_repeat('a', 80);
+        $first = Type::parseString("callable-object(): '{$long}1'")->getSingleAtomic();
+        $second = Type::parseString("callable-object(): '{$long}2'")->getSingleAtomic();
+
+        $this->assertInstanceOf(TCallableObject::class, $first);
+        $this->assertInstanceOf(TCallableObject::class, $second);
+
+        $template = new TTemplateParam('T', Type::getMixed(), 'fn-f');
+        $callable_object = new TCallableObject();
+
+        foreach ([$template, $callable_object] as $type) {
+            $this->assertCount(2, (new Union([
+                $type->setIntersectionTypes([$first->getKey() => $first]),
+                $type->setIntersectionTypes([$second->getKey() => $second]),
+            ]))->getAtomicTypes());
+        }
+    }
+
+    public function testCallableWithALongLiteralIsKeptApartFromOneWithTheHashOfTheLiteral(): void
+    {
+        $long = str_repeat('a', 80) . '1';
+        $hash = hash('xxh128', $long);
+
+        $this->assertCount(2, Type::parseString("(callable(): '{$long}')|(callable(): '{$hash}')")->getAtomicTypes());
+    }
+
+    public function testCallablesWithTheSameLongLiteralsInAnotherOrderAreEqual(): void
+    {
+        $long = str_repeat('a', 80);
+        $a = "Closure(): ('{$long}1'|'{$long}2'|int)";
+        $b = "Closure(): (int|'{$long}2'|'{$long}1')";
+
+        self::assertEquality(true, Type::parseString($a), Type::parseString($b));
+        $this->assertCount(1, Type::parseString('(' . $a . ')|(' . $b . ')')->getAtomicTypes());
     }
 
     public function testTemplateParamIsNotEqualToItsIntersection(): void

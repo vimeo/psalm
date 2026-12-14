@@ -3030,6 +3030,23 @@ final class StarProjectionTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:37 - Argument 1 of Box::merge expects never, but Box<DateTime> provided',
             ],
+            'starProjectionKeepsTheReceiverArgumentOfAnIndexedAccessParam' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @template U
+                     */
+                    final class Holder {
+                        /** @param T["fixed"] $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @param Holder<array{fixed: int, other: string}, *> $h */
+                    function f(Holder $h): void {
+                        $h->set("bad");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:33 - Argument 1 of Holder::set expects int, but \'bad\' provided',
+            ],
             'starProjectionBareParamRejectsAConcreteArgument' => [
                 // a `*` and a bare `Box` both leave the argument unknown, a `Box<stdClass>` is not a bare `Box`: the
                 // bare class taking any argument is a separate later change (see `Omitted`)
