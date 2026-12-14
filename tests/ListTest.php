@@ -62,6 +62,27 @@ final class ListTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testDestructuringUnderAStringKeyNeedsTheStringOffsetToExist(): void
+    {
+        Config::getInstance()->ensure_array_string_offsets_exist = true;
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedStringArrayOffset');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @param array{known: int, ...<string, int>} $arr */
+                function f(array $arr, string $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     /**
      * @psalm-pure
      */
@@ -537,6 +558,18 @@ final class ListTest extends TestCase
                     '$m===' => 'int',
                     '$n===' => 'int|string',
                 ],
+            ],
+            'destructuringUnderANumericStringKeyTakesTheItemsOfTheShapeAndOfItsIntFallback' => [
+                'code' => '<?php
+                    /**
+                     * @param array{label: string, ...<int, int>} $data
+                     * @param "1"|"label" $key
+                     */
+                    function f(array $data, string $key): void {
+                        [$key => $value] = $data;
+
+                        /** @psalm-check-type-exact $value = int|string */
+                    }',
             ],
             'nestedDestructuringUnderANumericStringKeyAlsoTakesTheItemOfAnIntFallback' => [
                 'code' => '<?php
