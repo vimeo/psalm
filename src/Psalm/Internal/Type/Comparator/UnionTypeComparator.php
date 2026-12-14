@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
@@ -65,6 +66,7 @@ use function count;
 use function implode;
 use function is_array;
 use function sort;
+use function str_contains;
 
 use const PHP_INT_MAX;
 
@@ -324,6 +326,16 @@ final class UnionTypeComparator
                                 $input_required_param_count = $index + 1;
                             }
                         }
+                    }
+
+                    // A fixed-arity builtin function cannot accept an arbitrary number of extra arguments.
+                    if ($container_all_param_count === PHP_INT_MAX
+                        && $input_all_param_count !== PHP_INT_MAX
+                        && $input_type_part->callable_id !== null
+                        && !str_contains($input_type_part->callable_id, '::')
+                        && InternalCallMapHandler::inCallMap($input_type_part->callable_id)
+                    ) {
+                        continue;
                     }
 
                     // too few or too many non-optional params provided in callback
