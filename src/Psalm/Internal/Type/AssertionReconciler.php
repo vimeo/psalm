@@ -2132,7 +2132,8 @@ final class AssertionReconciler extends Reconciler
                 $any_scalar_type_match_found,
             );
 
-            if ($filtered_param === null) {
+            // no array has an item without a value
+            if ($filtered_param === null || ($filtered_param->isNever() && !$type_1_param->possibly_undefined)) {
                 return null;
             }
 
