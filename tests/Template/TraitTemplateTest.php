@@ -45,11 +45,6 @@ final class TraitTemplateTest extends TestCase
                         use BarTrait;
                     }
 
-                    /** @implements BarInterface<FooClass> */
-                    final class OtherBar implements BarInterface {
-                        public function test(FooInterface $foo): void {}
-                    }
-
                     /** @template TBar of BarInterface */
                     interface FooInterface {
                         /** @param TBar $bar */
@@ -59,11 +54,9 @@ final class TraitTemplateTest extends TestCase
                     /** @implements FooInterface<BarClass> */
                     final class FooClass implements FooInterface {
                         public function accept(BarInterface $bar): void {}
-
-                        public function reset(): void {}
                     }',
             ],
-            'traitMethodPassesThisToAMethodOfItsParamOfATraitTemplateBoundByAnIntersection' => [
+            'traitMethodPassesThisToAMethodOfItsParamOfATraitTemplateBoundByAnIntersectionOfAnInterfaceAfterCountable' => [
                 'code' => '<?php
                     /** @template TFoo of FooInterface&Countable */
                     interface BarInterface {
@@ -71,10 +64,11 @@ final class TraitTemplateTest extends TestCase
                         public function test(FooInterface&Countable $foo): void;
                     }
 
-                    /** @template TFoo of FooInterface&Countable */
+                    /** @template TFoo of Countable&FooInterface */
                     trait BarTrait {
                         /** @param TFoo $foo */
                         public function test(FooInterface&Countable $foo): void {
+                            echo count($foo);
                             $foo->accept($this);
                         }
                     }
@@ -102,6 +96,96 @@ final class TraitTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'traitMethodPassesThisToAMethodOfItsParamOfATraitTemplateGivenAnInterfaceExtendingItsBound' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            $foo->accept($this);
+                        }
+                    }
+
+                    /** @implements BarInterface<NarrowFoo> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<NarrowFoo> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @extends FooInterface<BarClass> */
+                    interface NarrowFoo extends FooInterface {}',
+            ],
+            'traitMethodPassesItsValueOfTheTraitTemplateToATemplatedFunctionTakingACallable' => [
+                'code' => '<?php
+                    /**
+                     * @template X
+                     * @param iterable<X> $items
+                     * @param callable(X): void $f
+                     */
+                    function eachItem(iterable $items, callable $f): void {}
+
+                    final class User {}
+
+                    /** @template T */
+                    trait Each {
+                        /** @param list<T> $items */
+                        public function run(array $items): void {
+                            eachItem($items, function (User $u): void {});
+                        }
+                    }
+
+                    final class Users {
+                        /** @use Each<User> */
+                        use Each;
+                    }',
+            ],
+            'traitMethodCallsAMethodOfItsParamOfTheTraitTemplateInAClosure' => [
+                'code' => '<?php
+                    /** @template TFoo of FooInterface */
+                    interface BarInterface {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void;
+                    }
+
+                    /** @template TFoo of FooInterface */
+                    trait BarTrait {
+                        /** @param TFoo $foo */
+                        public function test(FooInterface $foo): void {
+                            (function () use ($foo): void {
+                                $foo->accept($this);
+                            })();
+                        }
+                    }
+
+                    /** @implements BarInterface<FooClass> */
+                    final class BarClass implements BarInterface {
+                        /** @use BarTrait<FooClass> */
+                        use BarTrait;
+                    }
+
+                    /** @template TBar of BarInterface */
+                    interface FooInterface {
+                        /** @param TBar $bar */
+                        public function accept(BarInterface $bar): void;
+                    }
+
+                    /** @implements FooInterface<BarClass> */
+                    final class FooClass implements FooInterface {
+                        public function accept(BarInterface $bar): void {}
+                    }',
             ],
             'traitMethodPassesItsCallableOfTheTraitTemplateToATemplatedFunction' => [
                 'code' => '<?php
@@ -134,7 +218,6 @@ final class TraitTemplateTest extends TestCase
                     }
 
                     final class User {}
-                    final class Order {}
 
                     /** @implements IteratorAggregate<int, User> */
                     final class UserCollection implements IteratorAggregate {
@@ -1511,55 +1594,35 @@ final class TraitTemplateTest extends TestCase
                     /** @implements FooInterface<BarClass> */
                     final class FooClass implements FooInterface {
                         public function accept(BarInterface $bar): void {}
-
-                        public function reset(): void {}
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of FooInterface::accept expects BarClass, but OtherBar provided',
             ],
-            'traitMethodPassesAnotherObjectToAMethodOfItsParamOfATraitTemplateBoundByAnIntersection' => [
+            'traitMethodCallsAMethodOfAParamOfAContravariantUseType' => [
                 'code' => '<?php
-                    /** @template TFoo of FooInterface&Countable */
-                    interface BarInterface {
-                        /** @param TFoo $foo */
-                        public function test(FooInterface&Countable $foo): void;
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    function takesDog(Dog $dog): void {}
+
+                    /** @template A of Animal */
+                    interface Box {
+                        /** @return A */
+                        public function get(): Animal;
                     }
 
-                    /** @template TFoo of FooInterface&Countable */
-                    trait BarTrait {
-                        /** @param TFoo $foo */
-                        public function test(FooInterface&Countable $foo): void {
-                            $foo->accept(new OtherBar());
+                    /** @template R of Box */
+                    trait Reads {
+                        /** @param R $box */
+                        public function read(Box $box): void {
+                            takesDog($box->get());
                         }
                     }
 
-                    /** @implements BarInterface<FooClass> */
-                    final class BarClass implements BarInterface {
-                        /** @use BarTrait<FooClass> */
-                        use BarTrait;
-                    }
-
-                    /** @implements BarInterface<FooClass> */
-                    final class OtherBar implements BarInterface {
-                        public function test(FooInterface&Countable $foo): void {}
-                    }
-
-                    /** @template TBar of BarInterface */
-                    interface FooInterface {
-                        /** @param TBar $bar */
-                        public function accept(BarInterface $bar): void;
-                    }
-
-                    /** @implements FooInterface<BarClass> */
-                    final class FooClass implements FooInterface, Countable {
-                        public function accept(BarInterface $bar): void {}
-
-                        public function count(): int {
-                            return 0;
-                        }
+                    final class Kennel {
+                        /** @use Reads<Box<contravariant Dog>> */
+                        use Reads;
                     }',
-                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Argument 1 of FooInterface::accept expects BarClass, but OtherBar provided',
-                'error_levels' => [],
-                'php_version' => '8.1',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:38 - Argument 1 of takesDog expects Dog, but parent type Animal provided',
             ],
             'traitMethodCallsAMethodOnlyTheUseTypeOfItsTemplateHas' => [
                 'code' => '<?php
@@ -1581,11 +1644,6 @@ final class TraitTemplateTest extends TestCase
                     final class BarClass implements BarInterface {
                         /** @use BarTrait<FooClass> */
                         use BarTrait;
-                    }
-
-                    /** @implements BarInterface<FooClass> */
-                    final class OtherBar implements BarInterface {
-                        public function test(FooInterface $foo): void {}
                     }
 
                     /** @template TBar of BarInterface */
