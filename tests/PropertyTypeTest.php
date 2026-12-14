@@ -3657,6 +3657,292 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyPassedByReferenceToABuiltinByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function pop(): void {
+                            array_pop($this->q);
+                        }
+
+                        public function viaIsset(): void {
+                            if (isset($this->q[0])) {
+                                $this->pop();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+
+                        public function viaCompare(): void {
+                            if ($this->q !== []) {
+                                $this->pop();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyPassedByReferenceToANamedParameterOfABuiltinIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var array<array-key, string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            preg_match(subject: "a", pattern: "/b/", matches: $this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedByReferenceToAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function change(): void {
+                            self::clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyPassedByReferenceToAFunctionThroughAnotherMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    /** @param list<string> ...$items */
+                    function clear(int $count, array &...$items): void {
+                        $items[$count] = [];
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            $this->inner();
+                        }
+
+                        private function inner(): void {
+                            clear(0, $this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyWrittenThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            $items = &$this->q;
+                            $items = [];
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyWrittenThroughAReferenceInAnArrayByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            $holder = [&$this->q];
+                            $holder[0] = [];
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'itemOfAPropertyPassedByReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var array{a: list<string>} */
+                        private array $q = ["a" => []];
+
+                        private function pop(): void {
+                            array_pop($this->q["a"]);
+                        }
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function clearItem(): void {
+                            self::clear($this->q["a"]);
+                        }
+
+                        public function run(): void {
+                            if ($this->q["a"] !== []) {
+                                $this->pop();
+                                if (!$this->q["a"]) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q["a"] !== []) {
+                                $this->clearItem();
+                                if (!$this->q["a"]) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyIteratedByReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Numbers {
+                        /** @var array{a: int} */
+                        private array $q = ["a" => 0];
+
+                        private function increment(): void {
+                            foreach ($this->q as &$number) {
+                                $number++;
+                            }
+                        }
+
+                        public function run(): void {
+                            $this->q = ["a" => 0];
+                            $this->increment();
+                            if ($this->q["a"] === 1) {
+                                echo "incremented";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentPassedByReferenceByAFunctionIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    function pop(Queue $queue): void {
+                        array_pop($queue->q);
+                    }
+
+                    function clear(Queue $queue): void {
+                        $queue->clear($queue->q);
+                    }
+
+                    function run(Queue $queue): void {
+                        if ($queue->q !== []) {
+                            pop($queue);
+                            if (!$queue->q) {
+                                echo "empty";
+                            }
+                        }
+
+                        if ($queue->q !== []) {
+                            clear($queue);
+                            if (!$queue->q) {
+                                echo "empty";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfACapturedVariablePassedByReferenceByAClosureIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    function run(Queue $queue): void {
+                        $clear = function () use ($queue): void {
+                            $queue->clear($queue->q);
+                        };
+
+                        if ($queue->q !== []) {
+                            $clear();
+                            if (!$queue->q) {
+                                echo "empty";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyPassedByReferenceToABuiltinByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private static array $q = [];
+
+                        private static function pop(): void {
+                            array_pop(self::$q);
+                        }
+
+                        public static function run(): void {
+                            if (self::$q !== []) {
+                                self::pop();
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByNamedClassIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Flag {
@@ -9401,6 +9687,54 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Operand of type false is always falsy',
+            ],
+            'propertyWhosePointerAMethodMovesKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            end($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:',
+            ],
+            'propertyPassedByValueByAMethodKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        /** @param list<string> $items */
+                        private static function show(array $items, int &$count): void {
+                            $count = count($items);
+                        }
+
+                        private function change(): void {
+                            $count = 0;
+                            self::show($this->q, $count);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:',
             ],
             'privateTemplatedPropertyNotInitializedByAFinalParentConstructorChain' => [
                 'code' => '<?php
