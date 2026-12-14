@@ -8188,6 +8188,23 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeOfAClassWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    namespace A;
+
+                    final class never {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|never $x): void {
+                        if (get_debug_type($x) === "A\\\\never") {
+                            $x->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'gettypeSwitchDefaultIsNarrowed' => [
                 'code' => '<?php
                     function f(int|string|null $x): void {

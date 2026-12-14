@@ -117,6 +117,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 abstract class CallAnalyzer
 {
@@ -371,14 +372,16 @@ abstract class CallAnalyzer
      * passes them to (see ParamPropertyMutationResolver)
      *
      * @param list<PhpParser\Node\Arg> $args
+     * @param CapabilitySet|null $capabilities those of $function_storage if null
      */
     public static function forgetArgumentPropertiesWrittenByCallee(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         FunctionLikeStorage $function_storage,
         array $args,
+        ?int $capabilities = null,
     ): void {
-        if (($function_storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+        if ((($capabilities ?? $function_storage->capabilities) & Capabilities::WRITE_PROPS) !== 0) {
             foreach ($args as $arg) {
                 $arg_var_id = ExpressionIdentifier::getExtendedVarId(
                     $arg->value,
@@ -440,6 +443,36 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Forgets what the methods of the objects a builtin function changes returned
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    public static function forgetArgumentsWrittenByBuiltin(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        array $args,
+    ): void {
+        if (!ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)) {
+            return;
+        }
+
+        foreach ($args as $arg) {
+            $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($arg_var_id !== null) {
+                $context->forgetMethodResultsDependingOn(
+                    $arg_var_id . '->' . ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
+                );
+            }
+        }
+    }
+
+    /**
      * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
      * the variables they captured
      */
@@ -493,6 +526,12 @@ abstract class CallAnalyzer
     ): void {
         foreach ($mutations as $name => $writes_property) {
             $property_id = $var_id . '->' . $name;
+
+            if ($name === ParamPropertyMutationResolver::UNKNOWN_PROPERTY) {
+                // a builtin changes what the methods return, not the properties user code declares
+                $context->forgetMethodResultsDependingOn($property_id);
+                continue;
+            }
 
             if ($writes_property) {
                 $context->forgetAssignedProperty($property_id);
