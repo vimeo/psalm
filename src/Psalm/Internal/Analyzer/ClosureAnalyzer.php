@@ -705,6 +705,34 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * The function-likes whose bodies a closure is created in (see TaintFlowGraph::addClosure())
+     *
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    private static function getCreators(StatementsAnalyzer $statements_analyzer): array
+    {
+        $creators = [];
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof FunctionLikeAnalyzer) {
+            if ($source->body_taint_id !== null) {
+                $creators[] = (string) DataFlowNode::getFunctionLikeOfArgument(
+                    DataFlowNode::getForMethodArgument($source->body_taint_id, 0, $source->getStorage())->id,
+                );
+            }
+
+            $source = $source instanceof ClosureAnalyzer ? $source->getSource() : null;
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        return $creators;
+    }
+
+    /**
      * @param PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $stmt
      */
     public static function analyzeExpression(
@@ -998,6 +1026,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $closure_node = DataFlowNode::getForAssignment('closure', new CodeLocation($statements_analyzer, $stmt));
             $graph->addNode($closure_return_node);
             $graph->addNode($closure_node);
+            $graph->addClosure($closure_node, self::getCreators($statements_analyzer));
+            $statements_analyzer->variable_use_graph?->addTaintOnlySource($closure_node);
             $graph->addPath($closure_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
             $closure_type = $closure_type->addParentNodes([$closure_node->id => $closure_node]);
         }

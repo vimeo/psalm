@@ -913,10 +913,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         PhpParser\Node\Expr\FuncCall $stmt,
         PhpParser\Node\Expr $real_stmt,
     ): void {
-        if ($stmt->isFirstClassCallable()
-            || !$stmt->name instanceof PhpParser\Node\Expr
-            || $statements_analyzer->getTaintFlowGraphWithSuppressed() === null
-        ) {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $stmt->isFirstClassCallable() || !$stmt->name instanceof PhpParser\Node\Expr) {
             return;
         }
 
@@ -934,7 +933,19 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             return;
         }
 
-        $statements_analyzer->node_data->setType($real_stmt, $stmt_type->addParentNodes($callable_type->parent_nodes));
+        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $graph->addNode($result_node);
+        // the call already uses the variable the closure is in
+        $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);
+
+        foreach ($callable_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $result_node, '=');
+        }
+
+        $statements_analyzer->node_data->setType(
+            $real_stmt,
+            $stmt_type->addParentNodes([$result_node->id => $result_node]),
+        );
     }
 
     /**
