@@ -114,7 +114,15 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
 
         $suppressed_issues = $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues();
 
-        ClassLikeAnalyzer::checkDeprecatedName($statements_analyzer, 'a trait', $stmt->name, $suppressed_issues);
+        if (!self::checkClassLikeName(
+            $statements_analyzer,
+            'a trait',
+            $stmt->name,
+            $fq_trait_name,
+            $suppressed_issues,
+        )) {
+            return;
+        }
 
         foreach ($stmt->stmts as $trait_stmt) {
             if ($trait_stmt instanceof ClassConst) {
