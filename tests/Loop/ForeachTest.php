@@ -834,6 +834,29 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachOverAnAssignedList' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function words(): array {
+                        return ["a", "b"];
+                    }
+                    foreach ($words = words() as $word) {
+                        echo strtoupper($word);
+                    }
+                    echo count($words);',
+            ],
+            'foreachOverChainedAssignments' => [
+                'code' => '<?php
+                    /** @param array<string, int> $scores */
+                    function show(array $scores): void {
+                        foreach ($first = $second = $scores as $name => $score) {
+                            /** @psalm-check-type-exact $name = string */;
+                            /** @psalm-check-type-exact $score = int */;
+                            echo $name, $score;
+                        }
+                        echo count($first), count($second);
+                    }',
+            ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
                 'code' => '<?php
                     /** @implements IteratorAggregate<int, string> */
