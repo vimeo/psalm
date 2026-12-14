@@ -238,6 +238,15 @@ final class Context
     public array $references_detached_by_blocks = [];
 
     /**
+     * The pairs of variables known to be no longer bound to each other by reference, since one of them was bound to
+     * something else or released: like $null_array_offsets_read, past a block only those of every path that goes on
+     *
+     * @internal
+     * @var array<string, array{string, string}>
+     */
+    public array $released_references = [];
+
+    /**
      * Whether or not we're inside the conditional of an if/where etc.
      *
      * This changes whether or not the context is cloned
@@ -826,6 +835,129 @@ final class Context
     }
 
     /**
+     * The variable is bound to something else or released: it is no longer bound to what it was (possibly) bound to
+     *
+     * @psalm-external-mutation-free
+     */
+    public function releaseReferencesOf(string $var_id): void
+    {
+        foreach ($this->getVarsPossiblyBoundWith($var_id) as $bound_var_id) {
+            $this->released_references[self::getReferencePairKey($var_id, $bound_var_id)] = [$var_id, $bound_var_id];
+        }
+    }
+
+    /**
+     * The variable was bound to an unknown one: it may be bound back to what it was released from
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetReleasedReferencesOf(string $var_id): void
+    {
+        $this->released_references = array_filter(
+            $this->released_references,
+            static fn(array $var_ids): bool => $var_ids[0] !== $var_id && $var_ids[1] !== $var_id,
+        );
+    }
+
+    /**
+     * The variable was just bound by reference to another one, and to what that one is bound to
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetReferencesReleasedFromBoundOnes(string $var_id): void
+    {
+        if ($this->released_references) {
+            foreach ($this->getVarsPossiblyBoundWith($var_id) as $bound_var_id) {
+                unset($this->released_references[self::getReferencePairKey($var_id, $bound_var_id)]);
+            }
+        }
+    }
+
+    /**
+     * Past a block, the variables every path through it released from each other are not even possibly bound
+     *
+     * @param array<string, array{string, string}> $released_references those of every path that goes on after the block
+     * @psalm-external-mutation-free
+     */
+    public function keepReferencesReleasedOnEveryPath(array $released_references): void
+    {
+        $this->released_references = $released_references;
+
+        if (!$this->references_possibly_bound_to) {
+            return;
+        }
+
+        foreach ($released_references as [$var_id, $released_var_id]) {
+            $this->forgetReferencePossiblyBound($var_id, $released_var_id);
+            $this->forgetReferencePossiblyBound($released_var_id, $var_id);
+        }
+    }
+
+    /**
+     * @param array<string, array{string, string}> $released_references
+     * @param array<PhpParser\Node> $nodes
+     * @return array<string, array{string, string}>
+     */
+    public static function withoutReferencesReboundIn(array $released_references, array $nodes): array
+    {
+        return array_filter(
+            $released_references,
+            static fn(array $var_ids): bool => self::findReferenceRebinding($nodes, $var_ids[0]) === null
+                && self::findReferenceRebinding($nodes, $var_ids[1]) === null,
+        );
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    private function forgetReferencePossiblyBound(string $var_id, string $target_id): void
+    {
+        unset($this->references_possibly_bound_to[$var_id][$target_id]);
+
+        if (($this->references_possibly_bound_to[$var_id] ?? null) === []) {
+            unset($this->references_possibly_bound_to[$var_id]);
+        }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getReferencePairKey(string $var_id, string $other_var_id): string
+    {
+        return $var_id < $other_var_id ? "$var_id&$other_var_id" : "$other_var_id&$var_id";
+    }
+
+    /**
+     * The other variables bound to the variable, directly or through other references, or possibly bound to it
+     *
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    private function getVarsPossiblyBoundWith(string $var_id): array
+    {
+        $bound_var_ids = [$var_id => true];
+
+        do {
+            $count = count($bound_var_ids);
+
+            foreach ($this->references_in_scope as $reference_id => $referenced_id) {
+                if (isset($bound_var_ids[$reference_id]) || isset($bound_var_ids[$referenced_id])) {
+                    $bound_var_ids[$reference_id] = true;
+                    $bound_var_ids[$referenced_id] = true;
+                }
+            }
+
+            foreach (array_intersect_key($this->references_possibly_bound_to, $bound_var_ids) as $target_ids) {
+                $bound_var_ids += $target_ids;
+            }
+        } while (count($bound_var_ids) > $count);
+
+        unset($bound_var_ids[$var_id]);
+
+        return array_keys($bound_var_ids);
+    }
+
+    /**
      * A variable a block that may not run binds by reference elsewhere (or releases) keeps a constraint only when it is
      * constrained both before and after the block, to what either allows
      *
@@ -1308,6 +1440,16 @@ final class Context
         );
     }
 
+    /**
+     * Past a branch that can fall through, only the references it still knows to have been released were released
+     *
+     * @psalm-external-mutation-free
+     */
+    public function intersectReleasedReferences(Context $branch): void
+    {
+        $this->released_references = array_intersect_key($this->released_references, $branch->released_references);
+    }
+
     public function remove(string $remove_var_id, bool $removeDescendents = true): void
     {
         $existing_type = null;
@@ -1343,26 +1485,7 @@ final class Context
      */
     public function removePossibleReference(string $remove_var_id): void
     {
-        if (isset($this->referenced_counts[$remove_var_id]) && $this->referenced_counts[$remove_var_id] > 0) {
-            // If a referenced variable goes out of scope, we need to update the references.
-            // All of the references to this variable are still references to the same value,
-            // so we pick the first one and make the rest of the references point to it.
-            $references = [];
-            foreach ($this->references_in_scope as $reference => $referenced) {
-                if ($referenced === $remove_var_id) {
-                    $references[] = $reference;
-                    unset($this->references_in_scope[$reference]);
-                }
-            }
-            assert(!empty($references));
-            $first_reference = array_shift($references);
-            if (!empty($references)) {
-                $this->referenced_counts[$first_reference] = count($references);
-                foreach ($references as $reference) {
-                    $this->references_in_scope[$reference] = $first_reference;
-                }
-            }
-        }
+        $this->detachReferencesTo($remove_var_id);
         if (isset($this->references_in_scope[$remove_var_id])) {
             $this->decrementReferenceCount($remove_var_id);
         }
@@ -1374,6 +1497,39 @@ final class Context
             $this->references_in_scope[$remove_var_id],
             $this->references_to_external_scope[$remove_var_id],
         );
+    }
+
+    /**
+     * The variable goes out of scope or is bound to something else: the references to it are still bound to each other,
+     * and to the variable it was a reference to.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function detachReferencesTo(string $var_id): void
+    {
+        if (!($this->referenced_counts[$var_id] ?? 0)) {
+            return;
+        }
+
+        $references = array_keys($this->references_in_scope, $var_id, true);
+        unset($this->referenced_counts[$var_id]);
+
+        if (!$references) {
+            return;
+        }
+
+        $referenced_id = $this->references_in_scope[$var_id] ?? null;
+
+        if ($referenced_id === null) {
+            // the first one becomes the variable the other ones reference
+            $referenced_id = array_shift($references);
+            unset($this->references_in_scope[$referenced_id]);
+        }
+
+        foreach ($references as $reference_id) {
+            $this->references_in_scope[$reference_id] = $referenced_id;
+            $this->referenced_counts[$referenced_id] = ($this->referenced_counts[$referenced_id] ?? 0) + 1;
+        }
     }
 
     /**

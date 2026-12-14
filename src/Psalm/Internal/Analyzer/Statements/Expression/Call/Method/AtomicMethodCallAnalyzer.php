@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -91,6 +92,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // every type of a union bound has to have the method
             if (!$lhs_type_part->as->isSingleAtomic()) {
                 foreach ($lhs_type_part->as->getAtomicTypes() as $bound_atomic_type) {
+                    UnionReceiverAssertions::forCall($stmt, $context)?->startReceiverBound();
+
                     self::analyze(
                         $statements_analyzer,
                         $stmt,
