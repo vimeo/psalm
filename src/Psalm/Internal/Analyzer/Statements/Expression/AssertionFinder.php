@@ -549,7 +549,7 @@ final class AssertionFinder
                         || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
                         || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus
                         || $dim_fetch->dim instanceof PhpParser\Node\Expr\Cast)
-                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim) !== null
+                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim, $source) !== null
                 ) {
                     $dim_type = $source instanceof StatementsAnalyzer
                         ? $source->node_data->getType($dim_fetch->dim)

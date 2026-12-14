@@ -2245,6 +2245,16 @@ final class IssetTest extends TestCase
                         return isset($d[(int) $b]) ? $d[(int) $b] : 1;
                     }',
             ],
+            'assignCastOffset' => [
+                'code' => '<?php
+                    /** @var bool $b */
+                    $d = [0, 0];
+                    $d[(int) $b] = 123;
+                    $read = $d[(int) $b];',
+                'assertions' => [
+                    '$read===' => '123',
+                ],
+            ],
             'noRedundantConditionOnMixed' => [
                 'code' => '<?php
                     function testarray(array $data): void {
@@ -5305,6 +5315,21 @@ final class IssetTest extends TestCase
                         if (isset($d[(int) $b])) {
                             $b = !$b;
                             return $d[(int) $b];
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetCastOffsetArrayOperandMutated' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCastArrayMutated(array $d, array $flags): int {
+                        /** @psalm-suppress RiskyCast */
+                        if (isset($d[(int) $flags])) {
+                            unset($flags[0]);
+                            /** @psalm-suppress RiskyCast */
+                            return $d[(int) $flags];
                         }
 
                         return 1;
