@@ -60,15 +60,18 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_filter;
+use function array_intersect;
+use function array_keys;
 use function array_map;
 use function array_merge;
 use function array_shift;
-use function array_unique;
 use function array_values;
 use function count;
 use function is_int;
 use function str_starts_with;
 use function strtolower;
+
+use const ARRAY_FILTER_USE_BOTH;
 
 /**
  * @internal
@@ -144,6 +147,7 @@ final class TemplateInferredTypeReplacer
                 && $type->extra_types
             ) {
                 $parts = self::getIntersectionsOfInferredTemplates($type, $template_result, $codebase);
+                $distributed = $distributed || $parts[0] !== $type;
             } elseif ($type instanceof TClassString && $type->as_type && $type->as_type->extra_types) {
                 $parts = array_map(
                     static fn(TNamedObject $as_type): TClassString => $type->setAs($type->as, $as_type),
@@ -205,10 +209,7 @@ final class TemplateInferredTypeReplacer
                     $extra_types = $part->extra_types;
                     unset($extra_types[$key]);
 
-                    if (isset($extra_types[$member->getKey()])) {
-                        return [$type];
-                    }
-
+                    // a member the intersection has already adds nothing to it
                     $extra_types[$member->getKey()] = $member;
                     $next_parts[] = $part->setIntersectionTypes($extra_types);
                 }
@@ -217,9 +218,29 @@ final class TemplateInferredTypeReplacer
             $parts = $next_parts;
         }
 
-        $keys = array_map(static fn(Atomic $part): string => $part->getKey(), $parts);
+        $unique_parts = [];
 
-        return count(array_unique($keys)) === count($parts) ? $parts : [$type];
+        foreach ($parts as $part) {
+            $unique_parts[$part->getKey()] = $part;
+        }
+
+        // an intersection that has every member of another one is within it
+        $member_keys = array_map(
+            static fn(Atomic $part): array => [$part->getKey(false), ...array_keys($part->extra_types)],
+            $unique_parts,
+        );
+
+        $outermost_parts = array_filter(
+            $unique_parts,
+            static fn(Atomic $part, string $key): bool => !array_any(
+                $member_keys,
+                static fn(array $other_member_keys, string $other_key): bool => $other_key !== $key
+                    && $other_member_keys === array_intersect($other_member_keys, $member_keys[$key]),
+            ),
+            ARRAY_FILTER_USE_BOTH,
+        );
+
+        return array_values($outermost_parts) ?: [$type];
     }
 
     /**
