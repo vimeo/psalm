@@ -2333,6 +2333,58 @@ final class ArrayAssignmentTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment', 'MixedAssignment'],
             ],
+            'assignmentForgetsWhatWasKnownOfTheOffsetOfAnArrayAccess' => [
+                'code' => '<?php
+                    function step(): bool {
+                        return rand(0, 1) === 1;
+                    }
+
+                    /** @param ArrayObject<string, bool> $state */
+                    function object_(ArrayObject $state): void {
+                        if (!$state["done"]) {
+                            $state["done"] = step();
+
+                            if ($state["done"]) {
+                                echo "finished";
+                            }
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int> $state */
+                    function branch(ArrayObject $state): void {
+                        if ($state["tries"] === 1) {
+                            if (step()) {
+                                $state["tries"] = 2;
+                            }
+
+                            if ($state["tries"] === 2) {
+                                echo "second";
+                            }
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int|string>|array<string, int|string> $value */
+                    function union($value): void {
+                        if (is_int($value["a"])) {
+                            $value["a"] = "x";
+
+                            if (is_string($value["a"])) {
+                                echo "string";
+                            }
+                        }
+                    }
+
+                    /** @param array{state: ArrayObject<string, int>} $options */
+                    function nested(array $options, string $key): void {
+                        if ($options["state"][$key] === 1) {
+                            $options["state"][$key] = 2;
+
+                            if ($options["state"][$key] === 2) {
+                                echo "two";
+                            }
+                        }
+                    }',
+            ],
             'unknownKeyAssignmentReadsTheQuotesAndBracketsOfLiteralKeys' => [
                 'code' => '<?php
                     /** @var array<string, array<string, int|string>> $d */

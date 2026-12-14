@@ -891,6 +891,50 @@ final class AssignmentInConditionalTest extends TestCase
                         echo $row[0];
                     }',
             ],
+            'truthyValueAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = "x";
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                        }
+
+                        /** @psalm-check-type-exact $i = "x"|0|3 */
+                        echo $i;
+                    }',
+            ],
+            'intRangeAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function g(): int {
+                        return rand(0, 9);
+                    }
+
+                    function f(int $n): void {
+                        $i = 0;
+                        if ($n) {
+                        } elseif ($i = g()) {
+                        }
+
+                        /** @psalm-check-type-exact $i = int<0, max> */
+                        if ($i > 0) {
+                            echo $i;
+                        }
+                    }',
+            ],
+            'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = 5;
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 0|5 */
+                        echo $i;
+                    }',
+            ],
             'ifNotEqualsFalse' => [
                 'code' => '<?php
                     if (($row = rand(0,10) ? [1] : false) !== false) {
