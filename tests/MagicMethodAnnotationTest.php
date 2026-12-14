@@ -512,6 +512,67 @@ final class MagicMethodAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'returnTypeAfterTheParamsNamesAClassInANamespaceNamedLikeATemplateAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\\Package\\Item {
+                        final class Marker {}
+                    }
+
+                    namespace Vendor\\Package {
+                        final class Item {}
+                    }
+
+                    namespace App\\T {
+                        final class Item {}
+                    }
+
+                    namespace App {
+                        use Vendor\\Package as T;
+
+                        /**
+                         * @template T
+                         * @method item(): \\App\\T\\Item
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $box = new Box();
+                        $item = $box->item();
+                    }',
+                'assertions' => [
+                    '$item===' => 'App\\T\\Item',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAClassNamedLikeATemplateOfTheClass' => [
+                'code' => '<?php
+                    namespace App {
+                        final class T {}
+
+                        /**
+                         * @template T
+                         * @method get(): \\App\\T
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @var Box<int> $box */
+                        $box = new Box();
+                        $got = $box->get();
+                    }',
+                'assertions' => [
+                    '$got===' => 'App\\T',
+                ],
+                'ignored_issues' => ['ReservedWord'],
+                'php_version' => '8.0',
+            ],
             'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadowsOutsideANamespace' => [
                 'code' => '<?php
                     namespace Vendor\I18n {

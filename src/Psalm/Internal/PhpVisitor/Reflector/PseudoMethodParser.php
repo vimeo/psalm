@@ -244,6 +244,8 @@ final class PseudoMethodParser
                 );
 
                 foreach ($param_template_map as $template_name => $_) {
+                    $aliased_classes[strtolower($template_name)] = '\\' . $template_name;
+
                     $class_name = $aliases->namespace !== null && $aliases->namespace !== ''
                         ? $aliases->namespace . '\\' . $template_name
                         : $template_name;
