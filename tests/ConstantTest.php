@@ -962,12 +962,16 @@ final class ConstantTest extends TestCase
                 'code' => '<?php
                     class Plugin {
                         const string NAME = "default";
+                        const int|string KEY = 1;
 
                         /** @psalm-assert static::NAME $name */
                         public function accept(string|int $name): void {}
 
                         /** @psalm-assert static::NAME $name */
                         public function acceptAny(mixed $name): void {}
+
+                        /** @psalm-assert static::KEY $key */
+                        public function acceptKey(mixed $key): void {}
 
                         /** @psalm-assert !static::NAME $name */
                         public function reject(string $name): void {}
@@ -999,6 +1003,19 @@ final class ConstantTest extends TestCase
                      */
                     function acceptTemplate(Plugin $plugin, mixed $value): string {
                         $plugin->acceptAny($value);
+                        return $value;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function acceptTemplateKey(Plugin $plugin, mixed $value, int|string $key, int|null $id): int|string {
+                        $plugin->acceptKey($key);
+                        /** @psalm-check-type-exact $key = int|string */
+                        $plugin->acceptKey($id);
+                        /** @psalm-check-type-exact $id = int */
+                        $plugin->acceptKey($value);
                         return $value;
                     }
 
