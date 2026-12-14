@@ -40,44 +40,6 @@ final class CliOnlyCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'calledFromAnAnonymousClassDeclaredInCliOnlyCode' => [
-                'code' => '<?php
-                    /** @psalm-cli-only */
-                    final class Runner {
-                        public function record(string $line): void {
-                            echo $line;
-                        }
-
-                        public function run(): void {
-                            $sink = new class ($this) {
-                                public function __construct(private Runner $runner) {}
-
-                                public function push(string $line): void {
-                                    $this->runner->record($line);
-                                    array_map(fn(string $l) => $this->runner->record($l), [$line]);
-                                }
-                            };
-
-                            $sink->push("x");
-                        }
-                    }
-
-                    /** @psalm-cli-only */
-                    function import(): void {}
-
-                    /** @psalm-cli-only */
-                    function main(): void {
-                        $job = new class {
-                            public function run(): void {
-                                import();
-                            }
-                        };
-                        $job->run();
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'calledFromCliOnlyCode' => [
                 'code' => '<?php
                     /** @psalm-cli-only */
@@ -117,6 +79,125 @@ final class CliOnlyCallTest extends TestCase
                             $command->run();
                             new ImportCommand();
                         }
+                    }',
+            ],
+            'calledFromAnAnonymousClassDeclaredInCliOnlyCode' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    final class Runner {
+                        public function record(string $line): void {
+                            echo $line;
+                        }
+
+                        public function run(): void {
+                            $sink = new class ($this) {
+                                public function __construct(private Runner $runner) {}
+
+                                public function push(string $line): void {
+                                    $this->runner->record($line);
+                                    array_map(fn(string $l) => $this->runner->record($l), [$line]);
+                                }
+                            };
+
+                            $sink->push("x");
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    /** @psalm-cli-only */
+                    function main(): void {
+                        $job = new class {
+                            public function run(): void {
+                                import();
+                                array_map(function (int $i): void {
+                                    import();
+                                }, [1]);
+                            }
+                        };
+                        $job->run();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'calledFromAnAnonymousClassDeclaredUnderASapiGuard' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    function main(): void {
+                        if (PHP_SAPI === "cli") {
+                            $job = new class {
+                                public function run(): void {
+                                    import();
+                                }
+                            };
+                            $job->run();
+                        }
+                    }',
+            ],
+            'calledFromAnInstanceMethodOfACliOnlyInstancesAnonymousClass' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    function declaresInstances(): void {
+                        $job = new /** @psalm-cli-only-instances */ class {
+                            public function __construct() {
+                                if (PHP_SAPI !== "cli") {
+                                    throw new LogicException("cli");
+                                }
+                            }
+
+                            public function runInstances(): void {
+                                import();
+                            }
+                        };
+                        $job->runInstances();
+                    }',
+                'assertions' => [],
+                // not what this case checks
+                'ignored_issues' => ['CliOnlyInstancesUnguarded'],
+            ],
+            'calledFromAnAnonymousClassThatATraitMethodOfACliOnlyClassDeclares' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    trait Factory {
+                        public function make(): object {
+                            return new class {
+                                public function push(): void {
+                                    import();
+                                }
+                            };
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ImportCommand {
+                        use Factory;
+                    }',
+            ],
+            'calledFromATraitMethodImportedIntoAnAnonymousClassDeclaredInCliOnlyCode' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    trait Imports {
+                        public function run(): void {
+                            import();
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    function main(): void {
+                        $job = new class {
+                            use Imports;
+                        };
+                        $job->run();
                     }',
             ],
             'cliOnlyMethodOverridingACliOnlyMethod' => [
@@ -855,6 +936,23 @@ final class CliOnlyCallTest extends TestCase
 
                     final class ImportController {
                         use Imports;
+                    }',
+                'error_message' => 'CliOnlyCall',
+            ],
+            'calledFromAnAnonymousClassDeclaredInAMethodOfAClassThatIsNotCliOnly' => [
+                'code' => '<?php
+                    /** @psalm-cli-only */
+                    function import(): void {}
+
+                    final class ImportController {
+                        public function run(): void {
+                            $job = new class {
+                                public function run(): void {
+                                    import();
+                                }
+                            };
+                            $job->run();
+                        }
                     }',
                 'error_message' => 'CliOnlyCall',
             ],
