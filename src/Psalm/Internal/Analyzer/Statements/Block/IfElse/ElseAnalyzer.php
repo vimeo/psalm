@@ -286,6 +286,7 @@ final class ElseAnalyzer
             $old_else_context,
             $else_context,
             $has_ending_statements,
+            $else ? $if_scope : null,
         );
 
         return null;

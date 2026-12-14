@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
@@ -79,6 +80,7 @@ use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
@@ -268,6 +270,34 @@ class Reconciler
 
             if ($is_found_id) {
                 continue;
+            }
+
+            foreach ($new_type_parts as $new_type_part_parts) {
+                foreach (ExtensionRequirementAnalyzer::getAssertedExtensions(
+                    $codebase,
+                    $new_type_part_parts,
+                    $statements_analyzer->getFilePath(),
+                ) as $extension) {
+                    $extension_var_id = Context::getExtensionVarId($extension);
+                    $existing_types[$extension_var_id] = Type::getTrue();
+                    $changed_var_ids[$extension_var_id] = true;
+                }
+
+                // an object that isn't an instance of the class doesn't say whether the extension is loaded: recorded
+                // for the catch of an exception thrown there
+                foreach ($new_type_part_parts as $new_type_part_part) {
+                    if (!$new_type_part_part->isNegation()) {
+                        continue;
+                    }
+
+                    foreach (ExtensionRequirementAnalyzer::getAssertedExtensions(
+                        $codebase,
+                        [$new_type_part_part->getNegation()],
+                        $statements_analyzer->getFilePath(),
+                    ) as $extension) {
+                        $existing_types[Context::getExtensionVarId($extension)] ??= Type::getBool();
+                    }
+                }
             }
 
             $has_negation = false;
@@ -2342,7 +2372,7 @@ class Reconciler
                     $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
                         || $existing_keys[$base_key]->possibly_missing_offset;
 
-                    $atomic_types = AtomicParts::splitIterables(
+                    $atomic_types = AtomicParts::splitIterablesAndCallables(
                         $existing_keys[$base_key]->getAtomicTypes(),
                         $codebase,
                     );
@@ -2357,7 +2387,10 @@ class Reconciler
                         if ($existing_key_type_part instanceof TTemplateParam) {
                             $atomic_types = array_merge(
                                 $atomic_types,
-                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
+                                AtomicParts::splitIterablesAndCallables(
+                                    $existing_key_type_part->as->getAtomicTypes(),
+                                    $codebase,
+                                ),
                             );
                             continue;
                         }
@@ -2423,6 +2456,14 @@ class Reconciler
                             return Type::getMixed($inside_loop);
                         } elseif ($existing_key_type_part instanceof TString) {
                             $new_base_type_candidate = Type::getString();
+                        } elseif ($existing_key_type_part instanceof TCallableObject
+                            && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
+                        ) {
+                            $has_object_array_access = true;
+
+                            unset($existing_keys[$new_base_key]);
+
+                            return null;
                         } elseif ($existing_key_type_part instanceof TNamedObject
                             && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
                         ) {
@@ -3180,6 +3221,11 @@ class Reconciler
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
+        // a value of the asserted type may still not be of the type within it that is checked
+        if ($redundant && $assertion instanceof IsType && $assertion->comparand !== null) {
+            return;
+        }
+
         $key = CoalesceAnalyzer::getDisplayName($key, $code_location);
 
         $assertion_string = Clause::getAssertionDisplayString($assertion);
