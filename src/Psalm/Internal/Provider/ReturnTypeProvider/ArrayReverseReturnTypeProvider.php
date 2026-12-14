@@ -53,6 +53,11 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
         ? $array_atomic_type
         : null;
 
+        if ($first_arg_type?->isNever()) {
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            return Type::getEmptyArray();
+        }
+
         if (!$first_arg_array || !$first_arg_type) {
             return Type::getArray();
         }
