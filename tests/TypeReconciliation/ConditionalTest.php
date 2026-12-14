@@ -1054,6 +1054,30 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'falsyLowercaseString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return ''|'0' */
+                    function lower(string $s): string {
+                        $lower = strtolower($s);
+                        if (!$lower) {
+                            return $lower;
+                        }
+                        return '';
+                    }
+                    PHP,
+            ],
+            'falsyLiteralString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param literal-string $s */
+                    function check(string $s): void {
+                        if (!$s) {
+                            /** @psalm-check-type-exact $s = ''|'0' */;
+                        }
+                    }
+                    PHP,
+            ],
             'multibyteLengthOfZeroIsNotAnEmptyString' => [
                 'code' => '<?php
                     final class Lengths {
@@ -6823,6 +6847,40 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'falsyObjectIntersectionWithTruthyTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param T&SimpleXMLElement $value
+                     */
+                    function xmlCount($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return count($value);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&SimpleXMLIterator $value
+                     */
+                    function emptyIterator($value): bool {
+                        return empty($value);
+                    }
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T&SimpleXMLElement $value
+                     * @return true
+                     */
+                    function truthyXml($value): bool {
+                        return (bool) $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'SimpleXMLElementNotAlwaysTruthy' => [
                 'code' => '<?php
                     $lilstring = "";
@@ -9784,6 +9842,20 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'possiblyEmptyLiteralStringAfterFalsyBranch' => [
+                'code' => '<?php
+                    /**
+                     * @param literal-string $s
+                     * @return non-empty-string
+                     */
+                    function f(string $s): string {
+                        if (!$s) {
+                            echo "empty";
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'classOfAFinalClassObjectIsNeverAnotherOne' => [
                 'code' => '<?php
                     final class A {}

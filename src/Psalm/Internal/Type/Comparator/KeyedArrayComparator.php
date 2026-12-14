@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -874,7 +875,7 @@ final class KeyedArrayComparator
                     $key,
                     $named_shape,
                     $container_part,
-                    $input_part,
+                    TypeVariableResolver::resolveForMessage($input_part, $codebase),
                     $part_comparison->mismatch_reasons === [] ? null : $part_comparison->mismatch_reasons,
                 );
             }

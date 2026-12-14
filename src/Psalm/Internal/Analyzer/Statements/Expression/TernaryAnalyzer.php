@@ -213,6 +213,12 @@ final class TernaryAnalyzer
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
 
+            $context->detachReferencesReboundIn(
+                $completing_context,
+                $statements_analyzer,
+                $if_exits ? [$stmt->else] : ($stmt->if ? [$stmt->if] : []),
+            );
+
             foreach ($completing_context->getRedefinedVars($context->vars_in_scope) as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
             }
@@ -238,6 +244,7 @@ final class TernaryAnalyzer
             ];
 
             $context->keepReferencesPossiblyBoundIn($completing_context);
+            $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
 
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
@@ -250,6 +257,9 @@ final class TernaryAnalyzer
 
         $context->keepReferencesPossiblyBoundIn($if_context);
         $context->keepReferencesPossiblyBoundIn($t_else_context);
+        $context->keepReferencesReleasedOnEveryPath(
+            array_intersect_key($if_context->released_references, $t_else_context->released_references),
+        );
 
         // the branches start with the assignments made before the ternary
         $assign_var_ifs = array_diff_assoc($if_context->assigned_var_ids, $context->assigned_var_ids);
