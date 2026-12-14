@@ -47,6 +47,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -945,6 +946,10 @@ final class ArrayFunctionArgumentsAnalyzer
                 $replacement_array_type = $replacement_array_type instanceof TNonEmptyArray
                     ? Type::getNonEmptyListAtomic($replacement_array_type->type_params[1])
                     : Type::getListAtomic($replacement_array_type->type_params[1]);
+            }
+
+            if ($replacement_array_type instanceof TClassStringMap) {
+                $replacement_array_type = Type::getListAtomic($replacement_array_type->value_param);
             }
 
             // the array now holds the replacement values too

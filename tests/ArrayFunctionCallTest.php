@@ -4835,6 +4835,22 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $b = non-empty-array<int<0, max>|string, int> */
                     }',
             ],
+            'arraySpliceDoesNotKeepTheClassStringKeysOfTheReplacement' => [
+                'code' => '<?php
+                    class Foo {}
+
+                    /** @param list<Foo|int> $list */
+                    function takesList(array $list): void {}
+
+                    /**
+                     * @param list<int> $list
+                     * @param class-string-map<T as Foo, T> $map
+                     */
+                    function f(array $list, array $map): void {
+                        array_splice($list, 1, 0, $map);
+                        takesList($list);
+                    }',
+            ],
             'arraySpliceAndShiftKeepWhatTheyKnow' => [
                 'code' => '<?php
                     final class Foo {}
