@@ -1141,6 +1141,7 @@ final class UnionTypeComparator
             return false;
         }
 
+        $container_type_parts = self::getTypeParts($codebase, $container_type);
         $input_type_parts = [];
 
         foreach (self::withDependentGetClassesOfUnionsSplit(
@@ -1183,6 +1184,7 @@ final class UnionTypeComparator
             // For a possible match, either form of the iterable can fit, just as in an explicit union.
             if ($coerced_parts_match
                 && $input_type_part instanceof TIterable
+                && !self::hasIterableOrSymbolicPart($container_type_parts)
                 && self::canBeContainedBy(
                     $codebase,
                     new Union(AtomicParts::splitIterable($input_type_part, $codebase)),
@@ -1199,7 +1201,7 @@ final class UnionTypeComparator
             $input_type_parts[] = $input_type_part;
         }
 
-        foreach (self::getTypeParts($codebase, $container_type) as $container_type_part) {
+        foreach ($container_type_parts as $container_type_part) {
             if ($container_type_part instanceof TNull && $ignore_null) {
                 continue;
             }
