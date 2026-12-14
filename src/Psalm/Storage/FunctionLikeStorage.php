@@ -259,9 +259,10 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $param_property_mutations = [];
 
     /**
-     * The calls the body passes its parameters to, which may write their properties: the parameter name, the id of
-     * the function-like called (as in $called_function_like_ids, or `$param::method` for a method of a parameter) and
-     * the offset or name of the argument the parameter is, null when the method is called on the parameter itself
+     * The calls the body passes its parameters to, which may write their properties: the parameter name (`this` for
+     * `$this` passed by a method), the id of the function-like called (as in $called_function_like_ids, or
+     * `$param::method` for a method of a parameter) and the offset or name of the argument the parameter is, null when
+     * the method is called on the parameter itself
      *
      * @var list<array{string, lowercase-string, int|string|null}>
      */
@@ -552,6 +553,12 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * @var list<array{property: string, element: int|'*'|null, path_type: string}>
      */
     public array $taint_named_property_reads = [];
+
+    /**
+     * Whether the property writes above set the copy of the object a method is called on that it returns, not the
+     * object: `@psalm-flow ($value) -> return->$name`. The call returns what its body does, with what its flows say.
+     */
+    public bool $taint_property_writes_into_return = false;
 
     /** How the arguments can be passed */
     public ?NamedArguments $named_arguments = null;

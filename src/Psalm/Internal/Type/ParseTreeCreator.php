@@ -64,7 +64,7 @@ final class ParseTreeCreator
     private int $t = 0;
 
     /**
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-mutation-free
      */
     public function __construct(private array $type_tokens)
@@ -80,7 +80,7 @@ final class ParseTreeCreator
      * `int &...$x`, `int= $x`), or the `(` or `,` before a parameter without a type (`$x`, `&$x`, `...$x`), directly
      * inside the parentheses of a `callable` or `Closure`
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isCallableParamName(array $type_tokens, int $i): bool
@@ -264,6 +264,10 @@ final class ParseTreeCreator
                         $this->handleAmpersand();
                         break;
 
+                    case '::':
+                        // a `::` that follows a name is read with it, see handleValue()
+                        throw new TypeParseTreeException('Unexpected token ::');
+
                     case 'is':
                     case 'is not':
                     case 'as':
@@ -273,7 +277,12 @@ final class ParseTreeCreator
 
                     case 'covariant':
                     case 'contravariant':
-                        if ($this->isKeyOfKeyedArray()) {
+                    case 'invariant':
+                        // `invariant` is not reserved: it is a class name unless it is a keyword (see the tokenizer)
+                        if ($this->isKeyOfKeyedArray()
+                            || ($type_token[0] === 'invariant'
+                                && !TypeTokenizer::isInvariantKeyword($this->type_tokens, $this->t))
+                        ) {
                             $this->handleValue($type_token);
                             break;
                         }
@@ -288,10 +297,13 @@ final class ParseTreeCreator
                             );
                         }
 
-                        $this->current_leaf->projections[count($this->current_leaf->children)]
-                            = $type_token[0] === 'covariant'
-                                ? TypeArgumentProjection::Covariant
-                                : TypeArgumentProjection::Contravariant;
+                        // `invariant` is the argument as it is
+                        if ($type_token[0] !== 'invariant') {
+                            $this->current_leaf->projections[count($this->current_leaf->children)]
+                                = $type_token[0] === 'covariant'
+                                    ? TypeArgumentProjection::Covariant
+                                    : TypeArgumentProjection::Contravariant;
+                        }
 
                         if ($this->t + 1 < $this->type_token_count
                             && $this->type_tokens[$this->t + 1][0] === ' '
@@ -307,15 +319,32 @@ final class ParseTreeCreator
 
                 $this->t++;
             }
+
+            // a bracket still open is above the last leaf, whatever the type around it is
+            for ($open_leaf = $this->current_leaf; $open_leaf !== null; $open_leaf = $open_leaf->parent) {
+                if (($open_leaf instanceof GenericTree
+                        || $open_leaf instanceof CallableTree
+                        || $open_leaf instanceof KeyedArrayTree)
+                    && !$open_leaf->terminated
+                    && !($open_leaf instanceof GenericTree && $open_leaf->children === [])
+                ) {
+                    throw new TypeParseTreeException(
+                        'Unterminated bracket',
+                    );
+                }
+            }
         } finally {
             // Psalm runs with the GC off, so parent links left by an exception would never be freed.
             $this->parse_tree->cleanParents();
         }
 
-        if ($this->current_leaf !== $this->parse_tree
-            && ($this->parse_tree instanceof GenericTree
+        if (($this->parse_tree instanceof GenericTree
                 || $this->parse_tree instanceof CallableTree
                 || $this->parse_tree instanceof KeyedArrayTree)
+            && ($this->current_leaf !== $this->parse_tree
+                // a generic without arguments is reported as that (`array<`)
+                || (!$this->parse_tree->terminated
+                    && !($this->parse_tree instanceof GenericTree && $this->parse_tree->children === [])))
         ) {
             throw new TypeParseTreeException(
                 'Unterminated bracket',
@@ -326,7 +355,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @param  array{0: string, 1: int, 2?: string} $current_token
+     * @param  array{0: string, 1: int, 2?: string, 3?: string} $current_token
      */
     private function createMethodParam(array $current_token, ParseTree $current_parent): void
     {
@@ -408,7 +437,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @param  array{0: string, 1: int, 2?: string} $current_token
+     * @param  array{0: string, 1: int, 2?: string, 3?: string} $current_token
      */
     private function parseCallableParam(array $current_token, ParseTree $current_parent): void
     {
@@ -575,6 +604,7 @@ final class ParseTreeCreator
             $this->parse_tree = $new_parent_leaf;
         }
 
+        $new_parent_leaf->terminated = true;
         $this->current_leaf = $new_parent_leaf;
         ++$this->t;
     }
@@ -703,7 +733,11 @@ final class ParseTreeCreator
         // the name as written, not as qualified as a class name
         $name = $name_token === null ? '<empty>' : $name_token[2] ?? $name_token[0];
 
-        if ($name_token !== null && ($name_token[0] === 'covariant' || $name_token[0] === 'contravariant')) {
+        if ($name_token !== null
+            && ($name_token[0] === 'covariant'
+                || $name_token[0] === 'contravariant'
+                || TypeTokenizer::isInvariantKeyword($this->type_tokens, $start))
+        ) {
             throw new TypeParseTreeException(
                 'The template of a callable type has no variance, ' . $name_token[0] . ' is not allowed',
             );
@@ -885,6 +919,8 @@ final class ParseTreeCreator
             && $prev_token[0] === '('
             && $this->current_leaf instanceof CallableTree
         ) {
+            $this->current_leaf->terminated = true;
+
             return;
         }
 
@@ -960,7 +996,7 @@ final class ParseTreeCreator
         $this->current_leaf = $context_node;
     }
 
-    /** @param array{0: string, 1: int, 2?: string} $type_token */
+    /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
     private function handleEllipsisOrEquals(array $type_token): void
     {
         $prev_token = $this->t > 0 ? $this->type_tokens[$this->t - 1] : null;
@@ -1079,7 +1115,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @return ?array{0: string, 1: int, 2?: string}
+     * @return ?array{0: string, 1: int, 2?: string, 3?: string}
      * @psalm-capabilities read-props
      */
     private function nextSignificantToken(): ?array
@@ -1096,7 +1132,7 @@ final class ParseTreeCreator
     /**
      * The token after the current one, past a space if `$skip_space`
      *
-     * @return ?array{0: string, 1: int, 2?: string}
+     * @return ?array{0: string, 1: int, 2?: string, 3?: string}
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function advance(bool $skip_space = false): ?array
@@ -1122,7 +1158,7 @@ final class ParseTreeCreator
     }
 
     /**
-     * @return ?array{0: string, 1: int, 2?: string}
+     * @return ?array{0: string, 1: int, 2?: string, 3?: string}
      * @psalm-capabilities read-props
      */
     private function previousSignificantToken(): ?array
@@ -1134,6 +1170,42 @@ final class ParseTreeCreator
         }
 
         return null;
+    }
+
+    /**
+     * Whether a type follows the current `|` or `&`
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasOperandAfter(): bool
+    {
+        $next = $this->nextSignificantToken();
+
+        return $next !== null && !in_array($next[0], ['|', '&', ',', ')', '>', '}', ']'], true);
+    }
+
+    /**
+     * Whether the token at `$i` is the key of an array shape, as the `$a` of `array{$a: int}`
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @psalm-pure
+     */
+    public static function isShapeKeyAt(array $type_tokens, int $i): bool
+    {
+        $before = $i - 1;
+
+        while (($type_tokens[$before][0] ?? null) === ' ') {
+            --$before;
+        }
+
+        $after = $i + 1;
+
+        while (in_array($type_tokens[$after][0] ?? null, [' ', '?'], true)) {
+            ++$after;
+        }
+
+        return in_array($type_tokens[$before][0] ?? null, ['{', ','], true)
+            && ($type_tokens[$after][0] ?? null) === ':';
     }
 
     private function handleColon(): void
@@ -1276,8 +1348,10 @@ final class ParseTreeCreator
             $prev--;
         }
 
-        return $prev < 0
-            || in_array($this->type_tokens[$prev][0], ['|', '&', '(', '<', ',', '{', ':', 'is', 'is not', '?'], true);
+        return $prev < 0 || in_array($this->type_tokens[$prev][0], [
+            '|', '&', '(', '<', '[', ',', '{', ':', '?', '...', 'is', 'is not', 'as', 'of', 'super', 'covariant',
+            'contravariant',
+        ], true);
     }
 
     private function handleQuestionMark(): void
@@ -1303,6 +1377,7 @@ final class ParseTreeCreator
                         && $this->current_leaf->terminated)
                     || ($this->current_leaf instanceof CallableTree
                         && $this->current_leaf->terminated)
+                    || $this->current_leaf instanceof CallableWithReturnTypeTree
                     || $this->current_leaf instanceof IntersectionTree)
                 && $this->current_leaf->parent
             ) {
@@ -1330,6 +1405,11 @@ final class ParseTreeCreator
                     throw new TypeParseTreeException('Unexpected token ?');
                 }
 
+                // `?` after a type is a condition, as in `T is int ? A : B`
+                if (!$is_nullable_prefix) {
+                    throw new TypeParseTreeException('Unexpected token ? after a type, a nullable type is ?T');
+                }
+
                 $new_leaf = new NullableTree(
                     $new_parent,
                 );
@@ -1355,6 +1435,10 @@ final class ParseTreeCreator
         }
 
         $current_parent = $this->current_leaf->parent;
+
+        if (!$this->hasOperandAfter()) {
+            throw new TypeParseTreeException('Missing type after |');
+        }
 
         // `|` ends the return type of a callable: `callable(): ?A|B`, `callable(): A&B|C` and
         // `callable(): callable(): A|B` are unions of `callable(): ?A`, `callable(): A&B` and
@@ -1475,6 +1559,10 @@ final class ParseTreeCreator
             }
         }
 
+        if (!$this->hasOperandAfter()) {
+            throw new TypeParseTreeException('Missing type after &');
+        }
+
         if ($current_parent instanceof IntersectionTree) {
             $this->current_leaf = $current_parent;
             return;
@@ -1513,7 +1601,7 @@ final class ParseTreeCreator
         return $next_token === ':';
     }
 
-    /** @param array{0: string, 1: int, 2?: string} $type_token */
+    /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
     private function handleIsOrAs(array $type_token): void
     {
         if ($this->t === 0 || $this->isKeyOfKeyedArray()) {
@@ -1544,6 +1632,10 @@ final class ParseTreeCreator
                 $current_parent->children[] = $this->current_leaf;
                 ++$this->t;
             } elseif ($this->current_leaf instanceof Value) {
+                if ($this->current_leaf->is_this) {
+                    throw new TypeParseTreeException('$this cannot be used in a conditional type');
+                }
+
                 $this->current_leaf = new TemplateIsTree(
                     $this->current_leaf->value,
                     $current_parent,
@@ -1572,10 +1664,16 @@ final class ParseTreeCreator
         }
     }
 
-    /** @param array{0: string, 1: int, 2?: string} $type_token */
+    /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
     private function handleValue(array $type_token): void
     {
         $new_parent = !$this->current_leaf instanceof Root ? $this->current_leaf : null;
+
+        if ($this->current_leaf instanceof Value) {
+            throw new TypeParseTreeException(
+                'Unexpected ' . $type_token[0] . ' after ' . $this->current_leaf->value . ', an operator is missing',
+            );
+        }
 
         if ($this->current_leaf instanceof MethodTree && $type_token[0][0] === '$') {
             $this->createMethodParam($type_token, $this->current_leaf);
@@ -1619,6 +1717,8 @@ final class ParseTreeCreator
             $new_leaf = new GenericTree($type_token[0], $new_parent);
             $new_leaf->offset_start = $type_token[1];
             $new_leaf->offset_end = $type_token[1] + strlen($type_token[0]);
+            $text = $type_token[2] ?? null;
+            $new_leaf->text = $text === $type_token[0] ? null : $text;
             $new_leaf->purity = new PurityTree($new_leaf);
 
             if ($this->current_leaf instanceof Root) {
@@ -1746,7 +1846,9 @@ final class ParseTreeCreator
                 break;
 
             default:
-                if ($type_token[0] === '$this') {
+                $is_this = $type_token[0] === '$this';
+
+                if ($is_this) {
                     $type_token[0] = 'static';
                 }
 
@@ -1757,6 +1859,8 @@ final class ParseTreeCreator
                     $type_token[2] ?? null,
                     $new_parent,
                 );
+                $new_leaf->is_this = $is_this;
+                $new_leaf->imported_constant = $type_token[3] ?? null;
                 break;
         }
 

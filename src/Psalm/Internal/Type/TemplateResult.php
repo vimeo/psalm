@@ -63,8 +63,8 @@ final class TemplateResult
     public array $receiver_bound_template_types = [];
 
     /**
-     * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
-     * code of that class, where they are otherwise the types of the object the code runs for
+     * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
+     * of that call, even in code of that class, where they are otherwise the types of the object the code runs for
      */
     public ?string $constructed_class = null;
 
@@ -97,6 +97,11 @@ final class TemplateResult
      * be of the unknown type. It is flipped inside the parameters of a callable.
      */
     public bool $star_input = false;
+
+    /**
+     * Whether only the templates bound to a `*` are replaced, the others being bound after it (see getStarInputs())
+     */
+    public bool $star_marks_only = false;
 
     /**
      * Whether the types are replaced for a receiver (a bound mixin) rather than for what is read from one: a covariant
@@ -233,6 +238,7 @@ final class TemplateResult
         $instance = new self([], []);
         $instance->markStarBindings($this->star_bindings, $this->star_input_bounds);
         $instance->star_input = true;
+        $instance->star_marks_only = true;
 
         return $instance;
     }

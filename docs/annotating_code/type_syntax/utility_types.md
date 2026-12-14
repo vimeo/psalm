@@ -265,6 +265,10 @@ $a = a(['test' => 123], 'test');
 /** @psalm-trace $a */; // 123
 ```
 
+Only a template can appear before the brackets. Offsets can be literals (`T['id']`), class constants (`T[Columns::ID]`), key types (`T[int]`), or unions (`T[K|L]`).
+
+For `T` bound to `array{id: int}`, `T['id']` gives `int` and `T['name']` gives `mixed`. An empty array also gives `mixed`. Psalm reads `null` as `''`, and `true` and `'1'` as `1`.
+
 ## Type aliases
 
 Psalm allows defining type aliases for complex types (like array shapes) which must be reused often:

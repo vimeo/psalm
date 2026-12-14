@@ -41,6 +41,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
+use Psalm\Internal\TypeVisitor\LiteralValueGeneralizer;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Issue\CircularReference;
 use Psalm\Issue\DeprecatedClass;
@@ -410,25 +411,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
 
-        if ($storage->template_types) {
-            foreach ($storage->template_types as $param_name => $_) {
-                $fq_classlike_name = Type::getFQCLNFromString(
-                    $param_name,
-                    $this->getAliases(),
-                );
-
-                if ($codebase->classOrInterfaceExists($fq_classlike_name)) {
-                    IssueBuffer::maybeAdd(
-                        new ReservedWord(
-                            'Cannot use ' . $param_name . ' as template name since the class already exists',
-                            new CodeLocation($this, $this->class),
-                            'resource',
-                        ),
-                        $this->getSuppressedIssues(),
-                    );
-                }
-            }
-        }
+        self::checkTemplateNames($this, $storage, new CodeLocation($this, $this->class), $this->getSuppressedIssues());
 
         self::checkMixins(
             $this,
@@ -602,24 +585,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         );
                     }
 
-                    $const_id = strtolower($this->fq_class_name) . '::' . $const->name;
-
-                    foreach ($codebase->class_constants_to_rename as $original_const_id => $new_const_name) {
-                        if ($const_id === $original_const_id) {
-                            $file_manipulations = [
-                                new FileManipulation(
-                                    (int) $const->name->getAttribute('startFilePos'),
-                                    (int) $const->name->getAttribute('endFilePos') + 1,
-                                    $new_const_name,
-                                ),
-                            ];
-
-                            FileManipulationBuffer::add(
-                                $this->getFilePath(),
-                                $file_manipulations,
-                            );
-                        }
-                    }
+                    $this->renameClassConstant($codebase, $const);
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\EnumCase) {
                 $case_storage = $storage->enum_cases[$stmt->name->name] ?? null;
@@ -697,8 +663,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $this->fq_class_name,
                     );
 
-                    $fq_trait_name_lc = strtolower($fq_trait_name);
-
                     $this->checkTemplateParams(
                         $codebase,
                         $storage,
@@ -707,7 +671,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $this,
                             $trait,
                         ),
-                        $storage->template_type_uses_count[$fq_trait_name_lc] ?? 0,
+                        $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
                     );
 
                     foreach ($trait_node->stmts as $trait_stmt) {
@@ -784,10 +748,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         );
 
         // a statement declaring several properties would give the attribute to all of them
-        if ($codebase->alter_code
-            && $property_storage->stmt_location !== null
+        if ($property_storage->stmt_location !== null
             && substr_count($property_storage->stmt_location->getSnippet(), '$') === 1
-            && isset(ProjectAnalyzer::getInstance()->getIssuesToFix()['MissingOverrideAttribute'])
+            && $codebase->shouldFixIssueType(
+                'MissingOverrideAttribute',
+                $property_storage->stmt_location->file_path,
+                $property_storage->suppressed_issues ?: $storage->suppressed_issues,
+            )
         ) {
             $idx = $property_storage->stmt_location->getSelectionBounds()[0];
             FileManipulationBuffer::add($property_storage->stmt_location->file_path, [
@@ -1652,14 +1619,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 ];
 
                 $fake_call_attributes = $fake_constructor_attributes
-                    + [
-                        self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true,
-                        'comments' => [new PhpParser\Comment\Doc(
-                            '/** @psalm-suppress InaccessibleMethod */',
-                            $class->extends->getLine(),
-                            (int) $class->extends->getAttribute('startFilePos'),
-                        )],
-                    ];
+                    + [self::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE => true];
 
                 // The declaring class can be a trait, which isn't an ancestor of this class.
                 $fake_constructor_stmts = [
@@ -2101,7 +2061,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $trait_storage->trait_used = true;
 
-            if ($trait_storage->deprecated) {
+            if ($trait_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_trait_name)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedTrait(
                         'Trait ' . $fq_trait_name . ' is deprecated'
@@ -2288,19 +2248,20 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         if ($suggested_type && !$suggested_type->isNull()) {
+            $printed_type = $suggested_type;
+            (new LiteralValueGeneralizer($codebase))->traverse($printed_type);
+
             $message .= ' - consider ' . str_replace(
                 ['<array-key, mixed>', '<never, never>'],
                 '',
-                $suggested_type->getId(false),
+                $printed_type->getId(false),
             );
         }
 
         $project_analyzer = ProjectAnalyzer::getInstance();
 
-        if ($codebase->alter_code
-            && $source === $this
-            && isset($project_analyzer->getIssuesToFix()['MissingPropertyType'])
-            && !$codebase->config->suppressesIssueType($this->getSuppressedIssues(), 'MissingPropertyType')
+        if ($source === $this
+            && $codebase->shouldFixIssueType('MissingPropertyType', $this->getFilePath(), $this->getSuppressedIssues())
             && $suggested_type
             // a type can't be added to a single property of `public $a, $b;`
             && count($stmt->props) === 1
@@ -2523,6 +2484,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     throw new LogicException('This should never happen');
                 }
 
+                // the method is not analysed here, so what its docblock got wrong is reported now, unless another
+                // trait supplies the method (`insteadof`) and this one is not used
+                if ($declaring_method_id
+                    && strtolower($declaring_method_id->fq_class_name) === strtolower($class_context->self)
+                ) {
+                    foreach ($declaring_method_storage->docblock_issues as $docblock_issue) {
+                        IssueBuffer::maybeAdd($docblock_issue);
+                    }
+                }
+
                 if ($declaring_method_id && $declaring_method_storage->abstract) {
                     $implementer_method_storage = $codebase->methods->getStorage($declaring_method_id);
                     $declaring_storage = $codebase->classlike_storage_provider->get(
@@ -2599,8 +2570,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         $method_context = clone $class_context;
 
+        // unserialize() creates the object without calling its constructor, and so does the Serializable method
+        $starts_uninitialized = in_array(
+            strtolower($stmt->name->name),
+            ['__construct', '__unserialize', '__wakeup'],
+            true,
+        ) || (
+            strtolower($stmt->name->name) === 'unserialize'
+            && isset($class_storage->class_implements['serializable'])
+        );
+
         foreach ($method_context->vars_in_scope as $context_var_id => $context_type) {
-            if ($context_type->from_property && $stmt->name->name !== '__construct') {
+            if ($context_type->from_property && !$starts_uninitialized) {
                 $method_context->vars_in_scope[$context_var_id] =
                     $method_context->vars_in_scope[$context_var_id]->setProperties(['initialized' => true]);
             }
@@ -2965,8 +2946,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $this->source->getAliases(),
             );
 
-            $fq_interface_name_lc = strtolower($fq_interface_name);
-
             if ($codebase->store_node_types) {
                 $codebase->analyzer->addNodeReference(
                     $this->getFilePath(),
@@ -3014,7 +2993,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             try {
-                $interface_storage = $classlike_storage_provider->get($fq_interface_name);
+                $interface_storage = $classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_interface_name),
+                );
             } catch (InvalidArgumentException) {
                 return false;
             }
@@ -3042,13 +3023,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $storage,
                 $interface_storage,
                 $code_location,
-                $storage->template_type_implements_count[$fq_interface_name_lc] ?? 0,
+                $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
             );
         }
 
         foreach ($storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
             try {
-                $interface_storage = $classlike_storage_provider->get($fq_interface_name_lc);
+                $interface_storage = $classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_interface_name_lc),
+                );
             } catch (InvalidArgumentException) {
                 return false;
             }
@@ -3107,7 +3090,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($interface_storage->deprecated) {
+            if ($interface_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_interface_name)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedInterface(
                         $fq_interface_name . ' is marked deprecated',
@@ -3316,7 +3299,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         try {
-            $parent_class_storage = $codebase->classlike_storage_provider->get($parent_fq_class_name);
+            $parent_class_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($parent_fq_class_name),
+            );
 
             $code_location = new CodeLocation(
                 $this,
@@ -3359,7 +3344,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($parent_class_storage->deprecated) {
+            if ($parent_class_storage->deprecated
+                || $codebase->classlikes->isDeprecatedAlias($parent_fq_class_name)
+            ) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedClass(
                         'Class ' . $parent_fq_class_name . ' is marked as deprecated',
@@ -3446,7 +3433,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $storage,
                 $parent_class_storage,
                 $code_location,
-                $storage->template_type_extends_count[strtolower($parent_fq_class_name)] ?? 0,
+                $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,
             );
         } catch (InvalidArgumentException) {
             // do nothing

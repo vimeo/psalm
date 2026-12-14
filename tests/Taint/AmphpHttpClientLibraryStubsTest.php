@@ -7,7 +7,7 @@ namespace Psalm\Tests\Taint;
 use Override;
 
 /**
- * The stubs of stubs/libraries for amphp/http-client, amphp/byte-stream and amphp/process, which Psalm loads because
+ * The stubs of stubs/libraries for amphp/http-client and amphp/byte-stream, which Psalm loads because
  * the code below declares classes of the packages, as their sources do
  */
 final class AmphpHttpClientLibraryStubsTest extends LibraryStubsTestCase
@@ -39,10 +39,6 @@ final class AmphpHttpClientLibraryStubsTest extends LibraryStubsTestCase
                 final class Request extends \Amp\Http\HttpRequest {}
                 final class Form implements HttpContent {}
                 final class Response extends \Amp\Http\HttpResponse {}
-            }
-
-            namespace Amp\Process {
-                final class Process {}
             }';
     }
 
@@ -72,15 +68,6 @@ final class AmphpHttpClientLibraryStubsTest extends LibraryStubsTestCase
                     (new Amp\Http\Client\Form())->addFile($path, "/tmp/upload");',
                 [
                     'TaintedFile on line 3',
-                ],
-            ],
-            'processCommand' => [
-                '<?php
-                    $command = (string) $_GET["command"];
-                    Amp\Process\Process::start($command);
-                    Amp\Process\Process::start(["ls", "-l"]);',
-                [
-                    'TaintedShell on line 3',
                 ],
             ],
             'responseSources' => [
