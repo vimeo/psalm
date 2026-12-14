@@ -404,12 +404,13 @@ final class SwitchCaseAnalyzer
             $case,
             $case_context,
             $context,
-            $original_context,
             $switch_scope,
             $switch_var_id,
             $entry_formula,
             $case_equality_expr,
         );
+
+        self::attachFallThroughRestoreVars($fall_through_if, $switch_scope, $original_context);
 
         if ($fall_through_if instanceof VirtualIf
             && $last_label_expr instanceof PhpParser\Node\Expr\BinaryOp\Identical
@@ -561,14 +562,11 @@ final class SwitchCaseAnalyzer
         PhpParser\Node\Stmt\Case_ $case,
         Context $case_context,
         Context $context,
-        Context $original_context,
         SwitchScope $switch_scope,
         ?string $switch_var_id,
         array $entry_formula,
         ?PhpParser\Node\Expr $case_equality_expr,
     ): void {
-        self::mergeFallthroughCondVars($switch_scope, $case_context, $original_context, $codebase);
-
         $case_clauses = [];
 
         if ($case_equality_expr) {
@@ -924,8 +922,6 @@ final class SwitchCaseAnalyzer
         bool $continue_case_equality_expr,
         Context $context,
     ): void {
-        $switch_scope->fallthrough_cond_vars_history[] = $switch_scope->cond_vars_in_scope;
-
         $repeats_label = $case_equality_expr !== null
             && $case_equality_expr === $switch_scope->leftover_case_equality_expr;
 
@@ -954,7 +950,11 @@ final class SwitchCaseAnalyzer
             $case_if_stmt = new VirtualIf(
                 $switch_scope->leftover_case_equality_expr,
                 ['stmts' => $case_stmts],
-                [...$case->getAttributes(), 'switchFallthrough' => true],
+                [
+                    ...$case->getAttributes(),
+                    'switchFallthrough' => true,
+                    'switchFallthroughCondVars' => $switch_scope->cond_vars_in_scope,
+                ],
             );
 
             $switch_scope->leftover_statements = [$case_if_stmt];
@@ -1795,39 +1795,45 @@ final class SwitchCaseAnalyzer
         }
     }
 
-    private static function mergeFallthroughCondVars(
+    /**
+     * Records on each fallthrough `VirtualIf` the pre-condition types of variables assigned in later case conditions,
+     * so the fallthrough path does not see assignments from conditions it skipped.
+     */
+    private static function attachFallThroughRestoreVars(
+        ?PhpParser\Node\Stmt $fall_through_if,
         SwitchScope $switch_scope,
-        Context $case_context,
         Context $original_context,
-        Codebase $codebase,
     ): void {
-        $history = $switch_scope->fallthrough_cond_vars_history;
-        $switch_scope->fallthrough_cond_vars_history = [];
-
-        if (!$history || !$switch_scope->cond_vars_in_scope) {
+        if (!$fall_through_if instanceof VirtualIf || !$switch_scope->cond_vars_in_scope) {
             return;
         }
 
-        foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $_) {
-            foreach ($history as $prev_cond_vars) {
-                $fallthrough_type = $prev_cond_vars[$cond_var_id]
-                    ?? $original_context->vars_in_scope[$cond_var_id]
-                    ?? null;
+        $current = $fall_through_if;
 
-                if ($fallthrough_type === null) {
-                    unset($case_context->vars_in_scope[$cond_var_id]);
-                    unset($case_context->assigned_var_ids[$cond_var_id]);
-                    break;
-                }
+        while (true) {
+            /** @var array<string, Type\Union> $snapshot */
+            $snapshot = $current->getAttribute('switchFallthroughCondVars', []);
+            $restore_vars = [];
 
-                if (isset($case_context->vars_in_scope[$cond_var_id])) {
-                    $case_context->vars_in_scope[$cond_var_id] = Type::combineUnionTypes(
-                        $case_context->vars_in_scope[$cond_var_id],
-                        $fallthrough_type,
-                        $codebase,
-                    );
+            foreach ($switch_scope->cond_vars_in_scope as $var_id => $cond_type) {
+                $restored_type = $snapshot[$var_id] ?? $original_context->vars_in_scope[$var_id] ?? null;
+
+                if ($restored_type !== $cond_type) {
+                    $restore_vars[$var_id] = $restored_type;
                 }
             }
+
+            if ($restore_vars) {
+                $current->setAttribute('switchFallthroughRestoreVars', $restore_vars);
+            }
+
+            $first_stmt = $current->stmts[0] ?? null;
+
+            if (!$first_stmt instanceof VirtualIf || !$first_stmt->getAttribute('switchFallthrough')) {
+                break;
+            }
+
+            $current = $first_stmt;
         }
     }
 }

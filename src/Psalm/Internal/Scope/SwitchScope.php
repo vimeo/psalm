@@ -120,14 +120,6 @@ final class SwitchScope
     public array $cond_assigned_var_ids = [];
 
     /**
-     * Snapshots of `cond_vars_in_scope` at each earlier case that falls through into the current one,
-     * used to combine condition assignments with fallthrough entry paths
-     *
-     * @var list<array<string, Union>>
-     */
-    public array $fallthrough_cond_vars_history = [];
-
-    /**
      * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
      * a case assigned the variable they are keyed by)
      *
