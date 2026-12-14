@@ -107,6 +107,7 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralFloat;
@@ -134,7 +135,6 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
-use function array_diff;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -3511,30 +3511,63 @@ final class AssertionFinder
         ?Union $var_type,
         bool $negated,
     ): array {
+        // a template holds what its bound does
+        $atomics = [];
+
+        foreach ($var_type?->getAtomicTypes() ?? [] as $atomic) {
+            if ($atomic instanceof TTemplateParam) {
+                foreach ($atomic->as->getAtomicTypes() as $bound_atomic) {
+                    $atomics[] = $bound_atomic;
+                }
+            } else {
+                $atomics[] = $atomic;
+            }
+        }
+
         // non-empty-mixed can't be null, false or an empty array
         $may_be_any = !$var_type
-            || $var_type->hasTemplateOrStatic()
             || array_any(
-                $var_type->getAtomicTypes(),
+                $atomics,
                 static fn(Atomic $atomic): bool => $atomic instanceof TMixed && !$atomic instanceof TNonEmptyMixed,
             );
         $alternatives = [];
 
-        if ($may_be_any || $var_type->isNullable()) {
+        if ($may_be_any || array_any($atomics, static fn(Atomic $atomic): bool => $atomic instanceof TNull)) {
             $alternatives[] = new TNull();
         }
 
-        if ($may_be_any || $var_type->isFalsable() || $var_type->hasType('bool') || $var_type->hasScalar()) {
+        if ($may_be_any
+            || array_any(
+                $atomics,
+                static fn(Atomic $atomic): bool => $atomic instanceof TFalse
+                    || ($atomic instanceof TBool && !$atomic instanceof TTrue)
+                    || $atomic instanceof TScalar,
+            )
+        ) {
             $alternatives[] = new TFalse();
         }
 
-        $may_be_array = $may_be_any || $var_type->hasArray() || $var_type->hasIterable();
+        $may_be_array = $may_be_any
+            || array_any(
+                $atomics,
+                static fn(Atomic $atomic): bool => $atomic instanceof TArray
+                    || $atomic instanceof TKeyedArray
+                    || $atomic instanceof TClassStringMap
+                    || $atomic instanceof TIterable,
+            );
 
         if ($may_be_array) {
             $alternatives[] = new TArray([Type::getArrayKey(), Type::getMixed()]);
         }
 
+        // a value that is always truthy is never loosely equal to []
+        $always_truthy = $var_type !== null && $var_type->isAlwaysTruthy();
+
         if ($negated) {
+            if (!$alternatives) {
+                return $always_truthy ? [$var_name => [[new Truthy()]]] : [];
+            }
+
             // null and false are falsy, so only an array can be truthy instead
             $clauses = array_map(
                 static fn(Atomic $alternative): array => $alternative instanceof TArray
@@ -3543,30 +3576,38 @@ final class AssertionFinder
                 $alternatives,
             );
 
-            return $clauses ? [$var_name => $clauses] : [];
+            return [$var_name => $clauses];
         }
 
         if (!$alternatives) {
-            // a value that is always truthy is never loosely equal to []
-            return [$var_name => [[$var_type?->isAlwaysTruthy()
+            return [$var_name => [[$always_truthy
                 ? new Falsy()
                 : new IsType(new TArray([Type::getArrayKey(), Type::getMixed()]))]]];
         }
 
         $clauses = [];
 
-        if ($may_be_any || array_diff(array_keys($var_type->getAtomicTypes()), ['null', 'false', 'array'])) {
+        if ($may_be_any
+            || array_any(
+                $atomics,
+                static fn(Atomic $atomic): bool => !($atomic instanceof TNull
+                    || $atomic instanceof TFalse
+                    || $atomic instanceof TArray
+                    || $atomic instanceof TKeyedArray
+                    || $atomic instanceof TClassStringMap),
+            )
+        ) {
             $clauses[] = array_map(static fn(Atomic $alternative): IsType => new IsType($alternative), $alternatives);
         }
 
         // the type clause applies first, so this is checked on an array, which is empty when it can't be non-empty
         if ($may_be_any
-            || $var_type->hasIterable()
             || array_any(
-                $var_type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => $atomic instanceof TArray
-                    ? !$atomic->isEmptyArray()
-                    : $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap,
+                $atomics,
+                static fn(Atomic $atomic): bool => $atomic instanceof TIterable
+                    || ($atomic instanceof TArray
+                        ? !$atomic->isEmptyArray()
+                        : $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap),
             )
         ) {
             $clauses[] = [new Falsy()];

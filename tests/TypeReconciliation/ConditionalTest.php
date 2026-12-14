@@ -4005,6 +4005,46 @@ final class ConditionalTest extends TestCase
                         if ($array_or_true != []) {}
                     }',
             ],
+            'looseComparisonOfATemplateBoundByAnArrayWithAnEmptyArrayIsNotRedundant' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $v
+                     */
+                    function array_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    /**
+                     * @template T of list<int>
+                     * @param T $v
+                     */
+                    function list_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    /**
+                     * @template T of ?array
+                     * @param T $v
+                     */
+                    function nullable_array_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    /**
+                     * @template T of string|list<string>
+                     * @param T $v
+                     */
+                    function string_or_list_bound($v): void {
+                        if ($v != []) {}
+                    }
+
+                    final class Wrapper {
+                        public function isEmpty(): bool {
+                            return $this != [];
+                        }
+                    }',
+            ],
             'looseComparisonWithAnEmptyArrayNarrowsToNullFalseOrTheEmptyArray' => [
                 'code' => '<?php
                     /** @return string|list<string> */
@@ -10714,6 +10754,15 @@ final class ConditionalTest extends TestCase
                         if ($c == []) {}
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29',
+            ],
+            'looseComparisonOfAnObjectWithAnEmptyArrayIsAlwaysTruthy' => [
+                'code' => '<?php
+                    final class A {}
+
+                    function f(A $a): void {
+                        if ($a != []) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Type A for $a is never falsy',
             ],
             'looseComparisonOfNonEmptyMixedWithAnEmptyArrayIsImpossible' => [
                 'code' => '<?php
