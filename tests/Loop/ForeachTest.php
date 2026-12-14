@@ -435,6 +435,15 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
+                'code' => '<?php
+                    foreach ([1, 2, 3, 4] as $_b) {
+                        $array[] = "hello";
+                    }',
+                'assertions' => [
+                    '$array===' => "non-empty-list<'hello'>",
+                ],
+            ],
             'typeAssignedOnAReturningPathDoesNotStartTheNextIteration' => [
                 'code' => '<?php
                     /** @param list<string> $metas */
@@ -823,6 +832,29 @@ final class ForeachTest extends TestCase
                             takesId($link["photo"]);
                             $link["photo"] = new Photo();
                         }
+                    }',
+            ],
+            'foreachOverAnAssignedList' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function words(): array {
+                        return ["a", "b"];
+                    }
+                    foreach ($words = words() as $word) {
+                        echo strtoupper($word);
+                    }
+                    echo count($words);',
+            ],
+            'foreachOverChainedAssignments' => [
+                'code' => '<?php
+                    /** @param array<string, int> $scores */
+                    function show(array $scores): void {
+                        foreach ($first = $second = $scores as $name => $score) {
+                            /** @psalm-check-type-exact $name = string */;
+                            /** @psalm-check-type-exact $score = int */;
+                            echo $name, $score;
+                        }
+                        echo count($first), count($second);
                     }',
             ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
@@ -4025,6 +4057,20 @@ final class ForeachTest extends TestCase
                     '$z===' => '1|2',
                 ],
             ],
+            'foreachOverNonEmptyArrayVarAssignedBeforeTheContinueOfABodyEndingInAThrow' => [
+                'code' => '<?php
+                    function f(): int {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            throw new Exception();
+                        }
+
+                        return $z;
+                    }',
+            ],
             'foreachOverNonEmptyArrayOffsetNotAssignedBeforeOneOfTheContinuesKeepsItsType' => [
                 'code' => '<?php
                     final class C {
@@ -5560,12 +5606,12 @@ final class ForeachTest extends TestCase
             ],
             'possiblyUndefinedArrayInForeach' => [
                 'code' => '<?php
-                    foreach ([1, 2, 3, 4] as $b) {
+                    foreach ($_GET as $_b) {
                         $array[] = "hello";
                     }
 
                     echo $array;',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined ' .
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Possibly undefined ' .
                     'global variable $array, first seen on line 3',
             ],
             'possibleUndefinedVariableInForeachAndIfWithBreak' => [

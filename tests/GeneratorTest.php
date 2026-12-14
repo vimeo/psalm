@@ -5,8 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -14,6 +22,564 @@ final class GeneratorTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     * @psalm-pure
+     */
+    public static function provideYieldFromAnUndefinedClass(): iterable
+    {
+        yield 'of a call' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): Generator {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 8:35',
+                'UndefinedClass 9:32',
+            ],
+        ];
+        yield 'whose result is used' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Generator {
+                    yield 1;
+                }
+
+                function outer(): \Generator {
+                    $r = yield from inner();
+                    return $r;
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 9:37',
+            ],
+        ];
+        yield 'in a function returning iterable' => [
+            '<?php
+                namespace P1293;
+
+                function inner(): Missing {
+                    return new Missing();
+                }
+
+                /**
+                 * @return iterable<int>
+                 */
+                function outer(): iterable {
+                    yield from inner();
+                }',
+            [
+                'UndefinedClass 4:35',
+                'UndefinedClass 5:32',
+                'UndefinedClass 12:32',
+            ],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('provideYieldFromAnUndefinedClass')]
+    public function testYieldFromAnUndefinedClassReportsIt(string $code, array $expected_issues): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'UndefinedClass',
+                )),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: list<string>, 2?: bool}>
+     * @psalm-pure
+     */
+    public static function provideWhatSuspendingForgets(): iterable
+    {
+        yield 'Fiber::suspend() forgets properties' => [
+            '<?php
+                final class Cache {
+                    public static ?string $last = null;
+                    private ?string $value = null;
+                    public function set(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    public function load(): void {
+                        if ($this->value !== null || self::$last !== null) {
+                            return;
+                        }
+                        Fiber::suspend();
+                        if ($this->value !== null) {
+                            echo $this->value;
+                        }
+                        if (self::$last !== null) {
+                            echo self::$last;
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() may leave null in a property' => [
+            '<?php
+                final class Cache {
+                    public ?string $value = null;
+
+                    public function load(): string {
+                        if ($this->value === null) {
+                            return "";
+                        }
+                        Fiber::suspend();
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'Fiber::suspend() in a loop waiting for a property' => [
+            '<?php
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            Fiber::suspend();
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() keeps local variables and readonly properties' => [
+            '<?php
+                final class Node {
+                    public function __construct(public readonly ?string $name) {}
+
+                    public function load(?string $alias): string {
+                        if ($this->name === null || $alias === null) {
+                            return "";
+                        }
+                        Fiber::suspend();
+                        return $this->name . $alias;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() forgets the results of methods, even when properties are remembered after calls' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function wait(): string {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        Fiber::suspend();
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            true,
+        ];
+        yield 'yield forgets properties' => [
+            '<?php
+                final class Cache {
+                    public static ?string $last = null;
+                    private ?string $value = null;
+                    public function set(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    /** @return Generator<int, int, mixed, void> */
+                    public function load(): Generator {
+                        if ($this->value !== null || self::$last !== null) {
+                            return;
+                        }
+                        yield 1;
+                        if ($this->value !== null) {
+                            echo $this->value;
+                        }
+                        if (self::$last !== null) {
+                            echo self::$last;
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'yield may leave null in a property' => [
+            '<?php
+                final class Cache {
+                    public ?string $value = null;
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(): Generator {
+                        if ($this->value === null) {
+                            return "";
+                        }
+                        yield 1;
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+        ];
+        yield 'yield in a loop waiting for a property' => [
+            '<?php
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        while ($this->value === null) {
+                            yield 1;
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield keeps local variables and readonly properties' => [
+            '<?php
+                final class Node {
+                    public function __construct(public readonly ?string $name) {}
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(?string $alias): Generator {
+                        if ($this->name === null || $alias === null) {
+                            return "";
+                        }
+                        yield 1;
+                        return $this->name . $alias;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield forgets the results of methods, even when properties are remembered after calls' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        yield 1;
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+            true,
+        ];
+        yield 'yield from forgets properties' => [
+            '<?php
+                final class Cache {
+                    public static ?string $last = null;
+                    private ?string $value = null;
+                    public function set(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    /** @return Generator<int, int, mixed, void> */
+                    public function load(): Generator {
+                        if ($this->value !== null || self::$last !== null) {
+                            return;
+                        }
+                        yield from [1, 2];
+                        if ($this->value !== null) {
+                            echo $this->value;
+                        }
+                        if (self::$last !== null) {
+                            echo self::$last;
+                        }
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from may leave null in a property' => [
+            '<?php
+                final class Cache {
+                    public ?string $value = null;
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(): Generator {
+                        if ($this->value === null) {
+                            return "";
+                        }
+                        yield from [1, 2];
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+        ];
+        yield 'yield from in a loop waiting for a property' => [
+            '<?php
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        while ($this->value === null) {
+                            yield from [1, 2];
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from keeps local variables and readonly properties' => [
+            '<?php
+                final class Node {
+                    public function __construct(public readonly ?string $name) {}
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function load(?string $alias): Generator {
+                        if ($this->name === null || $alias === null) {
+                            return "";
+                        }
+                        yield from [1, 2];
+                        return $this->name . $alias;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from forgets the results of methods, even when properties are remembered after calls' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    /** @return Generator<int, int, mixed, string> */
+                    public function wait(): Generator {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        yield from [1, 2];
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidReturnType'],
+            true,
+        ];
+        yield 'a callable of Fiber::suspend() forgets nothing' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function load(): string {
+                        if ($this->getResult() === null) {
+                            return "";
+                        }
+                        $suspend = Fiber::suspend(...);
+                        $result = $this->getResult();
+                        $suspend();
+                        return $result;
+                    }
+                }',
+            [],
+            true,
+        ];
+        yield 'a while condition calling something after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null || tick()) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a for condition calling something after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        for (; $this->value === null || tick();) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a while condition suspending after its test of a property' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null || Fiber::suspend() === 1) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a loop waiting for a property with a continue' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    public function resolve(string $value): void { $this->value = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            if (tick()) {
+                                continue;
+                            }
+                            tick();
+                        }
+                        return $this->value;
+                    }
+                }',
+            [],
+        ];
+        yield 'a static property tested before a call in a while condition' => [
+            '<?php
+                function tick(): bool { return (bool) rand(0, 1); }
+
+                final class Deferred {
+                    public static ?string $value = null;
+
+                    public static function wait(): string {
+                        while (self::$value === null || tick()) {
+                            tick();
+                        }
+                        return self::$value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a method tested before a suspension in a while condition' => [
+            '<?php
+                final class Job {
+                    private ?string $result = null;
+                    public function finish(string $result): void { $this->result = $result; }
+                    public function getResult(): ?string { return $this->result; }
+
+                    public function wait(): string {
+                        while ($this->getResult() === null || Fiber::suspend() === 1) {
+                            echo "waiting";
+                        }
+                        return $this->getResult();
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+            true,
+        ];
+        yield 'Fiber::suspend() forgets superglobals' => [
+            '<?php
+                function load(): void {
+                    if (isset($_SESSION["user"])) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if (isset($_SESSION["user"])) {
+                        echo "logged in";
+                    }
+                }',
+            [],
+        ];
+        yield 'another call in a loop waiting for a property' => [
+            '<?php
+                function tick(): void { echo "tick"; }
+
+                final class Deferred {
+                    private ?string $value = null;
+                    private static ?string $last = null;
+                    public function resolve(string $value): void { $this->value = $value; self::$last = $value; }
+
+                    public function wait(): string {
+                        while ($this->value === null) {
+                            tick();
+                        }
+                        return $this->value;
+                    }
+
+                    public static function waitForLast(): string {
+                        for (; self::$last === null;) {
+                            tick();
+                        }
+                        return self::$last;
+                    }
+
+                    public function waitOrGiveUp(): string {
+                        while ($this->value === null) {
+                            tick();
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                        }
+                        return $this->value;
+                    }
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('provideWhatSuspendingForgets')]
+    public function testWhatSuspendingForgets(
+        string $code,
+        array $expected_issues,
+        bool $remember_property_assignments = false,
+    ): void {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = $remember_property_assignments;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
 
     /**
      * @psalm-pure

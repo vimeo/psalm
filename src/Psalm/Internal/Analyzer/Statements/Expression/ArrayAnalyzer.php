@@ -15,6 +15,7 @@ use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\DuplicateArrayKey;
 use Psalm\Issue\InvalidArrayOffset;
@@ -35,16 +36,20 @@ use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_map;
 use function array_push;
+use function array_shift;
+use function array_unshift;
 use function count;
 use function filter_var;
 use function is_int;
@@ -206,6 +211,77 @@ final class ArrayAnalyzer
             $item_value_type = null;
         }
 
+        if ($item_key_type) {
+            $has_bad_types = false;
+            $good_types = [];
+
+            foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
+                if ($atomic_key_type instanceof TMixed) {
+                    IssueBuffer::maybeAdd(
+                        new MixedArrayOffset(
+                            'Cannot create mixed offset – expecting array-key',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    $has_bad_types = true;
+                    $good_types[] = new TArrayKey;
+
+                    continue;
+                }
+
+                if ($atomic_key_type instanceof TTypeVariable) {
+                    // a type variable is a key, constrained from above to array-key
+                    $statements_analyzer->type_variable_tracker->addBounds(
+                        [],
+                        [[$atomic_key_type->name, new TemplateBound(Type::getArrayKey())]],
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    );
+
+                    $good_types[] = $atomic_key_type;
+
+                    continue;
+                }
+
+                if (!$atomic_key_type instanceof TString
+                    && !$atomic_key_type instanceof TInt
+                    && !$atomic_key_type instanceof TArrayKey
+                    && !$atomic_key_type instanceof TTemplateParam
+                    && !$atomic_key_type instanceof TTemplateKeyOf
+                    && !(
+                        $atomic_key_type instanceof TObjectWithProperties
+                        && isset($atomic_key_type->methods['__tostring'])
+                    )
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidArrayOffset(
+                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+
+                    $has_bad_types = true;
+
+                    if ($atomic_key_type instanceof TNull) {
+                        $good_types[] = Type::getAtomicStringFromLiteral('');
+                    } else {
+                        array_push($good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type));
+                    }
+
+                    continue;
+                }
+
+                $good_types[] = $atomic_key_type;
+            }
+
+            // the keys PHP makes of the invalid ones
+            if ($has_bad_types && $good_types) {
+                $item_key_type = TypeCombiner::combine($good_types, $codebase);
+            }
+        }
+
         // if this array looks like an object-like array, let's return that instead
         if (count($array_creation_info->property_types) !== 0) {
             $atomic_type = TKeyedArray::make(
@@ -232,60 +308,6 @@ final class ArrayAnalyzer
             }
 
             return $array_type;
-        }
-
-        if ($item_key_type) {
-            $bad_types = [];
-            $good_types = [];
-
-            foreach ($item_key_type->getAtomicTypes() as $atomic_key_type) {
-                if ($atomic_key_type instanceof TMixed) {
-                    IssueBuffer::maybeAdd(
-                        new MixedArrayOffset(
-                            'Cannot create mixed offset – expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $bad_types[] = $atomic_key_type;
-
-                    $good_types[] = new TArrayKey;
-
-
-                    continue;
-                }
-
-                if (!$atomic_key_type instanceof TString
-                    && !$atomic_key_type instanceof TInt
-                    && !$atomic_key_type instanceof TArrayKey
-                    && !$atomic_key_type instanceof TTemplateParam
-                    && !$atomic_key_type instanceof TTemplateKeyOf
-                    && !(
-                        $atomic_key_type instanceof TObjectWithProperties
-                        && isset($atomic_key_type->methods['__tostring'])
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidArrayOffset(
-                            'Cannot create offset of type ' . $item_key_type->getId() . ', expecting array-key',
-                            new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-
-                    $bad_types[] = $atomic_key_type;
-
-                    array_push($good_types, ...ArrayFetchAnalyzer::getOffsetCastTypes($atomic_key_type));
-                }
-            }
-
-            if ($bad_types && $good_types) {
-                $item_key_type = $item_key_type->getBuilder()->substitute(
-                    TypeCombiner::combine($bad_types, $codebase),
-                    TypeCombiner::combine($good_types, $codebase),
-                )->freeze();
-            }
         }
 
         $array_args = [
@@ -458,6 +480,8 @@ final class ArrayAnalyzer
             return $shape_creation_infos;
         }
 
+        $unpacked_array_type = self::getUnpackedType($codebase, $unpacked_array_type);
+
         $next_shape_creation_infos = self::addUnpackedArrayToShapes(
             $statements_analyzer,
             $array_creation_info,
@@ -467,7 +491,7 @@ final class ArrayAnalyzer
             $codebase,
         );
 
-        self::handleUnpackedArray(
+        $has_items_at_unknown_keys = self::handleUnpackedArray(
             $statements_analyzer,
             $array_creation_info,
             $item,
@@ -482,6 +506,7 @@ final class ArrayAnalyzer
                     new CodeLocation($statements_analyzer->getSource(), $item->value),
                 ),
                 $unpacked_array_type->parent_nodes,
+                $has_items_at_unknown_keys,
             ];
         }
 
@@ -634,6 +659,7 @@ final class ArrayAnalyzer
 
         if ($item->byRef) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $item->value);
+            AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $item->value);
 
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $item->value,
@@ -753,6 +779,33 @@ final class ArrayAnalyzer
         }
 
         return [$item_key_type, $key_type, $item_key_value, $key_is_int_literal, $key_is_class_string];
+    }
+
+    /**
+     * The type `...` unpacks: a template is as iterable as its bound
+     *
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getUnpackedType(Codebase $codebase, Union $type): Union
+    {
+        if (!$type->hasTemplate()) {
+            return $type;
+        }
+
+        $unpacked_types = [];
+        $atomic_types = $type->getAtomicTypes();
+
+        while ($atomic_type = array_shift($atomic_types)) {
+            if ($atomic_type instanceof TTemplateParam) {
+                array_unshift($atomic_types, ...CastAnalyzer::getTemplateBoundAtomics($atomic_type));
+            } else {
+                $unpacked_types[] = $atomic_type;
+            }
+        }
+
+        return $unpacked_types === []
+            ? $type
+            : $type->setTypes(TypeCombiner::combine($unpacked_types, $codebase)->getAtomicTypes());
     }
 
     /**
@@ -1081,7 +1134,7 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes]) {
+            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
@@ -1090,7 +1143,8 @@ final class ArrayAnalyzer
 
                 // The unpacked items keep their taint under the keys they end up at, if they have parent
                 // nodes of their own. The paths from the array unpacked take its values at any key, so
-                // they only carry the taint it has when they don't.
+                // they only carry the taint it has when they don't, or when some of its items are not
+                // at a key of their own.
                 $has_item_paths = $taint_flow_graph?->addPathsFromNestedParentNodes(
                     $unpacked_node,
                     $type,
@@ -1098,7 +1152,7 @@ final class ArrayAnalyzer
                 ) ?? false;
 
                 if ($unpacked_parent_nodes) {
-                    $removed_taints = $has_item_paths ? TaintKind::ALL : 0;
+                    $removed_taints = $has_item_paths && !$unknown_keys ? TaintKind::ALL : 0;
 
                     $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
                     $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);
@@ -1131,8 +1185,9 @@ final class ArrayAnalyzer
         PhpParser\Node\ArrayItem $item,
         Union $unpacked_array_type,
         Codebase $codebase,
-    ): void {
+    ): bool {
         $all_non_empty = true;
+        $has_items_at_unknown_keys = false;
 
         $has_possibly_undefined = false;
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
@@ -1159,6 +1214,7 @@ final class ArrayAnalyzer
                         }
 
                         $has_possibly_undefined = true;
+                        $has_items_at_unknown_keys = true;
                         continue;
                     }
                     if (is_string($key)) {
@@ -1192,6 +1248,7 @@ final class ArrayAnalyzer
                             $array_creation_info->item_key_atomic_types[] =
                                 $array_creation_info->getAppendedIntKeyType();
                             $array_creation_info->addItemValueTypes($property_value);
+                            $has_items_at_unknown_keys = true;
                             continue;
                         }
                         $array_creation_info->int_key_seen = true;
@@ -1237,6 +1294,8 @@ final class ArrayAnalyzer
             if ($iterable_type->type_params[0]->isNever()) {
                 continue;
             }
+
+            $has_items_at_unknown_keys = true;
 
             $array_creation_info->can_create_objectlike = false;
 
@@ -1296,5 +1355,7 @@ final class ArrayAnalyzer
         if ($all_non_empty) {
             $array_creation_info->can_be_empty = false;
         }
+
+        return $has_items_at_unknown_keys;
     }
 }

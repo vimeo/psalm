@@ -83,7 +83,7 @@ final class ExitAnalyzer
                     false,
                 );
 
-                if (ArgumentAnalyzer::verifyType(
+                ArgumentAnalyzer::verifyType(
                     $statements_analyzer,
                     $expr_type,
                     new Union([new TInt(), new TString()]),
@@ -101,9 +101,7 @@ final class ExitAnalyzer
                     true,
                     true,
                     new CodeLocation($statements_analyzer, $stmt),
-                ) === false) {
-                    return false;
-                }
+                );
             }
 
             $context->inside_call = false;

@@ -25,9 +25,9 @@ use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
-use Psalm\Type;
 use Psalm\Type\Atomic\DependentType;
 use Psalm\Type\Atomic\TIntRange;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Reconciler;
@@ -36,6 +36,7 @@ use ReflectionReference;
 use RuntimeException;
 
 use function array_any;
+use function array_diff_assoc;
 use function array_diff_key;
 use function array_filter;
 use function array_flip;
@@ -50,11 +51,14 @@ use function array_unique;
 use function array_values;
 use function assert;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_array;
 use function is_int;
 use function is_string;
+use function max;
+use function min;
 use function preg_match;
 use function preg_quote;
 use function serialize;
@@ -514,6 +518,14 @@ final class Context
 
     public ?FinallyScope $finally_scope = null;
 
+    /**
+     * The variables assigned so far in a try with a finally, with their type before the current branch narrows it
+     *
+     * @internal
+     * @var array<string, Union>
+     */
+    public array $types_assigned_in_try = [];
+
     /** whether the statements are in a finally block of the function-like they are in, or of the file */
     public bool $inside_finally = false;
 
@@ -579,6 +591,16 @@ final class Context
      * @var array<string, true>
      */
     public array $list_key_bound_lists = [];
+
+    /**
+     * The type an array had before the first write under a computed key, by the written item (`$a[$k]`), with the id
+     * of the type the last such write gave the array, the variable id of the array and $parent_remove_vars then. A
+     * later write under the key combines with it while isItemOfItsLastWrite() and the array keeps that type.
+     *
+     * @internal
+     * @var array<string, array{Union, string, string, array<string, int>}>
+     */
+    public array $arrays_before_item_writes = [];
 
     private static int $clause_removal_count = 0;
 
@@ -832,6 +854,13 @@ final class Context
                             ...$block_constraint->referenced_properties,
                         ]))
                         : [],
+                    $constraint->declared_type || $block_constraint->declared_type
+                        ? Type::combineUnionTypes(
+                            $constraint->declared_type,
+                            $block_constraint->declared_type,
+                            $codebase,
+                        )
+                        : null,
                 );
             } else {
                 unset($this->byref_constraints[$var_id]);
@@ -920,6 +949,38 @@ final class Context
                     new CodeLocation($statements_analyzer, $rebinding);
             }
         }
+    }
+
+    /**
+     * What is known of the variable is forgotten, but it is still bound where the code goes on: the references to or
+     * from it become possibly bound
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetKeepingReferencesPossiblyBound(string $var_id): void
+    {
+        foreach ($this->references_in_scope as $reference_id => $referenced_id) {
+            if ($reference_id !== $var_id && $referenced_id !== $var_id) {
+                continue;
+            }
+
+            if (isset($this->referenced_counts[$referenced_id])) {
+                $this->decrementReferenceCount($reference_id);
+            }
+
+            unset($this->references_in_scope[$reference_id]);
+            $this->references_possibly_bound_to[$reference_id][$referenced_id] = true;
+            $this->references_possibly_bound_to[$referenced_id][$reference_id] = true;
+
+            if (isset($this->vars_in_scope[$reference_id])) {
+                // the entry is a PHP reference to the one of the variable it was bound to
+                $type = $this->vars_in_scope[$reference_id];
+                unset($this->vars_in_scope[$reference_id]);
+                $this->vars_in_scope[$reference_id] = $type;
+            }
+        }
+
+        unset($this->vars_in_scope[$var_id], $this->referenced_counts[$var_id]);
     }
 
     /**
@@ -1496,6 +1557,125 @@ final class Context
     }
 
     /**
+     * The stamp of the latest change of a variable in any scope: what is recorded with it holds as long as
+     * $parent_remove_vars has no later stamp for a variable it depends on
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function getLatestRemovalStamp(): int
+    {
+        return self::$clause_removal_count;
+    }
+
+    /**
+     * Whether an isset() or a property_exists() that holds here found the undeclared property (see
+     * ExpressionIdentifier::getFoundPropertyId()), and neither its object nor the variable that names it changed
+     * since, nor was the property unset: here or, as $parent_remove_vars tells, in a scope nested in this one
+     *
+     * @psalm-mutation-free
+     */
+    public function hasFoundProperty(string $property_var_id): bool
+    {
+        $found_id = ExpressionIdentifier::getFoundPropertyId($property_var_id);
+        $found_at = $this->getCheckStamp($found_id);
+
+        if ($found_at === null) {
+            return false;
+        }
+
+        // an unset() of the property, or of one of the same object when the name of either is in a variable
+        // (`$o->{$p}`): it may have been this one
+        $divider = (int) strrpos($property_var_id, '->');
+        $unset_prefix = '#unset ' . substr($property_var_id, 0, $divider + 2);
+        $name = substr($property_var_id, $divider + 2);
+
+        foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
+            if ($changed_at <= $found_at) {
+                continue;
+            }
+
+            if ($changed_var_id === '#unset *') {
+                return false;
+            }
+
+            if (str_starts_with($changed_var_id, $unset_prefix)) {
+                $unset_name = substr($changed_var_id, strlen($unset_prefix));
+
+                if ($unset_name === $name || $unset_name[0] === '{' || $name[0] === '{') {
+                    return false;
+                }
+            } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether a check showed that $haystack_id contains the needle of $comparand (see
+     * ExpressionIdentifier::getContainedComparand()), and neither changed since
+     *
+     * @psalm-capabilities read-props
+     */
+    public function containsNeedle(string $haystack_id, string $comparand): bool
+    {
+        $contained_id = ExpressionIdentifier::getContainedId($haystack_id, $comparand);
+        $found_at = $contained_id !== null ? $this->getCheckStamp($contained_id) : null;
+
+        if ($contained_id === null || $found_at === null) {
+            return false;
+        }
+
+        foreach ($this->parent_remove_vars as $changed_var_id => $changed_at) {
+            if ($changed_at > $found_at && ExpressionIdentifier::dependsOnVar($contained_id, $changed_var_id)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The stamp of the check recorded under $check_id, the oldest one when the branches that reach here each made
+     * their own. Null when the check may not have been made.
+     *
+     * @psalm-mutation-free
+     */
+    private function getCheckStamp(string $check_id): ?int
+    {
+        $check = $this->vars_in_scope[$check_id] ?? null;
+
+        if ($check === null || $check->possibly_undefined || $check->possibly_undefined_from_try) {
+            return null;
+        }
+
+        $checked_at = null;
+
+        foreach ($check->getAtomicTypes() as $stamp) {
+            if (!$stamp instanceof TLiteralInt) {
+                return null;
+            }
+
+            $checked_at = $checked_at === null ? $stamp->value : min($checked_at, $stamp->value);
+        }
+
+        return $checked_at;
+    }
+
+    /**
+     * The property was unset: `#unset <property id>` is a stamp in $parent_remove_vars, which the scopes around
+     * this one get as they get the stamps of the variables it changed, so that hasFoundProperty() no longer holds
+     * in them either
+     */
+    public function forgetFoundProperty(string $property_var_id): void
+    {
+        if (str_contains($property_var_id, '->')) {
+            $this->parent_remove_vars['#unset ' . $property_var_id] = ++self::$clause_removal_count;
+        }
+    }
+
+    /**
      * The variables bound to it by reference, which change with it
      *
      * @return list<string>
@@ -1520,6 +1700,39 @@ final class Context
         }
 
         return $bound_var_ids;
+    }
+
+    /**
+     * Whether the item (`$a[$k]`) is still the one the last write recorded in $arrays_before_item_writes wrote to: it
+     * is known since, or neither it nor its key was stamped in $parent_remove_vars. The write in progress stamps the
+     * array too. Assigning the array or the key drops the record, see removeDescendents()
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function isItemOfItsLastWrite(string $item_var_id): bool
+    {
+        if (!isset($this->arrays_before_item_writes[$item_var_id])) {
+            return false;
+        }
+
+        if (isset($this->vars_in_scope[$item_var_id]) && !$this->vars_in_scope[$item_var_id]->possibly_undefined) {
+            return true;
+        }
+
+        $stamps = $this->arrays_before_item_writes[$item_var_id][3];
+
+        foreach ($this->parent_remove_vars as $var_id => $stamp) {
+            if (($stamps[$var_id] ?? null) !== $stamp
+                && ($var_id === $item_var_id
+                    || (!str_starts_with($item_var_id, $var_id)
+                        && ExpressionIdentifier::dependsOnVar($item_var_id, $var_id)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public function removeVarFromConflictingClauses(
@@ -1702,34 +1915,163 @@ final class Context
      * A key of a list (the one of `array_key_last()`, of a foreach) is a key the list has only as long as the list
      * is the one it was taken from: the types of the variables bound to $list_var_id are free of the binding once
      * the list is assigned, passed by reference, unset from or forgotten. A write under one of its offsets keeps it.
+     * The keys of `$a[$i]` are released with those of `$a`, and once `$i` changes.
+     *
+     * $parent_remove_vars tells the scopes around this one, with the stamp of `#keys <list id>` when the list changed
+     * and of `#key <variable id> <list id>` when only that variable no longer holds a key of it.
      */
     public function releaseKeysBoundToList(string $list_var_id): void
     {
-        // a key taken in a nested scope (an if branch, a loop that breaks) reaches this one without being recorded
-        // here: an array may have it
-        if (!isset($this->list_key_bound_lists[$list_var_id])
-            && !($this->vars_in_scope[$list_var_id] ?? null)?->hasArray()
-        ) {
+        if ($this->list_key_bound_lists === []) {
             return;
         }
 
-        unset($this->list_key_bound_lists[$list_var_id]);
+        $changed_var_ids = [$list_var_id, ...$this->getVarsBoundTo($list_var_id)];
 
-        foreach ($this->vars_in_scope as $var_id => $type) {
-            foreach ($type->getAtomicTypes() as $atomic_key => $atomic_type) {
-                if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
-                    $builder = $type->getBuilder();
-                    $builder->removeType($atomic_key);
-                    $builder->addType(new TIntRange(
-                        $atomic_type->min_bound,
-                        $atomic_type->max_bound,
-                        $atomic_type->from_docblock,
-                    ));
+        foreach ($this->list_key_bound_lists as $bound_list_var_id => $_) {
+            foreach ($changed_var_ids as $changed_var_id) {
+                if ($bound_list_var_id === $changed_var_id
+                    || ExpressionIdentifier::dependsOnVar($bound_list_var_id, $changed_var_id)
+                ) {
+                    foreach ($this->vars_in_scope as $var_id => $type) {
+                        if (self::hasKeyOfList($type, $bound_list_var_id)) {
+                            $this->vars_in_scope[$var_id] = self::withoutKeyOfList($type, $bound_list_var_id);
+                        }
+                    }
 
-                    $type = $this->vars_in_scope[$var_id] = $builder->freeze();
+                    $this->parent_remove_vars['#keys ' . $bound_list_var_id] = ++self::$clause_removal_count;
+
+                    break;
                 }
             }
         }
+    }
+
+    /**
+     * Releases the keys a scope analysed in a clone of this context released (see releaseKeysBoundToList())
+     *
+     * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function releaseKeysReleasedIn(Context $nested_context): void
+    {
+        $this->releaseKeysReleasedOn(
+            $nested_context->list_key_bound_lists,
+            [[$nested_context->parent_remove_vars, $nested_context->vars_in_scope]],
+        );
+    }
+
+    /**
+     * Releases the keys released on one of the paths that lead here, each with its $parent_remove_vars and
+     * $vars_in_scope, but for those of the variables that hold a key of the list again where that path ends
+     *
+     * @internal
+     * @param array<string, true> $list_var_ids the lists a key was taken from on the paths
+     * @param list<array{array<string, int>, array<string, Union>}> $paths
+     * @param array<string, int>|null $parent_remove_vars what this context had before the paths, if it changed since
+     * @return bool whether a variable in scope had such a key
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function releaseKeysReleasedOn(array $list_var_ids, array $paths, ?array $parent_remove_vars = null): bool
+    {
+        if ($list_var_ids === []) {
+            return false;
+        }
+
+        $parent_remove_vars ??= $this->parent_remove_vars;
+        $this->list_key_bound_lists += $list_var_ids;
+        $has_released = false;
+
+        foreach ($paths as [$path_remove_vars, $path_vars_in_scope]) {
+            $released_ids = [];
+
+            foreach ($path_remove_vars as $id => $stamp) {
+                if ($stamp > ($parent_remove_vars[$id] ?? 0) && str_starts_with($id, '#key')) {
+                    $released_ids[$id] = true;
+                    $this->parent_remove_vars[$id] = max($stamp, $this->parent_remove_vars[$id] ?? 0);
+                }
+            }
+
+            if ($released_ids === []) {
+                continue;
+            }
+
+            foreach ($this->vars_in_scope as $var_id => $type) {
+                foreach ($list_var_ids as $list_var_id => $_) {
+                    if ((isset($released_ids['#keys ' . $list_var_id])
+                            || isset($released_ids['#key ' . $var_id . ' ' . $list_var_id]))
+                        && self::hasKeyOfList($type, $list_var_id)
+                        && (!isset($path_vars_in_scope[$var_id])
+                            || !self::hasKeyOfList($path_vars_in_scope[$var_id], $list_var_id))
+                    ) {
+                        $type = self::withoutKeyOfList($type, $list_var_id);
+                        $this->vars_in_scope[$var_id] = $type;
+                        $has_released = true;
+                    }
+                }
+            }
+        }
+
+        return $has_released;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasKeyOfList(Union $type, string $list_var_id): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function withoutKeyOfList(Union $type, string $list_var_id): Union
+    {
+        $atomic_types = $type->getAtomicTypes();
+
+        foreach ($atomic_types as $atomic_key => $atomic_type) {
+            if ($atomic_type instanceof TIntRange && $atomic_type->dependent_list_key === $list_var_id) {
+                $atomic_types[$atomic_key] = new TIntRange(
+                    $atomic_type->min_bound,
+                    $atomic_type->max_bound,
+                    $atomic_type->from_docblock,
+                );
+            }
+        }
+
+        return $type->setTypes($atomic_types);
+    }
+
+    /**
+     * The type a variable holds once $type is assigned to it: the key of a list the variable itself gives the id of
+     * (`$i = array_key_last($a[$i])`) is no key of the list that id stands for afterwards. The scopes around this one
+     * are told that the variable no longer holds the key it had.
+     *
+     * @internal
+     */
+    public function assignKeyOfList(string $var_id, Union $type): Union
+    {
+        foreach ($this->list_key_bound_lists as $list_var_id => $_) {
+            if (ExpressionIdentifier::dependsOnVar($list_var_id, $var_id) && self::hasKeyOfList($type, $list_var_id)) {
+                $type = self::withoutKeyOfList($type, $list_var_id);
+            }
+
+            if (isset($this->vars_in_scope[$var_id])
+                && self::hasKeyOfList($this->vars_in_scope[$var_id], $list_var_id)
+                && !self::hasKeyOfList($type, $list_var_id)
+            ) {
+                $this->parent_remove_vars['#key ' . $var_id . ' ' . $list_var_id] = ++self::$clause_removal_count;
+            }
+        }
+
+        return $type;
     }
 
     /**
@@ -1744,17 +2086,19 @@ final class Context
         Context $nested_context,
         ?StatementsAnalyzer $statements_analyzer = null,
     ): void {
-        // a list the nested scope released the keys of
-        foreach ($this->list_key_bound_lists as $list_var_id => $_) {
-            if (!isset($nested_context->list_key_bound_lists[$list_var_id])) {
-                $this->releaseKeysBoundToList($list_var_id);
-            }
-        }
+        $this->releaseKeysReleasedIn($nested_context);
 
         foreach ($nested_context->parent_remove_vars as $var_id => $stamp) {
             // an older stamp than this context's is one the nested scope was cloned with before a sibling scope
             // changed the variable (an else after its if), not a change of its own
             if ($stamp > ($this->parent_remove_vars[$var_id] ?? 0)) {
+                // the nested scope may have written to other items of the array
+                foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+                    if ($array_var_id === $var_id) {
+                        unset($this->arrays_before_item_writes[$item_var_id]);
+                    }
+                }
+
                 if ($this->inside_conditional) {
                     $this->parent_remove_vars[$var_id] = $stamp;
                 } elseif ($statements_analyzer) {
@@ -1802,10 +2146,60 @@ final class Context
         }
 
         foreach ($this->parent_remove_vars as $var_id => $stamp) {
-            if (($parent_remove_vars[$var_id] ?? null) !== $stamp) {
+            // the keys of a list are released where the list changes
+            if (($parent_remove_vars[$var_id] ?? null) !== $stamp && !str_starts_with($var_id, '#key')) {
                 $this->removeVarFromConflictingClauses($var_id);
             }
         }
+    }
+
+    /**
+     * Calculates the negations of the clauses, as filterClauses() does with those it keeps: the ones it keeps from now
+     * on are the same objects, which getClausesForNextOperand() tells from the new ones
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function calculateClauseNegations(): void
+    {
+        foreach ($this->clauses as $i => $clause) {
+            $this->clauses[$i] = $clause->calculateNegation();
+        }
+    }
+
+    /**
+     * The clauses of this context without those of $previous_clauses about a variable changed since
+     * $previous_remove_vars: inside a condition they are only marked as changed (see removeClausesOfVarsChangedIn()),
+     * but they don't hold for the operand evaluated next. calculateClauseNegations() is called before the clauses are
+     * taken.
+     *
+     * @param list<Clause> $previous_clauses
+     * @param array<string, int> $previous_remove_vars
+     * @return list<Clause>
+     */
+    public function getClausesForNextOperand(array $previous_clauses, array $previous_remove_vars): array
+    {
+        $changed_vars = array_diff_assoc($this->parent_remove_vars, $previous_remove_vars);
+
+        if ($changed_vars === []) {
+            return $this->clauses;
+        }
+
+        $clauses = [];
+
+        foreach ($this->clauses as $clause) {
+            // an equal clause that isn't the same object was added by an assignment, about the new value
+            if (in_array($clause, $previous_clauses, true)) {
+                foreach ($changed_vars as $var_id => $_) {
+                    if (self::filterClauses($var_id, [$clause]) === []) {
+                        continue 2;
+                    }
+                }
+            }
+
+            $clauses[] = $clause;
+        }
+
+        return $clauses;
     }
 
     /**
@@ -1858,6 +2252,8 @@ final class Context
             }
         }
 
+        $this->releaseKeysReleasedIn($branch);
+
         // a variable the branch defined first is only possibly defined where the branch may have been skipped
         foreach ($branch->assigned_var_ids as $assigned_var_id => $_) {
             if (!isset($this->vars_in_scope[$assigned_var_id])
@@ -1889,6 +2285,16 @@ final class Context
                 : $new_type,
             $statements_analyzer,
         );
+
+        foreach ($this->arrays_before_item_writes as $item_var_id => [,, $array_var_id]) {
+            if (ExpressionIdentifier::dependsOnVar($item_var_id, $remove_var_id)
+                // another item of the array, which may be written through a reference
+                || (str_starts_with($remove_var_id, $array_var_id . '[')
+                    && !str_starts_with($remove_var_id, $item_var_id))
+            ) {
+                unset($this->arrays_before_item_writes[$item_var_id]);
+            }
+        }
 
         $removed_any = false;
 
@@ -2139,6 +2545,12 @@ final class Context
             return;
         }
 
+        if ($forget_properties) {
+            // what isset() or property_exists() found is the result of a call too: the callee may unset the property
+            $this->parent_remove_vars['#unset ' . ($object_var_id === null ? '*' : $object_var_id . '->{}')]
+                = ++self::$clause_removal_count;
+        }
+
         $property_prefix = $object_var_id === null ? null : $object_var_id . '->';
 
         $vars_to_remove = [];
@@ -2229,6 +2641,10 @@ final class Context
      */
     public function forgetFunctionCallsDependingOn(string $var_id): void
     {
+        if (!$this->hasFunctionCallResults()) {
+            return;
+        }
+
         $written_var_ids = [
             $var_id,
             ...$this->getVarsBoundTo($var_id),
@@ -2243,6 +2659,31 @@ final class Context
                     && ExpressionIdentifier::dependsOnVar($id, $root_var_id),
             );
         }
+    }
+
+    /**
+     * Whether a call is remembered at all: most scopes have none, which spares looking for the ones to forget at
+     * every write
+     *
+     * @psalm-capabilities read-props
+     */
+    private function hasFunctionCallResults(): bool
+    {
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (str_contains($var_id, '(') && ExpressionIdentifier::isFunctionCallId($var_id)) {
+                return true;
+            }
+        }
+
+        foreach ($this->clauses as $clause) {
+            foreach ($clause->possibilities as $key => $_) {
+                if (str_contains($key, '(') && ExpressionIdentifier::isFunctionCallId($key)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2373,11 +2814,19 @@ final class Context
     }
 
     /**
+     * Whether the id is in a superglobal or uses one as an offset (`$a[$_GET['k']]`)
+     *
      * @psalm-pure
      */
     private static function isInSuperGlobal(string $var_id): bool
     {
-        return VariableFetchAnalyzer::isSuperGlobal(substr($var_id, 0, strcspn($var_id, '[-', 1) + 1));
+        foreach (explode('[$', substr($var_id, 1)) as $path) {
+            if (VariableFetchAnalyzer::isSuperGlobal('$' . substr($path, 0, strcspn($path, '[-]')))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2421,6 +2870,19 @@ final class Context
     {
         return $var_id === self::PHP_SYMBOL_GUARD_VAR_ID
             || str_starts_with($var_id, self::PHP_EXTENSION_VAR_ID_PREFIX);
+    }
+
+    /**
+     * Whether the class whose initialised properties are collected never runs the code, e.g. after `is_callable($this)`
+     * in the parent constructor of a final class without `__invoke()`
+     *
+     * @psalm-mutation-free
+     */
+    public function isUnreachableForThis(): bool
+    {
+        return $this->collect_initializations
+            && isset($this->vars_in_scope['$this'])
+            && $this->vars_in_scope['$this']->isNever();
     }
 
     /**
