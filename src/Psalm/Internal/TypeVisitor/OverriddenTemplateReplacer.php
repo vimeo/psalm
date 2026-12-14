@@ -261,6 +261,7 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 $type->else_type,
                 $type->from_docblock,
                 $type->subject_type,
+                $type->is_condition_widened,
             ),
         };
 

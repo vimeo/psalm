@@ -106,7 +106,6 @@ use function pathinfo;
 use function preg_match;
 use function preg_quote;
 use function preg_split;
-use function reset;
 use function sprintf;
 use function str_contains;
 use function str_starts_with;
@@ -177,6 +176,9 @@ final class ClassLikeNodeScanner
 
         $is_classlike_overridden = false;
         $is_overriding_stub = false;
+        $is_stub_file = $this->codebase->register_stub_files
+            && $this->codebase->scanner->isStubFile($this->file_path);
+        $doc_comment = $node->getDocComment();
 
         if ($node->name === null) {
             if (!$node instanceof PhpParser\Node\Stmt\Class_) {
@@ -195,7 +197,7 @@ final class ClassLikeNodeScanner
             $class_name = $node->name->name;
 
             // A stub refines the native declaration, so the methods it leaves out still come from reflection
-            if ($this->codebase->register_stub_files && $this->codebase->scanner->isStubFile($this->file_path)) {
+            if ($is_stub_file) {
                 $this->codebase->scanner->registerReflectedClassLikeStorage($fq_classlike_name);
             }
 
@@ -264,6 +266,17 @@ final class ClassLikeNodeScanner
                 ) {
                     $is_classlike_overridden = true;
                     $is_overriding_stub = $duplicate_storage->stubbed;
+                    if ($is_stub_file && $is_overriding_stub && $doc_comment) {
+                        $since_php_version_id = DocComment::parsePreservingLength($doc_comment, true)
+                            ->parseSincePhpVersionId($this->file_path);
+
+                        if ($since_php_version_id !== null
+                            && $since_php_version_id > $this->codebase->analysis_php_version_id
+                        ) {
+                            return false;
+                        }
+                    }
+
                     // we're overwriting some methods
                     $storage = $this->storage = $duplicate_storage;
                     $this->codebase->classlike_storage_provider->makeNew(strtolower($fq_classlike_name));
@@ -312,8 +325,6 @@ final class ClassLikeNodeScanner
         if ($this->namespace_name) {
             $storage->namespace_name_location = new CodeLocation($this->file_scanner, $this->namespace_name);
         }
-        $is_stub_file = $this->codebase->register_stub_files
-            && $this->codebase->scanner->isStubFile($this->file_path);
         // Real files scanned during stub registration keep real-class flags;
         // only a class a stub already defined keeps the stub flags.
         if ($is_stub_file || !$is_overriding_stub) {
@@ -416,7 +427,6 @@ final class ClassLikeNodeScanner
         }
 
         $docblock_info = null;
-        $doc_comment = $node->getDocComment();
         if ($doc_comment) {
             try {
                 $docblock_info = ClassLikeDocblockParser::parse(
@@ -438,6 +448,7 @@ final class ClassLikeNodeScanner
             // use is reported as undefined when analysing an older PHP version without a polyfill.
             if ($docblock_info
                 && $docblock_info->since_php_major_version
+                && !$is_overriding_stub
                 && $this->codebase->register_stub_files
                 && pathinfo($this->file_path, PATHINFO_EXTENSION) === 'phpstub'
             ) {
@@ -1374,7 +1385,10 @@ final class ClassLikeNodeScanner
                     true,
                 );
 
-                $converted_aliases[$key] = new ClassTypeAlias(array_values($union->getAtomicTypes()));
+                $converted_aliases[$key] = new ClassTypeAlias(
+                    array_values($union->getAtomicTypes()),
+                    $union->int_mask_bits,
+                );
             } catch (TypeParseTreeException $e) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(
                     '@psalm-type ' . $key . ' contains invalid reference: ' . $e->getMessage(),
@@ -1710,30 +1724,6 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * Parses a PHP-version `@since` tag (e.g. `@since 8.1`) from a stub member docblock into an
-     * `analysis_php_version_id`, or null when absent or not a PHP version. Restricted to stub
-     * files, since `@since` on project code usually means the project version, not the PHP one.
-     *
-     * @psalm-capabilities read-props
-     */
-    private function parseSincePhpVersionId(ParsedDocblock $comments): ?int
-    {
-        if (!isset($comments->tags['since'])
-            || pathinfo($this->file_path, PATHINFO_EXTENSION) !== 'phpstub'
-        ) {
-            return null;
-        }
-
-        $since = trim((string) reset($comments->tags['since']));
-
-        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)) {
-            return (int) $matches[1] * 10_000 + (int) $matches[2] * 100;
-        }
-
-        return null;
-    }
-
-    /**
      * The taints of `@psalm-taint-source` of a constant or an enum case
      */
     private function getTaintSources(
@@ -1837,7 +1827,7 @@ final class ClassLikeNodeScanner
                 $deprecated = true;
             }
 
-            $since_php_version_id = $this->parseSincePhpVersionId($comments);
+            $since_php_version_id = $comments->parseSincePhpVersionId($this->file_path);
 
             $description = $comments->description;
 
@@ -2354,7 +2344,7 @@ final class ClassLikeNodeScanner
             $property_storage->has_default = (bool)$property->default;
             $property_storage->deprecated = $var_comment ? $var_comment->deprecated : false;
             $property_storage->since_php_version_id = $comment
-                ? $this->parseSincePhpVersionId(DocComment::parsePreservingLength($comment, true))
+                ? DocComment::parsePreservingLength($comment, true)->parseSincePhpVersionId($this->file_path)
                 : null;
             $property_storage->suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
             $property_storage->internal = $var_comment ? $var_comment->psalm_internal : [];

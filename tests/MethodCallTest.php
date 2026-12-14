@@ -4111,6 +4111,38 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'UndefinedMagicMethod'],
             ],
+            'staticForwardingCallOfAnOverriddenInstanceMethodFromAnInheritedConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    abstract class Base {
+                        public function __construct() {
+                            static::init();
+                        }
+
+                        protected function init(): void {}
+                    }
+
+                    final class Child extends Base {
+                        private int $p;
+
+                        public function __construct() {
+                            parent::__construct();
+                        }
+
+                        #[\Override]
+                        protected function init(): void {
+                            $this->p = 1;
+                        }
+
+                        public function get(): int {
+                            return $this->p;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticCallAfterMethodExists' => [
                 'code' => '<?php
                     class A
@@ -7266,6 +7298,24 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyInvalidMethodCall',
+            ],
+            'staticNonStaticInvocationFromAStaticMethod' => [
+                'code' => '<?php
+                    abstract class Base {
+                        public function fooFoo(): void {}
+
+                        public static function barBar(): void {
+                            static::fooFoo();
+                        }
+                    }
+
+                    final class Child extends Base {
+                        #[\Override]
+                        public function fooFoo(): void {}
+                    }',
+                'error_message' => 'NonStaticSelfCall',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'selfNonStaticInvocation' => [
                 'code' => '<?php
