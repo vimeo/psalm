@@ -632,9 +632,9 @@ final class InstancePropertyFetchAnalyzer
                 && !$context->inside_unset
             ) {
                 if ($context->inside_isset
-                    // PHP creates an uninitialized array property when an offset of it is written, not a readonly one
+                    // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
                     || ($in_assignment
-                        && $stmt_type->isArray()
+                        && ($stmt_type->hasArray() || $stmt_type->hasIterable())
                         && $codebase->properties->hasStorage($property_id)
                         && !$codebase->properties->getStorage($property_id)->native_readonly
                     )
@@ -867,6 +867,7 @@ final class InstancePropertyFetchAnalyzer
                                 $stmt,
                                 $property_id,
                                 $declaring_class_storage->properties[$stmt->name->name],
+                                $declaring_class_storage,
                                 $context,
                                 $stmt_var_type->reference_free && $stmt_var_type->allow_mutations,
                                 $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) !== true,

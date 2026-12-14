@@ -919,6 +919,7 @@ final class NamedFunctionCallHandler
                 || strpos($var_id, '[')
                 || strpos($var_id, '>')
                 || ExpressionIdentifier::isFunctionCallId($var_id)
+                || $var_id[0] === '#'
             ) {
                 continue;
             }
@@ -1639,7 +1640,7 @@ final class NamedFunctionCallHandler
 
         $filters = 0;
 
-        $parts = preg_split('~/~', $matches[1] ?? '', -1, PREG_SPLIT_NO_EMPTY);
+        $parts = preg_split('~/~', $matches[1], -1, PREG_SPLIT_NO_EMPTY);
 
         // `read=a|b`, `write=c`, or filters for both
         foreach ($parts === false ? [] : $parts as $part) {
