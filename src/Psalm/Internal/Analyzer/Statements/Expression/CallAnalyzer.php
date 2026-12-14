@@ -1898,6 +1898,37 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Reports an assertion no value of the asserted type can pass
+     *
+     * @param Identifier|Name $expr
+     */
+    private static function reportImpossibleAssertion(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\NodeAbstract $expr,
+        Union $assertion_type,
+        ?Union $asserted_type,
+    ): void {
+        if ($asserted_type === null
+            || UnionTypeComparator::canExpressionTypesBeIdentical(
+                $statements_analyzer->getCodebase(),
+                $assertion_type,
+                $asserted_type,
+            )
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new TypeDoesNotContainType(
+                $asserted_type->getId() . ' is not contained by ' . $assertion_type->getId(),
+                new CodeLocation($statements_analyzer->getSource(), $expr),
+                $asserted_type->getId() . ' ' . $assertion_type->getId(),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * @param Identifier|Name $expr
      * @param  Possibilities[] $var_assertions
      * @param  list<PhpParser\Node\Arg> $args
@@ -1990,24 +2021,54 @@ abstract class CallAnalyzer
                     $assertion_type_atomic = $assertion_rule->getAtomicType();
 
                     if ($assertion_type_atomic) {
+                        $assertion_type = TemplateInferredTypeReplacer::replace(
+                            new Union([$assertion_type_atomic]),
+                            $template_result,
+                            $codebase,
+                        );
+                        $assertion_static_type = is_string($static_class_type)
+                            ? new TNamedObject($static_class_type)
+                            : $static_class_type;
+                        // a given type is `static` as is: late static only when it already is
+                        $is_static_final = $static_class_type instanceof TNamedObject && !$static_class_type->is_static;
+
+                        // `static::NAME` is one unknown value of its type where a subclass may override the constant
+                        $is_unknown_value = TypeExpander::hasLateStaticConstant(
+                            $codebase,
+                            $assertion_type,
+                            $self_class,
+                            $assertion_static_type,
+                            $is_static_final,
+                        );
+
+                        if ($is_unknown_value && $assertion_rule->isNegation()) {
+                            continue;
+                        }
+
                         // key-of<A::B>, value-of<A::B> and A::B* stand for the literals they name
                         $assertion_type = TypeExpander::expandUnion(
                             $codebase,
-                            TemplateInferredTypeReplacer::replace(
-                                new Union([$assertion_type_atomic]),
-                                $template_result,
-                                $codebase,
-                            ),
+                            $assertion_type,
                             $self_class,
-                            is_string($static_class_type) ? new TNamedObject($static_class_type) : $static_class_type,
+                            $assertion_static_type,
                             null,
                             true,
                             false,
-                            // a given type is `static` as is: late static only when it already is
-                            $static_class_type instanceof TNamedObject && !$static_class_type->is_static,
+                            $is_static_final,
                         );
 
                         if (count($assertion_type->getAtomicTypes()) === 1) {
+                            if ($is_unknown_value && $assertion_rule instanceof IsType) {
+                                // one value of the type, so asserting it isn't redundant for a value of the type
+                                $assertion_rule = new IsIdentical($assertion_type_atomic);
+                                self::reportImpossibleAssertion(
+                                    $statements_analyzer,
+                                    $expr,
+                                    $assertion_type,
+                                    $context->vars_in_scope[$assertion_var_id] ?? null,
+                                );
+                            }
+
                             foreach ($assertion_type->getAtomicTypes() as $atomic_type) {
                                 if ($assertion_type_atomic instanceof TTemplateParam
                                     && $assertion_type_atomic->as->getId() === $atomic_type->getId()
@@ -2038,24 +2099,12 @@ abstract class CallAnalyzer
                                 $orred_rules[] = $assertion_rule;
                             }
                         } elseif ($assertion_rule instanceof IsType) {
-                            $asserted_type = $context->vars_in_scope[$assertion_var_id] ?? null;
-                            if ($asserted_type
-                                && !UnionTypeComparator::canExpressionTypesBeIdentical(
-                                    $codebase,
-                                    $assertion_type,
-                                    $asserted_type,
-                                )
-                            ) {
-                                IssueBuffer::maybeAdd(
-                                    new TypeDoesNotContainType(
-                                        $asserted_type->getId() . ' is not contained by '
-                                        . $assertion_type->getId(),
-                                        new CodeLocation($statements_analyzer->getSource(), $expr),
-                                        $asserted_type->getId() . ' ' . $assertion_type->getId(),
-                                    ),
-                                    $statements_analyzer->getSuppressedIssues(),
-                                );
-                            }
+                            self::reportImpossibleAssertion(
+                                $statements_analyzer,
+                                $expr,
+                                $assertion_type,
+                                $context->vars_in_scope[$assertion_var_id] ?? null,
+                            );
 
                             // being of a union is being of one of its types, as for a union written out
                             // in the docblock, whether or not the variable is in scope yet
