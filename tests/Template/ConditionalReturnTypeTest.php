@@ -2297,6 +2297,15 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $forwardedObject;
                     }
 
+                    function forwardType(mixed $value): string {
+                        $forwardedType = check(gettype($value));
+                        /** @psalm-check-type-exact $forwardedType = "truthy" */
+                        $forwardedDebugType = check(get_debug_type($value));
+                        /** @psalm-check-type-exact $forwardedDebugType = "truthy" */
+
+                        return $forwardedType . $forwardedDebugType;
+                    }
+
                     /** @param iterable<int>&Countable $value */
                     function forwardIterableObject(iterable $value): string {
                         $forwardedIterable = check($value);
