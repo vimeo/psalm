@@ -192,6 +192,21 @@ final class AtomicPropertyFetchAnalyzer
                 self::getDynamicPropertyType($statements_analyzer, $stmt, $stmt_var_type, $prop_name),
             );
 
+            if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)
+                && (!MethodCallPurityAnalyzer::receiverAllowsInternalMutations($statements_analyzer, $stmt->var)
+                    || MethodCallPurityAnalyzer::isFromGlobalState($statements_analyzer, $stmt->var))
+            ) {
+                $statements_analyzer->signalMutation(
+                    $stmt_var_id === '$this'
+                        ? Capabilities::WRITE_THIS_PROPS
+                        : Capabilities::WRITE_PROPS,
+                    $context,
+                    'unsetting a property on a mutable object',
+                    ImpurePropertyAssignment::class,
+                    $stmt,
+                );
+            }
+
             return;
         }
 
@@ -1489,6 +1504,7 @@ final class AtomicPropertyFetchAnalyzer
         bool $has_magic_getter,
         ?string $var_id,
         bool &$missing_in_isset,
+        ClassLikeStorage $class_storage,
     ): void {
         if ($context->inside_isset || $context->collect_initializations) {
             // isset() sees null where the object doesn't have the property
@@ -1514,6 +1530,18 @@ final class AtomicPropertyFetchAnalyzer
                 false,
                 $stmt_var_id === '$this',
                 $has_magic_getter,
+            );
+        }
+
+        if (UnsetAnalyzer::writesFetchedProperty($context, $stmt, null)) {
+            self::signalFetchMutation(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                null,
+                $class_storage,
+                false,
             );
         }
 
@@ -1851,6 +1879,7 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
             $var_id,
             $missing_in_isset,
+            $class_storage,
         );
     }
 
