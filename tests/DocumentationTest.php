@@ -416,6 +416,10 @@ final class DocumentationTest extends TestCase
                     $php_version = '8.1';
                     break;
 
+                case 'TaintedStackTrace':
+                    $php_version = '8.2';
+                    break;
+
                 case 'InvalidOverride':
                 case 'MissingOverrideAttribute':
                 case 'MissingClassConstType':

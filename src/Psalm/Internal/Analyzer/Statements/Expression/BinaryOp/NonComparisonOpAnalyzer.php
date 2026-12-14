@@ -28,6 +28,21 @@ final class NonComparisonOpAnalyzer
         $stmt_left_type = $statements_analyzer->node_data->getType($stmt->left);
         $stmt_right_type = $statements_analyzer->node_data->getType($stmt->right);
 
+        // a bool whatever the operands are
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor) {
+            $statements_analyzer->node_data->setType($stmt, Type::getBool());
+
+            BinaryOpAnalyzer::addDataFlow(
+                $statements_analyzer,
+                $stmt,
+                $stmt->left,
+                $stmt->right,
+                'xor',
+            );
+
+            return;
+        }
+
         if (!$stmt_left_type || !$stmt_right_type) {
             return;
         }
@@ -128,22 +143,6 @@ final class NonComparisonOpAnalyzer
                 $stmt->left,
                 $stmt->right,
                 'nondivop',
-            );
-
-            return;
-        }
-
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor) {
-            if ($stmt_left_type->hasBool() || $stmt_right_type->hasBool()) {
-                $statements_analyzer->node_data->setType($stmt, Type::getBool());
-            }
-
-            BinaryOpAnalyzer::addDataFlow(
-                $statements_analyzer,
-                $stmt,
-                $stmt->left,
-                $stmt->right,
-                'xor',
             );
 
             return;

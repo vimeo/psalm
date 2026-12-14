@@ -147,7 +147,10 @@ final class GlobalAnalyzer
             if ($comment_type) {
                 $context->vars_in_scope[$var_id] = $comment_type;
                 $context->vars_possibly_in_scope[$var_id] = true;
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $comment_type,
+                    declared_type: $comment_type,
+                );
             } else {
                 if ($var->name === 'argv' || $var->name === 'argc') {
                     $context->vars_in_scope[$var_id] =
@@ -435,6 +438,9 @@ final class GlobalAnalyzer
         }
 
         [$fq_class_name, $method_name] = $parts;
+
+        // a callee named through a class_alias is a method of the aliased class
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return null;

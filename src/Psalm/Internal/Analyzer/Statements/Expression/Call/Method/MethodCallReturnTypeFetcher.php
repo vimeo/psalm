@@ -112,7 +112,6 @@ final class MethodCallReturnTypeFetcher
         Atomic $lhs_type_part,
         ?Atomic $static_type,
         array $args,
-        AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
         ?array $premixin_type_params = null,
@@ -191,15 +190,11 @@ final class MethodCallReturnTypeFetcher
             }
         }
 
-        if ($premixin_method_id->method_name === 'getcode'
-            && $premixin_method_id->fq_class_name !== Exception::class
-            && $premixin_method_id->fq_class_name !== RuntimeException::class
-            && $premixin_method_id->fq_class_name !== PDOException::class
-            && (
-                $codebase->classImplements($premixin_method_id->fq_class_name, Throwable::class)
-                || $codebase->interfaceExtends($premixin_method_id->fq_class_name, Throwable::class)
-            )
-        ) {
+        // the code of an exception is an int, unless a provider of its class says otherwise: through a `@mixin`, also
+        // a provider of the mixin or of the class declaring the method
+        $get_code_is_an_int = $method_name === 'getcode' && self::hasIntCode($codebase, $fq_class_name);
+
+        if ($get_code_is_an_int && $premixin_method_id === $method_id) {
             return Type::getInt();
         }
 
@@ -225,6 +220,10 @@ final class MethodCallReturnTypeFetcher
                 $template_result,
                 $return_type_candidate,
             );
+        }
+
+        if ($get_code_is_an_int) {
+            return Type::getInt();
         }
 
         // Enum factories and cases() need value-dependent resolution, not the interface's generic static type.
@@ -328,10 +327,6 @@ final class MethodCallReturnTypeFetcher
                     $method_id,
                     $return_type_candidate,
                 );
-            } else {
-                $result->returns_by_ref =
-                    $result->returns_by_ref
-                    || $codebase->methods->getMethodReturnsByRef($method_id);
             }
         }
 
@@ -352,6 +347,24 @@ final class MethodCallReturnTypeFetcher
             $template_result,
             $return_type_candidate,
         );
+    }
+
+    /**
+     * Whether the exceptions of a class have an int code: those of `Exception` and `RuntimeException` themselves, and
+     * of `PDOException` and its children, can have another
+     *
+     * @psalm-pure
+     */
+    private static function hasIntCode(Codebase $codebase, string $fq_class_name): bool
+    {
+        return $fq_class_name !== Exception::class
+            && $fq_class_name !== RuntimeException::class
+            && $fq_class_name !== PDOException::class
+            && (
+                $codebase->classImplements($fq_class_name, Throwable::class)
+                || $codebase->interfaceExtends($fq_class_name, Throwable::class)
+            )
+            && !$codebase->classExtends($fq_class_name, PDOException::class);
     }
 
     /**
@@ -828,8 +841,6 @@ final class MethodCallReturnTypeFetcher
                 : ($var_id === null ? $statements_analyzer->node_data->getType($var_expr) : null);
 
             if ($method_storage->specialize_call && $receiver_type !== null) {
-                $parent_nodes = $receiver_type->parent_nodes;
-
                 $var_node = $var_id !== null
                     ? DataFlowNode::getForAssignment($var_id, new CodeLocation($statements_analyzer, $var_expr))
                     : null;
@@ -865,7 +876,7 @@ final class MethodCallReturnTypeFetcher
 
                     $taint_flow_graph->addNode($this_parent_node);
 
-                    foreach ($parent_nodes as $parent_node) {
+                    foreach ($receiver_type->parent_nodes as $parent_node) {
                         $taint_flow_graph->addPath(
                             $parent_node,
                             $this_parent_node,
@@ -1242,7 +1253,7 @@ final class MethodCallReturnTypeFetcher
             return null;
         }
 
-        $cased_method_id = $class_storage->name . '::' . (string) $method_storage->cased_name;
+        $cased_method_id = $class_storage->name . '::' . $codebase->methods->getCasedMethodName($method_id);
         $dispatch_node = DataFlowNode::getForReturnDispatch($cased_method_id);
 
         if ($taint_flow_graph->isEmptyDispatch($dispatch_node)) {
