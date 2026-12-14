@@ -13,6 +13,8 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallProhibitionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\MismatchReasonPrinter;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
@@ -258,6 +260,7 @@ final class CloneAnalyzer
 
             if ($clone_type_part instanceof TMixed) {
                 $mixed_clone = true;
+                $possibly_valid = true;
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
@@ -578,34 +581,24 @@ final class CloneAnalyzer
             return;
         }
 
-        if (UnionTypeComparator::canBeContainedBy(
+        $possibly = UnionTypeComparator::canBeContainedBy(
             $codebase,
             $value_type,
             $declared_type,
             true,
             true,
             coerced_parts_match: true,
-        )) {
-            IssueBuffer::maybeAdd(
-                new PossiblyInvalidPropertyAssignmentValue(
-                    $property_id . ' with declared type \'' . $declared_type->getId()
-                        . '\' cannot be assigned possibly different type \'' . $value_type->getId() . '\'',
-                    $location,
-                    $property_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return;
-        }
+        );
+        $before = $property_id . ' with declared type \'' . $declared_type->getId()
+            . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
+        $explanation = MismatchReasonPrinter::explain($codebase, $value_type, $declared_type);
+        $message = $before . $value_type->getId() . '\'' . $explanation->lines;
+        $issue = $possibly
+            ? new PossiblyInvalidPropertyAssignmentValue($message, $location, $property_id)
+            : new InvalidPropertyAssignmentValue($message, $location, $property_id);
 
         IssueBuffer::maybeAdd(
-            new InvalidPropertyAssignmentValue(
-                $property_id . ' with declared type \'' . $declared_type->getId()
-                    . '\' cannot be assigned type \'' . $value_type->getId() . '\'',
-                $location,
-                $property_id,
-            ),
+            TypeMismatchReporter::explained($issue, $explanation, $before, '\''),
             $statements_analyzer->getSuppressedIssues(),
         );
     }

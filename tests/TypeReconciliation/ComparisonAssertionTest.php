@@ -1396,6 +1396,24 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeIdenticalToANamespacedReservedName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "App\\iterable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeIdenticalToAKeywordInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "Callable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'getDebugTypeIdenticalToAScalarNameInAnotherCase' => [
                 'code' => '<?php
                     function f(mixed $m): void {

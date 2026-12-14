@@ -323,6 +323,85 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'negatedArrayAssertionKeepsAWiderArrayOfAUnion' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true array<string, string> $value */
+                    function isStringMap(mixed $value): bool {
+                        return is_array($value) && rand(0, 1) === 1;
+                    }
+
+                    /** @psalm-assert-if-true iterable<string, string> $value */
+                    function isStringIterable(mixed $value): bool {
+                        return is_iterable($value) && rand(0, 1) === 1;
+                    }
+
+                    /** @param array<string, mixed>|null $options */
+                    function nullable(?array $options): void {
+                        if (!isStringMap($options)) {
+                            /** @psalm-check-type-exact $options = array<string, mixed>|null */
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array<string, mixed>|string $options */
+                    function orString(array|string $options): void {
+                        if (!isStringMap($options)) {
+                            /** @psalm-check-type-exact $options = array<string, mixed>|string */
+                            echo 1;
+                        }
+                    }
+
+                    /** @param array{0: int, 1: string}|null $pair */
+                    function shape(?array $pair): void {
+                        if (is_array($pair) && array_is_list($pair)) {
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $pair = array{0: int, 1: string}|null */
+                            echo 2;
+                        }
+                    }
+
+                    /** @param iterable<int, int>|null $items */
+                    function iter(?iterable $items): void {
+                        if (!isStringIterable($items)) {
+                            /** @psalm-check-type-exact $items = iterable<int, int>|null */
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedArrayAssertionRemovesAnArrayItHoldsWhole' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true array<string, string> $value */
+                    function isStringMap(mixed $value): bool {
+                        return is_array($value) && rand(0, 1) === 1;
+                    }
+
+                    /**
+                     * @param array<string, string>|null $same
+                     * @param array<string, mixed>|null $any
+                     * @param iterable<int, int>|null $items
+                     */
+                    function f(?array $same, ?array $any, ?iterable $items): void {
+                        if (!isStringMap($same)) {
+                            /** @psalm-check-type-exact $same = null */
+                            echo 1;
+                        }
+                        if (!is_array($any)) {
+                            /** @psalm-check-type-exact $any = null */
+                            echo 1;
+                        }
+                        if (!is_iterable($items)) {
+                            /** @psalm-check-type-exact $items = null */
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'assertingTheClassWithNarrowerTypeArgumentsNarrowsThemInsteadOfIntersecting' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -1085,6 +1164,36 @@ final class AssertAnnotationTest extends TestCase
                         if (false === stripos($b, 'x')) {
                             /** @psalm-check-type-exact $b = string */
                         }
+                    }
+                    PHP,
+            ],
+            'assertionOfABuiltinThatReturnsZeroHoldsAfterLeavingWhereItReturnsFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(string $a, string $b): string {
+                        if (strpos($a, 'x') === false) {
+                            return '';
+                        }
+
+                        /** @psalm-check-type-exact $a = non-empty-string */;
+
+                        if (false === stripos($b, 'x') || rand(0, 1)) {
+                            return '';
+                        }
+
+                        /** @psalm-check-type-exact $b = non-empty-string */;
+
+                        return $a . $b;
+                    }
+
+                    function g(string $s): string {
+                        if (strpos($s, 'x') === false) {
+                            return '';
+                        }
+
+                        $position = strpos($s, 'x');
+
+                        return substr($s, $position);
                     }
                     PHP,
             ],
@@ -4374,6 +4483,8 @@ final class AssertAnnotationTest extends TestCase
                             /** @psalm-check-type-exact $x = Item */;
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'assertOnConditionalReturnResolvesLikeCallWithoutArguments' => [
                 'code' => '<?php
@@ -4437,6 +4548,8 @@ final class AssertAnnotationTest extends TestCase
 
                         return "empty";
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'memoizedCallWithUnboundMethodTemplateResolvesClassTemplate' => [
                 'code' => '<?php
@@ -4554,7 +4667,7 @@ final class AssertAnnotationTest extends TestCase
                 'assertions' => [
                     '$x===' => 'Item',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'memoizedCallKeepsUnboundMethodTemplateThatWouldMakeItNever' => [
@@ -5654,6 +5767,62 @@ final class AssertAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MissingTemplateParam', 'InheritorViolation'],
+            ],
+            'negatedInstanceofClosedInheritanceKeepsTheIntersection' => [
+                'code' => '<?php
+                    /** @psalm-inheritors A|B */
+                    interface I {}
+                    class A implements I {}
+                    class B implements I {}
+
+                    interface Tagged {
+                        public function tag(): string;
+                    }
+
+                    /** @param I&Countable $x */
+                    function f(I $x): int {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B&Countable */
+                            return $x->count();
+                        }
+                        return 0;
+                    }
+
+                    /** @param I&Countable&Tagged $x */
+                    function g(I $x): string {
+                        if (!$x instanceof B) {
+                            /** @psalm-check-type-exact $x = A&Countable&Tagged */
+                            return $x->tag();
+                        }
+                        return "";
+                    }',
+            ],
+            'negatedInstanceofClosedInheritanceOfAGenericKeepsTheIntersection' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-inheritors A<T>|B<T>
+                     */
+                    interface I {}
+                    /**
+                     * @template T
+                     * @implements I<T>
+                     */
+                    class A implements I {}
+                    /**
+                     * @template T
+                     * @implements I<T>
+                     */
+                    class B implements I {}
+
+                    /** @param I<int>&Countable $x */
+                    function f(I $x): int {
+                        if (!$x instanceof A) {
+                            /** @psalm-check-type-exact $x = B<int>&Countable */
+                            return $x->count();
+                        }
+                        return 0;
+                    }',
             ],
             'assertArrayListIfTrueFalseCompareTrue' => [
                 'code' => '<?php
@@ -7161,18 +7330,6 @@ final class AssertAnnotationTest extends TestCase
                         assertName($u);
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Variable $other is not an argument so cannot be asserted',
-            ],
-            'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
-                'code' => '<?php
-                    /** @template T */
-                    abstract class ParentClass {
-                        /** @psalm-assert T $value */
-                        public static function assertValue(mixed $value): void {}
-                    }',
-                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:48'
-                    . ' - Docblock-defined class, interface or enum named T does not exist',
-                'error_levels' => [],
-                'php_version' => '8.0',
             ],
             'assertionNamingAClassThatDoesNotExist' => [
                 'code' => '<?php

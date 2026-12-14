@@ -47,6 +47,7 @@ final class TernaryAnalyzer
 
         $if_scope = new IfScope();
 
+        $context->calculateClauseNegations();
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -92,7 +93,7 @@ final class TernaryAnalyzer
             $pre_cond_clauses,
             $pre_cond_reconciled_clauses,
             $pre_cond_remove_vars,
-            $assigned_in_conditional_var_ids,
+            $if_conditional_scope,
         );
 
         $active_if_types = [];
@@ -160,7 +161,9 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
+        $t_else_context->clauses = $if_scope->addNegatedClauses(
+            $t_else_context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+        );
 
         $changed_var_ids = [];
 

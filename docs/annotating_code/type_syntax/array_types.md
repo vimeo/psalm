@@ -126,11 +126,11 @@ Optional keys can be denoted by a trailing `?`, e.g.:
 /** @return array{optional?: string, bar: int} */
 ```
 
-A key is a name or an integer. Quote any other key:
+An unquoted key is a name, an integer or a `$name`, which is the string key `'$name'` even if the function has a parameter `$name`. Quote any other key:
 
 ```php
-/** @return array{foo: int, 0: int, '$a': int, 'PHP_*': int} */
-/** @return array{$a: int} */ // InvalidDocblock
+/** @return array{foo: int, 0: int, $type: string, 'PHP_*': int} */
+/** @return array{PHP_*: int} */ // InvalidDocblock
 ```
 
 You can use "one-line" comments (similar to PHP), e.g:

@@ -239,6 +239,11 @@ final class ObjectComparator
                     return false;
                 }
 
+                // the template of a class-string-map belongs to no class
+                if ($intersection_input_type->defining_class === 'class-string-map') {
+                    return false;
+                }
+
                 $input_class_storage = $codebase->classlike_storage_provider->get(
                     $intersection_input_type->defining_class,
                 );
@@ -277,7 +282,7 @@ final class ObjectComparator
                 new Union([$intersection_container_type]),
                 false,
                 false,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->stopRecordingReasons(),
                 $allow_interface_equality,
             );
         }

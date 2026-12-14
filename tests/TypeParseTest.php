@@ -43,11 +43,16 @@ use function array_keys;
 use function array_map;
 use function function_exists;
 use function gc_collect_cycles;
+use function is_int;
 use function mb_substr;
 use function print_r;
 use function serialize;
+use function str_repeat;
 use function stripos;
 use function unserialize;
+
+use const PHP_INT_MAX;
+use const PHP_INT_MIN;
 
 final class TypeParseTest extends TestCase
 {
@@ -213,6 +218,108 @@ final class TypeParseTest extends TestCase
     {
         $this->expectException(TypeParseTreeException::class);
         Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function unterminatedBracketAfterACommaProvider(): iterable
+    {
+        yield 'generic' => ['array<int, string,'];
+        yield 'generic with one argument' => ['array<int,'];
+        yield 'list' => ['list<int,'];
+        yield 'nested generic' => ['array<int, list<string,>'];
+        yield 'keyed array' => ['array{a: int,'];
+        yield 'list shape' => ['list{int,'];
+        yield 'object shape' => ['object{a: int,'];
+        yield 'keyed array with two fields' => ['array{a: int, b: string,'];
+        yield 'callable' => ['callable(int,'];
+        yield 'closure' => ['\\Closure(int, string,'];
+        yield 'callable without parameters' => ['callable('];
+        yield 'closure without parameters' => ['\\Closure('];
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function unterminatedBracketInsideAnotherTypeProvider(): iterable
+    {
+        yield 'union' => ['int|array<int'];
+        yield 'nullable' => ['?array{a: int'];
+        yield 'union with a callable' => ['int|callable(int'];
+        yield 'union with a trailing comma' => ['int|array<int, string,'];
+        yield 'nested in a generic' => ['array<int, list<string>'];
+    }
+
+    #[DataProvider('unterminatedBracketInsideAnotherTypeProvider')]
+    public function testBracketLeftOpenInsideAnotherTypeIsInvalid(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unterminated bracket');
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function closedBracketInsideAnotherTypeProvider(): iterable
+    {
+        yield 'union' => ['int|array<int, string>', 'array<int, string>|int'];
+        yield 'nullable' => ['?array{a: int}', 'array{a: int}|null'];
+        yield 'union with a callable' => ['int|callable(int): string', 'callable[impure](int):string|int'];
+        yield 'nested in a generic' => ['array<int, list<string>>', 'array<int, list<string>>'];
+    }
+
+    #[DataProvider('closedBracketInsideAnotherTypeProvider')]
+    public function testBracketClosedInsideAnotherTypeIsValid(string $type, string $expected): void
+    {
+        $this->assertSame($expected, Type::parseString($type)->getId());
+    }
+
+    #[DataProvider('unterminatedBracketAfterACommaProvider')]
+    public function testBracketLeftOpenAfterACommaIsInvalid(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        $this->expectExceptionMessage('Unterminated bracket');
+        Type::parseString($type);
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function trailingCommaProvider(): iterable
+    {
+        yield 'generic' => ['array<int, string,>', 'array<int, string>'];
+        yield 'keyed array' => ['array{a: int,}', 'array{a: int}'];
+        yield 'callable' => ['callable(int,): string', 'callable[impure](int):string'];
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function callableWithoutParametersProvider(): iterable
+    {
+        yield 'callable' => ['callable()', 'callable[impure]()'];
+        yield 'callable with a return type' => ['callable(): void', 'callable[impure]():void'];
+        yield 'closure' => ['\\Closure()', 'Closure[impure]()'];
+        yield 'nested' => ['array<int, callable()>', 'array<int, callable[impure]()>'];
+    }
+
+    #[DataProvider('callableWithoutParametersProvider')]
+    public function testCallableWithoutParametersIsClosed(string $type, string $expected): void
+    {
+        $this->assertSame($expected, (string) Type::parseString($type));
+    }
+
+    #[DataProvider('trailingCommaProvider')]
+    public function testTrailingCommaOfAClosedBracketIsAccepted(string $type, string $expected): void
+    {
+        $this->assertSame($expected, (string) Type::parseString($type));
     }
 
     #[DataProvider('literalStringProvider')]
@@ -1131,6 +1238,11 @@ final class TypeParseTest extends TestCase
         $this->assertSame('object{a:int, b:string}', (string) Type::parseString('object{a:int, b:string}'));
     }
 
+    public function testObjectWithDollarArgs(): void
+    {
+        $this->assertSame('object{a:int, $b:string}', (string) Type::parseString('object{a:int, $b:string}'));
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      * @psalm-pure
@@ -1147,7 +1259,6 @@ final class TypeParseTest extends TestCase
         yield 'doubled namespace separator' => ['Foo\\\\Bar', 'Invalid type'];
         yield '::class after a constant' => ['Foo::BAR::class', 'Unexpected token ::'];
         yield '::class after parentheses' => ['(Foo)::class', 'Unexpected token ::'];
-        yield 'variable as a shape key' => ['array{a: int, $b?: int}', 'Invalid array shape key $b'];
         yield 'wildcard as a shape key' => ['array{PHP_*: int}', 'Invalid array shape key PHP_*'];
     }
 
@@ -1172,10 +1283,8 @@ final class TypeParseTest extends TestCase
         yield 'by-reference callable param' => ['callable(int&): void', 'callable[impure](int &$_):void'];
         yield 'fully qualified name' => ['\\Foo\\Bar', 'Foo\\Bar'];
         yield 'class name constant' => ['Foo::class', 'Foo::class'];
-        yield 'quoted variable and wildcard shape keys' => [
-            'array{"$a": int, \'PHP_*\': int}',
-            "array{'\$a': int, 'PHP_*': int}",
-        ];
+        yield 'variable shape keys' => ['array{$a: int, $b?: int}', "array{'\$a': int, '\$b'?: int}"];
+        yield 'quoted wildcard shape key' => ["array{'PHP_*': int}", "array{'PHP_*': int}"];
     }
 
     #[DataProvider('wellFormedTypeProvider')]
@@ -2579,6 +2688,38 @@ final class TypeParseTest extends TestCase
         );
     }
 
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerIndexedAccessOffsets(): iterable
+    {
+        yield 'literal string' => ["T['a']", "T['a']"];
+        yield 'int' => ['T[int]', 'T[int]'];
+        yield 'literal int' => ['T[0]', 'T[0]'];
+        yield 'class constant' => ['T[Foo\\Baz::BAR]', 'T[Foo\\Baz::BAR]'];
+        yield 'union of templates' => ['T[K|L]', 'T[K|L]'];
+        yield 'nullable template' => ['T[?K]', 'T[K|null]'];
+        yield 'template and literal' => ["T[K|'a']", "T['a'|K]"];
+        yield 'key of a template' => ['T[key-of<K>]', 'T[key-of<K>]'];
+        yield 'shape holding a template' => ['T[array{a: K}]', 'T[array{a: K}]'];
+    }
+
+    #[DataProvider('providerIndexedAccessOffsets')]
+    public function testIndexedAccessOffsets(string $type, string $expected_id): void
+    {
+        $template_type_map = [
+            'T' => ['' => Type::getArray()],
+            'K' => ['fn-foo' => Type::getArrayKey()],
+            'L' => ['fn-foo' => Type::getArrayKey()],
+        ];
+
+        $id = Type::parseString($type, null, $template_type_map)->getId();
+
+        $this->assertSame($expected_id, $id);
+        $this->assertSame($id, Type::parseString($id, null, $template_type_map)->getId());
+    }
+
     public function testValueOfClassConstant(): void
     {
         $this->assertSame(
@@ -2762,6 +2903,117 @@ final class TypeParseTest extends TestCase
             'float(6.315)',
             Type::parseString('6.315')->getId(),
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, int|float}>
+     * @psalm-pure
+     */
+    public static function numberLiteralProvider(): iterable
+    {
+        yield 'plus sign' => ['+1', 1];
+        yield 'plus sign on a float' => ['+1.5', 1.5];
+        yield 'leading zero is octal' => ['017', 15];
+        yield 'hexadecimal' => ['0x1F', 31];
+        yield 'negative hexadecimal' => ['-0x1F', -31];
+        yield 'upper-case hexadecimal prefix' => ['0X1f', 31];
+        yield 'binary' => ['0b101', 5];
+        yield 'explicit octal' => ['0o17', 15];
+        yield 'exponent' => ['1e3', 1000.0];
+        yield 'upper-case negative exponent' => ['1E-3', 0.001];
+        yield 'fraction and exponent' => ['1.5e3', 1500.0];
+        yield 'separators in a float' => ['1_000.5', 1000.5];
+        yield 'separators in an exponent' => ['1e1_0', 1.0E10];
+        yield 'no integer part' => ['.5', 0.5];
+        yield 'negative without an integer part' => ['-.5', -0.5];
+        yield 'no fraction' => ['1.', 1.0];
+        yield 'leading zeros of a float' => ['007.5', 7.5];
+        yield 'exponent of a leading zero integer' => ['08e1', 80.0];
+        yield 'largest int' => ['9223372036854775807', PHP_INT_MAX];
+        yield 'smallest int' => ['-9223372036854775808', PHP_INT_MIN];
+        yield 'int above the range' => ['9223372036854775808', (float) PHP_INT_MAX];
+        yield 'int below the range' => ['-9223372036854775809', (float) PHP_INT_MIN];
+        yield 'signed int above the range' => ['+9223372036854775808', (float) PHP_INT_MAX];
+        yield 'largest hexadecimal' => ['0x7FFFFFFFFFFFFFFF', PHP_INT_MAX];
+        yield 'largest binary' => ['0b' . str_repeat('1', 63), PHP_INT_MAX];
+    }
+
+    #[DataProvider('numberLiteralProvider')]
+    public function testNumberLiteralHasThePhpValue(string $type, int|float $expected): void
+    {
+        $atomic = Type::parseString($type)->getSingleAtomic();
+
+        $this->assertInstanceOf(is_int($expected) ? TLiteralInt::class : TLiteralFloat::class, $atomic);
+        $this->assertSame($expected, $atomic->value);
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function invalidNumberLiteralProvider(): iterable
+    {
+        yield 'doubled separator' => ['1__000'];
+        yield 'trailing separator' => ['1_'];
+        yield 'separator before the point' => ['1_.5'];
+        yield 'separator after the point' => ['1._5'];
+        yield 'separator after the exponent' => ['1e_3'];
+        yield 'digit 8 in an octal' => ['08'];
+        yield 'digit 8 in an octal with a separator' => ['0_8'];
+        yield 'no hexadecimal digits' => ['0x'];
+        yield 'separator after the hexadecimal prefix' => ['0x_1'];
+        yield 'non-binary digit' => ['0b12'];
+        yield 'non-octal digit' => ['0o18'];
+        yield 'no exponent digits' => ['1e'];
+        yield 'two points' => ['1.5.3'];
+        yield 'point after an exponent' => ['1e3.5'];
+        yield 'two signs' => ['+-1'];
+        yield 'sign before a name' => ['+a'];
+        yield 'point before a name' => ['.a'];
+        yield 'letters after a float' => ['1.a'];
+        yield 'float above the range' => ['1e999'];
+        yield 'space before the fraction' => ['1 .5'];
+        yield 'space after the point' => ['list<1. 25>'];
+        yield 'hexadecimal above the range' => ['0x8000000000000000'];
+        yield 'hexadecimal that PHP rounds' => ['0x8000000000000441'];
+        yield 'binary above the range' => ['0b1' . str_repeat('0', 63)];
+        yield 'octal above the range' => ['01000000000000000000000'];
+        yield 'explicit octal above the range' => ['0o1000000000000000000000'];
+        yield 'negative hexadecimal above the range' => ['-0x8000000000000000'];
+    }
+
+    #[DataProvider('invalidNumberLiteralProvider')]
+    public function testInvalidNumberLiteralIsRejected(string $type): void
+    {
+        $this->expectException(TypeParseTreeException::class);
+        Type::parseString($type);
+    }
+
+    public function testNumberLiteralsInOtherConstructs(): void
+    {
+        $this->assertSame('int<16, 255>', Type::parseString('int<0x10, 0xFF>')->getId());
+        $this->assertSame('int<min, 7>', Type::parseString('int<min, 0b111>')->getId());
+        $this->assertSame('int<-9223372036854775808, 9223372036854775807>', Type::parseString(
+            'int<-9223372036854775808, 9223372036854775807>',
+        )->getId());
+        $this->assertSame('1|31', Type::parseString('0x1|0x1F')->getId());
+        $this->assertSame('0|1|2|3', Type::parseString('int-mask<0x1, 0b10>')->getId());
+        $this->assertSame('array{a: 31}', Type::parseString('array{a: 0x1F}')->getId());
+        $this->assertSame('array{a: float(1.5), b: float(0.5)}', Type::parseString('array{a: 1.5, b: .5}')->getId());
+        $this->assertSame('list<float(0.5)>', Type::parseString('list<.5>')->getId());
+        $this->assertSame('callable[impure](float(1.5)):1', Type::parseString('callable(1.5): +1')->getId());
+        $this->assertSame("'0x1F'", Type::parseString("'0x1F'")->getId());
+        $this->assertSame("'1e3'", Type::parseString("'1e3'")->getId());
+    }
+
+    public function testNameThatLooksLikeANumberLiteralIsAName(): void
+    {
+        $this->assertSame('string', Type::parseString('string {@since v1.2}')->getId());
+        $this->assertSame("array{'v1.2': int}", Type::parseString('array{v1.2: int}')->getId());
+        $this->assertSame('a1e3', Type::parseString('a1e3')->getId());
+        $this->assertSame('x0x1F', Type::parseString('x0x1F')->getId());
+        $this->assertSame('Foo::A1E3', Type::parseString('Foo::A1E3')->getId());
+        $this->assertSame('Foo::E3', Type::parseString('Foo::E3')->getId());
     }
 
     public function testEnumWithClassConstants(): void
