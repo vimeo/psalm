@@ -13,6 +13,7 @@ use Psalm\Exception\FileIncludeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IncludeAnalyzer;
@@ -65,6 +66,7 @@ final class ExpressionScanner
 
             if ($functionlike_storage->params
                 || ($functionlike_storage instanceof FunctionStorage && $functionlike_storage->captured_vars)
+                || $functionlike_storage instanceof MethodStorage
             ) {
                 self::scanParamCalls($codebase, $node, $aliases, $functionlike_storage);
             }
@@ -223,7 +225,8 @@ final class ExpressionScanner
 
     /**
      * The ids of the function-likes a call names: a function, a static method or the constructor of a class, or a
-     * method of `$this`. Builtin functions are left out: they write no global and no property of their arguments.
+     * method of `$this`. Builtin functions are left out, unless they change the objects they are given: the
+     * others write no global and no property of their arguments.
      *
      * @return list<lowercase-string>
      */
@@ -236,7 +239,8 @@ final class ExpressionScanner
         if ($node instanceof PhpParser\Node\Expr\FuncCall && $node->name instanceof PhpParser\Node\Name) {
             return array_values(array_filter(
                 self::getFunctionIds($node->name, $aliases),
-                static fn(string $id): bool => !InternalCallMapHandler::inCallMap($id),
+                static fn(string $id): bool => !InternalCallMapHandler::inCallMap($id)
+                    || ParamPropertyMutationResolver::isBuiltinWritingItsArguments($id),
             ));
         }
 
@@ -296,8 +300,8 @@ final class ExpressionScanner
     }
 
     /**
-     * Records the calls the function-like of $storage passes its parameters and captured variables to, or calls
-     * methods of them with (see FunctionLikeStorage::$param_calls)
+     * Records the calls the function-like of $storage passes its parameters, captured variables and, of a method,
+     * `$this` to, or calls methods of them with (see FunctionLikeStorage::$param_calls)
      */
     private static function scanParamCalls(
         Codebase $codebase,
@@ -350,7 +354,9 @@ final class ExpressionScanner
 
             if (!$arg->value instanceof PhpParser\Node\Expr\Variable
                 || !is_string($arg->value->name)
-                || !self::isParamOrCapture($storage, $arg->value->name)
+                || !($arg->value->name === 'this'
+                    ? $storage instanceof MethodStorage
+                    : self::isParamOrCapture($storage, $arg->value->name))
             ) {
                 continue;
             }

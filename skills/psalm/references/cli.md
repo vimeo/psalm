@@ -9,7 +9,7 @@ Run Psalm on the PHP version CI uses: a Psalm installed in a tool directory (`to
 
 | `--output-format=` | For |
 |---|---|
-| `compact` | iterating: one line per issue |
+| `compact` | iterating: one line per issue; a mismatch on an array shape ends with the keys that fail (`; key 'period' is missing; offset 'id' expects int, string provided`), and the provided shape prints as `array{…}` when they name each one |
 | `console` | snippets and the source → sink path of `SECURITY` findings |
 | `count` | issue type → count, the size of a cleanup |
 | `json-summary` | counts per type plus mixed / total expressions, as JSON |

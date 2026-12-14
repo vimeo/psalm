@@ -17,6 +17,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function explode;
+use function getcwd;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -2167,6 +2169,38 @@ final class CapabilitiesTest extends TestCase
                             : [];
                     }',
             ],
+            'noToStringInLooseSearchAmongClassStringMaps' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    class Foo {}
+
+                    /**
+                     * @psalm-pure
+                     * @param list<class-string-map<T of Foo, T>> $maps
+                     */
+                    function has(Name $name, array $maps): bool {
+                        return in_array($name, $maps);
+                    }',
+            ],
+            'noToStringInLooseSearchAmongConditionalNonStrings' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @template T of bool
+                     * @param T $flag
+                     * @param list<(T is true ? int : float)> $values
+                     */
+                    function has(Name $name, bool $flag, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+            ],
             'noToStringOfValuesNotComparedAsStrings' => [
                 'code' => '<?php
                     final class Name {
@@ -3304,6 +3338,52 @@ final class CapabilitiesTest extends TestCase
                         return $a;
                     }',
             ],
+            'overwritingOtherKeysOfAShapeKeepsTheObjectsUnderTheirKeys' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard, count: int} $a
+                     * @return array{guard: Guard, count: int}
+                     */
+                    function setCount(array $a): array {
+                        $a["count"] = 2;
+                        return $a;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{inner: array{guard: Guard, count: int}} $a
+                     * @return array{inner: array{guard: Guard, count: int}}
+                     */
+                    function setInnerCount(array $a): array {
+                        $a["inner"]["count"] = 2;
+                        return $a;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{0: Guard, 1: int} $a
+                     * @return array{0: Guard, 1: int}
+                     */
+                    function setSecond(array $a): array {
+                        $a["1"] = 2;
+                        return $a;
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard} $a
+                     * @return array{guard: Guard, count: int}
+                     */
+                    function addCount(array $a): array {
+                        $a["count"] = 1;
+                        return $a;
+                    }',
+            ],
             'generatorPurityTemplateIsBoundByTheGeneratorFunction' => [
                 'code' => '<?php
                     /**
@@ -3791,7 +3871,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'callOfAMethodWithThisAsAMemberGivesBackThisAsAMember' => [
@@ -3854,7 +3934,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'thisMemberNextToATemplateIsNotEnforced' => [
@@ -4474,6 +4554,16 @@ final class CapabilitiesTest extends TestCase
                     function incrementAll(array $counters): array {
                         return array_map(static fn(Counter $counter): int => $counter->increment(), $counters);
                     }',
+            ],
+            'dateModifyStartsFromTheDateAndNotFromTheClock' => [
+                'code' => '<?php
+                    /** @psalm-capabilities write-props */
+                    function noon(DateTime $date): DateTime|false {
+                        return date_modify($date, "noon");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'closureReadingAParamIsPure' => [
                 'code' => '<?php
@@ -7701,6 +7791,14 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on getdate requires time',
             ],
+            'localtimeWithoutTimestampReadsTheClock' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function hour(): int {
+                        return localtime()[2];
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on localtime requires time',
+            ],
             'getdateWithNullTimestampReadsTheClock' => [
                 'code' => '<?php
                     /** @psalm-pure */
@@ -7887,6 +7985,79 @@ final class CapabilitiesTest extends TestCase
                 'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on curl_multi_getcontent requires io',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'dateModifyRequiresWriteProps' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(DateTime $date): DateTime|false {
+                        return date_modify($date, "+1 day");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on date_modify requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'numfmtSetPatternRequiresWriteProps' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(NumberFormatter $formatter): bool {
+                        return numfmt_set_pattern($formatter, "#");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on numfmt_set_pattern requires write-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'ftpDeleteRequiresIo' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-pure
+                     * @param resource $ftp
+                     */
+                    function test($ftp): bool {
+                        return ftp_delete($ftp, "a.txt");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - The context is pure but function call on ftp_delete requires io',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mysqliFetchRowRequiresIo' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(mysqli_result $result): array|null|false {
+                        return mysqli_fetch_row($result);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on mysqli_fetch_row requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mysqliStmtBindParamRequiresIoButNotWriteRefsForALocal' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(mysqli_stmt $statement, int $id): bool {
+                        return mysqli_stmt_bind_param($statement, "i", $id);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on mysqli_stmt_bind_param requires io',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'strtokRequiresGlobals' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(string $text): string|false {
+                        return strtok($text, " ");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on strtok requires read-globals|write-globals',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'xmlParseIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function test(XMLParser $parser): int {
+                        return xml_parse($parser, "<a/>");
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The context is pure but function call on xml_parse requires impure',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'writeThisPropsDoesNotIncludeReadProps' => [
                 'code' => '<?php
@@ -8526,6 +8697,22 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-pure */
                     function greet(Name $n): string {
                         return (string) $n;
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'impureToStringInSettype' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string {
+                            echo "x";
+                            return "x";
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function greet(Name $n): string {
+                        settype($n, "string");
+                        return $n;
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9201,6 +9388,21 @@ final class CapabilitiesTest extends TestCase
                     /**
                      * @psalm-pure
                      * @param array<scalar> $values
+                     */
+                    function has(Name $name, array $values): bool {
+                        return in_array($name, $values);
+                    }',
+                'error_message' => 'ImpureMethodCall',
+            ],
+            'impureToStringInLooseInArrayOfArrayKeys' => [
+                'code' => '<?php
+                    final class Name {
+                        public function __toString(): string { return "name"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array<array-key> $values
                      */
                     function has(Name $name, array $values): bool {
                         return in_array($name, $values);
@@ -10016,6 +10218,76 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29 - The context is read-props|write-this-props|write-refs but destroying the old value of $this->guards[$key] (Guard::__destruct) requires',
             ],
+            'anOverwrittenKeyOfAShapeRunsTheDestructorOfItsOldValue' => [
+                'code' => '<?php
+                    final class Guard {
+                        /** @psalm-pure */
+                        public function __construct() {}
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard, count: int} $a
+                     * @return array{guard: Guard, count: int}
+                     */
+                    function replaceGuard(array $a): array {
+                        $a["guard"] = new Guard();
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:25 - The context is pure but destroying the old value of $a[\'guard\'] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenOptionalKeyOfAShapeRunsTheDestructorOfItsOldValue' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard?: Guard, count: int} $a
+                     * @return array{guard: null, count: int}
+                     */
+                    function clearGuard(array $a): array {
+                        $a["guard"] = null;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The context is pure but destroying the old value of $a[\'guard\'] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenUnlistedKeyOfAnUnsealedShapeRunsTheDestructorOfItsOldValue' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{count: int, ...<string, Guard>} $a
+                     * @return array{count: int, ...<string, Guard|null>}
+                     */
+                    function clearOther(array $a): array {
+                        $a["other"] = null;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The context is pure but destroying the old value of $a[\'other\'] (Guard::__destruct) requires',
+            ],
+            'anOverwrittenComputedKeyOfAShapeRunsTheDestructorsOfAllItsValues' => [
+                'code' => '<?php
+                    final class Guard {
+                        public function __destruct() { echo "released"; }
+                    }
+
+                    /**
+                     * @psalm-pure
+                     * @param array{guard: Guard, count: int} $a
+                     * @param "guard"|"count" $key
+                     */
+                    function clear(array $a, string $key): array {
+                        $a[$key] = null;
+                        return $a;
+                    }',
+                'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:25 - The context is pure but destroying the old value of $a[$key] (Guard::__destruct) requires',
+            ],
             'anOverwrittenStaticPropertyRunsTheDestructorOfItsOldValue' => [
                 'code' => '<?php
                     final class Guard {
@@ -10447,7 +10719,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'?$this\' for Finder::other requires returning $this, but this may return another object',
-                'error_levels' => [],
+                'error_levels' => ['LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'thisMemberNextToATemplateBoundToAScalarMustReturnThis' => [
@@ -12032,6 +12304,46 @@ final class CapabilitiesTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    public function testBuiltinsOfTheImpureFunctionsListAreImpureCalledOrPassedByName(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $calls = [
+            'microtime' => 'microtime(true)',
+            'gettimeofday' => 'gettimeofday(true)',
+            'getenv' => 'getenv($s)',
+            'str_shuffle' => 'str_shuffle($s)',
+            'realpath' => 'realpath($s)',
+            'uniqid' => 'uniqid($s)',
+        ];
+        $code = '<?php
+            /**
+             * @psalm-pure
+             * @param pure-callable $f
+             */
+            function takesPure(callable $f): int { return 0; }
+            /** @psalm-pure */
+            function call(string $s): int {';
+        $expected = [];
+
+        foreach ($calls as $function_id => $call) {
+            $code .= "\n" . '$_ = ' . $call . ';';
+            $code .= "\n" . 'takesPure("' . $function_id . '");';
+            $expected[] = 'ImpureFunctionCall: $_ = ' . $call . ';';
+            $expected[] = 'ArgumentTypeCoercion: takesPure("' . $function_id . '");';
+        }
+
+        $this->addFile($file_path, $code . "\nreturn 0;\n}");
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+
+        $this->assertSame($expected, array_map(
+            static fn(IssueData $issue): string => $issue->type . ': ' . $lines[$issue->line_from - 1],
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
     }
 
     public function testPureNewAndStaticCallsKeepPropertyRefinements(): void

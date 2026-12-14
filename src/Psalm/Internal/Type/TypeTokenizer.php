@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Aliases;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Type;
 
@@ -434,9 +435,14 @@ final class TypeTokenizer
     ): string {
         $type_string_lc = strtolower($type_string);
         return match ($type_string_lc) {
-            'int', 'void', 'float', 'string', 'bool',
-            'callable', 'iterable', 'array', 'object',
-            'true', 'false', 'null', 'mixed' => $type_string_lc,
+            'int', 'float', 'string', 'bool',
+            'callable', 'array',
+            'true', 'false', 'null' => $type_string_lc,
+            // a class name in the PHP versions before the type
+            'void', 'iterable', 'object', 'mixed' => $analysis_php_version_id !== null
+                && $analysis_php_version_id < ClassLikeAnalyzer::RESERVED_CLASS_NAMES[$type_string_lc]
+                ? $type_string
+                : $type_string_lc,
             default => match ($type_string) {
                 'boolean' => $analysis_php_version_id !== null ? $type_string : 'bool',
                 'integer' => $analysis_php_version_id !== null ? $type_string : 'int',
@@ -449,8 +455,8 @@ final class TypeTokenizer
     /**
      * Replaces each `empty` or `falsy` of an assertion with the values `empty()` is true for, instead of `never`
      *
-     * @param list<array{0: string, 1: int, 2?: string}> $type_tokens
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-pure
      */
     private static function replaceFalsyKeywords(array $type_tokens): array
@@ -477,7 +483,7 @@ final class TypeTokenizer
      * Whether the token at `$i` is the `invariant` keyword before a type argument (`Foo<invariant Bar>`), not a
      * class named `invariant` (`Foo<invariant>`, `Foo<invariant|Bar>`)
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     public static function isInvariantKeyword(array $type_tokens, int $i): bool
@@ -494,10 +500,10 @@ final class TypeTokenizer
     /**
      * Whether the token at `$i` is a key of a shape, optional or not
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
-    private static function isShapeKey(array $type_tokens, int $i): bool
+    public static function isShapeKey(array $type_tokens, int $i): bool
     {
         return isset($type_tokens[$i + 1])
             && $i > 0
@@ -511,7 +517,7 @@ final class TypeTokenizer
     /**
      * @param array<string, mixed>|null       $template_type_map
      * @param array<string, TypeAlias>|null   $type_aliases
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-external-mutation-free
      */
     public static function getFullyQualifiedTokens(
@@ -674,6 +680,14 @@ final class TypeTokenizer
 
             $type_tokens[$i][2] = $string_type_token[0];
 
+            // elsewhere the name is the imported constant only if no class has it, known once every file is scanned
+            if (isset($aliases->constants[$string_type_token[0]])
+                && !isset($aliases->uses[strtolower($string_type_token[0])])
+                && self::isBareConstantName($type_tokens, $i)
+            ) {
+                $type_tokens[$i][3] = $aliases->constants[$string_type_token[0]];
+            }
+
             if (isset($type_aliases[$string_type_token[0]])) {
                 $type_alias = $type_aliases[$string_type_token[0]];
 
@@ -699,12 +713,12 @@ final class TypeTokenizer
             }
         }
 
-        /** @var list<array{0: string, 1: int, 2?: string}> */
+        /** @var list<array{0: string, 1: int, 2?: string, 3?: string}> */
         return $type_tokens;
     }
 
     /**
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isBuiltinClosure(array $type_tokens, int $i): bool
@@ -720,7 +734,7 @@ final class TypeTokenizer
      * Whether the brackets opening at `$i` are followed by `(`: `Closure<T>(T): T` is the built-in type, while
      * `Closure<int>` may be a class of the namespace
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isFollowedByParameters(array $type_tokens, int $i): bool
@@ -745,7 +759,7 @@ final class TypeTokenizer
      * bound of a template of a callable type (`callable<T super Foo>`, which follows a name or a closing bracket,
      * where no type can start), where ParseTreeCreator reads it as a keyword; elsewhere it is a class name
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isTemplateBoundOf(array $type_tokens, int $i): bool
@@ -773,7 +787,7 @@ final class TypeTokenizer
     /**
      * Whether the token at `$i` stands on its own, rather than being the class or the constant name of `Foo::BAR`
      *
-     * @param array<int, array{0: string, 1: int, 2?: string}> $type_tokens
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
     private static function isBareConstantName(array $type_tokens, int $i): bool
