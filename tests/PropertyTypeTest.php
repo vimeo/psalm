@@ -3854,6 +3854,31 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyAMethodBindsToAPropertyOfAnotherObjectKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Entity {
+                        private ?string $label = null;
+
+                        private function share(): self {
+                            $translation = clone $this;
+                            $translation->label = &$this->label;
+
+                            return $translation;
+                        }
+
+                        public function run(): string {
+                            if ($this->label === null) {
+                                return "";
+                            }
+
+                            $this->share();
+
+                            return $this->label;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+            ],
             'propertyWrittenThroughAReferenceInAnArrayByAMethodIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Queue {
