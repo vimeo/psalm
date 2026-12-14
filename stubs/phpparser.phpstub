@@ -118,6 +118,11 @@ namespace PhpParser\Node;
 use PhpParser\Node;
 use PhpParser\NodeAbstract;
 
+class Identifier extends NodeAbstract {
+    /** @var non-empty-string */
+    public string $name;
+}
+
 class Name extends NodeAbstract {
     /**
      * @param string|string[]|self $name
@@ -396,6 +401,10 @@ class TraitUse extends Node\Stmt {
 
     /** @var list<TraitUseAdaptation> */
     public array $adaptations;
+}
+
+class Trait_ extends ClassLike {
+    public Node\Identifier $name;
 }
 
 class TryCatch extends Node\Stmt {
