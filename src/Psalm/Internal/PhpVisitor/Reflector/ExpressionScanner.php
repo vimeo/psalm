@@ -42,6 +42,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -736,12 +737,16 @@ final class ExpressionScanner
             }
 
             if ($first_arg_value !== null && $second_arg_value !== null) {
-                if ($first_arg_value[0] === '\\') {
+                if (str_starts_with($first_arg_value, '\\')) {
                     $first_arg_value = substr($first_arg_value, 1);
                 }
 
-                if ($second_arg_value[0] === '\\') {
+                if (str_starts_with($second_arg_value, '\\')) {
                     $second_arg_value = substr($second_arg_value, 1);
+                }
+
+                if ($first_arg_value === '' || $second_arg_value === '') {
+                    return;
                 }
 
                 $codebase->classlikes->addClassAlias(
