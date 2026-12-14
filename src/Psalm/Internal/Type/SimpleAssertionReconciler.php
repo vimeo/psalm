@@ -1970,12 +1970,6 @@ final class SimpleAssertionReconciler extends Reconciler
                 $object_types[] = AtomicParts::getTraversable($type, $params);
 
                 $redundant = false;
-            } elseif ($assertion instanceof IsLooselyEqual
-                && ($type instanceof TBool
-                    || ($type instanceof TString && self::canBeStringableObject($codebase, $assertion_type)))
-            ) {
-                $object_types[] = $type;
-                $redundant = false;
             } else {
                 $redundant = false;
             }

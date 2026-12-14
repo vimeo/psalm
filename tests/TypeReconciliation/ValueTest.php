@@ -354,6 +354,34 @@ final class ValueTest extends TestCase
                         }
                     }',
             ],
+            'looseEqualityOfARefinedStringWithANumericLiteralKeepsTheRefinement' => [
+                'code' => '<?php
+                    /** @param literal-string $s */
+                    function takesLiteral(string $s): void {}
+
+                    /** @param lowercase-string $s */
+                    function takesLower(string $s): void {}
+
+                    /** @param non-empty-string $s */
+                    function takesNonEmpty(string $s): void {}
+
+                    /**
+                     * @param literal-string $lit
+                     * @param lowercase-string $low
+                     * @param non-empty-string $ne
+                     */
+                    function f(string $lit, string $low, string $ne): void {
+                        if ($lit == "1") {
+                            takesLiteral($lit);
+                        }
+                        if ($low == "1") {
+                            takesLower($low);
+                        }
+                        if ($ne == "1") {
+                            takesNonEmpty($ne);
+                        }
+                    }',
+            ],
             'looseEqualityOfAnIntWithANonNumericStringIsNeverTrueFromPhp8' => [
                 'code' => '<?php
                     function f(int|string $x): void {

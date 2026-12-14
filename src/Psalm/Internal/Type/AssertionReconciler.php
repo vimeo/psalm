@@ -3525,7 +3525,7 @@ final class AssertionReconciler extends Reconciler
 
             // two numeric strings are compared by their numbers: `"1" == "01"`
             if ($value_is_numeric && SimpleAssertionReconciler::canBeNumericString($existing_type)) {
-                return $existing_type instanceof TNumericString ? $existing_type : new TNumericString();
+                return $existing_type::class === TString::class ? new TNumericString() : $existing_type;
             }
 
             return $assertion_type;
