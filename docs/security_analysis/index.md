@@ -106,7 +106,8 @@ clears both.
 How the trace is displayed depends on the output format:
 
 - **`console` (default):** prints the full trace in the terminal.
-- **`compact` and `github`:** print the sink location only.
+- **`github`:** adds the full trace to the annotation on the sink.
+- **`compact`:** prints the sink location only.
 - **JSON:** includes the trace in the `taint_trace` field.
 - **[SARIF](#viewing-results-in-a-user-interface):** includes the trace as a navigable code flow for GitHub code
   scanning and IDE SARIF viewers.

@@ -225,6 +225,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the context after $cli_instance_guard was narrowed to the command line */
     public bool $cli_instance_guarded = false;
 
+    /** Whether the code is followed to collect the properties the constructor of a class initialises */
+    public bool $collects_initializations = false;
+
     /**
      * Tracks bounds for the type variables minted while these statements are
      * analyzed. Shared with the enclosing function-like's statements analyzer
@@ -383,6 +386,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             foreach ($stmts as $stmt) {
+                if ($context->isUnreachableForThis()) {
+                    break;
+                }
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_outer_child_ns = Perf\Collector::$child_ns;
@@ -724,6 +731,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private static function analyzeNestedClassLike(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\ClassLike $stmt,
+        Context $context,
         ?Context $global_context,
     ): void {
         // the storage is keyed by the name in the namespace the class is declared in
@@ -741,7 +749,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $fq_class_name,
                 );
 
-                $class_analyzer->analyze(null, $global_context);
+                $class_analyzer->analyze(
+                    null,
+                    $global_context,
+                    // the class is analysed without the context of the code declaring it, which is only known here
+                    $stmt->name === null && CliOutput::isInCliOnlyCode($statements_analyzer, $context),
+                );
             }
         } catch (InvalidArgumentException) {
             // disregard this exception, we'll likely see it elsewhere in the form
@@ -763,7 +776,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
             TraitAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-            self::analyzeNestedClassLike($statements_analyzer, $stmt, $global_context);
+            self::analyzeNestedClassLike($statements_analyzer, $stmt, $context, $global_context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop
             || $stmt instanceof PhpParser\Node\Stmt\Goto_
             || $stmt instanceof PhpParser\Node\Stmt\Label
@@ -800,6 +813,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
         ?Context $global_context,
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
+
+        // it never runs, and its name is the one of another class-like
+        if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
+            && $stmt->name !== null
+            && $codebase->classlikes->isReplacedByAlias(
+                Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases()),
+            )
+        ) {
+            return null;
+        }
 
         if ($codebase->config->eventDispatcher->before_statement_checks !== []
             && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
