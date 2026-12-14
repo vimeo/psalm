@@ -117,6 +117,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 abstract class CallAnalyzer
 {
@@ -371,14 +372,16 @@ abstract class CallAnalyzer
      * passes them to (see ParamPropertyMutationResolver)
      *
      * @param list<PhpParser\Node\Arg> $args
+     * @param CapabilitySet|null $capabilities those of $function_storage if null
      */
     public static function forgetArgumentPropertiesWrittenByCallee(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         FunctionLikeStorage $function_storage,
         array $args,
+        ?int $capabilities = null,
     ): void {
-        if (($function_storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+        if ((($capabilities ?? $function_storage->capabilities) & Capabilities::WRITE_PROPS) !== 0) {
             foreach ($args as $arg) {
                 $arg_var_id = ExpressionIdentifier::getExtendedVarId(
                     $arg->value,
@@ -440,6 +443,36 @@ abstract class CallAnalyzer
     }
 
     /**
+     * Forgets what the methods of the objects a builtin function changes returned
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    public static function forgetArgumentsWrittenByBuiltin(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        array $args,
+    ): void {
+        if (!ParamPropertyMutationResolver::isBuiltinWritingItsArguments($function_id)) {
+            return;
+        }
+
+        foreach ($args as $arg) {
+            $arg_var_id = ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($arg_var_id !== null) {
+                $context->forgetMethodResultsDependingOn(
+                    $arg_var_id . '->' . ParamPropertyMutationResolver::UNKNOWN_PROPERTY,
+                );
+            }
+        }
+    }
+
+    /**
      * Forgets what is known of the properties that calling the closures $callable may be writes of the objects held by
      * the variables they captured
      */
@@ -494,6 +527,12 @@ abstract class CallAnalyzer
         foreach ($mutations as $name => $writes_property) {
             $property_id = $var_id . '->' . $name;
 
+            if ($name === ParamPropertyMutationResolver::UNKNOWN_PROPERTY) {
+                // a builtin changes what the methods return, not the properties user code declares
+                $context->forgetMethodResultsDependingOn($property_id);
+                continue;
+            }
+
             if ($writes_property) {
                 $context->forgetAssignedProperty($property_id);
             } else {
@@ -506,7 +545,7 @@ abstract class CallAnalyzer
                     foreach ($held_type->getAtomicTypes() as $atomic) {
                         if ($atomic instanceof TObjectWithProperties) {
                             foreach ($atomic->properties as $held_name => $_) {
-                                $held_type = self::forgetPropertyInCreationShape(
+                                $held_type = self::replacePropertyInCreationShape(
                                     $statements_analyzer->getCodebase(),
                                     $held_type,
                                     (string) $held_name,
@@ -520,7 +559,7 @@ abstract class CallAnalyzer
             }
 
             if (isset($context->vars_in_scope[$var_id])) {
-                $context->vars_in_scope[$var_id] = self::forgetPropertyInCreationShape(
+                $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
                     $statements_analyzer->getCodebase(),
                     $context->vars_in_scope[$var_id],
                     $name,
@@ -537,12 +576,17 @@ abstract class CallAnalyzer
 
     /**
      * The type with what the property holds forgotten in the shapes of objects of a class that takes any property, as
-     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes
+     * `(object) [...]` gives: such a shape records what the object held when it was created, which a write changes,
+     * to the type written when it is known
      *
      * @psalm-mutation-free
      */
-    public static function forgetPropertyInCreationShape(Codebase $codebase, Union $object_type, string $name): Union
-    {
+    public static function replacePropertyInCreationShape(
+        Codebase $codebase,
+        Union $object_type,
+        string $name,
+        ?Union $written_type = null,
+    ): Union {
         $atomic_types = [];
         $changed = false;
 
@@ -553,7 +597,7 @@ abstract class CallAnalyzer
                         && $codebase->classlikes->isUniversalObjectCrate($intersection_type->value, $name)
                     ) {
                         $properties = $atomic->properties;
-                        $properties[$name] = Type::getMixed();
+                        $properties[$name] = $written_type ?? Type::getMixed();
                         $atomic = $atomic->setProperties($properties);
                         $changed = true;
 
