@@ -15,6 +15,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -160,6 +161,8 @@ final class IfConditionalAnalyzer
 
         $outer_context->inside_conditional = $was_inside_conditional;
 
+        $if_context_follows_cond = $if_context === null;
+
         if (!$if_context) {
             $if_context = clone $outer_context;
         }
@@ -225,6 +228,7 @@ final class IfConditionalAnalyzer
                 ...$outer_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
             ];
+            $if_context->releaseKeysReleasedIn($if_conditional_context);
             $if_context->parent_remove_vars = [
                 ...$if_context->parent_remove_vars,
                 ...$if_conditional_context->parent_remove_vars,
@@ -341,6 +345,8 @@ final class IfConditionalAnalyzer
             $cond_referenced_var_ids,
             $assigned_in_conditional_var_ids,
             $entry_clauses,
+            $pre_condition_vars_in_scope,
+            $if_context_follows_cond,
         );
     }
 
@@ -351,7 +357,6 @@ final class IfConditionalAnalyzer
      * @param list<Clause> $pre_cond_clauses the clauses of the context before the condition
      * @param list<string|int> $pre_cond_reconciled_clauses
      * @param array<string, int> $pre_cond_remove_vars
-     * @param array<string, int> $assigned_in_conditional_var_ids
      */
     public static function applyConditionClauses(
         StatementsAnalyzer $statements_analyzer,
@@ -363,8 +368,9 @@ final class IfConditionalAnalyzer
         array $pre_cond_clauses,
         array $pre_cond_reconciled_clauses,
         array $pre_cond_remove_vars,
-        array $assigned_in_conditional_var_ids,
+        IfConditionalScope $if_conditional_scope,
     ): void {
+        $assigned_in_conditional_var_ids = $if_conditional_scope->assigned_in_conditional_var_ids;
         $cond_object_id = spl_object_id($cond);
 
         [$if_clauses, $get_negated_clauses] = self::getConditionClauses(
@@ -375,6 +381,7 @@ final class IfConditionalAnalyzer
             $context,
             $codebase,
             true,
+            $if_conditional_scope->pre_condition_vars_in_scope,
         );
 
         $entry_clauses = $context->clauses;
@@ -467,7 +474,9 @@ final class IfConditionalAnalyzer
         $negated_referenced_var_ids = [];
 
         $if_scope->negated_types = Algebra::getTruthsFromFormula(
-            $if_scope->addNegatedClauses($context->clauses),
+            $if_scope->addNegatedClauses(
+                $context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+            ),
             $cond_object_id,
             $negated_referenced_var_ids,
             $if_scope->active_negated_types,
@@ -478,6 +487,7 @@ final class IfConditionalAnalyzer
      * The clauses of the condition, where a clause on an offset or a property of a variable that is mixed in the body
      * is unknown, and a function returning those of its negation
      *
+     * @param array<string, Union> $pre_condition_vars_in_scope
      * @return array{list<Clause>, Closure(): list<Clause>}
      */
     public static function getConditionClauses(
@@ -488,6 +498,7 @@ final class IfConditionalAnalyzer
         Context $context,
         Codebase $codebase,
         bool $rebuild_when_too_complicated,
+        array $pre_condition_vars_in_scope,
     ): array {
         // whether each mixed variable may be unset
         $mixed_vars = [];
@@ -517,7 +528,11 @@ final class IfConditionalAnalyzer
         foreach ($cond_clauses as $clause) {
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
 
-            $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id);
+            $if_clauses[] = $clause->forgetItemsOfMixedVars(
+                $mixed_vars,
+                $cond_object_id,
+                $pre_condition_vars_in_scope,
+            );
         }
 
         $get_negated_clauses = static fn(): array => [
@@ -670,6 +685,17 @@ final class IfConditionalAnalyzer
         PhpParser\Node\Expr $stmt,
         bool $emit_redundant_with_assignation = false,
     ): void {
+        $compared_stmt = $stmt;
+
+        while ($compared_stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+            $compared_stmt = $compared_stmt->expr;
+        }
+
+        // what a comparison asserts of its operands is checked where they are reconciled
+        if (BinaryOpAnalyzer::isComparison($compared_stmt)) {
+            return;
+        }
+
         $type = $statements_analyzer->node_data->getType($stmt);
 
         if ($type !== null) {
@@ -715,9 +741,7 @@ final class IfConditionalAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && !($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical)
-                && !($stmt instanceof PhpParser\Node\Expr\BooleanNot)) {
+            } elseif (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
                 ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
             }
         }

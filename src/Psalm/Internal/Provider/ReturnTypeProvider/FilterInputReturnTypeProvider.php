@@ -140,6 +140,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $has_range,
             $regexp,
             $default_possibly_undefined,
+            $decimal,
         ] = FilterUtils::getOptions(
             $filter_int_used,
             $flags_int_used,
@@ -229,7 +230,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-            && in_array($first_arg_type_type->value, [INPUT_COOKIE, INPUT_SERVER, INPUT_ENV], true)) {
+            && in_array($first_arg_type_type->value, [INPUT_SERVER, INPUT_ENV], true)) {
             // these globals can never be an array
             return $fails_or_not_set_type;
         }
@@ -274,6 +275,8 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $min_range,
             $max_range,
             $regexp,
+            false,
+            $decimal,
         );
     }
 }
