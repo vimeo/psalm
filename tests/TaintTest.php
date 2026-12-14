@@ -5153,7 +5153,11 @@ final class TaintTest extends TestCase
                 $key = (string) getenv("K");
                 openssl_encrypt("data", "aes-256-cbc", $key, 0, str_repeat(chr(0), 16)); // TaintedHardcodedSecret
                 openssl_encrypt("data", "aes-256-cbc", $key, 0, str_repeat("\\0", 16)); // TaintedHardcodedSecret
-                openssl_encrypt("data", "aes-256-cbc", $key, 0, substr(md5("iv"), 0, 16)); // TaintedHardcodedSecret',
+                openssl_encrypt("data", "aes-256-cbc", $key, 0, substr(md5("iv"), 0, 16)); // TaintedHardcodedSecret
+                function pad(int $length): string {
+                    return str_repeat("\\0", $length);
+                }
+                openssl_encrypt("data", "aes-256-cbc", $key, 0, pad(16)); // TaintedHardcodedSecret',
             // a key another one is derived from makes it one that isn\'t written in the code, as does what is random
             'computedFromOthers' => '
                 $key = (string) getenv("K");
@@ -5198,6 +5202,74 @@ final class TaintTest extends TestCase
                 hash_hmac("sha256", "data", same((string) getenv("K")));
                 same("127.0.0.1");
                 hash_hmac("sha256", "data", same("0123456789abcdef")); // TaintedHardcodedSecret',
+            // the virtual calls of a method give their arguments to the same nodes
+            'virtualCallsOfWrappers' => '
+                interface State {
+                    public function get(string $name, ?string $default = null): ?string;
+                    public function find(string $name, ?string $default = null): ?string;
+                }
+                final class ArrayState implements State {
+                    /** @param array<string, string> $values */
+                    public function __construct(private array $values) {}
+                    public function get(string $name, ?string $default = null): ?string {
+                        return $this->values[$name] ?? $default;
+                    }
+                    public function find(string $name, ?string $default = "default"): ?string {
+                        return $this->values[$name] ?? $default;
+                    }
+                }
+                function sign(State $state): void {
+                    hash_hmac("sha256", "data", (string) $state->get("a"));
+                    hash_hmac("sha256", "data", (string) $state->get("a", "key")); // TaintedHardcodedSecret
+                    hash_hmac("sha256", "data", (string) $state->get(default: "key", name: "a")); // TaintedHardcodedSecret
+                    hash_hmac("sha256", "data", (string) $state->get("a", $state->get("b", "key"))); // TaintedHardcodedSecret
+                    hash_hmac("sha256", "data", (string) $state->find("a", (string) getenv("K")));
+                    hash_hmac("sha256", "data", (string) $state->find("a")); // TaintedHardcodedSecret
+                }
+                sign(new ArrayState(["a" => (string) getenv("K")]));',
+            // the methods below change their object: the graph gives what they return, and leave in their arguments, to all
+            // their calls
+            'callsOfImpureFunctions' => '
+                final class Checker {
+                    private int $checks = 0;
+                    /** @param mixed $value */
+                    public function check(&$value): void {
+                        $this->checks++;
+                        if (!is_string($value)) {
+                            throw new Exception("Not a string");
+                        }
+                    }
+                    public function same(string $value, string $default = "default"): string {
+                        $this->checks++;
+                        return $value === "" ? $default : $value;
+                    }
+                    public function fill(?string &$value, string $new_value): void {
+                        $this->checks++;
+                        $value = $new_value;
+                    }
+                }
+                function sign(Checker $checker, string $data, string $key): void {
+                    $checker->check($data);
+                    $checker->check($key);
+                    hash_hmac("sha256", $data, $key);
+                }
+                function signWith(Checker $checker, string $key): void {
+                    $checker->check($key);
+                    hash_hmac("sha256", "data", $key); // TaintedHardcodedSecret
+                }
+                $checker = new Checker();
+                sign($checker, "data", (string) getenv("K"));
+                signWith($checker, "key");
+                $checker->same("127.0.0.1", "other default");
+                hash_hmac("sha256", "data", $checker->same((string) getenv("K"), (string) getenv("L")));
+                hash_hmac("sha256", "data", $checker->same((string) getenv("K"))); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", $checker->same("key", "")); // TaintedHardcodedSecret
+                $checker->fill($name, "127.0.0.1");
+                $checker->fill($env_key, (string) getenv("K"));
+                $checker->fill($key, "key");
+                hash_hmac("sha256", "data", (string) $env_key);
+                hash_hmac("sha256", "data", (string) $key); // TaintedHardcodedSecret
+                if ($name === "key") {}',
             'calledWithArrays' => '
                 function unpacked(string $key, string $data): void {
                     hash_hmac("sha256", $data, $key); // TaintedHardcodedSecret
@@ -5238,6 +5310,23 @@ final class TaintTest extends TestCase
                 openssl_csr_new(["commonName" => "example.com"], $other_key);
                 openssl_pkcs12_read((string) getenv("P"), $certificates, "passphrase"); // TaintedHardcodedSecret
                 openssl_pkcs12_read("data", $certificates, $other_key);',
+            'unknownKeysAndNames' => '
+                final class Keys {
+                    private const KEYS = ["a" => ["v1" => "key", "v2" => "other key"]];
+                    public string $host = "127.0.0.1";
+                    public string $key = "";
+                    public function add(string $name, string $value): void {
+                        $this->$name .= $value;
+                    }
+                    public function sign(string $name, string $version): void {
+                        hash_hmac("sha256", "data", $this->key);
+                        hash_hmac("sha256", "data", self::KEYS[$name][$version]); // TaintedHardcodedSecret
+                        $keys = ["a" => ["v1" => "key", "v2" => "other key"]];
+                        hash_hmac("sha256", "data", $keys["a"][$version]); // TaintedHardcodedSecret
+                        hash_hmac("sha256", "data", $keys[$name]["v1"]); // TaintedHardcodedSecret
+                        hash_hmac("sha256", "data", $keys[$name][$version]);
+                    }
+                }',
             // see HardcodedSecretSearch::MAX_KEYS
             'deeplyNestedArrays' => '
                 $a = [[[[[[[["key"]]]]]]]];

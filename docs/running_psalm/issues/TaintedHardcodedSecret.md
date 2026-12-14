@@ -204,6 +204,8 @@ Psalm also misses:
 
 - a string joined from several variables, each holding a string written in the code (`"{$a}{$b}"`)
 - a string stored under a key Psalm doesn't know, or pushed (`$keys[] = 'my secret key'`)
+- an item of an array of arrays kept in a variable, fetched under two keys Psalm doesn't know (`$keys[$name][$version]`)
+- a property whose name Psalm doesn't know (`$this->$name = 'my secret key'`)
 - a string in more than 8 arrays or objects, one inside another
 - a string given to a closure or a first-class callable kept in a variable (`$sign('my secret key')`)
 - what `json_decode()`, `explode()` and other functions returning arrays parse out of a string, unless the item is fetched
