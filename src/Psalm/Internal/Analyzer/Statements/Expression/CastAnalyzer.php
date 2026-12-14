@@ -22,6 +22,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
 use Psalm\Internal\Type\TypeCombiner;
@@ -43,6 +44,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TClosure;
@@ -821,6 +823,13 @@ final class CastAnalyzer
 
             if ($atomic_type instanceof TTemplateParam) {
                 $atomic_types = array_merge($atomic_types, self::getTemplateBoundAtomics($atomic_type));
+
+                continue;
+            }
+
+            // a callable is cast as the string it may be, not as the array or the object
+            if ($atomic_type instanceof TCallable) {
+                $atomic_types = array_merge($atomic_types, AtomicParts::splitCallable($atomic_type));
 
                 continue;
             }
