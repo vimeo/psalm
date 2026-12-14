@@ -1816,6 +1816,325 @@ final class TypeAlgebraTest extends TestCase
                         }
                     }',
             ],
+            'anElseifReassigningAVariableBeforeAnAndIsNoParadox' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(int $w): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif (($tag = get("b")) && $w > 3) {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            return $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInTheMiddleOfAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif ($x && ($tag = get("b")) && $y) {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            return $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInTheMiddleOfAnAndGivesTheNextOperandsItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif ($x && ($tag = get("b")) && ($other = get($tag)) && $y) {
+                            /** @psalm-check-type-exact $other = non-falsy-string */
+                            return $tag . $other;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAPropertyInTheMiddleOfAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    final class Feed {
+                        /** @var non-empty-string|null */
+                        public ?string $tag = null;
+                    }
+
+                    function f(Feed $feed, bool $x, bool $y): string {
+                        if ($feed->tag = get("a")) {
+                            return $feed->tag;
+                        } elseif ($x && ($feed->tag = get("b")) && $y) {
+                            /** @psalm-check-type-exact $feed->tag = non-falsy-string */
+                            return $feed->tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInAnOrBeforeAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $w, bool $x, bool $z): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif ($w && (($x && ($tag = get("b")) === "b") || $z) && $tag === null) {
+                            /** @psalm-check-type-exact $tag = null */
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInATernaryBeforeAnAndHasItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    /** @param-out non-empty-string|null $value */
+                    function fill(?string &$value): bool {
+                        $value = get("b");
+                        return true;
+                    }
+
+                    function f(bool $x, bool $y, bool $z): void {
+                        if (($tag = get("a")) === null) {
+                            echo 1;
+                        } elseif ((($y && fill($tag)) ? $x : $z) && $tag === null) {
+                            /** @psalm-check-type-exact $tag = null */
+                            echo 2;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInTheMiddleOfAnOrGivesTheNextOperandItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif (!$x || !($tag = get("b")) || check($tag)) {
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            echo $tag;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInALongChainOfOrsGivesTheNextOperandItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y, bool $z, bool $w): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif (!$x || $y || $z || $w || !($tag = get("b")) || check($tag)) {
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            echo $tag;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableInATernaryConditionGivesTheElseItsNewType' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif ((!$x || !($tag = get("b"))) ? $y : check($tag)) {
+                            echo 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anOperandAssigningAnotherVariableDoesNotKeepTheOldClausesInAnOr' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $y): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+
+                        if (($other = get("c")) === null || ($tag = get("b")) === "b" || ($has && $tag === null)) {
+                            echo 1;
+                        }
+                    }',
+            ],
+            'anElseifReassigningBothVariablesOfAnAndIsNoParadox' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(): string {
+                        if (($tag = get("a")) && ($content = get($tag))) {
+                            return $content;
+                        } elseif (($tag = get("b")) && ($content = get($tag))) {
+                            /** @psalm-check-type-exact $content = non-falsy-string */
+                            return $content . $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifReassigningAVariableBeforeAnOrHasItsNewType' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(int $w): string {
+                        if (($tag = get("a")) === null) {
+                            return "";
+                        } elseif (($tag = get("b")) === null || $w > 3) {
+                            /** @psalm-check-type-exact $tag = null|string */
+                            return (string) $tag;
+                        }
+
+                        return $tag;
+                    }',
+            ],
+            'aSecondElseifReassigningAVariableBeforeAnAndIsNoParadox' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(int $w): string {
+                        if ($tag = get("a")) {
+                            return $tag;
+                        } elseif (($tag = get("b")) && $w > 3) {
+                            return $tag;
+                        } elseif (($tag = get("c")) && $w > 2) {
+                            /** @psalm-check-type-exact $tag = non-falsy-string */
+                            return $tag;
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'anElseifAssigningAConditionOnAVariableALaterOperandReassignsDoesNotNarrowIt' => [
+                'code' => '<?php
+                    function get(): ?int {
+                        return rand(0, 1) ? 1 : null;
+                    }
+
+                    function f(?int $min, bool $b, bool $c): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (($was = $min === null) !== $c && ($min = get()) !== 5) {
+                            if (!$was) {
+                                /** @psalm-check-type-exact $min = int|null */
+                                echo (int) $min;
+                            }
+                        }
+                    }',
+            ],
+            'anElseifAssigningAConditionOnAVariableALaterOperandWritesByReferenceDoesNotNarrowIt' => [
+                'code' => '<?php
+                    function set(?int &$x): bool {
+                        $x = rand(0, 1) ? 1 : null;
+                        return true;
+                    }
+
+                    function f(?int $min, bool $b, bool $c): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (($is_set = $min !== null) !== $c && set($min)) {
+                            if ($is_set) {
+                                /** @psalm-check-type-exact $min = int|null */
+                                echo (int) $min;
+                            }
+                        }
+                    }',
+            ],
+            'anElseifAssigningAConditionBeforeAnAndKeepsTheNarrowingOfItsOperand' => [
+                'code' => '<?php
+                    function f(?int $min, int $w, bool $b): void {
+                        if ($b) {
+                            echo 1;
+                        } elseif (($r = $min !== null) && $w > 3) {
+                            /** @psalm-check-type-exact $min = int */
+                            echo $min;
+                        }
+                    }',
+            ],
             'anIfConditionRepeatingAnAssignedConditionKeepsTheNarrowingOfItsOperands' => [
                 'code' => '<?php
                     function f(?int $min, int $w): void {
@@ -2123,7 +2442,7 @@ final class TypeAlgebraTest extends TestCase
                             echo 1;
                         }
 
-                        if (is_int($x) && settype($x, "string") && is_string($x)) {
+                        if (is_int($x) && settype($x, "string") && $x === "5") {
                             echo 1;
                         }
                     }',
@@ -2257,6 +2576,28 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
+            ],
+            'boolvalIsTheConditionItself' => [
+                'code' => '<?php
+                    function f(?int $a): void {
+                        if (boolval($a)) {
+                            /** @psalm-check-type-exact $a = int */
+                            echo 1;
+                        } else {
+                            /** @psalm-check-type-exact $a = 0|null */
+                            echo 1;
+                        }
+                    }',
+            ],
+            'boolvalOfAnUnpackedListSaysNothingOfTheList' => [
+                'code' => '<?php
+                    /** @param list<?int> $a */
+                    function f(array $a): void {
+                        if (boolval(...$a)) {
+                            /** @psalm-check-type-exact $a = list<int|null> */
+                            echo 1;
+                        }
+                    }',
             ],
             'aLoopRetryingUntilTheVariableItAssignsIsNotNullIsLeftWithItNotNull' => [
                 'code' => '<?php
@@ -6935,6 +7276,96 @@ final class TypeAlgebraTest extends TestCase
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:34',
             ],
+            'aVariableReassignedInATernaryConditionMayBeNullInAnAndInItsElse' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $x, bool $y, bool $w): void {
+                        $tag = get("a");
+
+                        if ($tag === null && $w) {
+                            echo 1;
+                        } elseif (($x && ($tag = get("b")) === "b") ? $y : ($w && check($tag))) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'aVariableReassignedInAnOrAfterAnotherMayBeNullInTheNextOperandOfAnAnd' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $y): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+
+                        if ((($other = get("c")) === null || ($tag = get("b")) !== "b") && ($has && check($tag))) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'aVariableReassignedInATernaryConditionAfterAnotherMayBeNullInItsElse' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function check(string $value): bool {
+                        return $value === "b";
+                    }
+
+                    function f(bool $y): void {
+                        $tag = get("a");
+                        $has = $tag !== null;
+
+                        if ((($other = get("c")) === null || ($tag = get("b")) === "b") ? $y : ($has && check($tag))) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'aTernaryConditionInAnAndContradictingTheIfBeforeAssigningItsVariableIsParadoxical' => [
+                'code' => '<?php
+                    function f(int $a, bool $x, bool $w, bool $c): void {
+                        if ($a > 3 && $x) {
+                            echo 1;
+                        } elseif ($w && ((($a > 3 && $x) || ($a = rand(0, 9)) > 5) ? $w : $c) && rand(0, 1)) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5',
+                'error_levels' => ['TypeDoesNotContainType'],
+            ],
+            'anOperandContradictingAVariableReassignedInTheMiddleOfAnElseifAndIsReported' => [
+                'code' => '<?php
+                    /** @return non-empty-string|null */
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
+                    }
+
+                    function f(bool $x, bool $y): void {
+                        if ($tag = get("a")) {
+                            echo $tag;
+                        } elseif ($x && ($tag = get("b")) && !$tag && $y) {
+                            echo 2;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10',
+                'error_levels' => ['RiskyTruthyFalsyComparison'],
+            ],
             'instanceofStoredInVariableIsForgottenWhenTheVariableIsReassigned' => [
                 'code' => '<?php
                     interface Foo {}
@@ -7721,6 +8152,19 @@ final class TypeAlgebraTest extends TestCase
                         return "c";
                     }',
                 'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:49',
+            ],
+            'deadOperandOfAnElseIfAssigningAnotherVariableIsParadoxical' => [
+                'code' => '<?php
+                    function f(string $o, ?int $i): ?int {
+                        if ($o === "a") {
+                            return 1;
+                        } elseif (($j = $i) !== null && $o === "a") {
+                            return $j;
+                        }
+
+                        return null;
+                    }',
+                'error_message' => 'ParadoxicalCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:35',
             ],
             'deadOperandOfAnElseIfAfterALongChainOfOrsIsParadoxical' => [
                 'code' => '<?php

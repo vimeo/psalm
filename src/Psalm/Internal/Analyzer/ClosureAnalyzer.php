@@ -498,7 +498,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         $statements_analyzer,
                     );
 
-                    $context->vars_in_scope[$var_id] = $new_type;
+                    $context->releaseKeysBoundToList($var_id);
+                    $context->vars_in_scope[$var_id] = $context->assignKeyOfList($var_id, $new_type);
                 }
             }
         }

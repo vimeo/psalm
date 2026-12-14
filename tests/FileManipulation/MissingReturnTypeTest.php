@@ -827,7 +827,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      *
                      * @psalm-return list<list<Baz&Qux>>
                      */
-                    function foo(array $s) {
+                    function foo(array $s): array {
                         return $s;
                     }',
                 'php_version' => '8.1',
@@ -1921,11 +1921,11 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
             'returnIntOrFalse80' => [
                 'input' => '<?php
                     function a() {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'output' => '<?php
                     function a(): int|false {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
