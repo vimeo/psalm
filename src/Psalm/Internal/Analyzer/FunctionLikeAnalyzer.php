@@ -1767,6 +1767,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $context->bound_globals[$var_id],
             $context->byref_constraints[$var_id],
         );
+        $context->releaseReferencesOf($var_id);
 
         if (isset($context->by_ref_param_out_nodes[$var_id])) {
             self::taintByRefParamOut($codebase, $context, $var_id);
@@ -3052,7 +3053,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $signature_classes = array_filter(
                     $function_param->signature_type->getAtomicTypes(),
                     static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                        && !ClassLikeAnalyzer::isReservedClassName($atomic->value),
+                        && !ClassLikeAnalyzer::isReservedClassName($atomic->value, $codebase),
                 );
 
                 if ($signature_classes && (new Union($signature_classes))->check(

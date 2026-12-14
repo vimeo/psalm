@@ -2471,6 +2471,51 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The type and taint flow of the element of an unpacked argument that a parameter takes, null if another unpacked
+     * argument can give the parameter its value
+     */
+    public static function getUnpackedArgumentElement(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $unpacked_expr,
+        Union $unpacked_type,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+        Context $context,
+    ): ?Union {
+        if ($unpacked_type->hasMixed()) {
+            $element_type = $unpacked_type;
+        } elseif ($unpacked_type->hasArray()) {
+            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray());
+            if ($unpacked_atomic_array instanceof TKeyedArray) {
+                $element_type = self::getUnpackedElementType(
+                    $statements_analyzer,
+                    $unpacked_atomic_array,
+                    $function_param,
+                    $unpacked_argument_offset,
+                );
+                if ($element_type === null) {
+                    return null;
+                }
+            } elseif ($unpacked_atomic_array instanceof TClassStringMap) {
+                $element_type = Type::getMixed();
+            } else {
+                $element_type = $unpacked_atomic_array->type_params[1];
+            }
+        } else {
+            $element_type = self::getIterableValueType($statements_analyzer->getCodebase(), $unpacked_type);
+        }
+
+        return self::addUnpackedElementFlow(
+            $statements_analyzer,
+            $unpacked_expr,
+            $element_type,
+            $function_param,
+            $unpacked_argument_offset,
+            $context,
+        );
+    }
+
+    /**
      * The type of the element of an unpacked argument a parameter takes, with a fetch of it from the argument unless it
      * has a flow of its own: an element of an array may be known only from what was given to the whole array, and one
      * of an object comes from iterating it
@@ -3370,7 +3415,8 @@ final class ArgumentAnalyzer
         }
 
         $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
-            ?? self::addDispatch(
+            // all the virtual calls go through what the first one adds
+            ?? InheritedMethodTaints::outsideOfBodies(static fn(): ?array => self::addDispatch(
                 $codebase,
                 $taint_flow_graph,
                 $dispatch_node,
@@ -3382,7 +3428,7 @@ final class ArgumentAnalyzer
                 $specialize_taint,
                 $variadic_argument_name,
                 $any_following,
-            );
+            ));
 
         if ($call_specialized_overrides === null) {
             return [];
@@ -3690,8 +3736,14 @@ final class ArgumentAnalyzer
                     }
                 }
 
+                // the result of a call the callable returns can still be widened, with the result of this call
                 $new_return_type = $atomic_type->return_type
-                    ? self::resolveTypeVariablesInUnion($atomic_type->return_type, $codebase, $changed)
+                    ? self::resolveTypeVariablesInUnion(
+                        $atomic_type->return_type,
+                        $codebase,
+                        $changed,
+                        from_call: false,
+                    )
                     : null;
 
                 $resolved_atomic_types[] = $atomic_type->replace($new_params, $new_return_type);
@@ -3744,8 +3796,13 @@ final class ArgumentAnalyzer
         Codebase $codebase,
         bool &$changed,
         bool $construction_site_only = true,
+        ?bool $from_call = null,
     ): Union {
-        $resolver = new TypeVariableResolver($codebase, construction_site_only: $construction_site_only);
+        $resolver = new TypeVariableResolver(
+            $codebase,
+            construction_site_only: $construction_site_only,
+            from_call: $from_call,
+        );
         $resolver->traverse($type);
 
         if ($resolver->resolved_a_variable) {

@@ -232,11 +232,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $fq_class_name;
     }
 
+    /**
+     * @param bool $declared_in_cli_only_code whether the code declaring an anonymous class only runs from the command
+     *     line
+     */
     public function analyze(
         ?Context $class_context = null,
         ?Context $global_context = null,
+        bool $declared_in_cli_only_code = false,
     ): void {
         $class_context ??= $this->createClassLikeContext($global_context);
+
+        // the methods of an anonymous class, imported trait methods included, run in the process of the code declaring
+        // it
+        if ($declared_in_cli_only_code) {
+            $class_context->in_cli_only_anonymous_class = true;
+        }
 
         // an anonymous class using a trait whose method creates it again is analysed while it already is
         if (!$this->class instanceof PhpParser\Node\Stmt\Class_ || $this->class->name !== null) {
@@ -256,39 +267,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         } finally {
             unset(self::$anonymous_classes_in_analysis[$this->fq_class_name]);
         }
-    }
-
-    /**
-     * Reports a class or an enum named after a type or a keyword, and returns false if it can't be analysed
-     */
-    private function checkClassName(
-        PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class,
-        PhpParser\Node\Identifier $name,
-        string $fq_class_name,
-    ): bool {
-        $suppressed_issues = $this->storage->suppressed_issues + $this->getSuppressedIssues();
-
-        if (self::isReservedClassName($fq_class_name)) {
-            IssueBuffer::maybeAdd(
-                new ReservedWord(
-                    $name->name . ' is a reserved word',
-                    new CodeLocation($this, $name, null, true),
-                    $name->name,
-                ),
-                $suppressed_issues,
-            );
-
-            return false;
-        }
-
-        self::checkDeprecatedName(
-            $this,
-            $class instanceof PhpParser\Node\Stmt\Enum_ ? 'an enum' : 'a class',
-            $name,
-            $suppressed_issues,
-        );
-
-        return true;
     }
 
     private function analyzeClass(
@@ -311,7 +289,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
-        if ($class->name && !$this->checkClassName($class, $class->name, $fq_class_name)) {
+        if ($class->name
+            && !self::checkClassLikeName(
+                $this,
+                $class instanceof PhpParser\Node\Stmt\Enum_ ? 'an enum' : 'a class',
+                $class->name,
+                $fq_class_name,
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            )
+        ) {
             return;
         }
 
@@ -495,15 +481,29 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                if ($this->analyzeTraitUse(
-                    $this->source->getAliases(),
+                $analyze_trait_use = function () use (
                     $stmt,
                     $project_analyzer,
                     $storage,
                     $class_context,
                     $global_context,
-                    $constructor_analyzer,
-                ) === false) {
+                    &$constructor_analyzer,
+                ): ?bool {
+                    return $this->analyzeTraitUse(
+                        $this->source->getAliases(),
+                        $stmt,
+                        $project_analyzer,
+                        $storage,
+                        $class_context,
+                        $global_context,
+                        $constructor_analyzer,
+                    );
+                };
+
+                if (($codebase->taint_flow_graph
+                    ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
+                    : $analyze_trait_use()) === false
+                ) {
                     return;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
@@ -1255,7 +1255,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $signature_classes = array_filter(
                             $property_storage->signature_type->getAtomicTypes(),
                             static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                                && !self::isReservedClassName($atomic->value),
+                                && !self::isReservedClassName($atomic->value, $codebase),
                         );
 
                         if ($signature_classes) {
@@ -2615,8 +2615,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
             && !$class_context->collect_initializations
+            && !IssueBuffer::isRecording()
         ) {
             $codebase->analyzer->setAnalyzedMethod($included_file_path, $trait_safe_method_id);
         }
