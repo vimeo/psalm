@@ -366,6 +366,7 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                    || $stmt->dim instanceof PhpParser\Node\Expr\Cast
                 ) {
                     $offset = self::getArithmeticOffsetKey($stmt->dim);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
@@ -576,6 +577,25 @@ final class ExpressionIdentifier
             $sign = $expr instanceof PhpParser\Node\Expr\UnaryMinus ? '-' : '+';
 
             return '(' . $sign . $inner . ')';
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\Cast\Int_
+            || $expr instanceof PhpParser\Node\Expr\Cast\Bool_
+            || $expr instanceof PhpParser\Node\Expr\Cast\Double
+        ) {
+            $inner = self::getArithmeticOffsetKey($expr->expr);
+
+            if ($inner === null) {
+                return null;
+            }
+
+            $casts = [
+                PhpParser\Node\Expr\Cast\Int_::class => 'int',
+                PhpParser\Node\Expr\Cast\Bool_::class => 'bool',
+                PhpParser\Node\Expr\Cast\Double::class => 'float',
+            ];
+
+            return '((' . $casts[get_class($expr)] . ')' . $inner . ')';
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
