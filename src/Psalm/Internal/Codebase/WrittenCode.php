@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Codebase;
 
 use PhpParser\Node;
+use PhpParser\Node\Arg;
 use PhpParser\Node\Expr;
 use PhpParser\Node\FunctionLike;
 use PhpParser\Node\Scalar;
@@ -21,6 +22,7 @@ use function array_key_exists;
 use function array_key_first;
 use function array_pop;
 use function array_reverse;
+use function array_slice;
 use function array_values;
 use function count;
 use function explode;
@@ -33,6 +35,7 @@ use function mb_strimwidth;
 use function preg_match;
 use function preg_replace;
 use function reset;
+use function str_contains;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -41,12 +44,21 @@ use function substr;
  * Reads the code at the locations of the nodes of the taint graph, for HardcodedSecretSearch: the expressions there,
  * the constants they fetch, and whether a value is written in the code, all of it.
  *
+ * A call is described by where the values it gives to the parameters start, the offsets and the names of those
+ * parameters, whether an argument is unpacked, and the specialization keys the call may have.
+ *
+ * @psalm-type WrittenCall = array{
+ *     places: array<string, true>,
+ *     given: array<int|string, true>,
+ *     is_unpacked: bool,
+ *     keys: array<string, true>,
+ * }
  * @internal
  */
 final class WrittenCode
 {
     /** How many files are kept parsed: the search goes through the nodes of a file together */
-    private const KEPT_FILES = 50;
+    private const KEPT_FILES = 20;
 
     /** @var array<string, list<Stmt>> those of the files read last, the last one read at the end */
     private array $statements = [];
@@ -160,7 +172,15 @@ final class WrittenCode
     /** @return list<Stmt> */
     private function getStatements(string $file_path): array
     {
-        $statements = $this->statements[$file_path] ?? $this->codebase->getStatementsForFile($file_path);
+        $statements = $this->statements[$file_path] ?? null;
+        if ($statements === null) {
+            $statements = $this->codebase->getStatementsForFile($file_path);
+            // the parser keeps those of all files, for the next runs of the server and of the diff
+            if (!$this->codebase->diff_methods && !$this->codebase->language_server && !$this->codebase->server_mode) {
+                $this->codebase->statements_provider->evictStatements($file_path);
+                $this->codebase->file_provider->forgetContents($file_path);
+            }
+        }
         unset($this->statements[$file_path]);
         $this->statements[$file_path] = $statements;
 
@@ -226,18 +246,12 @@ final class WrittenCode
      */
     public function getCall(string $function_id, string $specialization_key): ?WrittenExpr
     {
-        $pos = (int) strrpos($specialization_key, ':');
-        // a body analyzed for an inheriting class has a suffix
-        while ($pos > 0 && $this->getFilePath(substr($specialization_key, 0, $pos)) === null) {
-            $pos = (int) strrpos(substr($specialization_key, 0, $pos), ':');
-        }
-
-        $file_path = $this->getFilePath(substr($specialization_key, 0, $pos));
-        if ($file_path === null) {
+        $place = $this->getSpecializedPlace($specialization_key);
+        if ($place === null) {
             return null;
         }
 
-        $start = (int) substr($specialization_key, $pos + 1);
+        [$file_path, $start] = $place;
         $around = $this->getNodesAround($file_path, $start, $start);
 
         foreach ($around as $node) {
@@ -250,6 +264,228 @@ final class WrittenCode
         }
 
         return null;
+    }
+
+    /** @return WrittenCall|null the call at $specialization_key (see DataFlowNode::getSpecializationKey()) */
+    public function getSpecializedCall(string $specialization_key): ?array
+    {
+        $place = $this->getSpecializedPlace($specialization_key);
+        if ($place === null) {
+            return null;
+        }
+
+        [$file_path, $start] = $place;
+        foreach (array_reverse($this->getNodesAround($file_path, $start, $start)) as $node) {
+            if ($node instanceof Expr\CallLike && in_array($start, self::getKeyOffsets($node), true)) {
+                return $node->isFirstClassCallable() ? null : $this->describeCall($node, $file_path);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The calls of $function_id that may give the node at these offsets of $file_path what it returns or, if $offset
+     * isn't null, what it leaves in its argument there. If $function_id is null, the call is the one at the offsets. If
+     * $is_returned, the node is that of what the function-like there returns. None if they aren't known.
+     *
+     * @return list<WrittenCall>
+     */
+    public function getCallsGiving(
+        string $file_path,
+        int $start,
+        int $end,
+        ?string $function_id,
+        ?int $offset,
+        bool $is_returned,
+    ): array {
+        $around = $this->getNodesAround($file_path, $start, $end);
+
+        if ($function_id === null) {
+            foreach (array_reverse($around) as $node) {
+                if ($node instanceof Expr\CallLike) {
+                    return $node->isFirstClassCallable() ? [] : [$this->describeCall($node, $file_path)];
+                }
+            }
+
+            return [];
+        }
+
+        $name = (string) preg_replace('/^.*(?:::|\\\\)/', '', $function_id);
+        $is_method = str_contains($function_id, '::');
+
+        if ($offset === null && !$is_returned) {
+            $value = self::getValueAround($around);
+
+            return $value === null ? [] : $this->findCalls([$value], $name, $is_method, $file_path);
+        }
+
+        $body = $this->getStatements($file_path);
+        foreach ($around as $node) {
+            if ($node instanceof FunctionLike) {
+                $body = [$node];
+            }
+        }
+
+        // the variables read there, which one of the calls is given
+        $variables = [];
+        if (!$is_returned) {
+            foreach ((new NodeFinder())->findInstanceOf(array_slice($around, -1), Expr\Variable::class) as $variable) {
+                if (is_string($variable->name)) {
+                    $variables[$variable->name] = true;
+                }
+            }
+        }
+
+        return $this->findCalls($body, $name, $is_method, $file_path, (int) $offset, $variables);
+    }
+
+    /**
+     * The expression the innermost of $around gets its value from: itself, or what is assigned to it
+     *
+     * @param list<Node> $around
+     */
+    private static function getValueAround(array $around): ?Expr
+    {
+        while ($around !== [] && !$around[count($around) - 1] instanceof Expr) {
+            array_pop($around);
+        }
+
+        $value = null;
+        while (($node = array_pop($around)) !== null) {
+            $parent = $around[count($around) - 1] ?? null;
+            if ($node instanceof Expr) {
+                $value = $node;
+            }
+
+            if (($parent instanceof Expr\Assign
+                    || $parent instanceof Expr\AssignRef
+                    || $parent instanceof Expr\AssignOp
+                    || $parent instanceof Stmt\Foreach_)
+                && $node !== $parent->expr
+            ) {
+                return $parent instanceof Expr ? $parent : $parent->expr;
+            }
+
+            if (!$parent instanceof Node\ArrayItem
+                && !$parent instanceof Expr\List_
+                && !$parent instanceof Expr\Array_
+            ) {
+                return $value;
+            }
+        }
+
+        return $value;
+    }
+
+    /**
+     * The calls in $nodes of a function or a method named $name, those giving it one of $variables at $offset if there
+     * are any. None if it may also be called in another way.
+     *
+     * @param array<Node> $nodes
+     * @param array<string, true> $variables
+     * @return list<WrittenCall>
+     */
+    private function findCalls(
+        array $nodes,
+        string $name,
+        bool $is_method,
+        string $file_path,
+        int $offset = 0,
+        array $variables = [],
+    ): array {
+        $calls = [];
+        $calls_of_variables = [];
+
+        foreach ((new NodeFinder())->findInstanceOf($nodes, Expr\CallLike::class) as $call) {
+            if ($call instanceof Expr\New_ || $call instanceof Expr\FuncCall === $is_method) {
+                continue;
+            }
+
+            $called = $call->name;
+            if ($called instanceof Expr) {
+                return [];
+            }
+            if (strtolower($called instanceof Node\Name ? $called->getLast() : $called->name) !== $name) {
+                continue;
+            }
+            if ($call->isFirstClassCallable()) {
+                return [];
+            }
+
+            $calls[] = $this->describeCall($call, $file_path);
+
+            $argument = $call->getRawArgs()[$offset] ?? null;
+            $variable = $argument instanceof Arg ? $argument->value : null;
+            while ($variable instanceof Expr\ArrayDimFetch
+                || $variable instanceof Expr\PropertyFetch
+                || $variable instanceof Expr\NullsafePropertyFetch
+            ) {
+                $variable = $variable->var;
+            }
+            if ($variable instanceof Expr\Variable
+                && is_string($variable->name)
+                && isset($variables[$variable->name])
+            ) {
+                $calls_of_variables[] = $calls[count($calls) - 1];
+            }
+        }
+
+        return $calls_of_variables === [] ? $calls : $calls_of_variables;
+    }
+
+    /** @return WrittenCall */
+    private function describeCall(Expr\CallLike $call, string $file_path): array
+    {
+        $places = [];
+        $given = [];
+        $is_unpacked = false;
+
+        foreach ($call->getRawArgs() as $i => $arg) {
+            if ($arg instanceof Arg) {
+                $places[$file_path . ':' . $arg->value->getStartFilePos()] = true;
+                $given[$arg->name === null ? $i : $arg->name->name] = true;
+                $is_unpacked = $is_unpacked || $arg->unpack;
+            }
+        }
+
+        if ($call instanceof Expr\MethodCall || $call instanceof Expr\NullsafeMethodCall) {
+            $places[$file_path . ':' . $call->var->getStartFilePos()] = true;
+        }
+
+        $keys = [];
+        $file_name = strtolower($this->codebase->config->shortenFileName($file_path));
+        foreach (self::getKeyOffsets($call) as $offset) {
+            $keys[$file_name . ':' . $offset] = true;
+        }
+
+        return ['places' => $places, 'given' => $given, 'is_unpacked' => $is_unpacked, 'keys' => $keys];
+    }
+
+    /**
+     * The offsets the specialization keys of a call may have
+     *
+     * @return list<int>
+     */
+    private static function getKeyOffsets(Expr\CallLike $call): array
+    {
+        return $call instanceof Expr\New_
+            ? [$call->getStartFilePos()]
+            : [$call->getStartFilePos(), $call->name->getStartFilePos()];
+    }
+
+    /** @return array{string, int}|null the file and the offset of a specialization key */
+    private function getSpecializedPlace(string $specialization_key): ?array
+    {
+        $pos = (int) strrpos($specialization_key, ':');
+        // a body analyzed for an inheriting class has a suffix
+        while ($pos > 0 && $this->getFilePath(substr($specialization_key, 0, $pos)) === null) {
+            $pos = (int) strrpos(substr($specialization_key, 0, $pos), ':');
+        }
+
+        $file_path = $this->getFilePath(substr($specialization_key, 0, $pos));
+
+        return $file_path === null ? null : [$file_path, (int) substr($specialization_key, $pos + 1)];
     }
 
     /**

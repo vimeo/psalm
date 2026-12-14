@@ -20,8 +20,8 @@ use Psalm\Type\TaintKind;
 use function array_fill_keys;
 use function array_filter;
 use function array_intersect_key;
+use function array_key_first;
 use function array_keys;
-use function array_map;
 use function array_pop;
 use function array_reverse;
 use function array_search;
@@ -32,12 +32,14 @@ use function count;
 use function ctype_digit;
 use function explode;
 use function implode;
+use function in_array;
 use function is_string;
 use function ksort;
 use function max;
 use function mb_strimwidth;
 use function min;
 use function preg_match;
+use function preg_replace;
 use function sort;
 use function str_contains;
 use function str_ends_with;
@@ -62,8 +64,10 @@ use const SORT_STRING;
  * what a function-like returns with the keys, shared by the calls it was entered from, or 0. The search leaves a
  * context through the arguments of those calls only. In 0, where nothing was entered, it leaves the body of a
  * function-like through the arguments of all its calls. What all the calls share, such as a property, is searched in 0
- * too.
+ * too. The graph only tells the calls apart of the function-likes it specializes: those of the others, and of the
+ * dispatches of virtual calls, are found in the code (see getCallGiving()), and all followed if they can't be.
  *
+ * @psalm-import-type WrittenCall from WrittenCode
  * @internal
  */
 final class HardcodedSecretSearch
@@ -91,6 +95,9 @@ final class HardcodedSecretSearch
      * fetched: only the same loop over another array has the item under it
      */
     private const UNKNOWN_KEY = '?';
+    private const NO_KEYS = [self::WHOLE, self::ANY_KEY, self::SERIALIZED];
+    /** What the ids of the nodes the virtual calls of a method share start with (see DataFlowNode::getForDispatch()) */
+    private const DISPATCH = 'dispatch of ';
     /** A property, followed by its name. The other keys are those of arrays, quoted. */
     private const PROPERTY = '->';
 
@@ -117,10 +124,11 @@ final class HardcodedSecretSearch
     private array $known_states = [];
 
     /**
-     * The function-like, its calls entered, by their specialization keys, with their states, and the nodes of its
-     * parameters reached, with theirs
+     * The function-like, with those it is inherited from or by, its calls entered, with their states, and the nodes of
+     * its parameters reached, with theirs. A call is its specialization key, the id of the dispatch running the
+     * function-like, or a key of $calls.
      *
-     * @var list<array{string, list<array{string, int}>, list<array{string, int}>}>
+     * @var list<array{array<string, true>, list<array{string, int}>, list<array{string, int}>}>
      */
     private array $contexts = [];
 
@@ -132,6 +140,24 @@ final class HardcodedSecretSearch
 
     /** @var array<string, array{string, ?CodeLocation, int}> label, location and state of what was found */
     private array $found = [];
+
+    /**
+     * The parameters with a default value reached from the dispatches, by their context: the offset of the parameter
+     * and the state at its variable
+     *
+     * @var array<int, list<array{int, int}>>
+     */
+    private array $dispatched_defaults = [];
+
+    /**
+     * The calls that may give a node what a function-like returns, by the ids of both, none if they aren't known
+     *
+     * @var array<string, list<WrittenCall>>
+     */
+    private array $calls = [];
+
+    /** @var array<string, array<string, list<string>>> the nodes given to a parameter, by where they start */
+    private array $arguments = [];
 
     /** How many literals were read, whether found already or not */
     private int $read_literals = 0;
@@ -179,8 +205,9 @@ final class HardcodedSecretSearch
      */
     public function find(string $sink_id, array $keys): array
     {
-        $this->states = $this->known_states = $this->known_contexts = $this->found = $this->defaults = [];
-        $this->contexts = [['', [], []]];
+        $this->states = $this->known_states = $this->known_contexts = $this->found = [];
+        $this->defaults = $this->dispatched_defaults = [];
+        $this->contexts = [[[], [], []]];
         $this->reach(0, $sink_id, $keys, -1);
 
         for ($visited = 0; $visited < count($this->states); $visited += count($step)) {
@@ -249,6 +276,11 @@ final class HardcodedSecretSearch
         $is_param = self::isGiven($base_id);
         $place = $this->getPlace($id);
 
+        // a property whose name isn't known: any of the object may come from it, or go there
+        if (str_starts_with($id, '$object->$property from ')) {
+            return;
+        }
+
         if ($state !== 0 && $place[1] !== null && !$this->isFollowedFrom($place[1])) {
             return;
         }
@@ -272,6 +304,14 @@ final class HardcodedSecretSearch
             }
         }
 
+        $is_left = $is_param && $call === null && isset($this->contexts[$context][0][self::getFunction($id)]);
+        $is_sent = str_ends_with($base_id, ' sent');
+        if ($is_left && !$is_sent) {
+            $this->leaveContext($context, $id, $state);
+
+            return;
+        }
+
         $top = $keys[count($keys) - 1] ?? '';
         $is_unpacked = str_starts_with($id, 'unpacked-value from ')
             && str_starts_with($top, self::UNKNOWN_KEY . '|')
@@ -279,21 +319,35 @@ final class HardcodedSecretSearch
 
         foreach ($this->readNode($state, $id, $place, $keys, (array) ($this->origins[$id] ?? [])) as $origin_id) {
             $path = $this->edges[$origin_id][$id];
-            // what the types remove, or a complement, isn't an escape of this taint
-            if ($path->removed_taints > 0 && ($path->removed_taints & TaintKind::HARDCODED_SECRET) !== 0) {
+            if (self::isEscaped($path)) {
                 continue;
             }
             // an array unpacked into another keeps its string keys
             $origin_keys = $is_unpacked && str_starts_with($path->type, 'arrayvalue-fetch')
                 ? [...array_slice($keys, 0, -1), substr($top, 2)]
                 : self::getKeysBefore($keys, $path->type);
-            if ($origin_keys !== null) {
-                $shared = $context !== 0 && ($this->isShared($origin_id) || $this->isShared($id));
-                $this->reach($shared ? 0 : $context, $origin_id, $origin_keys, $state);
+            if ($origin_keys === null) {
+                continue;
             }
+            $origin_call = $this->getCallGiving($id, $place, $origin_id);
+            if ($origin_call !== null) {
+                $this->enterCall($state, $origin_id, $origin_call, $origin_keys);
+                continue;
+            }
+            // what a method inherits returns what the one it is inherited from does
+            if ($context !== 0
+                && isset($this->contexts[$context][0][$id])
+                && $this->code->getFunction($id) === null
+                && !self::isGiven($origin_id)
+                && $this->isFunctionLike(self::getFunction($origin_id))
+            ) {
+                $this->contexts[$context][0][self::getFunction($origin_id)] = true;
+            }
+            $shared = $context !== 0 && ($this->isShared($origin_id) || $this->isShared($id));
+            $this->reach($shared ? 0 : $context, $origin_id, $origin_keys, $state);
         }
 
-        if ($this->generator_sends !== [] && str_ends_with($base_id, ' sent')) {
+        if ($is_sent && $this->generator_sends !== []) {
             $this->reachSent($state, substr($base_id, 0, -strlen(' sent')), $keys);
         }
 
@@ -309,11 +363,8 @@ final class HardcodedSecretSearch
             return;
         }
 
-        if ($context !== 0 && self::getFunction($id) === $this->contexts[$context][0]) {
-            $this->contexts[$context][2][] = [$id, $state];
-            foreach ($this->contexts[$context][1] as [$caller_call, $caller_state]) {
-                $this->leaveCall($id, $state, $caller_call, $caller_state);
-            }
+        if ($is_left) {
+            $this->leaveContext($context, $id, $state);
         } elseif ($is_param) {
             // the graphs of the forked workers are merged in any order
             $specialized_ids = $this->specializations[$id];
@@ -362,7 +413,7 @@ final class HardcodedSecretSearch
         $context = $this->known_contexts[$key] ??= count($this->contexts);
 
         if ($context === count($this->contexts)) {
-            $this->contexts[] = [self::getFunction($base_id), [], []];
+            $this->contexts[] = [[self::getFunction($base_id) => true], [], []];
         }
 
         $this->contexts[$context][1][] = [$call, $state];
@@ -371,6 +422,81 @@ final class HardcodedSecretSearch
         foreach ($this->contexts[$context][2] as [$param_id, $param_state]) {
             $this->leaveCall($param_id, $param_state, $call, $state);
         }
+        foreach ($this->dispatched_defaults[$context] ?? [] as [$offset, $default_state]) {
+            $this->readDispatchedDefault($offset, $default_state, $call);
+        }
+    }
+
+    /** Goes on from the node $param_id of a parameter, at $state, to the arguments of the calls entering $context */
+    private function leaveContext(int $context, string $param_id, int $state): void
+    {
+        $this->contexts[$context][2][] = [$param_id, $state];
+        // the parameters of the methods inheriting this one
+        foreach ((array) ($this->origins[$param_id] ?? []) as $origin_id) {
+            if (self::isGiven($origin_id)
+                && !self::isDispatch($origin_id)
+                && !str_contains($origin_id, ' from ')
+                && !str_contains($origin_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)
+                && !str_starts_with($origin_id, 'specialized ' . self::DISPATCH)
+            ) {
+                $this->contexts[$context][0][self::getFunction($origin_id)] = true;
+                $this->reach($context, $origin_id, $this->states[$state][2], $state);
+            }
+        }
+        foreach ($this->contexts[$context][1] as [$call, $caller_state]) {
+            $this->leaveCall($param_id, $state, $call, $caller_state);
+        }
+    }
+
+    /**
+     * The call giving the node $id, at $place, what the function-like of the node $origin_id returns, or leaves in its
+     * argument, null if $origin_id isn't such a node or if it isn't known: the function-likes that aren't specialized
+     * give it to all their calls
+     *
+     * @param array{string, ?string, int, int} $place see getPlace()
+     */
+    private function getCallGiving(string $id, array $place, string $origin_id): ?string
+    {
+        if (str_contains($origin_id, ' from ')
+            || str_contains($origin_id, TaintFlowGraph::SPECIALIZATION_SEPARATOR)
+            || self::isGiven($origin_id)
+        ) {
+            return null;
+        }
+
+        $is_dispatch = self::isDispatch($origin_id);
+        $function_id = self::getFunction($origin_id);
+        if (!$is_dispatch && !$this->isFunctionLike($function_id)) {
+            return null;
+        }
+
+        if (self::isDispatch($id) && !str_contains($id, ' from ')) {
+            return $id;
+        }
+
+        $call = $id . "\0" . $origin_id;
+        if (!isset($this->calls[$call])) {
+            [, $file_path, $start, $end] = $place;
+            $offset = preg_match('/#(\d+)/', $origin_id, $matches) === 1 ? (int) $matches[1] - 1 : null;
+            $this->calls[$call] = $file_path === null
+                ? []
+                : $this->code->getCallsGiving(
+                    $file_path,
+                    $start,
+                    $end,
+                    $is_dispatch ? null : $function_id,
+                    $offset,
+                    !str_contains($id, ' from '),
+                );
+        }
+
+        return $this->calls[$call] === [] ? null : $call;
+    }
+
+    /** Whether $id is that of a function of the code or of a method, which a class may inherit */
+    private function isFunctionLike(string $id): bool
+    {
+        return $this->code->getFunction($id) !== null || preg_match('/^[^ $#]+::[^ $#]+$/D', $id) === 1;
     }
 
     /**
@@ -379,11 +505,25 @@ final class HardcodedSecretSearch
      */
     private function leaveCall(string $param_id, int $param_state, string $call, int $caller_state): void
     {
-        $id = $this->specializations[$param_id][$call] ?? null;
-        if ($id !== null) {
+        [$context] = $this->states[$caller_state];
+        $default_state = $this->states[$param_state][3];
+        $arguments = $this->getArguments($param_id);
+
+        if (self::isDispatch($call) && !isset($this->calls[$call])) {
+            $this->reachDispatchedDefault($context, $param_id, $default_state);
+            $dispatched = $arguments[$call] ?? [];
+            $this->reachArguments($param_id, $param_state, $caller_state, $dispatched);
+
+            return;
+        }
+
+        $specialized_ids = $this->specializations[$param_id] ?? [];
+        if (isset($specialized_ids[$call])) {
+            // the calls of the dispatch share its arguments: some may leave this one out
+            $this->reachDispatchedDefault($context, $param_id, $default_state);
             $this->reach(
-                $this->states[$caller_state][0],
-                $id,
+                $context,
+                $specialized_ids[$call],
                 $this->states[$param_state][2],
                 $param_state,
                 $caller_state,
@@ -392,10 +532,133 @@ final class HardcodedSecretSearch
             return;
         }
 
-        $next = $this->states[$param_state][3];
-        if (isset($this->defaults[$next])) {
-            $this->read($next, $this->defaults[$next], $this->states[$next][2]);
+        if (!isset($this->calls[$call])) {
+            $written_call = $this->code->getSpecializedCall($call);
+            if ($written_call === null) {
+                $this->readDefault($default_state);
+
+                return;
+            }
+            $this->calls[$call] = [$written_call];
         }
+
+        $offset = preg_match('/#(\d+)/', $param_id, $matches) === 1 ? (int) $matches[1] - 1 : null;
+        foreach ($this->calls[$call] as $written_call) {
+            foreach (array_intersect_key($arguments, $written_call['places']) as $origin_ids) {
+                $this->reachArguments($param_id, $param_state, $caller_state, $origin_ids);
+            }
+            foreach (array_intersect_key($specialized_ids, $written_call['keys']) as $specialized_id) {
+                $this->reach($context, $specialized_id, $this->states[$param_state][2], $param_state, $caller_state);
+            }
+            if ($offset !== null && $this->isLeftOut($written_call, $offset, $default_state)) {
+                $this->readDefault($default_state);
+            }
+        }
+    }
+
+    /**
+     * The nodes with a path to that of a parameter, by the place they start at, or by the dispatch they are given to
+     *
+     * @return array<string, list<string>>
+     */
+    private function getArguments(string $param_id): array
+    {
+        if (!isset($this->arguments[$param_id])) {
+            $this->arguments[$param_id] = [];
+            foreach ((array) ($this->origins[$param_id] ?? []) as $origin_id) {
+                if (self::isDispatch($origin_id) || str_starts_with($origin_id, 'specialized ' . self::DISPATCH)) {
+                    $place = self::getFunction($origin_id);
+                } else {
+                    [, $file_path, $start] = $this->getPlace($origin_id);
+                    $place = $file_path . ':' . $start;
+                }
+                $this->arguments[$param_id][$place][] = $origin_id;
+            }
+        }
+
+        return $this->arguments[$param_id];
+    }
+
+    /**
+     * Goes on from the node $param_id of a parameter to the nodes $origin_ids a call gives it
+     *
+     * @param list<string> $origin_ids
+     */
+    private function reachArguments(string $param_id, int $param_state, int $caller_state, array $origin_ids): void
+    {
+        foreach ($origin_ids as $origin_id) {
+            $path = $this->edges[$origin_id][$param_id];
+            $keys = self::getKeysBefore($this->states[$param_state][2], $path->type);
+            if ($keys !== null && !self::isEscaped($path)) {
+                $this->reach($this->states[$caller_state][0], $origin_id, $keys, $param_state, $caller_state);
+            }
+        }
+    }
+
+    /** Reads the default value of the parameter whose variable is at $state, if it has one */
+    private function readDefault(int $state): void
+    {
+        if (isset($this->defaults[$state])) {
+            $this->read($state, $this->defaults[$state], $this->states[$state][2]);
+        }
+    }
+
+    /**
+     * Whether $call leaves out the parameter at $offset, whose variable is at $state
+     *
+     * @param WrittenCall $call
+     */
+    private function isLeftOut(array $call, int $offset, int $state): bool
+    {
+        return isset($this->defaults[$state])
+            && !$call['is_unpacked']
+            && !isset($call['given'][$offset])
+            && !isset($call['given'][substr($this->getPlace($this->states[$state][1])[0], 1)]);
+    }
+
+    /**
+     * Remembers the default value of the parameter $param_id of a method called through the dispatch $context is of, if
+     * the parameter, whose variable is at $state, has one, for the calls leaving it out
+     */
+    private function reachDispatchedDefault(int $context, string $param_id, int $state): void
+    {
+        if (!isset($this->defaults[$state])
+            || !self::isDispatch(array_key_first($this->contexts[$context][0]) ?? '')
+            || preg_match('/#(\d+)/', $param_id, $matches) !== 1
+        ) {
+            return;
+        }
+
+        $offset = (int) $matches[1] - 1;
+        $this->dispatched_defaults[$context][] = [$offset, $state];
+        foreach ($this->contexts[$context][1] as [$call]) {
+            $this->readDispatchedDefault($offset, $state, $call);
+        }
+    }
+
+    private function readDispatchedDefault(int $offset, int $state, string $call): void
+    {
+        foreach ($this->calls[$call] ?? [] as $written_call) {
+            if ($this->isLeftOut($written_call, $offset, $state)) {
+                $this->readDefault($state);
+            }
+        }
+    }
+
+    /** @psalm-pure */
+    private static function isDispatch(string $id): bool
+    {
+        return str_starts_with($id, self::DISPATCH);
+    }
+
+    /**
+     * Whether the path removes the taint: what the types remove, or a complement, isn't an escape of it
+     *
+     * @psalm-mutation-free
+     */
+    private static function isEscaped(Path $path): bool
+    {
+        return $path->removed_taints > 0 && ($path->removed_taints & TaintKind::HARDCODED_SECRET) !== 0;
     }
 
     /**
@@ -422,6 +685,9 @@ final class HardcodedSecretSearch
             return strtolower($matches[1]);
         }
 
+        // the body of a method analyzed for a class inheriting it
+        $id = preg_replace('/ for [^ ]+$/D', '', $id) ?? $id;
+
         if (preg_match('/^(.+) sent$/D', $id, $matches) === 1) {
             return $matches[1];
         }
@@ -429,6 +695,9 @@ final class HardcodedSecretSearch
         $pos = strpos($id, '#');
         if ($pos === false) {
             return $id;
+        }
+        if (preg_match('/^(?:specialized )?(dispatch of [^#]+)#/', $id, $matches) === 1) {
+            return $matches[1];
         }
         $end = $pos + 1 + strspn($id, '0123456789', $pos + 1);
         foreach ([' out', ' call', ' variadic'] as $suffix) {
@@ -473,6 +742,9 @@ final class HardcodedSecretSearch
         if ($path_type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
             || $path_type === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
         ) {
+            if (in_array(self::ANY_KEY, $keys, true)) {
+                return null;
+            }
             $keys[] = self::SERIALIZED;
         } elseif ($path_type === DataFlowGraph::SERIALIZATION_PATH_TYPE) {
             if ($top === self::SERIALIZED) {
@@ -489,7 +761,7 @@ final class HardcodedSecretSearch
             }
             array_pop($keys);
             if ($key === '' || $key[0] === '@') {
-                if ($top[0] === self::UNKNOWN_KEY || $top === self::WHOLE || $top === self::SERIALIZED) {
+                if ($top[0] === self::UNKNOWN_KEY || in_array($top, self::NO_KEYS, true)) {
                     return null;
                 }
                 $keys[] = self::UNKNOWN_KEY . $key . '|' . $top;
@@ -498,20 +770,17 @@ final class HardcodedSecretSearch
             }
         } elseif (str_starts_with($path_type, 'arrayvalue-fetch')) {
             $key = substr($path_type, strlen('arrayvalue-fetch'));
-            $is_unknown = $top !== null && $top[0] === self::UNKNOWN_KEY;
-            if ($key !== '' && $key[0] === '-') {
-                $key = substr($key, 1);
-                if ($is_unknown) {
+            if ($top !== null && $top[0] === self::UNKNOWN_KEY) {
+                // only the same loop has the item under the key
+                if ($key === '' || $key[0] !== '@' || !str_starts_with($top, self::UNKNOWN_KEY . $key . '|')) {
                     return null;
                 }
-                $keys[] = DataFlowGraph::isKnownExactly($key) ? $key : self::ANY_KEY;
-            } elseif (!$is_unknown) {
-                $keys[] = self::ANY_KEY;
-            } else {
                 array_pop($keys);
-                $keys[] = $key !== '' && str_starts_with($top, self::UNKNOWN_KEY . $key . '|')
-                    ? substr($top, strlen($key) + 2)
-                    : self::ANY_KEY;
+                $keys[] = substr($top, strlen($key) + 2);
+            } elseif ($key !== '' && $key[0] === '-' && DataFlowGraph::isKnownExactly(substr($key, 1))) {
+                $keys[] = substr($key, 1);
+            } else {
+                return self::withAnyKey($keys);
             }
         } elseif (str_starts_with($path_type, 'property-fetch-')) {
             $keys[] = self::PROPERTY . substr($path_type, strlen('property-fetch-'));
@@ -523,6 +792,22 @@ final class HardcodedSecretSearch
         }
 
         return count($keys) > self::MAX_KEYS ? null : $keys;
+    }
+
+    /**
+     * The keys of what is fetched under a key that isn't known, null if it isn't searched: what the array holds is only
+     * reported if it is all written in the code, which no array of arrays of unknown keys or decoded string is in
+     * practice, while any array of a code base may flow there
+     *
+     * @param list<string> $keys
+     * @return list<string>|null
+     * @psalm-pure
+     */
+    private static function withAnyKey(array $keys): ?array
+    {
+        return in_array(self::ANY_KEY, $keys, true) || in_array(self::SERIALIZED, $keys, true)
+            ? null
+            : [...$keys, self::ANY_KEY];
     }
 
     /**
@@ -651,7 +936,7 @@ final class HardcodedSecretSearch
             $offset = $this->getGivenOffset($state) ?? 0;
             $argument = $node instanceof Expr\FuncCall ? $node->getRawArgs()[$offset] ?? null : null;
             if ($argument instanceof Node\Arg && !$argument->unpack) {
-                $this->read($state, $value->with($argument->value), [...$keys, self::ANY_KEY]);
+                $this->readAnyItem($state, $value->with($argument->value), $keys);
             }
 
             return $origins;
@@ -723,7 +1008,7 @@ final class HardcodedSecretSearch
         }
 
         if ($parent instanceof Stmt\Foreach_ && $parent->valueVar === $node) {
-            $this->read($state, $value->with($parent->expr), [...$keys, self::ANY_KEY]);
+            $this->readAnyItem($state, $value->with($parent->expr), $keys);
 
             return $origins;
         }
@@ -797,7 +1082,7 @@ final class HardcodedSecretSearch
             if ($parent instanceof Expr\Assign && $parent->var === $list) {
                 $this->read($state, $value->with($parent->expr), $keys);
             } elseif ($parent instanceof Stmt\Foreach_ && $parent->valueVar === $list) {
-                $this->read($state, $value->with($parent->expr), [...$keys, self::ANY_KEY]);
+                $this->readAnyItem($state, $value->with($parent->expr), $keys);
             }
         }
     }
@@ -867,8 +1152,12 @@ final class HardcodedSecretSearch
             if ($is_whole && $this->code->isWritten($value)) {
                 $this->addFound($state, $value, $this->code->getSnippet($value));
             } elseif ($expr->dim !== null) {
-                $key = $this->code->getKey($value->with($expr->dim)) ?? self::ANY_KEY;
-                $this->read($state, $value->with($expr->var), [...$keys, $key]);
+                $key = $this->code->getKey($value->with($expr->dim));
+                if ($key === null) {
+                    $this->readAnyItem($state, $value->with($expr->var), $keys);
+                } else {
+                    $this->read($state, $value->with($expr->var), [...$keys, $key]);
+                }
             }
 
             return true;
@@ -902,6 +1191,25 @@ final class HardcodedSecretSearch
             $constant,
             fn(WrittenExpr $constant_value): bool => $this->read($state, $constant_value, $keys),
         ) ?? true);
+    }
+
+    /**
+     * Reads what $array holds under a key that isn't known
+     *
+     * @param list<string> $keys
+     */
+    private function readAnyItem(int $state, WrittenExpr $array, array $keys): void
+    {
+        $root = $array->expr;
+        while ($root instanceof Expr\ArrayDimFetch) {
+            $root = $root->var;
+        }
+        // an array written there is read without searching any other node
+        $keys = $this->code->isWritten($array->with($root)) ? [...$keys, self::ANY_KEY] : self::withAnyKey($keys);
+
+        if ($keys !== null) {
+            $this->read($state, $array, $keys);
+        }
     }
 
     /**
@@ -1056,6 +1364,14 @@ final class HardcodedSecretSearch
                 if ($key === self::WHOLE) {
                     continue;
                 }
+                if ($key === self::ANY_KEY) {
+                    $nested_values = $this->getWrittenValues($item_value, array_slice($keys ?? [], $i + 1));
+                    if ($nested_values === null) {
+                        return null;
+                    }
+                    $values = [...$values, ...$nested_values];
+                    continue 2;
+                }
                 $key_constant = $this->code->getConstant($item_value);
                 $item_value = $key_constant ?? $item_value;
                 if (!$item_value->expr instanceof Expr\Array_) {
@@ -1093,16 +1409,6 @@ final class HardcodedSecretSearch
 
         [$flows, $params] = $this->getFlows($function_id);
 
-        if ($is_whole && $this->code->isWritten($value)) {
-            $flowing = array_map(
-                static fn(Node\Arg $arg): WrittenExpr => $value->with($arg->value),
-                array_values(array_intersect_key($args, $flows)),
-            );
-            $this->readWritten($state, $value, $flowing);
-
-            return;
-        }
-
         if ($is_whole && !$this->code->isComputed($function_id)) {
             return;
         }
@@ -1110,6 +1416,7 @@ final class HardcodedSecretSearch
         $context = $this->states[$state][0];
         $specialization_key = $this->getFileName($value) . ':' . $call->getStartFilePos();
         $others = [];
+        $written = [];
 
         foreach ($args as $i => $arg) {
             $offset = $i;
@@ -1132,9 +1439,18 @@ final class HardcodedSecretSearch
                     return;
                 }
                 $others[] = [$offset, $flow];
-            } elseif (!$is_whole && $flow !== null) {
+            } elseif ($is_whole && $flow !== null) {
+                $written[] = $value->with($arg->value);
+            } elseif ($flow !== null) {
                 $others[] = [$offset, $flow];
             }
+        }
+
+        // how many times or where a string written in the code is repeated or cut doesn't make it a secret
+        if ($is_whole && $others === [] && ($written !== [] || $this->code->isWritten($value))) {
+            $this->readWritten($state, $value, $written);
+
+            return;
         }
 
         if ($is_whole && count($others) > 1) {
