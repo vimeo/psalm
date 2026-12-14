@@ -8,6 +8,7 @@ use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\IssueBuffer;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -118,6 +119,14 @@ abstract class TypeMismatchReporter
             true,
             coerced_parts_match: true,
         );
+    }
+
+    final protected function getValueTypeId(): string
+    {
+        return TypeVariableResolver::resolveForMessage(
+            $this->value_type,
+            $this->statements_analyzer->getCodebase(),
+        )->getId();
     }
 
     /**

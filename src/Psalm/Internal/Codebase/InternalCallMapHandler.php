@@ -513,8 +513,6 @@ final class InternalCallMapHandler
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
 
-        assert(!empty(self::$call_map));
-
         self::$loaded_php_version = $analyzer_version;
 
         /**

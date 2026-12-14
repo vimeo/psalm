@@ -2812,6 +2812,92 @@ final class TaintTest extends TestCase
         );
     }
 
+    /**
+     * Their sinks are those of dictionaries/InternalTaintSinkMap.php, which their stubs don't repeat
+     */
+    public function testSinksOfBuiltinsDeclaredByStubs(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $url = ['TaintedFile', 'TaintedSSRF'];
+        $cases = [
+            'exec($x);' => ['TaintedShell'],
+            '$f = "exec"; $f($x);' => ['TaintedShell'],
+            'highlight_file($x);' => ['TaintedFile'],
+            '$f = "highlight_file"; $f($x);' => ['TaintedFile'],
+            'show_source($x);' => ['TaintedFile'],
+            '$f = "show_source"; $f($x);' => ['TaintedFile'],
+            'simplexml_load_file($x);' => $url,
+            '$f = "simplexml_load_file"; $f($x);' => $url,
+            '$d->load($x);' => $url,
+            '$f = [$d, "load"]; $f($x);' => $url,
+            '$d->loadHTMLFile($x);' => $url,
+            '$f = [$d, "loadHTMLFile"]; $f($x);' => $url,
+            'new SoapClient($x);' => $url,
+        ];
+        $code = '<?php
+            $x = (string) $_GET["x"];
+            $d = new DOMDocument();';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    public function testCallsOfImpureBuiltinsDontShareTheirTaints(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            $x = (string) $_GET["x"];
+            $shuffle = "str_shuffle";
+            echo str_shuffle($x);
+            echo str_shuffle("a");
+            echo realpath($x);
+            echo realpath("a");
+            echo uniqid($x);
+            echo uniqid("a");
+            echo $shuffle($x);
+            echo $shuffle("a");
+            echo pg_escape_string($x);
+            echo pg_escape_string("a");
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        self::assertEqualsCanonicalizing([4, 6, 8, 10, 12], $lines);
+    }
+
     public function testAnInheritedSinkReportsEachCallOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -3432,6 +3518,7 @@ final class TaintTest extends TestCase
 
         foreach ([
             '$f = new Coll(["o" => new Box("b")]); fillBox($f); $x = $f->get("o"); if ($x) { echo $x->get(); }',
+            '$b = new Box("ab"); setBox($b); $y = strrev($b->get()); echo $y;',
             '$f = made(); fill($f); $x = $f->get("k"); echo (string) $x;',
             'echo (string) filled();',
             '$f = new Coll(["a" => "b"]); fill($f); foreach ($f->all() as $x) { $y = $x; echo $y; }',
@@ -3506,6 +3593,7 @@ final class TaintTest extends TestCase
             function fillObject(object $c): void { if ($c instanceof Coll) { $c->add("k", (string) $_GET["x"]); } }
             function fillArray(Coll $c): void { $c->add("k", ["b" => (string) $_GET["x"], (string) $_GET["x"] => 1]); }
             function fillBox(Coll $c): void { $b = $c->get("o"); if ($b instanceof Box) { $b->set($_GET["x"]); } }
+            function setBox(Box $b): void { $b->set((string) $_GET["x"]); }
             function made() { return new Coll(["a" => "b"]); }
             function filled() { $f = new Coll(["a" => "b"]); fill($f); return $f->get("k"); }
             /** @param Coll<int> $c */
@@ -4973,6 +5061,8 @@ final class TaintTest extends TestCase
                 echo (string) filter_var($given, 513, FILTER_FLAG_NO_ENCODE_QUOTES); // TaintedTextWithQuotes',
             // the variables the server sets don't take from the arrays whose keys are followed
             'serverFilterKeys' => '<?php
+                /** @var int $flags */
+                $flags = FILTER_REQUIRE_ARRAY;
                 $values = (array) filter_input_array(INPUT_SERVER, [
                     "DOCUMENT_ROOT" => FILTER_DEFAULT,
                     "SERVER_NAME" => FILTER_DEFAULT,
@@ -4986,7 +5076,7 @@ final class TaintTest extends TestCase
                     "REQUEST_TIME" => FILTER_DEFAULT,
                     "HTTPS" => FILTER_DEFAULT,
                     "GATEWAY_INTERFACE" => FILTER_DEFAULT,
-                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => $flags],
                 ]);
                 shell_exec((string) $values["DOCUMENT_ROOT"]);
                 foreach ((array) $values["argv"] as $name => $inner) {
@@ -4995,6 +5085,13 @@ final class TaintTest extends TestCase
                         shell_exec((string) $inner_name); // TaintedShell
                         shell_exec((string) $value);
                     }
+                }
+                // argv is a list
+                $known = (array) filter_input_array(INPUT_SERVER, [
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                foreach ((array) $known["argv"] as $name => $_) {
+                    shell_exec((string) $name);
                 }',
             'filterVarArrayDefaults' => '<?php
                 $values = (array) filter_var_array(["a" => "x", "b" => "y"], [
@@ -5312,6 +5409,18 @@ final class TaintTest extends TestCase
                     }
 
                     $dirty = proxy((string) $_GET["input"]); echo proxy("safe");',
+            ],
+            'unaryMinusOfATemplateTypedValueIsANumber' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     */
+                    function negate($t): void {
+                        echo -$t;
+                    }
+
+                    negate($_GET["x"]);',
             ],
             'taintFlowProxyUsesTheDefaultForAnOmittedArgument' => [
                 'code' => '<?php
@@ -5857,8 +5966,8 @@ final class TaintTest extends TestCase
                     $others = ["k" => (string) $_GET["a"], "b" => "c"];
                     asort($others);
                     echo $others["b"];
-                    $ordered = ["a", (string) $_GET["a"]];
-                    echo merge([]) . array_slice($ordered, 1, null, true)[0];
+                    $ordered = ["a", "b", (string) $_GET["a"]];
+                    echo merge([]) . array_slice($ordered, 1, null, true)[1];
                     $pairs = [[(string) $_GET["a"], "x"], ["b", "c"]];
                     usort($pairs, fn(array $a, array $b): int => 0);
                     echo $pairs[1][1];',
@@ -5870,6 +5979,12 @@ final class TaintTest extends TestCase
 
                     echo implode("", array_map(fn(string $a, string $b): string => $a, ["a"], ...matrix()));
                     echo implode("", array_map(fn(string ...$row): string => "x", ...matrix()));',
+            ],
+            'arraySliceKeepsTheElementsOfAListApart' => [
+                'code' => '<?php // --taint-analysis
+                    $l = ["a", (string) $_GET["a"], "c"];
+                    echo array_slice($l, 1)[1];
+                    echo implode("", array_slice($l, 0, 1));',
             ],
             'builtinsPutNamedArraysUnderOtherKeys' => [
                 'code' => '<?php // --taint-analysis
@@ -5913,6 +6028,13 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
                     echo implode("", array_merge(...$lists));',
+            ],
+            'spreadKeepsTheItemsAtKnownKeysApart' => [
+                'code' => '<?php
+                    $a = ["safe" => "lit", "bad" => (string) $_GET["x"]];
+                    $r = [...$a];
+                    echo $r["safe"];',
+                'php_version' => '8.1',
             ],
             'noTaintOfStrvalAndImplodeOfObjectsWhoseToStringEscapesTheirProperty' => [
                 'code' => '<?php // --taint-analysis
@@ -10496,6 +10618,18 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo (bool) $_GET["flag"];',
             ],
+            'scalarsOfSettypeHoldNoText' => [
+                'code' => '<?php // --taint-analysis
+                    $id = (string) $_GET["id"];
+                    $price = $id;
+                    $enabled = $id;
+                    $nothing = $id;
+                    settype($id, "int");
+                    settype($price, "float");
+                    settype($enabled, "bool");
+                    settype($nothing, "null");
+                    echo $id, $price, $enabled, $nothing;',
+            ],
             'scalarsOfCastFunctionsHoldNoText' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink sql $q */
@@ -10518,6 +10652,14 @@ final class TaintTest extends TestCase
                     }
 
                     f(["a" => (string) $_GET["a"]]);',
+            ],
+            'intvalOfUnpackedNestedArrayDoesNotReturnElementTaints' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [[(string) $_GET["seconds"]]]));',
+            ],
+            'intvalOfUnpackedArrayDoesNotInheritBaseTaint' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [1, (int) $_GET["base"]]));',
             ],
             'nosqlFilterEscapedByStringCast' => [
                 'code' => '<?php
@@ -11252,6 +11394,278 @@ final class TaintTest extends TestCase
                     $b = new StringHolder($_GET["x"]);
 
                     echo $a->x;',
+            ],
+            'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @param Link|string $link */
+                    function open($link): void {
+                        if (!$link instanceof Link) {
+                            throw new Exception("no");
+                        }
+                        echo file_get_contents($link->url);
+                    }
+
+                    open($_GET["a"]);
+                    open(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectWithAStringGivenToAMixedParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(mixed $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectWithAStringGivenToAnObjectParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(object|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectNarrowedByMatchWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        echo match (true) {
+                            $link instanceof Link => $link->url,
+                            default => "",
+                        };
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectNarrowedByIsAWithAnArrayGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|array $link): void {
+                        if (is_a($link, Link::class)) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show([(string) $_GET["a"]]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectNarrowedByAParameterTypeWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function render(Link $link): void {
+                        echo $link->url;
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            render($link);
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableSubclassObjectWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    abstract class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @psalm-immutable */
+                    final class ImageLink extends Link {}
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new ImageLink("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectOfAnInterfaceWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    interface Asset {}
+
+                    /** @psalm-immutable */
+                    final class Link implements Asset {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Asset|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintATaintSpecializedObjectWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintTheGetterOfAnImmutableObjectWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(private string $url) {}
+
+                        public function getUrl(): string {
+                            return $this->url;
+                        }
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->getUrl();
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectWithAStringForwardedToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    function showUrl(string $url): void {
+                        show($url);
+                    }
+
+                    showUrl((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameterOfAnOverride' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Viewer {
+                        public function show(Link|string $link): void {}
+                    }
+
+                    final class LinkViewer extends Viewer {
+                        public function show(Link|string $link): void {
+                            if ($link instanceof Link) {
+                                echo $link->url;
+                            }
+                        }
+                    }
+
+                    function view(Viewer $viewer): void {
+                        $viewer->show((string) $_GET["a"]);
+                        $viewer->show(new Link("https://example.com/"));
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameterOfAnInheritedMethod' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Viewer {
+                        public function show(Link|string $link): void {
+                            if ($link instanceof Link) {
+                                echo $link->url;
+                            }
+                        }
+                    }
+
+                    final class LinkViewer extends Viewer {}
+
+                    (new LinkViewer())->show((string) $_GET["a"]);
+                    (new LinkViewer())->show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectNarrowedInStepsWithAStringGivenToTheSameParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(mixed $link): void {
+                        if (!is_null($link) && !is_int($link) && $link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);
+                    show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameterOfAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    $show = function (Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    };
+
+                    $show((string) $_GET["a"]);
+                    $show(new Link("https://example.com/"));',
             ],
             'dontReportCallingAClosureBuiltFromInput' => [
                 'code' => '<?php
@@ -13098,6 +13512,48 @@ final class TaintTest extends TestCase
                     function show(Query $query): void {
                         $query = $query->with("okrug", (string) $_GET["x"])->with("house", "main");
                         echo (string) $query->get("house");
+                    }',
+            ],
+            'propertySetInTheCopyReturnedToAParameterNarrowedToAnObjectKeepsTheOtherPropertiesApart' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class Tag {
+                        public function __construct(public string $name) {}
+                    }
+
+                    /**
+                     * @psalm-taint-property-bag $properties
+                     * @psalm-immutable
+                     */
+                    abstract class Bag {
+                        /** @var array<string, mixed> */
+                        protected array $properties = [];
+
+                        /** @psalm-flow $this->properties[$key] -> return */
+                        abstract public function get(string $key): mixed;
+                    }
+
+                    /**
+                     * @property-read string $okrug
+                     * @property-read string $house
+                     * @psalm-taint-specialize
+                     * @psalm-immutable
+                     */
+                    abstract class Query extends Bag {
+                        /** @psalm-flow ($value) -> return->properties[$key] */
+                        public function with(string $key, mixed $value): static {
+                            $query = clone $this;
+                            if ($value instanceof Tag) {
+                                $query->properties[$key] = $value;
+                            }
+                            return $query;
+                        }
+                    }
+
+                    function show(Query $query): void {
+                        $query = $query->with("okrug", new Tag((string) $_GET["x"]))->with("house", new Tag("main"));
+                        $house = $query->get("house");
+                        echo $house instanceof Tag ? $house->name : "";
                     }',
             ],
             'propertyBagOfAnObjectTrackedPerInstanceKeepsObjectsApart' => [
@@ -17129,6 +17585,415 @@ final class TaintTest extends TestCase
                     }
 
                     echo (new Cfg((string) $_GET["x"]))->name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputGivenToAParameterTakingStrings' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show("https://example.com/");
+                    show(new Link((string) $_GET["a"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStringGivenToAParameterTakingImmutableObjects' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if (is_string($link)) {
+                            echo $link;
+                        }
+                    }
+
+                    show((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableSubclassObjectBuiltFromInputGivenToAParameterTakingStrings' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    abstract class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @psalm-immutable */
+                    final class ImageLink extends Link {}
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show("https://example.com/");
+                    show(new ImageLink((string) $_GET["a"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectOfAnInterfaceBuiltFromInputGivenToAParameterTakingStrings' => [
+                'code' => '<?php // --taint-analysis
+                    interface Asset {}
+
+                    /** @psalm-immutable */
+                    final class Link implements Asset {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Asset|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show("https://example.com/");
+                    show(new Link((string) $_GET["a"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintATaintSpecializedObjectBuiltFromInputGivenToAParameterTakingStrings' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-specialize */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show("https://example.com/");
+                    show(new Link((string) $_GET["a"]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputGivenToTheParameterOfAnOverride' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Viewer {
+                        public function show(Link|string $link): void {}
+                    }
+
+                    final class LinkViewer extends Viewer {
+                        public function show(Link|string $link): void {
+                            if ($link instanceof Link) {
+                                echo $link->url;
+                            }
+                        }
+                    }
+
+                    function view(Viewer $viewer): void {
+                        $viewer->show(new Link((string) $_GET["a"]));
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectInAnArrayGivenToAParameterTakingStringsOfAnOverrideTakingArrays' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Viewer {
+                        public function show(Link|string $link): void {}
+                    }
+
+                    final class ListViewer extends Viewer {
+                        public function show(mixed $link): void {
+                            if (is_array($link) && isset($link[0]) && $link[0] instanceof Link) {
+                                echo $link[0]->url;
+                            }
+                        }
+                    }
+
+                    /** @param array<mixed> $links */
+                    function view(Viewer $viewer, array $links): void {
+                        $viewer->show($links);
+                    }
+
+                    view(new ListViewer(), [new Link((string) $_GET["a"])]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectUnserializedFromAStringGivenToAMixedParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @psalm-taint-source html */
+                    function html(): string {
+                        return "";
+                    }
+
+                    function show(mixed $data): void {
+                        $link = unserialize((string) $data, ["allowed_classes" => [Link::class]]);
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show(html());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectJsonDecodedFromAStringGivenToAMixedParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-source html */
+                    function html(): string {
+                        return "";
+                    }
+
+                    function show(mixed $data): void {
+                        $object = json_decode((string) $data);
+                        if ($object instanceof stdClass) {
+                            /** @psalm-suppress MixedArgument */
+                            echo $object->url;
+                        }
+                    }
+
+                    show(html());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectDecodedFromXmlGivenToAMixedParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-taint-source html */
+                    function html(): string {
+                        return "";
+                    }
+
+                    function show(mixed $data): void {
+                        $xml = simplexml_load_string((string) $data);
+                        if ($xml !== false) {
+                            echo (string) $xml->url;
+                        }
+                    }
+
+                    show(html());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectUnserializedFromAStringGivenToATaintSpecializedFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @psalm-taint-source html */
+                    function html(): string {
+                        return "";
+                    }
+
+                    /** @psalm-taint-specialize */
+                    function decode(mixed $data): string {
+                        $link = unserialize((string) $data, ["allowed_classes" => [Link::class]]);
+                        return $link instanceof Link ? $link->url : "";
+                    }
+
+                    echo decode(html());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectUnserializedFromAnArrayItWasSerializedIn' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(mixed $data): void {
+                        $links = unserialize((string) $data, ["allowed_classes" => [Link::class]]);
+                        if (is_array($links) && isset($links[0]) && $links[0] instanceof Link) {
+                            echo $links[0]->url;
+                        }
+                    }
+
+                    show(serialize([new Link((string) $_GET["a"])]));',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputInAnArrayGivenToAnArrayParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(array $links): void {
+                        $link = $links[0] ?? null;
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show([new Link((string) $_GET["a"])]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectADeclaredFlowReturnsFromAStringGivenToAParameterTakingObjects' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public string $url = "";
+
+                        /** @psalm-flow ($link) -> return */
+                        public static function of(Link|string $link): self {
+                            return new self();
+                        }
+                    }
+
+                    echo Link::of((string) $_GET["a"])->url;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAStringGivenToAMixedParameterIsConvertedTo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(mixed $data, string $type): void {
+                        settype($data, $type);
+                        if (is_object($data)) {
+                            /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                            echo $data->scalar;
+                        }
+                    }
+
+                    show((string) $_GET["a"], "object");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAStringGivenToAMixedParameterIsConvertedToByALiteralTypeName' => [
+                'code' => '<?php // --taint-analysis
+                    function show(mixed $data): void {
+                        settype($data, "object");
+                        /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                        echo $data->scalar;
+                    }
+
+                    show((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStringConvertedBySettype' => [
+                'code' => '<?php // --taint-analysis
+                    $name = $_GET["name"];
+                    settype($name, "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnItemConvertedBySettypeAfterIsset' => [
+                'code' => '<?php // --taint-analysis
+                    $row = $_GET;
+                    if (isset($row["name"])) {
+                        settype($row["name"], "string");
+                        echo $row["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAVariableTheTypeNameGivenToSettypeAssigns' => [
+                'code' => '<?php // --taint-analysis
+                    $name = "safe";
+                    settype($name, ($name = (string) $_GET["name"]) ? "string" : "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnArrayMadeBySettype' => [
+                'code' => '<?php // --taint-analysis
+                    $names = (string) $_GET["name"];
+                    settype($names, "array");
+                    echo $names[0];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltInTheBodyFromAStringGivenToTheParameter' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if (is_string($link)) {
+                            $link = new Link($link);
+                        }
+                        echo $link->url;
+                    }
+
+                    show((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectGivenInALaterIterationToAParameterTakingStrings' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link): void {
+                        if ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    $link = "https://example.com/";
+                    foreach ([1, 2] as $_) {
+                        show($link);
+                        $link = new Link((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputGivenToAParameterThroughARecursiveCall' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function show(Link|string $link, int $depth): void {
+                        if ($depth > 0) {
+                            show($link, $depth - 1);
+                        } elseif ($link instanceof Link) {
+                            echo $link->url;
+                        }
+                    }
+
+                    show("https://example.com/", 1);
+                    show(new Link((string) $_GET["a"]), 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheParameterOfAClosureACallableParameterNarrowedToAClosureIsGiven' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param Closure(string):void|string $callback */
+                    function publish(Closure|string $callback, string $name): void {
+                        if ($callback instanceof Closure) {
+                            $callback($name);
+                        }
+                    }
+
+                    publish(function (string $name): void {
+                        echo $name;
+                    }, (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheReturnOfACallableParameterNarrowedToAClosure' => [
+                'code' => '<?php // --taint-analysis
+                    /** @param Closure():string|string $value */
+                    function show(Closure|string $value): void {
+                        if ($value instanceof Closure) {
+                            echo $value();
+                        }
+                    }
+
+                    show(fn(): string => (string) $_GET["a"]);
+                    show("a");',
                 'error_message' => 'TaintedHtml',
             ],
             'taintThroughTheThisOfAFirstClassCallableOfATaintSpecializedObject' => [
@@ -34339,6 +35204,30 @@ final class TaintTest extends TestCase
                     echo $b[1];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = ["named" => $safe, 3 => "x"];
+                        if ($cond) {
+                            $a[5] = (string) $_GET["b"];
+                        }
+                        $r = [...$a];
+                        echo $r[1];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfAnArrayOfUnknownKeysBesideATaintedItem' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        $a[] = (string) $_GET["b"];
+                        $r = [...$a, "k" => (string) $_GET["c"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintThroughForeachOverSpread' => [
                 'code' => '<?php
                     foreach ([...explode(",", (string) $_GET["a"])] as $v) {
@@ -36605,6 +37494,32 @@ final class TaintTest extends TestCase
                     sleep($toInt((string) $_GET["seconds"]));',
                 'error_message' => 'TaintedSleep',
                 'php_version' => '8.1',
+            ],
+            'sleepSurvivesIntvalInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [(string) $_GET["seconds"]]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesIntvalOfAnUnpackedArray' => [
+                'code' => '<?php // --taint-analysis
+                    $args = [];
+                    foreach ([0, 1] as $_) {
+                        $args[] = (string) $_GET["seconds"];
+                    }
+                    sleep(intval(...$args));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesIntvalOfAnUnpackedMixedItem' => [
+                'code' => '<?php // --taint-analysis
+                    /** @var mixed */
+                    $seconds = $_GET["seconds"];
+                    sleep(call_user_func_array("intval", [$seconds]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'taintThroughMbStrSplitInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    echo call_user_func_array("mb_str_split", [(string) $_GET["text"]])[1];',
+                'error_message' => 'TaintedHtml',
             ],
             'sleepSurvivesNumericNarrowing' => [
                 'code' => '<?php

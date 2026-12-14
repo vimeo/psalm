@@ -1134,7 +1134,6 @@ final class TypeCombiner
             } else {
                 foreach ($combination->array_type_params as $i => $array_type_param) {
                     $iterable_type_param = $combination->builtin_type_params['iterable'][$i];
-                    /** @psalm-suppress PropertyTypeCoercion */
                     $combination->builtin_type_params['iterable'][$i] = Type::combineUnionTypes(
                         $iterable_type_param,
                         $array_type_param,
@@ -1168,7 +1167,6 @@ final class TypeCombiner
             } elseif ($traversable_params !== null) {
                 foreach ($traversable_params as $i => $array_type_param) {
                     $iterable_type_param = $combination->builtin_type_params['iterable'][$i];
-                    /** @psalm-suppress PropertyTypeCoercion */
                     $combination->builtin_type_params['iterable'][$i] = Type::combineUnionTypes(
                         $iterable_type_param,
                         $array_type_param,
@@ -1566,8 +1564,8 @@ final class TypeCombiner
                 return null;
             }
 
-            // an object with properties is a shape, which a named object doesn't have to match
-            if (!$type instanceof TObjectWithProperties) {
+            // only a plain object holds every named object: a shape or a callable object holds some
+            if (!$type instanceof TObjectWithProperties && !$type instanceof TCallableObject) {
                 $combination->named_object_types = null;
             }
 
@@ -2121,7 +2119,11 @@ final class TypeCombiner
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonspecificLiteralString
                 ) {
-                    // do nothing
+                    if ($type->value === ''
+                        && $combination->value_types['string'] instanceof TNonEmptyNonspecificLiteralString
+                    ) {
+                        $combination->value_types['string'] = new TNonspecificLiteralString();
+                    }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TLowercaseString
                     && strtolower($type->value) === $type->value
@@ -2694,10 +2696,28 @@ final class TypeCombiner
             ) {
                 $merged[] = $last;
                 $last = $range;
-            } elseif ($last->max_bound !== null
-                && ($range->max_bound === null || $range->max_bound > $last->max_bound)
-            ) {
-                $last = new TIntRange($last->min_bound, $range->max_bound);
+
+                continue;
+            }
+
+            $max_bound = TIntRange::getNewHighestBound($last->max_bound, $range->max_bound);
+
+            if ($max_bound !== $last->max_bound || $range->dependent_list_key !== $last->dependent_list_key) {
+                $last = new TIntRange(
+                    $last->min_bound,
+                    $max_bound,
+                    false,
+                    // the keys of a list merged with other ints are no keys of it, except 0: a write under it, even
+                    // in an empty list, keeps a list
+                    match (true) {
+                        $last->min_bound === 0 && $max_bound === 0
+                            => $last->dependent_list_key ?? $range->dependent_list_key,
+                        $last->min_bound === 0 && $last->max_bound === 0 => $range->dependent_list_key,
+                        $range->min_bound === 0 && $range->max_bound === 0,
+                        $range->dependent_list_key === $last->dependent_list_key => $last->dependent_list_key,
+                        default => null,
+                    },
+                );
             }
         }
 
@@ -3392,6 +3412,7 @@ final class TypeCombiner
                 /** @psalm-suppress ArgumentTypeCoercion */
                 $array_type = new TNonEmptyArray(
                     $generic_type_params,
+                    null,
                     $combination->array_min_counts
                         ? min(array_keys($combination->array_min_counts))
                         : null,
