@@ -362,8 +362,10 @@ final class CloneAnalyzer
             );
         }
 
-        if ($invalid_clones && !$clone_type->isMixedOnlyNarrowed()) {
-            if ($possibly_valid) {
+        if ($invalid_clones) {
+            if ($clone_type->isMixedOnlyNarrowed()) {
+                // already reported as a clone of mixed
+            } elseif ($possibly_valid) {
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidClone(
                         'Cannot clone ' . $invalid_clones[0],

@@ -8047,6 +8047,118 @@ final class ConditionalTest extends TestCase
                 ],
                 'php_version' => '8.0',
             ],
+            'mixedItemComparedWithNullInIfIsOnlyMixedInEveryUse' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if ($c["object"] === null) {
+                            echo 1;
+                        }
+                        $c["object"]->method();
+
+                        if ($c["property"] === null) {
+                            echo 1;
+                        }
+                        echo $c["property"]->name;
+
+                        if ($c["list"] === null) {
+                            echo 1;
+                        }
+                        foreach ($c["list"] as $_) {
+                            echo 2;
+                        }
+
+                        if ($c["callable"] === null) {
+                            echo 1;
+                        }
+                        $c["callable"]();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedMethodCall',
+                    'MixedPropertyFetch',
+                    'MixedArgument',
+                    'MixedAssignment',
+                    'MixedFunctionCall',
+                ],
+            ],
+            'mixedItemComparedWithFalseInIfIsOnlyMixedInEveryUse' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if ($c["object"] === false) {
+                            echo 1;
+                        }
+                        $c["object"]->method();
+
+                        if ($c["property"] === false) {
+                            echo 1;
+                        }
+                        echo $c["property"]->name;
+
+                        if ($c["list"] === false) {
+                            echo 1;
+                        }
+                        foreach ($c["list"] as $_) {
+                            echo 2;
+                        }
+
+                        if ($c["callable"] === false) {
+                            echo 1;
+                        }
+                        $c["callable"]();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'MixedMethodCall',
+                    'MixedPropertyFetch',
+                    'MixedArgument',
+                    'MixedAssignment',
+                    'MixedFunctionCall',
+                ],
+            ],
+            'mixedItemCheckedInIfIsOnlyMixedAfterACallThatChangesItsType' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $count = 0;
+
+                        /** @psalm-this-out self */
+                        public function increment(): void {
+                            $this->count++;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if ($c["i"] instanceof Counter) {
+                            echo 1;
+                        } elseif (is_string($c["i"])) {
+                            echo 2;
+                        }
+
+                        $c["i"]->increment();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedMethodCall'],
+            ],
+            'cloneOfAMixedItemCheckedInIfIsNotOfTheCheckedType' => [
+                'code' => '<?php
+                    function takesObject(object $o): void {
+                        echo get_class($o);
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        $clone = clone $c["i"];
+                        takesObject(rand(0, 1) ? $clone : new stdClass());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedClone', 'MixedAssignment', 'MixedArgument'],
+            ],
             'mixedItemReadAtAnOffsetInIfIsNotReportedAgain' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $c */
@@ -10376,6 +10488,41 @@ final class ConditionalTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'mixedItemCheckedInIfThenAssignedInALoop' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        foreach ([1, 2] as $_) {
+                            echo count($c["i"]);
+
+                            if (rand(0, 1)) {
+                                $c["i"] = rand();
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArgument',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'mixedItemCheckedInIfThenAssignedInAWhileAfterItsUse' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if (is_int($c["i"])) {
+                            echo 1;
+                        }
+
+                        while (rand(0, 1)) {
+                            $c["i"]->method();
+                            $c["i"] = rand(0, 1) ? rand() : $c["j"];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall',
+                'error_levels' => ['MixedMethodCall', 'MixedAssignment'],
             ],
             'mixedItemAssignedInIf' => [
                 'code' => '<?php

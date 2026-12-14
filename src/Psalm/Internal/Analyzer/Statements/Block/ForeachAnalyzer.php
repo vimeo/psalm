@@ -1637,7 +1637,9 @@ final class ForeachAnalyzer
             return false;
         }
 
-        if ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
+        if ($iterator_type->isMixedOnlyNarrowed()) {
+            $always_non_empty_array = false;
+        } elseif ($iterator_type->isNullable() && !$iterator_type->ignore_nullable_issues) {
             $always_non_empty_array = false;
 
             IssueBuffer::maybeAdd(

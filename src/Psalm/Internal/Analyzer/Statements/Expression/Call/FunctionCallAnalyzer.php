@@ -2583,7 +2583,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return $function_call_info;
             }
 
-            if ($stmt_name_type->isNullable()) {
+            if ($stmt_name_type->isNullable() && !$stmt_name_type->isMixedOnlyNarrowed()) {
                 IssueBuffer::maybeAdd(
                     new PossiblyNullFunctionCall(
                         'Cannot call function on possibly null value',

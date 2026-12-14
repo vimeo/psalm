@@ -210,6 +210,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $called_method_name !== null
             && $receiver_type->isNullable()
             && !$receiver_type->ignore_nullable_issues
+            && !$receiver_type->isMixedOnlyNarrowed()
             && !($called_method_names !== null
                 && in_array('offsetGet', $called_method_names, true)
                 && $context->inside_isset)
@@ -228,6 +229,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             && $called_method_name !== null
             && $receiver_type->isFalsable()
             && !$receiver_type->ignore_falsable_issues
+            && !$receiver_type->isMixedOnlyNarrowed()
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyFalseReference(
@@ -355,7 +357,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($result->invalid_method_call_types && !$class_type->isMixedOnlyNarrowed()) {
+        if ($result->invalid_method_call_types && !$receiver_type?->isMixedOnlyNarrowed()) {
             $invalid_class_type = $result->invalid_method_call_types[0];
 
             if ($result->has_valid_method_call_type || $result->has_mixed_method_call) {

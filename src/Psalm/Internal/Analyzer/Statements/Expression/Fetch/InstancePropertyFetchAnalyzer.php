@@ -240,6 +240,7 @@ final class InstancePropertyFetchAnalyzer
 
         // we can only be sure that the variable is possibly null if we know the var_id
         if ($may_be_null
+            && !$stmt_var_type->isMixedOnlyNarrowed()
             && !$context->inside_isset
             && $stmt->name instanceof PhpParser\Node\Identifier
             // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
