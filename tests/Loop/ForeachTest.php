@@ -834,6 +834,29 @@ final class ForeachTest extends TestCase
                         }
                     }',
             ],
+            'foreachOverAnAssignedList' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function words(): array {
+                        return ["a", "b"];
+                    }
+                    foreach ($words = words() as $word) {
+                        echo strtoupper($word);
+                    }
+                    echo count($words);',
+            ],
+            'foreachOverChainedAssignments' => [
+                'code' => '<?php
+                    /** @param array<string, int> $scores */
+                    function show(array $scores): void {
+                        foreach ($first = $second = $scores as $name => $score) {
+                            /** @psalm-check-type-exact $name = string */;
+                            /** @psalm-check-type-exact $score = int */;
+                            echo $name, $score;
+                        }
+                        echo count($first), count($second);
+                    }',
+            ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
                 'code' => '<?php
                     /** @implements IteratorAggregate<int, string> */
@@ -2073,6 +2096,28 @@ final class ForeachTest extends TestCase
                             }
                         }
                         /** @psalm-check-type-exact $picked = string */;
+                    }',
+            ],
+            'foreachDefinesAnItemFirstWrittenInATry' => [
+                'code' => '<?php
+                    /** @param list<array{k: string}> $rows */
+                    function f(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            try {
+                                $items[$row["k"]]["t"] = random_int(0, 9);
+                            } catch (Exception $_) {
+                                echo "failed";
+                            }
+                            $items[$row["k"]]["y"] = 2;
+                        }
+                        $first = reset($items);
+                        if ($first !== false) {
+                            echo $first["y"];
+                        }
+                        foreach ($items as $item) {
+                            echo $item["y"];
+                        }
                     }',
             ],
             'superglobalReadInALoopIsDefinedAfterIt' => [
@@ -4033,6 +4078,20 @@ final class ForeachTest extends TestCase
                 'assertions' => [
                     '$z===' => '1|2',
                 ],
+            ],
+            'foreachOverNonEmptyArrayVarAssignedBeforeTheContinueOfABodyEndingInAThrow' => [
+                'code' => '<?php
+                    function f(): int {
+                        foreach ([1, 2] as $_) {
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            throw new Exception();
+                        }
+
+                        return $z;
+                    }',
             ],
             'foreachOverNonEmptyArrayOffsetNotAssignedBeforeOneOfTheContinuesKeepsItsType' => [
                 'code' => '<?php
