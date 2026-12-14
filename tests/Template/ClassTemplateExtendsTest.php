@@ -157,8 +157,8 @@ final class ClassTemplateExtendsTest extends TestCase
                 'code' => '<?php
                     /** @template T of object */
                     class Ref {
-                        /** @param class-string<T> $class */
-                        public function __construct(public string $class) {}
+                        /** @param T $value */
+                        public function __construct(public object $value) {}
                     }
 
                     /**
@@ -173,10 +173,10 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @param Ref<Foo> $ref */
                     function takesFoo(Ref $ref): void {}
 
-                    $own = new Ref(Sub::class);
+                    $own = new Ref(new Sub());
                     takesFoo($own);
 
-                    $inherited = new ChildRef(Sub::class);
+                    $inherited = new ChildRef(new Sub());
                     takesFoo($inherited);',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -492,6 +492,117 @@ final class ClassTemplateExtendsTest extends TestCase
                     $child = (new Child())->get();',
                 'assertions' => ['$child===' => 'Child'],
                 'ignored_issues' => ['MissingOverrideAttribute'],
+            ],
+            'templateBoundedByItselfIsFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Version> */
+                    final class VersionRepository extends Repository {}
+
+                    /** @param Repository<Version> $repository */
+                    function f(Repository $repository): void {}',
+            ],
+            'templateBoundedByItselfMayBeLeftOutInTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /**
+                     * @param Repository $b
+                     * @param list<Repository> $list
+                     * @param class-string<Repository> $class
+                     */
+                    function f(Repository $a, object $b, array $list, string $class): void {}',
+            ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInLaterBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @template V of list<U>
+                     */
+                    abstract class Foo {
+                        /** @param Foo<T, T, list<T>> $foo */
+                        public function take(Foo $foo): void {}
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Foo<T, T, list<T>>
+                     */
+                    abstract class Child extends Foo {}',
+            ],
+            'templateArgumentWrittenLikeTheBoundIsUsedInEarlierBounds' => [
+                'code' => '<?php
+                    /**
+                     * @template V of list<U>
+                     * @template U of T
+                     * @template T
+                     */
+                    abstract class Foo {
+                        /** @param Foo<list<T>, T, T> $foo */
+                        public function take(Foo $foo): void {}
+                    }',
+            ],
+            'templateBoundedByItselfLeftOutInExtendsIsOnlyMissing' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    final class ChildRepository extends Repository {}',
+                'assertions' => [],
+                'ignored_issues' => ['MissingTemplateParam'],
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsFilledInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, int> */
+                    final class Child extends Base {}',
+            ],
+            'templatesBoundedByEachOtherAreFilledInExtendsAndParams' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @implements Node<Road> */
+                    final class City implements Node {}
+
+                    /** @implements Edge<City> */
+                    final class Road implements Edge {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {}
+
+                    /** @extends Graph<City, Road> */
+                    final class Map extends Graph {}
+
+                    /** @param Graph<City, Road> $graph */
+                    function f(Graph $graph): void {}',
             ],
             'subclassAssertedOfAGenericParentTakesTheTypeArgumentsOfTheParent' => [
                 'code' => '<?php
@@ -8869,6 +8980,54 @@ final class ClassTemplateExtendsTest extends TestCase
                     /** @template-extends Base<int> */
                     class SpecializedByInheritance extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateBoundedByItselfIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @extends Repository<Other> */
+                    final class OtherRepository extends Repository {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:33 - Extended template param T expects type Comparable<Other>, type Other given',
+            ],
+            'templateBoundedByAnIndexedAccessOfAnotherIsEnforcedInExtends' => [
+                'code' => '<?php
+                    /**
+                     * @template TArr of array<string, int>
+                     * @template TVal of TArr["x"]
+                     */
+                    abstract class Base {}
+
+                    /** @extends Base<array{x: int}, string> */
+                    final class Child extends Base {}',
+                'error_message' => 'Extended template param TVal expects type int, type string given',
+            ],
+            'templateBoundedByItselfIsEnforcedInParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> */
+                    abstract class Repository {}
+
+                    /** @param Repository<Other> $repository */
+                    function f(Repository $repository): void {}',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:32 - Extended template param T of Repository<Other> expects type Comparable<Other>, type Other given',
             ],
             'selfAsTemplateArgInImplementsStillEnforcesBoundWhenViolated' => [
                 'code' => '<?php
