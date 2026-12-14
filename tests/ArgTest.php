@@ -413,6 +413,46 @@ final class ArgTest extends TestCase
                         takesIntKey($string_keys);
                     }',
             ],
+            'arrayKeyAndNumericForTheWholeIntAndStringTypes' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function takesIntOrString($x): void { echo $x; }
+
+                    /** @param int|float|string $x */
+                    function takesIntFloatOrString($x): void { echo $x; }
+
+                    /** @param int|float|numeric-string $x */
+                    function takesNumericParts($x): void { echo $x; }
+
+                    /**
+                     * @param array-key $k
+                     * @param numeric $n
+                     */
+                    function f($k, $n): void {
+                        takesIntOrString($k);
+                        takesIntFloatOrString($k);
+                        takesIntFloatOrString($n);
+                        takesNumericParts($n);
+                    }',
+            ],
+            'numericForAnArrayKeyOrAFloat' => [
+                'code' => '<?php
+                    /** @param array-key|float $x */
+                    function takesArrayKeyOrFloat($x): void { echo $x; }
+
+                    /** @param array-key|float|null $x */
+                    function takesArrayKeyFloatOrNull($x): void { echo (string) $x; }
+
+                    /** @param int|float|non-empty-string $x */
+                    function takesIntFloatOrNonEmptyString($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takesArrayKeyOrFloat($n);
+                        takesArrayKeyFloatOrNull($n);
+                        takesIntFloatOrNonEmptyString($n);
+                    }',
+            ],
             'unpackedShapeWithAnOptionalIntKeyPassesItsItemsByPosition' => [
                 'code' => '<?php
                     /** @return array{0: string, 1?: array<int, int>} */
@@ -720,6 +760,85 @@ final class ArgTest extends TestCase
                      */
                     function bar($test): void {
                         foo(...$test);
+                    }',
+            ],
+            'unpackTemplateNarrowedToAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Constraint {
+                        /** @param Closure(mixed...): bool $callback */
+                        public function __construct(private Closure $callback) {}
+
+                        /** @param T $value */
+                        public function matches(mixed $value): bool {
+                            if (is_array($value)) {
+                                return ($this->callback)(...$value);
+                            }
+
+                            return ($this->callback)($value);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
+            'unpackTemplateBoundToAShapeOrATraversable' => [
+                'code' => '<?php
+                    function foo(string $a, int $b): void {}
+                    function bar(int ...$a): void {}
+
+                    /**
+                     * @template TShape of array{string, int}
+                     * @template TNested of TShape
+                     * @template TTraversable of Traversable<int, int>
+                     * @template TObject of object
+                     * @param TShape $shape
+                     * @param TNested $nested
+                     * @param TTraversable $traversable
+                     * @param TObject&Traversable<int, int> $intersection
+                     */
+                    function baz(array $shape, array $nested, Traversable $traversable, object $intersection): void {
+                        foo(...$shape);
+                        foo(...$nested);
+                        bar(...$traversable);
+                        bar(...$intersection);
+                    }',
+            ],
+            'unpackTemplateBoundToAShapeBeforeAnotherArgument' => [
+                'code' => '<?php
+                    function foo(string $a, int $b, float $c): void {}
+
+                    /**
+                     * @template T of array{string, int}
+                     * @param T $shape
+                     */
+                    function bar(array $shape): void {
+                        foo(...$shape, ...[1.5]);
+                    }',
+            ],
+            'unpackTemplateBoundToTheArgumentsOfAnOverloadedBuiltin' => [
+                'code' => '<?php
+                    /**
+                     * @template T of non-empty-list<int>
+                     * @param T $args
+                     */
+                    function foo(array $args): mixed {
+                        return max(...$args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.0',
+            ],
+            'unpackTemplateBoundToTheValuesOfSprintf' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list<int>
+                     * @param T $args
+                     */
+                    function foo(array $args): string {
+                        printf("%d %d", ...$args);
+
+                        return sprintf("%d %d", ...$args);
                     }',
             ],
             'unpackArrayOrTraversable' => [
@@ -1382,6 +1501,50 @@ final class ArgTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
+            'arrayKeyForAnIntRangeOrAString' => [
+                'code' => '<?php
+                    /** @param positive-int|string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForAnIntOrANonEmptyString' => [
+                'code' => '<?php
+                    /** @param int|non-empty-string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForALiteralIntOrString' => [
+                'code' => '<?php
+                    /** @param 1|"a" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'numericForAnIntAFloatOrALiteralString' => [
+                'code' => '<?php
+                    /** @param int|float|"1" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takes($n);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
             'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
                 'code' => '<?php
                     /** @return array{0: string, 1?: array<int, int>} */
@@ -1852,6 +2015,45 @@ final class ArgTest extends TestCase
                         foo(...$test);
                     }',
                 'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'unpackTemplateBoundToInt' => [
+                'code' => '<?php
+                    function foo(int ...$a): void {}
+
+                    /**
+                     * @template T of int
+                     * @param T $test
+                     */
+                    function bar(int $test): void {
+                        foo(...$test);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - Tried to unpack non-iterable',
+            ],
+            'unpackTemplateBoundToAnArrayOfAnotherType' => [
+                'code' => '<?php
+                    function foo(int ...$a): void {}
+
+                    /**
+                     * @template T of array<int, string>
+                     * @param T $test
+                     */
+                    function bar(array $test): void {
+                        foo(...$test);
+                    }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'unpackTemplateBoundToAShapeTooShort' => [
+                'code' => '<?php
+                    function foo(int $a, int $b): void {}
+
+                    /**
+                     * @template T of array{int}
+                     * @param T $test
+                     */
+                    function bar(array $test): void {
+                        foo(...$test);
+                    }',
+                'error_message' => 'TooFewArguments',
             ],
             'unpackArrayOrObject' => [
                 'code' => '<?php
