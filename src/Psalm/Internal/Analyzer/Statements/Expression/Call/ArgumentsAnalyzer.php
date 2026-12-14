@@ -4086,31 +4086,39 @@ final class ArgumentsAnalyzer
             $statements_analyzer,
         );
 
-        if (!empty($statements_analyzer->getFQCLN())) {
-            $fq_class_name = $statements_analyzer->getFQCLN();
-
+        if ($fetch->var instanceof PhpParser\Node\Expr\Variable
+            && $fetch->var->name === 'this'
+            && !empty($statements_analyzer->getFQCLN())
+        ) {
             self::handleByRefReadonlyArg(
                 $statements_analyzer,
                 $context,
                 $fetch,
-                $fq_class_name,
+                $statements_analyzer->getFQCLN(),
                 $prop_name,
                 $var_id,
             );
-        } elseif ($var_id && isset($context->vars_in_scope[$var_id])) {
-            foreach ($context->vars_in_scope[$var_id]->getAtomicTypes() as $atomic_type) {
-                if ($atomic_type instanceof TNamedObject) {
-                    $fq_class_name = $atomic_type->value;
 
-                    self::handleByRefReadonlyArg(
-                        $statements_analyzer,
-                        $context,
-                        $fetch,
-                        $fq_class_name,
-                        $prop_name,
-                        $var_id,
-                    );
-                }
+            return;
+        }
+
+        $receiver_type = $statements_analyzer->node_data->getType($fetch->var)
+            ?? ($var_id !== null ? $context->vars_in_scope[$var_id] ?? null : null);
+
+        if ($receiver_type === null) {
+            return;
+        }
+
+        foreach ($receiver_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject) {
+                self::handleByRefReadonlyArg(
+                    $statements_analyzer,
+                    $context,
+                    $fetch,
+                    $atomic_type->value,
+                    $prop_name,
+                    $var_id,
+                );
             }
         }
     }

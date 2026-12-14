@@ -43,7 +43,6 @@ use UnexpectedValueException;
 use function array_slice;
 use function assert;
 use function count;
-use function end;
 use function in_array;
 use function is_numeric;
 use function ltrim;
@@ -161,8 +160,9 @@ final class CallableTypeComparator
             && $container_type_part->params !== null
             && $container_type_part->params !== []
             && (count($container_type_part->params) > count($input_type_part->params)
-                || end($container_type_part->params)->is_variadic)
-            && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
+                || $container_type_part->params[count($container_type_part->params) - 1]->is_variadic)
+            && ($input_type_part->params === []
+                || !$input_type_part->params[count($input_type_part->params) - 1]->is_variadic)
             && self::shouldCheckBuiltinArity($codebase, $input_type_part->callable_id)
         ) {
             return false;
@@ -175,7 +175,7 @@ final class CallableTypeComparator
                 if (isset($container_type_part->params[$i])) {
                     $container_param = $container_type_part->params[$i];
                 } elseif ($container_type_part->params) {
-                    $last_param = end($container_type_part->params);
+                    $last_param = $container_type_part->params[count($container_type_part->params) - 1];
 
                     if ($last_param->is_variadic) {
                         $container_param = $last_param;
