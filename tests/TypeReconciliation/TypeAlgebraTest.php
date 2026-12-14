@@ -2348,6 +2348,54 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'clauseIsKeptWhenAReferenceIsReboundToAnotherVariableAfterAChainOfReferences' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $c = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
+            'clauseIsKeptWhenAReferenceIsReboundToAnotherVariableAndTheNewValueIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+            ],
             'aVariablePassedByReferenceOnTheRightOfAnAndLosesWhatTheLeftSideTestedOfIt' => [
                 'code' => '<?php
                     function clear(?int &$v): bool {
@@ -9371,6 +9419,104 @@ final class TypeAlgebraTest extends TestCase
                     function f(?int $a, ?int $b): void {
                         $r = &$a;
                         $s = &$a;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $r = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheVarIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $a = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnVarIsDroppedWhenAChainOfReferencesIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $t = &$s;
+
+                        if ($a === null && $b === null) {
+                            return;
+                        }
+
+                        $t = load();
+
+                        if ($a === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnVarIsKeptWhenAReferenceToAReferenceIsReboundAndTheOriginalVariableIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b, ?int $c): void {
+                        $r = &$a;
+                        $s = &$r;
+                        $r = &$c;
+
+                        if ($s === null && $b === null) {
+                            return;
+                        }
+
+                        $a = load();
+
+                        if ($s === null) {
+                            takesInt($b);
+                        }
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+            ],
+            'clauseOnAReferenceToAReferenceIsDroppedWhenTheMiddleReferenceIsAssigned' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    function load(): ?int {
+                        return rand(0, 1) ? null : 1;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        $r = &$a;
+                        $s = &$r;
 
                         if ($s === null && $b === null) {
                             return;

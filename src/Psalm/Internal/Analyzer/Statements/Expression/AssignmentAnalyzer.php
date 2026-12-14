@@ -2089,10 +2089,13 @@ final class AssignmentAnalyzer
         // the variable is another value now: what was known of it before holds no more
         $context->removeVarFromConflictingClauses($lhs_var_id);
 
-        $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$rhs_var_id];
+        // bind to the variable the chain starts from, so no reference points to another reference
+        $referenced_var_id = $context->references_in_scope[$rhs_var_id] ?? $rhs_var_id;
+
+        $context->vars_in_scope[$lhs_var_id] = &$context->vars_in_scope[$referenced_var_id];
         $context->hasVariable($lhs_var_id);
-        $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
-        $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
+        $context->references_in_scope[$lhs_var_id] = $referenced_var_id;
+        $context->referenced_counts[$referenced_var_id] = ($context->referenced_counts[$referenced_var_id] ?? 0) + 1;
         if (str_contains($rhs_var_id, '[')) {
             // Reference to array item, we always consider array items to be an external scope for references
             // TODO handle differently so it's detected as unused if the array is unused?
