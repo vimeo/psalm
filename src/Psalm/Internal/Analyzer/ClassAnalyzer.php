@@ -232,11 +232,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $fq_class_name;
     }
 
+    /**
+     * @param bool $declared_in_cli_only_code whether the code declaring an anonymous class only runs from the command
+     *     line
+     */
     public function analyze(
         ?Context $class_context = null,
         ?Context $global_context = null,
+        bool $declared_in_cli_only_code = false,
     ): void {
         $class_context ??= $this->createClassLikeContext($global_context);
+
+        // the methods of an anonymous class, imported trait methods included, run in the process of the code declaring
+        // it
+        if ($declared_in_cli_only_code) {
+            $class_context->in_cli_only_anonymous_class = true;
+        }
 
         // an anonymous class using a trait whose method creates it again is analysed while it already is
         if (!$this->class instanceof PhpParser\Node\Stmt\Class_ || $this->class->name !== null) {
@@ -470,15 +481,29 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                if ($this->analyzeTraitUse(
-                    $this->source->getAliases(),
+                $analyze_trait_use = function () use (
                     $stmt,
                     $project_analyzer,
                     $storage,
                     $class_context,
                     $global_context,
-                    $constructor_analyzer,
-                ) === false) {
+                    &$constructor_analyzer,
+                ): ?bool {
+                    return $this->analyzeTraitUse(
+                        $this->source->getAliases(),
+                        $stmt,
+                        $project_analyzer,
+                        $storage,
+                        $class_context,
+                        $global_context,
+                        $constructor_analyzer,
+                    );
+                };
+
+                if (($codebase->taint_flow_graph
+                    ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
+                    : $analyze_trait_use()) === false
+                ) {
                     return;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
@@ -2590,8 +2615,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
             && !$class_context->collect_initializations
+            && !IssueBuffer::isRecording()
         ) {
             $codebase->analyzer->setAnalyzedMethod($included_file_path, $trait_safe_method_id);
         }

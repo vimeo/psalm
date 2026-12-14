@@ -1767,6 +1767,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $context->bound_globals[$var_id],
             $context->byref_constraints[$var_id],
         );
+        $context->releaseReferencesOf($var_id);
 
         if (isset($context->by_ref_param_out_nodes[$var_id])) {
             self::taintByRefParamOut($codebase, $context, $var_id);

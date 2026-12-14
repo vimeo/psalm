@@ -202,7 +202,8 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $old_var_type_string = $existing_var_type->getId();
 
-        $is_equality = $assertion->hasEquality();
+        // a value of some type within the asserted one is of the asserted type, as any other
+        $is_equality = $assertion->hasEquality() && !$assertion instanceof IsType;
 
         if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
             return self::reconcileIsset(

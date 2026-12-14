@@ -2273,7 +2273,7 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            if (!IssueBuffer::isRecording()) {
+            if (!IssueBuffer::isRecordingRepeatedAnalysis()) {
                 $array_access_type = Type::getMixed(true);
             }
         }
@@ -3319,8 +3319,12 @@ final class ArrayFetchAnalyzer
                 // an item written directly is only passed to offsetSet()
                 if ($stmt->dim && (!$in_assignment || $in_place)) {
                     // `unset($a[$k])` calls offsetUnset, `isset($a[$k])` and `$a[$k] ?? ...` call
-                    // offsetExists (the latter then offsetGet), everything else calls offsetGet
-                    if ($context->inside_unset) {
+                    // offsetExists (the latter then offsetGet), everything else calls offsetGet. Only the element
+                    // unset() removes calls offsetUnset(), the others of its chain are read
+                    $is_unset_target = $context->inside_unset
+                        && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
+
+                    if ($is_unset_target) {
                         $fake_unset_method_call = new VirtualMethodCall(
                             $stmt->var,
                             new VirtualIdentifier('offsetUnset', $stmt->var->getAttributes()),
@@ -3360,7 +3364,7 @@ final class ArrayFetchAnalyzer
                         );
                     }
 
-                    if ($context->inside_unset) {
+                    if ($is_unset_target) {
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest

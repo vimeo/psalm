@@ -9,10 +9,12 @@ use Psalm\Exception\CircularReferenceException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Exception\UnresolvableConstantException;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
+use Psalm\Internal\TypeVisitor\StaticConstantCollector;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
@@ -587,6 +589,13 @@ final class TypeExpander
             $static_class = $static_class_type instanceof TNamedObject
                 ? $static_class_type->value
                 : $static_class_type;
+            $declared_type = $evaluate_class_constants
+                ? self::getLateStaticConstantType($codebase, $return_type, $self_class, $static_class_type, $final)
+                : null;
+
+            if ($declared_type !== null) {
+                return array_values($declared_type->getAtomicTypes());
+            }
 
             if (is_string($static_class) || $self_class) {
                 $return_type = $return_type->replaceClassLike(
@@ -1592,10 +1601,22 @@ final class TypeExpander
             $throw_on_unresolvable_constant,
         );
 
+        if ($evaluate_class_constants
+            && self::hasLateStaticConstant(
+                $codebase,
+                $return_type->conditional_type,
+                $self_class,
+                $static_class_type,
+                $final,
+            )
+        ) {
+            $return_type = $return_type->setIsConditionWidened();
+        }
+
         if ($evaluate_conditional_types) {
             $assertion = null;
 
-            if ($return_type->conditional_type->isSingleAtomic()) {
+            if (!$return_type->is_condition_widened && $return_type->conditional_type->isSingleAtomic()) {
                 foreach ($return_type->conditional_type->getAtomicTypes() as $condition_atomic_type) {
                     $candidate = self::expandAtomic(
                         $codebase,
@@ -1801,6 +1822,63 @@ final class TypeExpander
             ),
         );
         return [$return_type];
+    }
+
+    /**
+     * Whether expanding $type widens a `static::NAME` it has to the declared type of the constant: what is of the
+     * expanded type may then not be of $type
+     */
+    public static function hasLateStaticConstant(
+        Codebase $codebase,
+        Union $type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        bool $final,
+    ): bool {
+        $collector = new StaticConstantCollector();
+        $collector->traverse($type);
+
+        return array_any(
+            $collector->getConstants(),
+            static fn(TClassConstant $constant): bool => self::getLateStaticConstantType(
+                $codebase,
+                $constant,
+                $self_class,
+                $static_class_type,
+                $final,
+            ) !== null,
+        );
+    }
+
+    /**
+     * The declared type of $constant if it is a `static::NAME` that a subclass of the class `static` stands for may
+     * override, null otherwise
+     */
+    private static function getLateStaticConstantType(
+        Codebase $codebase,
+        TClassConstant $constant,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        bool $final,
+    ): ?Union {
+        if (strtolower($constant->fq_classlike_name) !== 'static') {
+            return null;
+        }
+
+        $is_exact_class = $static_class_type instanceof TNamedObject
+            // `new static()` is of a definite class too, but not of a known one
+            ? $static_class_type->definite_class && !$static_class_type->is_static
+            : $final && is_string($static_class_type);
+
+        $static_class = match (true) {
+            $static_class_type instanceof TNamedObject => $static_class_type->value,
+            is_string($static_class_type) => $static_class_type,
+            default => $self_class,
+        };
+
+        return $is_exact_class || $static_class === null
+            ? null
+            : ClassConstAnalyzer::getDeclaredTypeOfOverridableConstant($codebase, $static_class, $constant->const_name);
     }
 
     /**
