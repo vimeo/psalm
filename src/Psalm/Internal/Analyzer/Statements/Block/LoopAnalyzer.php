@@ -1178,6 +1178,14 @@ final class LoopAnalyzer
             $statements_analyzer,
         );
 
+        self::keepReferencesReleasedOnEveryPath(
+            $loop_parent_context,
+            $continue_context,
+            $loop_scope,
+            $pre_conditions,
+            $always_enters_loop,
+        );
+
         return null;
     }
 
@@ -1243,6 +1251,42 @@ final class LoopAnalyzer
                 $loop_scope->null_array_offsets_read_at_jumps,
             );
         }
+    }
+
+    /**
+     * After the loop, a reference was released only if it was released at the end of the body, at every `break` and
+     * `continue`, and before the loop unless it is always entered
+     *
+     * @param list<PhpParser\Node\Expr> $pre_conditions
+     */
+    private static function keepReferencesReleasedOnEveryPath(
+        Context $loop_parent_context,
+        Context $continue_context,
+        LoopScope $loop_scope,
+        array $pre_conditions,
+        bool $always_enters_loop,
+    ): void {
+        $released_references = $loop_scope->released_references_at_jumps;
+
+        if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+            $released_references = $released_references === null
+                ? $continue_context->released_references
+                : array_intersect_key($released_references, $continue_context->released_references);
+        }
+
+        $released_references ??= [];
+
+        if (!$always_enters_loop) {
+            $released_references = array_intersect_key(
+                $released_references,
+                $loop_parent_context->released_references,
+            );
+        }
+
+        // the conditions run once more after the last iteration
+        $loop_parent_context->keepReferencesReleasedOnEveryPath(
+            Context::withoutReferencesReboundIn($released_references, $pre_conditions),
+        );
     }
 
     /**
@@ -1395,6 +1439,16 @@ final class LoopAnalyzer
                 $stmt instanceof PhpParser\Node\Stmt\For_ ? array_slice($pre_conditions, -1) : $pre_conditions,
                 $entry_vars_in_scope,
             );
+
+        if ($always_enters_loop) {
+            self::keepReferencesReleasedOnEveryPath(
+                $context,
+                $inner_loop_context,
+                $loop_scope,
+                $pre_conditions,
+                true,
+            );
+        }
 
         $can_leave_loop = !$while_true
             || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true);
