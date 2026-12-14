@@ -190,7 +190,7 @@ final class Clause implements Stringable
             return '!~' . $assertion->type->getAssertionString();
         }
 
-        if (($assertion instanceof InArray || $assertion instanceof NotInArray) && $assertion->haystack !== null) {
+        if ($assertion instanceof InArray || $assertion instanceof NotInArray) {
             return (string) new ($assertion::class)($assertion->type);
         }
 

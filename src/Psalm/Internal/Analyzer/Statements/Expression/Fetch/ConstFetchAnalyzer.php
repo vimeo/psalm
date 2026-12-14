@@ -29,8 +29,11 @@ use Psalm\Issue\ReservedWord;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Union;
+use WeakMap;
 
 use function array_change_key_case;
 use function array_key_exists;
@@ -53,6 +56,9 @@ final class ConstFetchAnalyzer
 {
     /** @var ?array<string, int> */
     private static ?array $constant_introductions = null;
+
+    /** @var ?WeakMap<ClassLikeStorage, list<PhpParser\Node\Stmt>> */
+    private static ?WeakMap $initialized_members = null;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -129,8 +135,11 @@ final class ConstFetchAnalyzer
                     );
                 }
 
-                // an unqualified name falls back to the global constant
-                $global_const_name = $is_unqualified ? $const_name : $fq_const_name;
+                // an unqualified name falls back to the global constant when the namespace has none of that name
+                $falls_back = $is_unqualified
+                    && ($fq_const_name === $const_name
+                        || self::getConstType($statements_analyzer, $fq_const_name, true, $context) === null);
+                $global_const_name = $falls_back ? $const_name : $fq_const_name;
                 $deprecation_message = $const_type && !str_contains($global_const_name, '\\')
                     ? PhpDeprecations::getConstantMessage($global_const_name)
                     : null;
@@ -139,7 +148,7 @@ final class ConstFetchAnalyzer
                     ? self::getDeprecatedName(
                         $statements_analyzer,
                         $fq_const_name,
-                        $is_unqualified,
+                        $falls_back,
                     )
                     : null;
                 if ($deprecated_name !== null) {
@@ -209,9 +218,12 @@ final class ConstFetchAnalyzer
         if ($fq_name === null && $namespace !== '' && !$fetch->name->isFullyQualified()) {
             $fq_name = $namespace . '\\' . $name;
 
-            // an unqualified name falls back to the global constant while the namespace has none
+            // an unqualified name falls back to the global constant while the namespace has none (only one the file
+            // declares matters)
             if ($fetch->name->isUnqualified() && !isset($declared[strtolower($fq_name)])) {
-                $fq_name = self::isDeclaredInCode($codebase, $fq_name) ? null : $name;
+                $fq_name = isset($declared[strtolower($name)]) && !self::isDeclaredInCode($codebase, $fq_name)
+                    ? $name
+                    : null;
             } elseif ($fetch->name->isUnqualified() && !isset($declared[strtolower($name)])
                 && (self::getGlobalConstType($codebase, $name, $name) || self::isDeclaredInCode($codebase, $name))
             ) {
@@ -319,14 +331,9 @@ final class ConstFetchAnalyzer
 
         $storage = $codebase->classlike_storage_provider->get($fq_class_name);
         $const_name = $storage->is_enum ? null : $const_name;
-        $class = (new NodeFinder())->findFirst(
-            $codebase->getStatementsForFile($location->file_path),
-            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\ClassLike
-                && $node->getStartFilePos() === $location->raw_file_start,
-        );
         $initializers = [];
 
-        foreach ($class instanceof PhpParser\Node\Stmt\ClassLike ? $class->stmts : [] as $class_stmt) {
+        foreach (self::getInitializedMembers($codebase, $storage, $location) as $class_stmt) {
             if ($class_stmt instanceof PhpParser\Node\Stmt\ClassConst) {
                 foreach ($class_stmt->consts as $const) {
                     if ($const_name === null || $const->name->name === $const_name) {
@@ -369,6 +376,53 @@ final class ConstFetchAnalyzer
         foreach ($fetches as $fetch) {
             self::checkDeclaredLater($statements_analyzer, $context, $fetch, $stmt, $aliases, "class $storage->name");
         }
+    }
+
+    /**
+     * The constants, enum cases, properties and constructor (without its body) of a class, found once per class:
+     * finding the class in the statements of its file costs much more than checking them, at each of its uses
+     *
+     * @return list<PhpParser\Node\Stmt>
+     */
+    private static function getInitializedMembers(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        CodeLocation $location,
+    ): array {
+        self::$initialized_members ??= new WeakMap();
+        $memoized = self::$initialized_members[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
+        $class = (new NodeFinder())->findFirst(
+            $codebase->getStatementsForFile($location->file_path),
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\ClassLike
+                && $node->getStartFilePos() === $location->raw_file_start,
+        );
+        $members = [];
+
+        foreach ($class instanceof PhpParser\Node\Stmt\ClassLike ? $class->stmts : [] as $class_stmt) {
+            if ($class_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                if ($class_stmt->name->toLowerString() !== '__construct') {
+                    continue;
+                }
+
+                // the cache would otherwise keep the body alive
+                $class_stmt = clone $class_stmt;
+                $class_stmt->stmts = null;
+            } elseif (!$class_stmt instanceof PhpParser\Node\Stmt\ClassConst
+                && !$class_stmt instanceof PhpParser\Node\Stmt\EnumCase
+                && !$class_stmt instanceof PhpParser\Node\Stmt\Property
+            ) {
+                continue;
+            }
+
+            $members[] = $class_stmt;
+        }
+
+        return self::$initialized_members[$storage] = $members;
     }
 
     /**
@@ -569,13 +623,42 @@ final class ConstFetchAnalyzer
                 case 'PHP_EOL':
                     return Type::getSingleLetter();
 
+                case 'DEFAULT_INCLUDE_PATH':
+                case 'GD_VERSION':
+                case 'GMP_MPIR_VERSION':
+                case 'GMP_VERSION':
+                case 'ICONV_IMPL':
+                case 'ICONV_VERSION':
+                case 'INTL_ICU_DATA_VERSION':
+                case 'INTL_ICU_VERSION':
+                case 'LIBENCHANT_VERSION':
+                case 'LIBEXSLT_DOTTED_VERSION':
+                case 'LIBXML_DOTTED_VERSION':
+                case 'LIBXML_LOADED_VERSION':
+                case 'LIBXSLT_DOTTED_VERSION':
+                case 'MB_ONIGURUMA_VERSION':
+                case 'ODBC_TYPE':
+                case 'OPENSSL_VERSION_TEXT':
+                case 'PASSWORD_ARGON2_PROVIDER':
+                case 'PCRE_VERSION':
+                case 'PGSQL_LIBPQ_VERSION':
+                case 'PGSQL_LIBPQ_VERSION_STR':
+                case 'PHP_BUILD_DATE':
+                case 'PHP_SHLIB_SUFFIX':
                 case 'PHP_VERSION':
+                case 'READLINE_LIB':
+                case 'SODIUM_LIBRARY_VERSION':
+                case 'XML_SAX_IMPL':
+                case 'ZEND_VM_KIND':
+                case 'ZLIB_VERSION':
                     return Type::getNonEmptyString();
 
+                case 'GD_EXTRA_VERSION':
                 case 'PEAR_EXTENSION_DIR':
                 case 'PEAR_INSTALL_DIR':
                 case 'PHP_BINARY':
                 case 'PHP_BINDIR':
+                case 'PHP_BUILD_PROVIDER':
                 case 'PHP_CONFIG_FILE_PATH':
                 case 'PHP_CONFIG_FILE_SCAN_DIR':
                 case 'PHP_DATADIR':
@@ -588,6 +671,7 @@ final class ConstFetchAnalyzer
                 case 'PHP_OS_FAMILY':
                 case 'PHP_PREFIX':
                 case 'PHP_SAPI':
+                case 'PHP_SBINDIR':
                 case 'PHP_SYSCONFDIR':
                     return Type::getString();
 
@@ -597,8 +681,15 @@ final class ConstFetchAnalyzer
                 case 'PHP_FLOAT_DIG':
                     return Type::getInt();
 
+                // 32 or 64 bit
                 case 'PHP_INT_MIN':
-                    return Type::getIntRange(null, -1);
+                    return Type::getIntRange(null, -2_147_483_648);
+
+                case 'PHP_INT_MAX':
+                    return Type::getIntRange(2_147_483_647, null);
+
+                case 'PHP_INT_SIZE':
+                    return new Union([new TLiteralInt(4), new TLiteralInt(8)]);
 
                 case 'PHP_DEBUG':
                 case 'PHP_ZTS':
@@ -606,10 +697,41 @@ final class ConstFetchAnalyzer
                         ? Type::getBool()
                         : Type::getIntRange(0, 1);
 
-                case 'PHP_INT_MAX':
-                case 'PHP_INT_SIZE':
+                case 'GD_BUNDLED':
+                    return Type::getIntRange(0, 1);
+
+                case 'MYSQLI_IS_MARIADB':
+                case 'PCRE_JIT_SUPPORT':
+                case 'ZEND_DEBUG_BUILD':
+                case 'ZEND_THREAD_SAFE':
+                    return Type::getBool();
+
+                case 'GD_MAJOR_VERSION':
+                case 'GD_MINOR_VERSION':
+                case 'GD_RELEASE_VERSION':
+                case 'PCRE_VERSION_MAJOR':
+                case 'PCRE_VERSION_MINOR':
+                case 'PHP_WINDOWS_VERSION_BUILD':
+                case 'PHP_WINDOWS_VERSION_MAJOR':
+                case 'PHP_WINDOWS_VERSION_MINOR':
+                case 'PHP_WINDOWS_VERSION_PLATFORM':
+                case 'PHP_WINDOWS_VERSION_PRODUCTTYPE':
+                case 'PHP_WINDOWS_VERSION_SP_MAJOR':
+                case 'PHP_WINDOWS_VERSION_SP_MINOR':
+                case 'PHP_WINDOWS_VERSION_SUITEMASK':
+                case 'SODIUM_LIBRARY_MAJOR_VERSION':
+                case 'SODIUM_LIBRARY_MINOR_VERSION':
+                    return Type::getIntRange(0, null);
+
+                case 'CURLVERSION_NOW':
+                case 'LIBEXSLT_VERSION':
+                case 'LIBXML_VERSION':
+                case 'LIBXSLT_VERSION':
+                case 'OPENSSL_VERSION_NUMBER':
+                case 'PHP_FD_SETSIZE':
                 case 'PHP_MAXPATHLEN':
                 case 'PHP_VERSION_ID':
+                case 'ZLIB_VERNUM':
                     return Type::getIntRange(1, null);
 
                 case 'PHP_FLOAT_EPSILON':

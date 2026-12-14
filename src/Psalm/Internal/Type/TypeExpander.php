@@ -78,6 +78,7 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use ReflectionProperty;
+use WeakMap;
 
 use function array_all;
 use function array_any;
@@ -135,6 +136,21 @@ final class TypeExpander
         TClosedResource::class => true,
         TObject::class => true,
     ];
+
+    /**
+     * The unions whose types combining leaves as they are
+     *
+     * @var ?WeakMap<Union, true>
+     */
+    private static ?WeakMap $combined = null;
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$combined = null;
+    }
 
     /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
@@ -204,8 +220,16 @@ final class TypeExpander
 
         // combining can still simplify the parts, e.g. drop a subclass of another class of the union
         if (!$changed && count($new_return_type_parts) > 1) {
-            $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
-            $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
+            self::$combined ??= new WeakMap();
+
+            if (!isset(self::$combined[$return_type])) {
+                $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
+                $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
+
+                if (!$changed) {
+                    self::$combined[$return_type] = true;
+                }
+            }
         }
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
@@ -784,7 +808,7 @@ final class TypeExpander
                 $potential_ints[] = $new_value_type->value;
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
+            return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntMaskOf) {
@@ -835,7 +859,7 @@ final class TypeExpander
                 return [new TInt()];
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints, $return_type->from_docblock);
+            return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntersection) {
@@ -1062,7 +1086,7 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
                 $return_type = $expanded instanceof TKeyedArray
-                    ? $expanded->setIsCallable($return_type->is_callable)
+                    ? $expanded->keepFlagsOf($return_type)
                     : $expanded;
             }
         }

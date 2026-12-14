@@ -758,6 +758,27 @@ final class TraitTest extends TestCase
                     (new Plain)->overridden();
                     (new Narrowing)->exposed();',
             ],
+            'docblockOfATraitMethodLeftOutByInsteadofIsNotReported' => [
+                'code' => '<?php
+                    trait A {
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    trait B {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use A, B {
+                            A::run insteadof B;
+                        }
+                    }',
+            ],
             'insteadofPicksTheTraitListedSecond' => [
                 'code' => <<<'PHP'
                     <?php
@@ -1188,6 +1209,234 @@ final class TraitTest extends TestCase
                             $this->foo();
                         }
                     }',
+            ],
+            'privateImplementationOfAnAbstractProtectedTraitMethod' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected static function schedule(int $id): void;
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            self::schedule(1);
+                            $this->close();
+                        }
+                    }
+
+                    final class Response {
+                        use Loop;
+
+                        private static function schedule(int $id): void {
+                            echo $id;
+                        }
+
+                        private function close(): void {
+                            echo "closed";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractProtectedTraitMethodBeforePhp8' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    final class Response {
+                        use Loop;
+
+                        private function close(): void {}
+                    }',
+            ],
+            'protectedImplementationOfAnAbstractPublicTraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function foo(): void;
+                    }
+
+                    class A {
+                        use T;
+
+                        protected function foo(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractMethodOfANestedTrait' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Nested {
+                        use Loop;
+                    }
+
+                    final class Response {
+                        use Nested;
+
+                        private function close(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitUsingIt' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Closer {
+                        use Loop;
+
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Closer;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInAnotherTrait' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Closer, Loop;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementationOfAnAbstractTraitMethodImportedAsPrivate' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Closer {
+                        public function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close as private;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'inheritedProtectedImplementationOfAnAbstractPublicTraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function foo(): void;
+                    }
+
+                    class A {
+                        protected function foo(): void {}
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateMethodInAChildOfAClassWithAPrivateImplementationOfAnAbstractTraitMethod' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    class A {
+                        use Loop;
+
+                        private function close(): void {}
+                    }
+
+                    class B extends A {
+                        private function close(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedBeforeInANestedTraitBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    trait Nested {
+                        use Closer, Loop;
+                    }
+
+                    final class Response {
+                        use Nested;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodExcludedWithInsteadofBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close insteadof Loop;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'instanceOfTraitUser' => [
                 'code' => '<?php
@@ -3129,6 +3378,42 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'docblockOfAnAbstractTraitMethodIsChecked' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-taint-sink html $nope */
+                        abstract public function run(string $s): string;
+                    }
+
+                    final class U {
+                        use T;
+
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-sink names $nope, which is not a parameter in docblock for T::run',
+            ],
+            'docblockOfATraitMethodTheUsingClassOverridesIsChecked' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use T;
+
+                        public function run(string $s): string {
+                            return strtoupper($s);
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-sink names $nope, which is not a parameter in docblock for T::run',
+            ],
             'dontReportImplementerErrorOnAbstractTraitMethodTwice' => [
                 'code' => '<?php
                     trait B {
@@ -3144,6 +3429,234 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+            ],
+            'privateOverrideOfAnAbstractTraitMethodOfTheParent' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    abstract class A {
+                        use Loop;
+                    }
+
+                    class B extends A {
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method B::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAbstractTraitMethodOfTheParentUsingTheTraitAgain' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    abstract class A {
+                        use Loop;
+                    }
+
+                    class B extends A {
+                        use Loop;
+
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method B::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAbstractTraitMethodOfTheGrandparent' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    abstract class A {
+                        use Loop;
+                    }
+
+                    abstract class B extends A {}
+
+                    class C extends B {
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method C::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfATraitMethodOfTheParent' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        private function foo(): void {}
+                    }',
+                'error_message' => 'Method B::foo has different access level than T::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfTheParentImplementationOfAnAbstractTraitMethod' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    class A {
+                        use Loop;
+
+                        protected function close(): void {}
+                    }
+
+                    class B extends A {
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method B::close has different access level than A::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedAfterBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer;
+                    }',
+                'error_message' => 'Method Response::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'implementationOfAnAbstractTraitMethodImportedAsPrivateBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        public function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close as private;
+                        }
+                    }',
+                'error_message' => 'Method Closer::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'privateOverrideOfAnAliasedTraitMethodOfTheParentOverridingTheOriginal' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as bar;
+                        }
+
+                        protected function foo(): void {}
+                    }
+
+                    class B extends A {
+                        private function bar(): void {}
+                    }',
+                'error_message' => 'Method B::bar has different access level than T::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAliasedTraitMethodOfTheParentExcludingTheOriginal' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    trait U {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T, U {
+                            T::foo insteadof U;
+                            U::foo as bar;
+                        }
+                    }
+
+                    class B extends A {
+                        private function bar(): void {}
+                    }',
+                'error_message' => 'Method B::bar has different access level than U::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedAfterInANestedTraitBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    trait Nested {
+                        use Loop, Closer;
+                    }
+
+                    final class Response {
+                        use Nested;
+                    }',
+                'error_message' => 'Method Response::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodImportedAsAnAliasBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function shut(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::shut as close;
+                        }
+                    }',
+                'error_message' => 'Method Response::shut has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'missingTraitPropertyType' => [
                 'code' => '<?php

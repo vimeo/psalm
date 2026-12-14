@@ -468,6 +468,10 @@ final class NamedFunctionCallHandler
             return;
         }
 
+        if ($function_id === 'get_defined_vars') {
+            $statements_analyzer->markVariablesInScopeUsed($context);
+        }
+
         if ($function_id === 'func_get_args') {
             $source = $statements_analyzer->getSource();
 
@@ -482,8 +486,6 @@ final class NamedFunctionCallHandler
                     }
                 }
             }
-
-            return;
         }
 
         if ($function_id === 'var_dump'

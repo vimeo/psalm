@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -44,12 +49,104 @@ final class ScopeTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerVarThisOfAClassThatDoesNotExist')]
+    public function testVarThisOfAClassThatDoesNotExist(string $type, string $statement, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Known {
+                    public function known(): void;
+                }
+
+                final class Page {
+                    public function render(): void {
+                        /** @var ' . $type . ' $this */
+                        ' . $statement . '
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVarThisOfAClassThatDoesNotExist(): iterable
+    {
+        $reported = ['UndefinedDocblockClass:8', 'UndefinedDocblockClass:9'];
+
+        yield 'methodCall' => ['UnknownTemplate', '$this->header();', $reported];
+        yield 'callOfAMethodNamedByAVariable' => ['UnknownTemplate', '$name = "header"; $this->$name();', $reported];
+        yield 'arrayAccess' => ['UnknownTemplate', '$this["header"] = 1;', $reported];
+        yield 'methodCallOnAUnion' => ['Known|UnknownTemplate', '$this->known();', $reported];
+        yield 'methodCallOnAnIntersection' => ['UnknownTemplate&Known', '$this->known();', $reported];
+        yield 'methodCallOnAKnownClass' => ['Known', '$this->known();', []];
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueIsDefined' => [
+                'code' => '<?php
+                    foreach ([\'key1\' => \'v1\', \'key2\' => \'v2\'] as $k => $_) {
+                        if ($k === \'key1\') {
+                            $result = \'a\';
+                        } else if ($k === \'key2\') {
+                            $result = \'b\';
+                        }
+                        echo $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'variableAfterAnElseifChainMatchingEveryValueHasOnlyTheTypesOfItsBranches' => [
+                'code' => '<?php
+                    $i = rand(-5, 5);
+                    $x = 0;
+                    if ($i > 0) {
+                        $x = 1;
+                    } elseif ($i <= 0) {
+                        $x = 2;
+                    }',
+                'assertions' => [
+                    '$x===' => '1|2',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'variableAssignedInTheBranchesOfAnElseifChainMatchingEveryValueThatDoNotLeaveIsDefined' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b === true) {
+                            $v = 1;
+                        } elseif ($b === false) {
+                            return 0;
+                        }
+
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'variableUnsetInABranchThatDoesNotReachTheCodeAfterIsDefined' => [
                 'code' => '<?php
                     function reassigned(bool $c): int {
@@ -620,6 +717,34 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueOfADocblockTypeIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param \'a\'|\'b\' $s */
+                    function f(string $s): int {
+                        if ($s === \'a\') {
+                            $y = 1;
+                        } elseif ($s === \'b\') {
+                            $y = 2;
+                        }
+
+                        return $y;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'variableAssignedInEveryBranchOfAnElseifChainNotMatchingEveryValueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 0) {
+                            $y = 1;
+                        } elseif ($i < 0) {
+                            $y = 2;
+                        }
+
+                        return $y;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'varOfAnAssignedClosureNamesAClassThatDoesNotExist' => [
                 'code' => '<?php
                     /** @var No\Such\Thing|Closure $f */
@@ -742,7 +867,7 @@ final class ScopeTest extends TestCase
                     }
 
                     echo $array;',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined global '
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Possibly undefined global '
                     . 'variable $array, first seen on line 3',
             ],
             'invalidGlobal' => [

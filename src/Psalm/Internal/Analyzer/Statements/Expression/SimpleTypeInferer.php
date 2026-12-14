@@ -296,15 +296,7 @@ final class SimpleTypeInferer
                 $fq_classlike_name,
             );
 
-            if ($stmt_expr_type === null) {
-                return null;
-            } elseif ($stmt_expr_type->isAlwaysFalsy()) {
-                return Type::getTrue();
-            } elseif ($stmt_expr_type->isAlwaysTruthy()) {
-                return Type::getFalse();
-            } else {
-                return Type::getBool();
-            }
+            return $stmt_expr_type === null ? null : CastAnalyzer::getBoolCastType($stmt_expr_type, true);
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
@@ -474,7 +466,15 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Bool_) {
-            return Type::getBool();
+            return CastAnalyzer::getBoolCastType(self::infer(
+                $codebase,
+                $nodes,
+                $stmt->expr,
+                $aliases,
+                $file_source,
+                $existing_class_constants,
+                $fq_classlike_name,
+            ));
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\String_) {

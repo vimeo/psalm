@@ -548,6 +548,21 @@ return array (
         'before_needle=' => 'bool',
       ),
     ),
+    'xml_parser_get_option' => 
+    array (
+      'old' => 
+      array (
+        0 => 'int|string',
+        'parser' => 'XMLParser',
+        'option' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'bool|int|string',
+        'parser' => 'XMLParser',
+        'option' => 'int',
+      ),
+    ),
   ),
   'removed' => 
   array (

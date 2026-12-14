@@ -83,7 +83,6 @@ use function count;
 use function in_array;
 use function ltrim;
 use function preg_match;
-use function str_contains;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -94,9 +93,15 @@ use function substr;
 final class ExpressionAnalyzer
 {
     /**
-     * The attribute that carries the docblock in front of an argument to the argument's expression
+     * The attribute that carries a docblock suppressing issues in front of an argument to the argument's expression
      */
     public const ARGUMENT_DOCBLOCK_ATTRIBUTE = 'psalm-argument-docblock';
+
+    /**
+     * Whether an expression was given the attribute in this process. It is never reset, as the attribute stays on the
+     * expression, which may be analysed again.
+     */
+    public static bool $has_argument_docblocks = false;
 
     /**
      * @param bool $assigned_to_reference This is set to true when the expression being analyzed
@@ -125,7 +130,9 @@ final class ExpressionAnalyzer
             return false;
         }
 
-        $suppressed_issues = $from_stmt === null ? self::addDocblockSuppressions($statements_analyzer, $stmt) : [];
+        $suppressed_issues = self::$has_argument_docblocks && $from_stmt === null
+            ? self::addDocblockSuppressions($statements_analyzer, $stmt)
+            : [];
 
         $if_body_context = $context->if_body_context;
 
@@ -171,7 +178,7 @@ final class ExpressionAnalyzer
         if (($stmt instanceof PhpParser\Node\Expr\Array_
                 || $stmt instanceof PhpParser\Node\Scalar\String_
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-            && $codebase->code_use_graph->record_edges
+            && $codebase->code_use_graph->recordsEdges()
         ) {
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
@@ -758,7 +765,7 @@ final class ExpressionAnalyzer
     ): array {
         $docblock = $stmt->getAttribute(self::ARGUMENT_DOCBLOCK_ATTRIBUTE);
 
-        if (!$docblock instanceof PhpParser\Comment\Doc || !str_contains($docblock->getText(), 'psalm-suppress')) {
+        if (!$docblock instanceof PhpParser\Comment\Doc) {
             return [];
         }
 
