@@ -311,16 +311,7 @@ final class ReturnAnalyzer
         ) {
             self::analyzeReturnInTraitMethod($statements_analyzer, $stmt, $stmt_type, $context);
         } elseif ($source instanceof FunctionLikeAnalyzer) {
-            // a finally block runs before the function-like is left: what it changes is added to these variables
-            if ($context->finally_scope !== null) {
-                $context->finally_scope->returns[] = [
-                    $source,
-                    $context->vars_in_scope,
-                    $context->vars_possibly_in_scope,
-                ];
-            } else {
-                $source->addReturnTypes($context);
-            }
+            $source->addReturnTypes($context);
 
             $source->examineParamTypes($statements_analyzer, $context, $codebase, $stmt);
 

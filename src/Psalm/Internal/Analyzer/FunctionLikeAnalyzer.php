@@ -46,6 +46,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
+use Psalm\Internal\Scope\PendingReturn;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -268,7 +269,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * inferred without those, and `--alter` adds the `_` (param name => paths =>
      * true, {@see PurityWildcardPaths}).
      *
-     * @var array<string, array<string, bool>>
+     * @var array<string, array<string, true>>
      */
     public array $purity_wildcard_candidates = [];
 
@@ -285,7 +286,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      * The variables the body may assign, lazily computed (variable name => true), besides the
      * value variables of foreach loops, which are in $foreach_values.
      *
-     * @var array<string, bool>|null
+     * @var array<string, true>|null
      */
     private ?array $reassigned_params = null;
 
@@ -3393,13 +3394,37 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Adds return types for the given function
+     * Adds return types for the given function. A finally block runs before the function-like is left: what it
+     * changes is added to these variables once it was analyzed.
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props
      */
     public function addReturnTypes(Context $context): void
     {
+        if ($context->finally_scope !== null) {
+            $context->finally_scope->returns[] = new PendingReturn(
+                $this,
+                null,
+                $context->vars_in_scope,
+                $context->vars_possibly_in_scope,
+            );
+
+            return;
+        }
+
         $this->addReturnVars($context->vars_in_scope, $context->vars_possibly_in_scope);
+    }
+
+    /**
+     * The variables at the returns of an earlier analysis of the body are not those of the next one: it may follow
+     * calls the earlier one did not
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetReturnVars(): void
+    {
+        $this->return_vars_in_scope = [];
+        $this->return_vars_possibly_in_scope = [];
     }
 
     /**

@@ -4752,6 +4752,106 @@ final class PropertyTypeTest extends TestCase
 
                     final class Plain extends Command {}',
             ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    final class Conditional {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorThatReturnsInACatch' => [
+                'code' => '<?php
+                    final class InACatch {
+                        public string $p;
+
+                        public function __construct() {
+                            try {
+                                $this->risky();
+                            } catch (\Exception $e) {
+                                return;
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function risky(): void {}
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorThatReturnsInANestedTry' => [
+                'code' => '<?php
+                    final class Nested {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                try {
+                                    if ($b) {
+                                        return;
+                                    }
+                                } finally {
+                                    echo "inner";
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfAnAbstractParentConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class ParentWithFinally {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }
+
+                    final class ChildOfParentWithFinally extends ParentWithFinally {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyInitialisedByAMethodCalledInFinallyOfConstructorWithoutAReturn' => [
                 'code' => '<?php
                     abstract class Command {
