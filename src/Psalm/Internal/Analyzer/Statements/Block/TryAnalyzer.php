@@ -40,7 +40,6 @@ use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
-use function str_starts_with;
 use function strpbrk;
 use function strpos;
 use function strtolower;
@@ -773,23 +772,16 @@ final class TryAnalyzer
                 $context->intersectReleasedReferences($finally_context);
                 $context->removeClausesOfVarsChangedIn($finally_context);
 
-                $context->constructor_exits?->applyFinally(
-                    $try_context->finally_scope,
-                    $finally_context->vars_in_scope,
-                    $finally_context->assigned_var_ids,
-                );
-
-                foreach ($try_context->finally_scope->returns as [$return_source, $return_vars, $return_possibly]) {
-                    foreach ($finally_context->assigned_var_ids as $var_id => $_) {
-                        if (str_starts_with($var_id, '$this->') && isset($finally_context->vars_in_scope[$var_id])) {
-                            $return_vars[$var_id] = $finally_context->vars_in_scope[$var_id];
-                        }
-                    }
+                foreach ($try_context->finally_scope->returns as $pending_return) {
+                    $pending_return = $pending_return->afterFinally(
+                        $finally_context->vars_in_scope,
+                        $finally_context->assigned_var_ids,
+                    );
 
                     if ($context->finally_scope !== null) {
-                        $context->finally_scope->returns[] = [$return_source, $return_vars, $return_possibly];
+                        $context->finally_scope->returns[] = $pending_return;
                     } else {
-                        $return_source->addReturnVars($return_vars, $return_possibly);
+                        $pending_return->record();
                     }
                 }
 
