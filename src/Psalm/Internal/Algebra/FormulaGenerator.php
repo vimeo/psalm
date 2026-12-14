@@ -292,6 +292,8 @@ final class FormulaGenerator
                 if ($compared_bool[1]
                     && $compared_bool[0] instanceof PhpParser\Node\Expr\CallLike
                     && count(self::getNodeData($source)?->getIfTrueAssertions($compared_bool[0]) ?? []) > 1
+                    // a call that is always true is compared with false for nothing: the comparison reports it
+                    && !self::getNodeData($source)?->getType($compared_bool[0])?->isTrue()
                 ) {
                     return self::getFormula(
                         $conditional_object_id,
@@ -508,6 +510,21 @@ final class FormulaGenerator
                 );
 
                 if ($assigned_call_clauses !== null) {
+                    // what the call asserts of the previous value of the variable it overwrites says nothing of the
+                    // value it holds after the assignment
+                    $assigned_ids = self::getAssignedTargetIds(
+                        $conditional->expr,
+                        $this_class_name,
+                        self::getNodeData($source),
+                    );
+
+                    if ($assigned_ids) {
+                        $assigned_call_clauses = array_values(array_filter(
+                            $assigned_call_clauses,
+                            static fn(Clause $clause): bool => !self::mentionsAnyAssigned($clause, $assigned_ids),
+                        ));
+                    }
+
                     $falsy = new Falsy();
                     $assigned_call_clauses[] = new Clause(
                         [$assigned_var_id => [(string) $falsy => $falsy]],
