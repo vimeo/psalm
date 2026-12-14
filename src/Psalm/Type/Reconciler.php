@@ -79,6 +79,7 @@ use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
@@ -2342,7 +2343,7 @@ class Reconciler
                     $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
                         || $existing_keys[$base_key]->possibly_missing_offset;
 
-                    $atomic_types = AtomicParts::splitIterables(
+                    $atomic_types = AtomicParts::splitIterablesAndCallables(
                         $existing_keys[$base_key]->getAtomicTypes(),
                         $codebase,
                     );
@@ -2357,7 +2358,10 @@ class Reconciler
                         if ($existing_key_type_part instanceof TTemplateParam) {
                             $atomic_types = array_merge(
                                 $atomic_types,
-                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
+                                AtomicParts::splitIterablesAndCallables(
+                                    $existing_key_type_part->as->getAtomicTypes(),
+                                    $codebase,
+                                ),
                             );
                             continue;
                         }
@@ -2423,6 +2427,14 @@ class Reconciler
                             return Type::getMixed($inside_loop);
                         } elseif ($existing_key_type_part instanceof TString) {
                             $new_base_type_candidate = Type::getString();
+                        } elseif ($existing_key_type_part instanceof TCallableObject
+                            && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
+                        ) {
+                            $has_object_array_access = true;
+
+                            unset($existing_keys[$new_base_key]);
+
+                            return null;
                         } elseif ($existing_key_type_part instanceof TNamedObject
                             && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
                         ) {
