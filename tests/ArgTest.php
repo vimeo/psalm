@@ -507,6 +507,20 @@ final class ArgTest extends TestCase
                         two(...$alwaysTwo);
                     }',
             ],
+            'unpackedUnionOfShapesLeavesTheDefaultOfAParameterNoShapeReaches' => [
+                'code' => '<?php
+                    function foo(int $a, int|string $b, int $c = 0): void {
+                        echo $a, $b, $c;
+                    }
+
+                    /** @param array{0: int, 1: string}|array{1: int, 2: string} $items */
+                    function run(array $items): void {
+                        foo(...$items);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'iterablePartOfAUnionForItsArrayAndTraversableForms' => [
                 'code' => '<?php
                     /** @param string|array<int>|Traversable<int> $x */
