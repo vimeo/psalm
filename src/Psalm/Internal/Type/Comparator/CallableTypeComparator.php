@@ -278,6 +278,9 @@ final class CallableTypeComparator
         return true;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function isKnownBuiltin(Codebase $codebase, string $callable_id): bool
     {
         if (!InternalCallMapHandler::inCallMap($callable_id)) {
