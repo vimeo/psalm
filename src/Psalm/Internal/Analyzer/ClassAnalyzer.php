@@ -470,15 +470,29 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                if ($this->analyzeTraitUse(
-                    $this->source->getAliases(),
+                $analyze_trait_use = function () use (
                     $stmt,
                     $project_analyzer,
                     $storage,
                     $class_context,
                     $global_context,
-                    $constructor_analyzer,
-                ) === false) {
+                    &$constructor_analyzer,
+                ): ?bool {
+                    return $this->analyzeTraitUse(
+                        $this->source->getAliases(),
+                        $stmt,
+                        $project_analyzer,
+                        $storage,
+                        $class_context,
+                        $global_context,
+                        $constructor_analyzer,
+                    );
+                };
+
+                if (($codebase->taint_flow_graph
+                    ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
+                    : $analyze_trait_use()) === false
+                ) {
                     return;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
