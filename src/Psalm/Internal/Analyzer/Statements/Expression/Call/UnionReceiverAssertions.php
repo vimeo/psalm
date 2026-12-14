@@ -79,6 +79,9 @@ final class UnionReceiverAssertions
 
     private bool $is_new_receiver = true;
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private function __construct(
         private readonly PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
         private readonly ?self $previous,
@@ -185,13 +188,13 @@ final class UnionReceiverAssertions
             $traverser->traverse($this->closures);
         }
 
-        IssueBuffer::startRecording(is_repeated: false);
+        IssueBuffer::startUnrepeatedRecording();
     }
 
     public function endArguments(StatementsAnalyzer $statements_analyzer): void
     {
         $recorded_issues = IssueBuffer::clearRecordingLevel();
-        IssueBuffer::stopRecording();
+        IssueBuffer::stopUnrepeatedRecording();
 
         // an intersection analyses them for the method of each of its members
         $issues = $this->is_new_receiver ? [] : array_pop($this->closure_issues) ?? [];
