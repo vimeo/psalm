@@ -256,6 +256,13 @@ final class SwitchAnalyzer
                 }
             }
 
+            // what only some of the cases assign is possibly undefined after the switch, as after an if with an else
+            foreach ($switch_scope->new_vars_assigned_by_some as $var_id => $type) {
+                if (!isset($context->vars_in_scope[$var_id]) && strpbrk($var_id, '[>:') === false) {
+                    $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+                }
+            }
+
             // every way through the switch assigns these, as the branches of an if with an else do
             $assigned_offset = (int) $stmt->getAttribute('startFilePos');
             $assigned_vars = [...($switch_scope->new_vars_in_scope ?? []), ...($switch_scope->redefined_vars ?? [])];
@@ -270,6 +277,12 @@ final class SwitchAnalyzer
             // a value may match no case, so what the cases assign is not defined after the switch, as after an if
             // without an else
             foreach ($switch_scope->new_vars_in_scope ?? [] as $var_id => $type) {
+                if (!isset($context->vars_in_scope[$var_id]) && strpbrk($var_id, '[>:') === false) {
+                    $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+                }
+            }
+
+            foreach ($switch_scope->new_vars_assigned_by_some as $var_id => $type) {
                 if (!isset($context->vars_in_scope[$var_id]) && strpbrk($var_id, '[>:') === false) {
                     $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
                 }

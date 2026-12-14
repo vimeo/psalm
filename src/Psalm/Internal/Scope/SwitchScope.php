@@ -21,6 +21,13 @@ final class SwitchScope
     public ?array $new_vars_in_scope = null;
 
     /**
+     * The variables new to the scope that some of the cases assign, with the union of what those cases give them
+     *
+     * @var array<string, Union>
+     */
+    public array $new_vars_assigned_by_some = [];
+
+    /**
      * Offsets some cases reaching the end know to be set and others not (e.g. by `isset()`): the type of the
      * array tells as much
      *

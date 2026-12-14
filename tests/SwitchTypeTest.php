@@ -1163,6 +1163,68 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyUndefinedVariable'],
             ],
+            'varAssignedInSomeCasesOfASwitchWithoutDefaultIsPossiblyUndefinedAfterItWithItsType' => [
+                'code' => '<?php
+                    function f(int $i, string $value): void {
+                        switch ($i) {
+                            case 1:
+                                $a = $value;
+                                break;
+
+                            case 2:
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $a? = string */
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
+            'varAssignedInSomeCasesOfASwitchWithoutDefaultHasTheUnionOfWhatTheCasesGiveIt' => [
+                'code' => '<?php
+                    function f(int $i, string $value): void {
+                        switch ($i) {
+                            case 1:
+                                $a = $value;
+                                break;
+
+                            case 2:
+                                $a = 5;
+                                break;
+
+                            case 3:
+                                break;
+
+                            case 4:
+                                $a = $value;
+                        }
+
+                        /** @psalm-check-type-exact $a? = 5|string */
+                        echo $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
+            'varAssignedInSomeCasesOfASwitchWithDefaultIsPossiblyUndefinedAfterItWithItsType' => [
+                'code' => '<?php
+                    function f(int $i, string $value): void {
+                        switch ($i) {
+                            case 1:
+                                $a = $value;
+                                break;
+
+                            default:
+                                $b = 1;
+                        }
+
+                        /** @psalm-check-type-exact $a? = string */
+                        /** @psalm-check-type-exact $b? = 1 */
+                        echo $a, $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+            ],
             'offsetOfAPropertyAssignedInACaseOfASwitchWithoutDefaultKeepsTheDeclaredShape' => [
                 'code' => '<?php
                     enum Fetch {

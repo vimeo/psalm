@@ -1141,6 +1141,13 @@ final class SwitchCaseAnalyzer
             ...$switch_scope->new_vars_possibly_in_scope,
         ];
 
+        foreach (array_diff_key($case_scope->break_vars, $context->vars_in_scope) as $var_id => $type) {
+            $switch_scope->new_vars_assigned_by_some[$var_id] = Type::combineUnionTypes(
+                $type,
+                $switch_scope->new_vars_assigned_by_some[$var_id] ?? null,
+            );
+        }
+
         if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
             $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
         } elseif ($switch_scope->new_vars_in_scope !== null) {
@@ -1321,6 +1328,13 @@ final class SwitchCaseAnalyzer
                         );
                     }
                 }
+            }
+
+            foreach (array_diff_key($case_context->vars_in_scope, $context->vars_in_scope) as $var_id => $type) {
+                $switch_scope->new_vars_assigned_by_some[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $switch_scope->new_vars_assigned_by_some[$var_id] ?? null,
+                );
             }
 
             if ($switch_scope->new_vars_in_scope === null) {
