@@ -3688,7 +3688,7 @@ final class ClassTemplateTest extends TestCase
                     $mapped = (new Box(rand(1, 9)))->map(fn(int $i): string => str_repeat("a", $i));',
                 'assertions' => [
                     '$labelled===' => 'Box<string>',
-                    '$mapped===' => 'Box<non-empty-string>',
+                    '$mapped===' => 'Box<`_2:non-empty-string>',
                 ],
                 'ignored_issues' => ['InvalidClass'],
                 'php_version' => '8.0',

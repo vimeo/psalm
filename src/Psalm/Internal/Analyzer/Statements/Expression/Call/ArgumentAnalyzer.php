@@ -606,7 +606,7 @@ final class ArgumentAnalyzer
             }
 
             if ($arg_value_type->hasArray()) {
-                $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray());
+                $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray(), $function_param);
                 $arg_value_type = self::analyzeUnpackedArrayArgument(
                     $statements_analyzer,
                     $cased_method_id,
@@ -1162,11 +1162,14 @@ final class ArgumentAnalyzer
      * A sealed shape with integer keys that is not a list passes its values in the order of the shape, whatever the
      * keys are, as the list of them. Optional items after the required ones are taken to be left out from the end, as
      * those of a list are; one before a required item leaves its position to the items after it.
+     * Each shape of a union gives its own positions, as `array{0: int, 1?: int}|array{0?: int, 1: int}` always has a
+     * first value.
      *
      * @psalm-capabilities read-props|write-this-props
      */
     private static function getPositionalShape(
         TKeyedArray|TArray|TClassStringMap $array,
+        FunctionLikeParameter $function_param,
     ): TKeyedArray|TArray|TClassStringMap {
         if (!$array instanceof TKeyedArray
             || $array->is_list
@@ -1174,6 +1177,31 @@ final class ArgumentAnalyzer
             || !array_all(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
         ) {
             return $array;
+        }
+
+        if ($array->hasDisjointMembers()) {
+            $positional_type = null;
+
+            foreach ($array->getDisjointMembers() as $member) {
+                $positional_type = Type::combineUnionTypes(
+                    $positional_type,
+                    new Union([self::getPositionalShape($member, $function_param)]),
+                );
+            }
+
+            $positional_array = $positional_type->getArray();
+
+            // a parameter that no shape of the union reaches has its default value
+            if ($function_param->is_optional) {
+                return $positional_array;
+            }
+
+            $merged_array = self::getPositionalShape($array->setDisjointShapes([]), $function_param);
+
+            // a required one is possibly undefined
+            return $positional_array instanceof TKeyedArray && $merged_array instanceof TKeyedArray
+                ? TKeyedArray::make($positional_array->properties + $merged_array->properties, null, null, true)
+                : $positional_array;
         }
 
         $properties = array_values($array->properties);
@@ -2471,6 +2499,51 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The type and taint flow of the element of an unpacked argument that a parameter takes, null if another unpacked
+     * argument can give the parameter its value
+     */
+    public static function getUnpackedArgumentElement(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $unpacked_expr,
+        Union $unpacked_type,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+        Context $context,
+    ): ?Union {
+        if ($unpacked_type->hasMixed()) {
+            $element_type = $unpacked_type;
+        } elseif ($unpacked_type->hasArray()) {
+            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray(), $function_param);
+            if ($unpacked_atomic_array instanceof TKeyedArray) {
+                $element_type = self::getUnpackedElementType(
+                    $statements_analyzer,
+                    $unpacked_atomic_array,
+                    $function_param,
+                    $unpacked_argument_offset,
+                );
+                if ($element_type === null) {
+                    return null;
+                }
+            } elseif ($unpacked_atomic_array instanceof TClassStringMap) {
+                $element_type = Type::getMixed();
+            } else {
+                $element_type = $unpacked_atomic_array->type_params[1];
+            }
+        } else {
+            $element_type = self::getIterableValueType($statements_analyzer->getCodebase(), $unpacked_type);
+        }
+
+        return self::addUnpackedElementFlow(
+            $statements_analyzer,
+            $unpacked_expr,
+            $element_type,
+            $function_param,
+            $unpacked_argument_offset,
+            $context,
+        );
+    }
+
+    /**
      * The type of the element of an unpacked argument a parameter takes, with a fetch of it from the argument unless it
      * has a flow of its own: an element of an array may be known only from what was given to the whole array, and one
      * of an object comes from iterating it
@@ -3370,7 +3443,8 @@ final class ArgumentAnalyzer
         }
 
         $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
-            ?? self::addDispatch(
+            // all the virtual calls go through what the first one adds
+            ?? InheritedMethodTaints::outsideOfBodies(static fn(): ?array => self::addDispatch(
                 $codebase,
                 $taint_flow_graph,
                 $dispatch_node,
@@ -3382,7 +3456,7 @@ final class ArgumentAnalyzer
                 $specialize_taint,
                 $variadic_argument_name,
                 $any_following,
-            );
+            ));
 
         if ($call_specialized_overrides === null) {
             return [];
@@ -3690,8 +3764,14 @@ final class ArgumentAnalyzer
                     }
                 }
 
+                // the result of a call the callable returns can still be widened, with the result of this call
                 $new_return_type = $atomic_type->return_type
-                    ? self::resolveTypeVariablesInUnion($atomic_type->return_type, $codebase, $changed)
+                    ? self::resolveTypeVariablesInUnion(
+                        $atomic_type->return_type,
+                        $codebase,
+                        $changed,
+                        from_call: false,
+                    )
                     : null;
 
                 $resolved_atomic_types[] = $atomic_type->replace($new_params, $new_return_type);
@@ -3744,8 +3824,13 @@ final class ArgumentAnalyzer
         Codebase $codebase,
         bool &$changed,
         bool $construction_site_only = true,
+        ?bool $from_call = null,
     ): Union {
-        $resolver = new TypeVariableResolver($codebase, construction_site_only: $construction_site_only);
+        $resolver = new TypeVariableResolver(
+            $codebase,
+            construction_site_only: $construction_site_only,
+            from_call: $from_call,
+        );
         $resolver->traverse($type);
 
         if ($resolver->resolved_a_variable) {
