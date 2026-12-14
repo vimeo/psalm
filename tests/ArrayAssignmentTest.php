@@ -1090,6 +1090,13 @@ final class ArrayAssignmentTest extends TestCase
                         return $arr;
                     }',
             ],
+            'unsetOfAnArrayOrAnArrayAccessOffsetIsNotAStringUnset' => [
+                'code' => '<?php
+                    /** @param array<string, array<int, int>> $a */
+                    function f(array $a, \ArrayAccess $o, ?array $n): void {
+                        unset($a["x"][0], $a["y"], $o[1], $n[2]);
+                    }',
+            ],
             'unsetInTheElseBranchOfACheckEmptiesTheArray' => [
                 'code' => '<?php
                     /** @var non-empty-array<string, int> $test */
@@ -2298,6 +2305,58 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess', 'MixedArrayAssignment', 'MixedAssignment'],
+            ],
+            'assignmentForgetsWhatWasKnownOfTheOffsetOfAnArrayAccess' => [
+                'code' => '<?php
+                    function step(): bool {
+                        return rand(0, 1) === 1;
+                    }
+
+                    /** @param ArrayObject<string, bool> $state */
+                    function object_(ArrayObject $state): void {
+                        if (!$state["done"]) {
+                            $state["done"] = step();
+
+                            if ($state["done"]) {
+                                echo "finished";
+                            }
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int> $state */
+                    function branch(ArrayObject $state): void {
+                        if ($state["tries"] === 1) {
+                            if (step()) {
+                                $state["tries"] = 2;
+                            }
+
+                            if ($state["tries"] === 2) {
+                                echo "second";
+                            }
+                        }
+                    }
+
+                    /** @param ArrayObject<string, int|string>|array<string, int|string> $value */
+                    function union($value): void {
+                        if (is_int($value["a"])) {
+                            $value["a"] = "x";
+
+                            if (is_string($value["a"])) {
+                                echo "string";
+                            }
+                        }
+                    }
+
+                    /** @param array{state: ArrayObject<string, int>} $options */
+                    function nested(array $options, string $key): void {
+                        if ($options["state"][$key] === 1) {
+                            $options["state"][$key] = 2;
+
+                            if ($options["state"][$key] === 2) {
+                                echo "two";
+                            }
+                        }
+                    }',
             ],
             'unknownKeyAssignmentReadsTheQuotesAndBracketsOfLiteralKeys' => [
                 'code' => '<?php
@@ -3915,6 +3974,168 @@ final class ArrayAssignmentTest extends TestCase
                         $arr[0][0] = "a";
                         return $arr[0];
                     }',
+            ],
+            'characterWrittenIntoALiteralStringIsWrittenAtItsOffset' => [
+                'code' => '<?php
+                    /** @return 0|1 */
+                    function offset(): int {
+                        return rand(0, 1);
+                    }
+
+                    $s = "abcd";
+                    $s[2] = "X";
+
+                    $a = ["k" => "abcd"];
+                    $a["k"][2] = "X";
+
+                    $from_the_end = "abcd";
+                    $from_the_end[-1] = "X";
+
+                    $first_character = "abcd";
+                    $first_character[0] = "XYZ";
+
+                    $either = rand(0, 1) ? "ab" : "cd";
+                    $either[1] = "X";
+
+                    $at_an_unknown_offset = "abcd";
+                    $at_an_unknown_offset[offset()] = "X";
+
+                    $of_an_unknown_character = "abcd";
+                    $of_an_unknown_character[1] = (string) rand(0, 9);',
+                'assertions' => [
+                    '$s===' => '\'abXd\'',
+                    '$a===' => 'array{k: \'abXd\'}',
+                    '$from_the_end===' => '\'abcX\'',
+                    '$first_character===' => '\'Xbcd\'',
+                    '$either===' => '\'aX\'|\'cX\'',
+                    '$at_an_unknown_offset===' => 'non-empty-literal-string',
+                    '$of_an_unknown_character===' => 'non-empty-literal-string',
+                ],
+            ],
+            'characterWrittenPastTheEndOfALiteralStringPadsItWithSpaces' => [
+                'code' => '<?php
+                    $s = "ab";
+                    $s[4] = "X";',
+                'assertions' => [
+                    '$s===' => '\'ab  X\'',
+                ],
+                // #15889
+                'ignored_issues' => ['InvalidArrayOffset'],
+            ],
+            'characterWrittenIntoAStringPropertyOrAsAnIntMakesItNonEmpty' => [
+                'code' => '<?php
+                    final class C {
+                        public string $s = "";
+                        public static string $t = "";
+                    }
+
+                    $c = new C();
+                    $c->s[1] = "X";
+                    $property = $c->s;
+                    C::$t[0] = "Z";
+                    $static_property = C::$t;
+
+                    /** @var string $i */
+                    $i = "";
+                    $i[0] = 5;',
+                'assertions' => [
+                    '$property===' => 'non-empty-string',
+                    '$static_property===' => 'non-empty-string',
+                    '$i===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'characterWrittenIntoAStringKeepsTheLiteralAndLowercaseFlavoursItKeeps' => [
+                'code' => '<?php
+                    /** @var int $i */
+                    $i = 0;
+                    /** @var string $any */
+                    $any = "";
+
+                    /** @var lowercase-string $lower */
+                    $lower = "abc";
+                    $lower[0] = "q";
+                    $lower_at_an_offset = $lower;
+
+                    /** @var lowercase-string $lower_unknown */
+                    $lower_unknown = "abc";
+                    $lower_unknown[$i] = "q";
+
+                    /** @var lowercase-string $upper */
+                    $upper = "abc";
+                    $upper[0] = "Q";
+
+                    /** @var lowercase-string $upper_unknown */
+                    $upper_unknown = "abc";
+                    $upper_unknown[$i] = "Q";
+
+                    /** @var lowercase-string $non_ascii */
+                    $non_ascii = "abc";
+                    $non_ascii[0] = "é";
+
+                    /** @var literal-string $literal */
+                    $literal = "abc";
+                    $literal[0] = "Z";
+
+                    /** @var literal-string $literal_unknown */
+                    $literal_unknown = "abc";
+                    $literal_unknown[$i] = "Z";
+
+                    /** @var literal-string $literal_of_any */
+                    $literal_of_any = "abc";
+                    $literal_of_any[0] = $any;
+
+                    /** @var numeric-string $numeric */
+                    $numeric = "12";
+                    $numeric[0] = "a";',
+                'assertions' => [
+                    '$lower_at_an_offset===' => 'non-empty-lowercase-string',
+                    '$lower_unknown===' => 'non-empty-lowercase-string',
+                    '$upper===' => 'non-empty-string',
+                    '$upper_unknown===' => 'non-empty-string',
+                    '$non_ascii===' => 'non-empty-string',
+                    '$literal===' => 'non-empty-literal-string',
+                    '$literal_unknown===' => 'non-empty-literal-string',
+                    '$literal_of_any===' => 'non-empty-string',
+                    '$numeric===' => 'non-empty-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'characterWrittenIntoAPropertyOfAFlavourKeepsItsType' => [
+                'code' => '<?php
+                    final class P {
+                        /** @var non-empty-lowercase-string */
+                        public string $l = "abc";
+                        /** @var literal-string */
+                        public string $ls = "abc";
+                    }
+
+                    function f(P $p): void {
+                        $p->l[0] = "a";
+                        $p->ls[0] = "z";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'characterIsWrittenIntoAStringOnlyAtAnIntegerKey' => [
+                'code' => '<?php
+                    /** @return array<string, string>|string */
+                    function stringOrArray() {
+                        return "";
+                    }
+
+                    $at_a_name = stringOrArray();
+                    $at_a_name["name"] = "X";
+                    $at_an_integer_string = stringOrArray();
+                    $at_an_integer_string["1"] = "X";',
+                'assertions' => [
+                    '$at_a_name===' => 'array{name: \'X\', ...<string, string>}|string',
+                    '$at_an_integer_string===' => 'array{1: \'X\', ...<string, string>}|non-empty-string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
             ],
             'arraySpread' => [
                 'code' => '<?php
@@ -6481,6 +6702,27 @@ final class ArrayAssignmentTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unsetOfAStringOffsetIsInvalid' => [
+                'code' => '<?php
+                    function f(string $s, int $i): void {
+                        unset($s[$i]);
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31 - Cannot unset an offset of a string',
+            ],
+            'unsetOfALiteralStringOffsetIsInvalid' => [
+                'code' => '<?php
+                    $s = "abcdefghijkl";
+                    unset($s[0]);',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27',
+            ],
+            'unsetOfAnOffsetOfAStringOrAnArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param string|array<int, int> $u */
+                    function f($u): void {
+                        unset($u[0]);
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:31',
+            ],
             'nestedWriteToAListOffsetOtherThanTheOneIsset' => [
                 'code' => '<?php
                     /**

@@ -92,6 +92,7 @@ final class ContinueAnalyzer
                 $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_CONTINUE;
                 $loop_scope->addJump($context);
                 $loop_scope->addContinue($context);
+                $loop_scope->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
             }
 
             $redefined_vars = $context->getRedefinedVars($loop_scope->loop_parent_context->vars_in_scope);

@@ -81,6 +81,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_key_last;
 use function array_values;
 use function count;
 use function explode;
@@ -88,6 +89,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
+use function max;
 use function preg_match;
 use function preg_match_all;
 use function preg_quote;
@@ -187,7 +189,13 @@ final class FunctionCallReturnTypeFetcher
                                 $template_result->lower_bounds[$template_name] = [
                                     'fn-' . strtolower($function_id) => [
                                         new TemplateBound(
-                                            Type::getInt(false, count($stmt->getArgs())),
+                                            Type::getInt(
+                                                false,
+                                                FunctionCallAnalyzer::getFuncNumArgs(
+                                                    $stmt->getArgs(),
+                                                    $function_storage->params,
+                                                ) ?? count($stmt->getArgs()),
+                                            ),
                                         ),
                                     ],
                                 ];
@@ -237,7 +245,13 @@ final class FunctionCallReturnTypeFetcher
                             );
 
                             $return_type = TemplateInferredTypeReplacer::replace(
-                                $return_type,
+                                ReturnTypeVariables::open(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $function_storage,
+                                    $return_type,
+                                    $template_result,
+                                ),
                                 $template_result,
                                 $codebase,
                             );
@@ -361,6 +375,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $callmap_callable,
                     $stmt_type,
+                    $context,
                 );
 
                 // the keyed stores of a builtin without storage, like those of an extension not loaded
@@ -2160,6 +2175,7 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
         Union &$stmt_type,
+        Context $context,
     ): void {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
             return;
@@ -2200,11 +2216,27 @@ final class FunctionCallReturnTypeFetcher
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
+        $last_param = $params !== [] ? $params[array_key_last($params)] : null;
         foreach ($flows as $offset => $path_type) {
+            $param = $params[$offset] ?? ($last_param && $last_param->is_variadic ? $last_param : null);
             foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_offset]->value);
                 if ($arg_type === null) {
                     continue;
+                }
+
+                if ($args[$arg_offset]->unpack && $param !== null) {
+                    $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
+                        $statements_analyzer,
+                        $args[$arg_offset]->value,
+                        $arg_type,
+                        $param,
+                        max(0, $offset - $arg_offset),
+                        $context,
+                    );
+                    if ($arg_type === null) {
+                        continue;
+                    }
                 }
 
                 $arg_path_type = $call_path_type ?? $path_type;
