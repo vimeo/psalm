@@ -4973,6 +4973,17 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'firstClassMethodOfBuiltinInterface' => [
+                'code' => '<?php
+                    /** @param callable(int):mixed $cb */
+                    function takes(callable $cb): void {}
+                    function pass(Countable $c): void {
+                        takes($c->count(...));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'firstClassCallablesAcceptingExtraArguments' => [
                 'code' => '<?php
                     /** @param callable(int, string, string):mixed $cb */
@@ -8612,6 +8623,28 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'firstClassFinalBuiltinMethodWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param callable(int):mixed $cb */
+                    function takes(callable $cb): void {}
+                    function pass(Exception $c): void {
+                        takes($c->getMessage(...));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassMethodOfFinalBuiltinClassWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param callable(int):mixed $cb */
+                    function takes(callable $cb): void {}
+                    function pass(WeakMap $c): void {
+                        takes($c->count(...));
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'firstClassBuiltinWithTooFewParameters' => [
                 'code' => '<?php
