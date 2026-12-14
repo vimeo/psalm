@@ -4995,6 +4995,30 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callableShapeNamingAPureMethodGivenForANullablePureCallable' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @psalm-pure */
+                        public static function bar(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param pure-callable|null $c */
+                    function takesPureOrNull(?callable $c): void {}
+
+                    /** @param callable-list{class-string<Foo>, \'bar\'} $a */
+                    function f(array $a): void {
+                        takesPureOrNull($a);
+                    }
+
+                    $b = [Foo::class, "bar"];
+                    if (is_callable($b)) {
+                        takesPureOrNull($b);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'nativeFunctionNameGivenForAStringOrACallable' => [
                 'code' => '<?php
                     /** @param callable(string, string):bool|string|null $c */
@@ -7076,6 +7100,46 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'expects callable-object[pure](int):string, but parent type'
                     . ' callable-object(int):string provided',
+            ],
+            'callableStringGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-string $s */
+                    function callableString(string $s): void {
+                        takesPure($s);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableArrayGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-array $a */
+                    function callableArray(array $a): void {
+                        takesPure($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableShapeNamingAnImpureMethodGivenForANullablePureCallable' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function bar(): int {
+                            echo "impure";
+                            return 1;
+                        }
+                    }
+
+                    /** @param pure-callable|null $c */
+                    function takesPureOrNull(?callable $c): void {}
+
+                    /** @param callable-list{class-string<Foo>, \'bar\'} $a */
+                    function f(array $a): void {
+                        takesPureOrNull($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'interfaceAndImpureCallableForAPureCallable' => [
                 'code' => '<?php

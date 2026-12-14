@@ -87,6 +87,17 @@ final class CallableTypeComparator
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
+        } elseif ($input_type_part instanceof TKeyedArray
+            && $input_type_part->is_callable
+            && ($resolved_callable = self::getCallableFromAtomic(
+                $codebase,
+                $input_type_part,
+                $container_type_part instanceof TCallable ? $container_type_part : null,
+            )) instanceof TCallable
+        ) {
+            // a callable shape whose method is known, e.g. `callable-list{Foo::class, 'bar'}`, is checked like that
+            // method
+            $input_type_part = $resolved_callable;
         } elseif ($input_type_part instanceof TCallableObject
             || ($input_type_part->isCallableType()
                 && !$input_type_part instanceof TCallable
