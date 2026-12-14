@@ -30,6 +30,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\MethodSignatureInheritor;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\PhpVisitor\KeptReferenceVisitor;
 use Psalm\Internal\PhpVisitor\ThisReturnVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\FileScanner;
@@ -513,11 +514,15 @@ final class FunctionLikeNodeScanner
 
             if ($docblock_info) {
                 if ($docblock_info->since_php_major_version && !$this->aliases->namespace) {
-                    // Keep the stubbed signature loaded on every version for analysis, but record
-                    // the version that introduced the function so its use is reported as undefined
-                    // when analysing an older PHP version without a polyfill.
-                    $storage->since_php_version_id = $docblock_info->since_php_major_version * 10_000
-                        + $docblock_info->since_php_minor_version * 100;
+                    $previous_function = $stmt instanceof PhpParser\Node\Stmt\Function_ && $function_id !== null
+                        ? ($this->file_storage->functions[$function_id] ?? null)
+                        : null;
+
+                    // Only the first declaration dates the function, even when its signature changes.
+                    $storage->since_php_version_id = $previous_function
+                        ? $previous_function->since_php_version_id
+                        : $docblock_info->since_php_major_version * 10_000
+                            + $docblock_info->since_php_minor_version * 100;
                 }
 
                 FunctionLikeDocblockScanner::addDocblockInfo(
@@ -535,6 +540,10 @@ final class FunctionLikeNodeScanner
                     $fake_method,
                     $cased_function_id,
                 );
+
+                if ($stmt instanceof PhpParser\Node\PropertyHook && $stmt->name->toLowerString() === 'get') {
+                    $this->addIgnoredReturnIssuesToProperty($stmt, $storage);
+                }
 
                 if ($stmt instanceof PhpParser\Node\Stmt\Function_
                     || ($stmt instanceof PhpParser\Node\Stmt\ClassMethod && !$fake_method)
@@ -1279,10 +1288,16 @@ final class FunctionLikeNodeScanner
 
         $storage->return_type = Type::getVoid();
 
+        // what the `get` hook ignores is only for who reads the property
+        $value_type = $property_storage?->type?->setProperties([
+            'ignore_nullable_issues' => false,
+            'ignore_falsable_issues' => false,
+        ]);
+
         $value_param = $storage->params[0] ?? null;
 
-        if ($value_param !== null && $value_param->type === null && $property_storage?->type !== null) {
-            $storage->setParams([$value_param->setType($property_storage->type)]);
+        if ($value_param !== null && $value_param->type === null && $value_type !== null) {
+            $storage->setParams([$value_param->setType($value_type)]);
         }
 
         if (!$hook->params) {
@@ -1290,7 +1305,7 @@ final class FunctionLikeNodeScanner
                 new FunctionLikeParameter(
                     'value',
                     false,
-                    $property_storage->type ?? Type::getMixed(),
+                    $value_type ?? Type::getMixed(),
                     $property_storage?->signature_type,
                     null,
                     null,
@@ -1298,6 +1313,32 @@ final class FunctionLikeNodeScanner
                 ),
             ]);
         }
+    }
+
+    /**
+     * A read of the property gives what its `get` hook returns, so it ignores the same issues
+     */
+    private function addIgnoredReturnIssuesToProperty(
+        PhpParser\Node\PropertyHook $hook,
+        FunctionLikeStorage $storage,
+    ): void {
+        $property_storage = $this->getHookPropertyStorage($hook);
+
+        if ($property_storage?->type === null || $storage->return_type === null) {
+            return;
+        }
+
+        $property_type = $property_storage->type->setProperties([
+            'ignore_nullable_issues' => $storage->return_type->ignore_nullable_issues,
+            'ignore_falsable_issues' => $storage->return_type->ignore_falsable_issues,
+        ]);
+
+        // the same instance tells that no docblock declares the type of the property
+        if ($property_storage->signature_type === $property_storage->type) {
+            $property_storage->signature_type = $property_type;
+        }
+
+        $property_storage->type = $property_type;
     }
 
     //phpcs:disable -- Remove this once the phpstan phpdoc parser MR is merged
@@ -1351,19 +1392,31 @@ final class FunctionLikeNodeScanner
                     && ($this->codebase->register_stub_files
                         || !$this->codebase->functions->hasStubbedFunction($function_id))
                 ) {
-                    // see the polyfill rule where the function is first registered
-                    if ($this->codebase->register_stub_files
-                        || !InternalCallMapHandler::isNativeFunction($function_id)
+                    $doc_comment = $stmt->getDocComment();
+                    $since_php_version_id = $doc_comment
+                        && $this->codebase->register_stub_files
+                        && $this->codebase->scanner->isStubFile($this->file_path)
+                        ? DocComment::parsePreservingLength($doc_comment, true)
+                            ->parseSincePhpVersionId($this->file_path)
+                        : null;
+
+                    if ($since_php_version_id === null
+                        || $since_php_version_id > $this->codebase->analysis_php_version_id
                     ) {
-                        $this->codebase->functions->addGlobalFunction(
-                            $function_id,
-                            $this->file_storage->functions[$function_id],
-                        );
+                        // see the polyfill rule where the function is first registered
+                        if ($this->codebase->register_stub_files
+                            || !InternalCallMapHandler::isNativeFunction($function_id)
+                        ) {
+                            $this->codebase->functions->addGlobalFunction(
+                                $function_id,
+                                $this->file_storage->functions[$function_id],
+                            );
+                        }
+
+                        $storage = $this->storage = $this->file_storage->functions[$function_id];
+
+                        return [$function_id, $storage, null, null, null, null, false, null, true];
                     }
-
-                    $storage = $this->storage = $this->file_storage->functions[$function_id];
-
-                    return [$function_id, $storage, null, null, null, null, false, null, true];
                 }
             } else {
                 if (isset($this->file_storage->functions[$function_id])) {
@@ -1451,8 +1504,7 @@ final class FunctionLikeNodeScanner
                 // skip methods based on @since docblock tag: version-specific stubs declare the
                 // same method more than once with per-version signatures, and only the one whose
                 // @since matches the analysed version must be registered (registering the others
-                // would collide). Unlike classes/functions, this is signature selection rather
-                // than an availability gate.
+                // would collide).
                 $doc_comment = $stmt->getDocComment();
                 $docblock_info = null;
 
@@ -1678,6 +1730,8 @@ final class FunctionLikeNodeScanner
             }
 
             $param_storage = $this->getTranslatedFunctionParam($param, $stmt, $fake_method, $fq_classlike_name);
+
+            $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
 
             if (isset($overridden_params[$param_storage->name])) {
                 $overridden_param = $overridden_params[$param_storage->name];

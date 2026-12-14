@@ -37,6 +37,11 @@ class TNamedObject extends Atomic
     public bool $is_static_resolved = false;
 
     /**
+     * The constant a name written in a docblock is if no class has it, when the file imports it with `use const`
+     */
+    public ?string $imported_constant = null;
+
+    /**
      * @param string $value the name of the object
      * @param bool $is_static a late static type of the analysed code, bound from the start: build the one of a
      *                        signature with setIsStatic(true, false)

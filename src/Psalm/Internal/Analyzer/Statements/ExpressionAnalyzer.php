@@ -84,7 +84,6 @@ use function count;
 use function in_array;
 use function ltrim;
 use function preg_match;
-use function str_contains;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -95,9 +94,15 @@ use function substr;
 final class ExpressionAnalyzer
 {
     /**
-     * The attribute that carries the docblock in front of an argument to the argument's expression
+     * The attribute that carries a docblock suppressing issues in front of an argument to the argument's expression
      */
     public const ARGUMENT_DOCBLOCK_ATTRIBUTE = 'psalm-argument-docblock';
+
+    /**
+     * Whether an expression was given the attribute in this process. It is never reset, as the attribute stays on the
+     * expression, which may be analysed again.
+     */
+    public static bool $has_argument_docblocks = false;
 
     /**
      * @param bool $assigned_to_reference This is set to true when the expression being analyzed
@@ -117,6 +122,12 @@ final class ExpressionAnalyzer
             return true;
         }
 
+        if ($context->isUnreachableForThis()) {
+            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+
+            return true;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
         $event_dispatcher = $codebase->config->eventDispatcher;
 
@@ -126,7 +137,9 @@ final class ExpressionAnalyzer
             return false;
         }
 
-        $suppressed_issues = $from_stmt === null ? self::addDocblockSuppressions($statements_analyzer, $stmt) : [];
+        $suppressed_issues = self::$has_argument_docblocks && $from_stmt === null
+            ? self::addDocblockSuppressions($statements_analyzer, $stmt)
+            : [];
 
         $if_body_context = $context->if_body_context;
 
@@ -251,9 +264,7 @@ final class ExpressionAnalyzer
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
             }
 
-            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1
-                && isset($matches[1])
-            ) {
+            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
                 $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
             }
         }
@@ -764,7 +775,7 @@ final class ExpressionAnalyzer
     ): array {
         $docblock = $stmt->getAttribute(self::ARGUMENT_DOCBLOCK_ATTRIBUTE);
 
-        if (!$docblock instanceof PhpParser\Comment\Doc || !str_contains($docblock->getText(), 'psalm-suppress')) {
+        if (!$docblock instanceof PhpParser\Comment\Doc) {
             return [];
         }
 

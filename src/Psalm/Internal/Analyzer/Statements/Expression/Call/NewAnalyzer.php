@@ -761,6 +761,7 @@ final class NewAnalyzer extends CallAnalyzer
             $context,
             $storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
@@ -1103,13 +1104,16 @@ final class NewAnalyzer extends CallAnalyzer
 
         // `Holder<T>` built from a `Sink<int>` (`@param Sink<T>`) may only ever take ints
         if ($arg_upper_bound !== null) {
-            $upper_bounds[] = new TemplateBound(
+            $upper_bound = new TemplateBound(
                 $arg_upper_bound->type,
                 0,
                 $arg_upper_bound->arg_offset,
                 null,
                 $new_location,
             );
+            $upper_bound->from_constructor_argument = !$arg_upper_bound->from_union_part;
+
+            $upper_bounds[] = $upper_bound;
         }
 
         // A constructor argument that binds this template through a
@@ -1119,13 +1123,16 @@ final class NewAnalyzer extends CallAnalyzer
         // too, so a later conflicting use fails reconciliation.
         if ($bound_through_class_string) {
             foreach ($lower_bounds as $lower_bound) {
-                $upper_bounds[] = new TemplateBound(
+                $upper_bound = new TemplateBound(
                     $lower_bound->type,
                     0,
                     $lower_bound->arg_offset,
                     null,
                     $new_location,
                 );
+                $upper_bound->from_constructor_argument = true;
+
+                $upper_bounds[] = $upper_bound;
             }
         }
 
@@ -2573,10 +2580,16 @@ final class NewAnalyzer extends CallAnalyzer
                         $codebase,
                     );
 
+                    // later bounds widen the type variable, so an argument binds it to its deepest bounds, even
+                    // never ones: `[]` for `array<K, V>|V` leaves V open, as for `array<K, V>`
                     $generic_param_type = self::mintTypeVariable(
                         $statements_analyzer,
                         $stmt,
-                        $lower_bounds[$template_name][$fq_class_name],
+                        TemplateStandinTypeReplacer::getMostSpecificBounds(
+                            $lower_bounds[$template_name][$fq_class_name],
+                            $codebase,
+                            true,
+                        ),
                         $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
                         $constraint,
                         $method_storage
