@@ -133,7 +133,7 @@ final class MethodComparator
             $cased_implementer_method_id,
             $prevent_method_signature_mismatch,
             $prevent_abstract_override,
-            $codebase->analysis_php_version_id >= 8_00_00,
+            $implementer_called_class_name,
             $code_location,
             $suppressed_issues,
         );
@@ -567,36 +567,28 @@ final class MethodComparator
         string $cased_implementer_method_id,
         bool $prevent_method_signature_mismatch,
         bool $prevent_abstract_override,
-        bool $trait_mismatches_are_fatal,
+        string $implementer_called_class_name,
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        if ($implementer_visibility > $guide_visibility) {
-            if ($trait_mismatches_are_fatal
-                || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
-                || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
-                || (!$implementer_method_storage->abstract
-                    && !$guide_method_storage->abstract)
-            ) {
-                IssueBuffer::maybeAdd(
-                    new OverriddenMethodAccess(
-                        'Method ' . $cased_implementer_method_id . ' has different access level than '
-                            . $cased_guide_method_id,
-                        $code_location,
-                    ),
-                    $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
-                );
-            } else {
-                IssueBuffer::maybeAdd(
-                    new TraitMethodSignatureMismatch(
-                        'Method ' . $cased_implementer_method_id . ' has different access level than '
+        if ($implementer_visibility > $guide_visibility
+            && (!$guide_classlike_storage->is_trait
+                || self::isTraitMethodVisibilityChecked(
+                    $codebase,
+                    $codebase->classlike_storage_provider->get($implementer_called_class_name),
+                    $guide_classlike_storage,
+                    strtolower($guide_method_storage->cased_name ?? ''),
+                    strtolower($implementer_method_storage->cased_name ?? ''),
+                ))
+        ) {
+            IssueBuffer::maybeAdd(
+                new OverriddenMethodAccess(
+                    'Method ' . $cased_implementer_method_id . ' has different access level than '
                         . $cased_guide_method_id,
-                        $code_location,
-                    ),
-                    $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
-                );
-            }
+                    $code_location,
+                ),
+                $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+            );
         }
 
         if ($guide_method_storage->final
@@ -651,6 +643,72 @@ final class MethodComparator
                 $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
             );
         }
+    }
+
+    /**
+     * Whether PHP compares the visibility of a method of a trait with that of the method a class has in its place.
+     * It does if the parent of the class has the method of the trait. Before PHP 8.5, it also does if the class takes
+     * its method from a trait it lists after that one.
+     *
+     * @param lowercase-string $trait_method_name
+     * @param lowercase-string $implementer_method_name
+     * @psalm-capabilities read-props
+     */
+    private static function isTraitMethodVisibilityChecked(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $trait_storage,
+        string $trait_method_name,
+        string $implementer_method_name,
+    ): bool {
+        $storage_provider = $codebase->classlike_storage_provider;
+        $parent_class = $class_storage->parent_class;
+
+        if ($parent_class !== null
+            && $storage_provider->has($parent_class)
+            && ($storage_provider->get($parent_class)->declaring_method_ids[$implementer_method_name] ?? null)
+                ?->fq_class_name === $trait_storage->name
+        ) {
+            return true;
+        }
+
+        if ($codebase->analysis_php_version_id >= 8_05_00) {
+            return false;
+        }
+
+        $declaring_method_id = $class_storage->declaring_method_ids[$trait_method_name] ?? null;
+
+        if ($declaring_method_id === null) {
+            return false;
+        }
+
+        $excluded_traits = $class_storage->trait_excluded_methods[$trait_method_name] ?? [];
+        $is_trait_listed = false;
+
+        foreach ($class_storage->used_traits as $used_trait_lc => $_) {
+            if (isset($excluded_traits[$used_trait_lc]) || !$storage_provider->has($used_trait_lc)) {
+                continue;
+            }
+
+            $used_trait_storage = $storage_provider->get($used_trait_lc);
+            $used_trait_method_ids = $used_trait_storage->declaring_method_ids;
+
+            if (($used_trait_method_ids[$trait_method_name] ?? null)?->fq_class_name === $trait_storage->name) {
+                $is_trait_listed = true;
+            } elseif (($used_trait_method_ids[$declaring_method_id->method_name] ?? null)?->fq_class_name
+                === $declaring_method_id->fq_class_name
+            ) {
+                return $is_trait_listed || self::isTraitMethodVisibilityChecked(
+                    $codebase,
+                    $used_trait_storage,
+                    $trait_storage,
+                    $trait_method_name,
+                    $implementer_method_name,
+                );
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1423,11 +1481,10 @@ final class MethodComparator
 
         $is_contained_by = $codebase->analysis_php_version_id >= 7_04_00
             && $guide_param_signature_type
-            ? self::isContainedWithoutStringCast(
+            ? self::isNativeTypeContainedBy(
                 $codebase,
                 $guide_param_signature_type,
                 $implementer_param_signature_type,
-                false,
             )
             : UnionTypeComparator::isContainedByInPhp(
                 $guide_param_signature_type,
@@ -1753,11 +1810,10 @@ final class MethodComparator
         // no return type never satisfies a declared one, not even `mixed`
         $is_contained_by = $implementer_signature_return_type
             && ($codebase->analysis_php_version_id >= 7_04_00
-                ? self::isContainedWithoutStringCast(
+                ? self::isNativeTypeContainedBy(
                     $codebase,
                     $implementer_signature_return_type,
                     $guide_signature_return_type,
-                    false,
                 )
                 : UnionTypeComparator::isContainedByInPhp(
                     $implementer_signature_return_type,
@@ -2099,6 +2155,16 @@ final class MethodComparator
         return $php_string === null
             ? $type->getId()
             : (string) preg_replace('/(^|[|&(?])\\\\/', '$1', $php_string);
+    }
+
+    /**
+     * PHP only accepts a native `callable` where `callable` or `mixed` is declared, not where each of its forms is
+     * (`string|array|object`)
+     */
+    private static function isNativeTypeContainedBy(Codebase $codebase, Union $input, Union $container): bool
+    {
+        return (!$input->getCallableTypes() || $container->getCallableTypes() || $container->hasMixed())
+            && self::isContainedWithoutStringCast($codebase, $input, $container, false);
     }
 
     /**
