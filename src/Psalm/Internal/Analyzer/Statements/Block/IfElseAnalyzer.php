@@ -362,7 +362,7 @@ final class IfElseAnalyzer
         if ($if_scope->new_vars) {
             foreach ($if_scope->new_vars as $var_id => &$type) {
                 if (IfAnalyzer::isNarrowedMixedItem($statements_analyzer, $stmt, $var_id, $type)) {
-                    unset($context->vars_possibly_in_scope[$var_id]);
+                    unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
                     continue;
                 }
 

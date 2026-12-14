@@ -7976,6 +7976,43 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'mixedItemOfAVariableKeyKnownNotEmptyInEveryBranchStaysNotEmpty' => [
+                'code' => '<?php
+                    /** @param non-empty-mixed $m */
+                    function needs($m): void {
+                        echo gettype($m);
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c, string $k): void {
+                        if (is_array($c[$k]) && $c[$k]) {
+                            echo 1;
+                        } elseif (!$c[$k]) {
+                            return;
+                        }
+
+                        needs($c[$k]);
+                    }',
+            ],
+            'mixedItemFoundByArrayKeyExistsInIfStaysMixed' => [
+                'code' => '<?php
+                    /** @var array{foo: string, ...} $c */
+                    $c = ["foo" => ""];
+
+                    if (array_key_exists("i", $c) && is_string($c["i"])) {
+                        echo 1;
+                    }
+
+                    if (!array_key_exists("i", $c)) {
+                        exit;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'mixedItemCheckedInIfIsOnlyMixedInAReturnOrAnArgument' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $config */

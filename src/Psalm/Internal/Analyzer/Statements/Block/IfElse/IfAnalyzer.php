@@ -727,6 +727,8 @@ final class IfAnalyzer
         return str_contains($var_id, '[')
             && $type->hasMixed()
             && !$type->isMixed()
+            // the array may not tell that each branch proved it truthy
+            && !$type->isAlwaysTruthy()
             && !self::mayAssignAsAWhole([$stmt], $var_id, $statements_analyzer, true);
     }
 
