@@ -245,7 +245,13 @@ final class FunctionCallReturnTypeFetcher
                             );
 
                             $return_type = TemplateInferredTypeReplacer::replace(
-                                $return_type,
+                                ReturnTypeVariables::open(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $function_storage,
+                                    $return_type,
+                                    $template_result,
+                                ),
                                 $template_result,
                                 $codebase,
                             );
