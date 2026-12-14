@@ -70,15 +70,17 @@ final class ExpressionScanner
     public static function markDefaultDefines(PhpParser\Node $node): void
     {
         if ($node instanceof PhpParser\Node\Stmt\If_) {
-            $undefined_names = self::getUndefinedConstantNames($node->cond);
+            foreach ([$node, ...$node->elseifs] as $branch) {
+                $undefined_names = self::getUndefinedConstantNames($branch->cond);
 
-            if ($undefined_names === []) {
-                return;
-            }
+                if ($undefined_names === []) {
+                    continue;
+                }
 
-            foreach ($node->stmts as $stmt) {
-                if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
-                    self::markDefaultDefine($stmt->expr, $undefined_names);
+                foreach ($branch->stmts as $stmt) {
+                    if ($stmt instanceof PhpParser\Node\Stmt\Expression) {
+                        self::markDefaultDefine($stmt->expr, $undefined_names);
+                    }
                 }
             }
         } elseif ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr

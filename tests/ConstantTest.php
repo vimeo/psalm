@@ -1228,6 +1228,19 @@ final class ConstantTest extends TestCase
                     '$prefix===' => 'string',
                 ],
             ],
+            'defineIfUndefinedInAnElseifGivesTheConstantTheTypeOfItsValue' => [
+                'code' => '<?php
+                    if (PHP_SAPI === "cli") {
+                        echo "cli";
+                    } elseif (!defined("MODE")) {
+                        define("MODE", "web");
+                    }
+
+                    $mode = MODE;',
+                'assertions' => [
+                    '$mode===' => 'non-falsy-string',
+                ],
+            ],
             'defineIfUndefinedOfAConstantTheLoadedCodeDefinesIsNotNative' => [
                 'code' => '<?php
                     if (!defined("PSALM_VERSION")) {
