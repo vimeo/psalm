@@ -1506,6 +1506,15 @@ final class UnionTypeComparator
     ): bool {
         $comparison_result ??= new TypeComparisonResult();
 
+        // any type is contained by `non-empty-mixed`: only the candidate being truthy makes it of the condition
+        if (!$candidate instanceof TMixed && $conditional_type->isSingleAtomic()) {
+            $condition = $conditional_type->getSingleAtomic();
+
+            if ($condition::class === TNonEmptyMixed::class && !$candidate->isTruthy()) {
+                return false;
+            }
+        }
+
         return self::isContainedBy(
             $codebase,
             new Union([$candidate]),

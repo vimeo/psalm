@@ -2013,6 +2013,127 @@ final class ConditionalReturnTypeTest extends TestCase
                 ],
                 'ignored_issues' => [],
             ],
+            'nonEmptyMixedConditionalOnAValueThatMayBeEmptyTakesBothBranches' => [
+                'code' => '<?php
+                    /** @return ($value is non-empty-mixed ? \'yes\' : \'no\') */
+                    function filled(mixed $value): string
+                    {
+                        return $value ? \'yes\' : \'no\';
+                    }
+
+                    /** @var bool $bool */
+                    $bool = rand() > 0;
+                    /** @var string $string */
+                    $string = \'\';
+                    /** @var int $int */
+                    $int = 0;
+                    /** @var float $float */
+                    $float = 0.0;
+                    /** @var array $array */
+                    $array = [];
+                    /** @var ?DateTime $date */
+                    $date = null;
+
+                    $a = filled($bool);
+                    $b = filled($string);
+                    $c = filled($int);
+                    $d = filled($float);
+                    $e = filled($array);
+                    $f = filled($date);
+                ',
+                'assertions' => [
+                    '$a===' => '\'no\'|\'yes\'',
+                    '$b===' => '\'no\'|\'yes\'',
+                    '$c===' => '\'no\'|\'yes\'',
+                    '$d===' => '\'no\'|\'yes\'',
+                    '$e===' => '\'no\'|\'yes\'',
+                    '$f===' => '\'no\'|\'yes\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyMixedConditionalOnAValueThatCannotBeEmptyOrIsAlwaysEmpty' => [
+                'code' => '<?php
+                    /** @return ($value is non-empty-mixed ? \'yes\' : \'no\') */
+                    function filled(mixed $value): string
+                    {
+                        return $value ? \'yes\' : \'no\';
+                    }
+
+                    /** @var non-falsy-string $nonFalsyString */
+                    $nonFalsyString = \'a\';
+                    /** @var non-empty-string $nonEmptyString */
+                    $nonEmptyString = \'0\';
+                    /** @var non-empty-array<int> $nonEmptyArray */
+                    $nonEmptyArray = [1];
+                    /** @var positive-int $positiveInt */
+                    $positiveInt = 1;
+                    /** @var mixed $mixed */
+                    $mixed = 1;
+
+                    $true_result = filled(true);
+                    $false_result = filled(false);
+                    $null_result = filled(null);
+                    $empty_string_result = filled(\'\');
+                    $string_result = filled($nonFalsyString);
+                    $non_empty_string_result = filled($nonEmptyString);
+                    $array_result = filled($nonEmptyArray);
+                    $empty_array_result = filled([]);
+                    $int_result = filled($positiveInt);
+                    $zero_result = filled(0);
+                    $object_result = filled(new DateTime());
+                    $mixed_result = filled($mixed);
+                ',
+                'assertions' => [
+                    '$true_result===' => '\'yes\'',
+                    '$false_result===' => '\'no\'',
+                    '$null_result===' => '\'no\'',
+                    '$empty_string_result===' => '\'no\'',
+                    '$string_result===' => '\'yes\'',
+                    '$non_empty_string_result===' => '\'no\'|\'yes\'',
+                    '$array_result===' => '\'yes\'',
+                    '$empty_array_result===' => '\'no\'',
+                    '$int_result===' => '\'yes\'',
+                    '$zero_result===' => '\'no\'',
+                    '$object_result===' => '\'yes\'',
+                    '$mixed_result===' => '\'no\'|\'yes\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nonEmptyMixedConditionalOfATemplateThatMayBeEmptyDoesNotMakeTheCodeAfterItDead' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $condition
+                     * @return ($condition is non-empty-mixed ? never : T)
+                     */
+                    function throw_if(mixed $condition): mixed
+                    {
+                        if ($condition) {
+                            throw new RuntimeException();
+                        }
+
+                        return $condition;
+                    }
+
+                    function half(int $n): int
+                    {
+                        throw_if($n % 2 === 1);
+
+                        return intdiv($n, 2);
+                    }
+
+                    /** @var bool $bool */
+                    $bool = rand() > 0;
+                    $result = throw_if($bool);
+                ',
+                'assertions' => [
+                    '$result===' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'literalStringIsNotNonEmpty' => [
                 'code' => '<?php
                     /**
