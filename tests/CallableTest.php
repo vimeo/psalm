@@ -7089,6 +7089,29 @@ final class CallableTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35 - Argument 1 of'
                     . ' takesPure expects callable[pure], but parent type Countable&callable-object provided',
             ],
+            'stringGivenForACallableIsACoercion' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    function f(string $name): void {
+                        run($name);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Argument 1 of run expects callable',
+            ],
+            'stringGivenForANumericIsACoercion' => [
+                'code' => '<?php
+                    /** @param numeric $number */
+                    function run($number): void {
+                        echo $number;
+                    }
+
+                    function f(string $version): void {
+                        run($version);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29 - Argument 1 of run expects numeric',
+            ],
             'objectFoundCallableForAPureCallable' => [
                 'code' => '<?php
                     /** @param pure-callable(int): string $c */
