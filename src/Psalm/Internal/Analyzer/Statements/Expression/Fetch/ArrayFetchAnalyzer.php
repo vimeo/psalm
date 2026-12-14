@@ -359,11 +359,11 @@ final class ArrayFetchAnalyzer
             if ($stmt->dim
                 && $keyed_array_var_id !== null
                 && !$context->inside_isset
-                && $stmt_var_type->hasArray()
+                && ($stmt_var_type->hasArray() || $stmt_var_type->getCallableTypes())
             ) {
                 if ($context->inside_assignment) {
                     $can_store_result = true;
-                } else {
+                } elseif ($stmt_var_type->hasArray()) {
                     $array_type = $stmt_var_type->getArray();
 
                     if ($array_type instanceof TClassStringMap) {
@@ -377,6 +377,8 @@ final class ArrayFetchAnalyzer
                     if (!$array_value_type->isMixed()) {
                         $can_store_result = true;
                     }
+                } else {
+                    $can_store_result = true;
                 }
             }
 
@@ -1066,8 +1068,9 @@ final class ArrayFetchAnalyzer
             $has_valid_absolute_offset = true;
         }
 
-        // an iterable is read and written as the array and the Traversable it may be
-        $types = AtomicParts::splitIterables($array_type->getAtomicTypes(), $codebase);
+        // an iterable is read and written as the array and the Traversable it may be, a callable as the string, the
+        // array and the object
+        $types = AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
         foreach ($types as $type_string => $type) {
             $original_type_real = $type;
@@ -1104,7 +1107,7 @@ final class ArrayFetchAnalyzer
             // the item read from or written to a template is the one each type of its bound gives
             if ($type instanceof TTemplateParam
                 && !$type->as->isMixed()
-                && (!$type->as->isSingleAtomic() || $type->as->hasIterable())
+                && (!$type->as->isSingleAtomic() || $type->as->hasIterable() || $type->as->getCallableTypes())
             ) {
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
@@ -1490,7 +1493,7 @@ final class ArrayFetchAnalyzer
         $offset_type_original = $offset_type->freeze();
 
         if ($array_access_type === null) {
-            // shouldn’t happen, but don’t crash
+            // no part of the type can be read at this offset
             return Type::getMixed();
         }
 
@@ -1892,7 +1895,6 @@ final class ArrayFetchAnalyzer
      * @param TArray|TKeyedArray|TClassStringMap $type
      * @param-out TArray|TKeyedArray|TClassStringMap $type
      * @param list<TLiteralInt|TLiteralString> $key_values
-     * @psalm-suppress ConflictingReferenceConstraint Ignore
      */
     private static function handleArrayAccessOnArray(
         bool $in_assignment,
@@ -2846,6 +2848,8 @@ final class ArrayFetchAnalyzer
                     || $in_assignment)
                 && !$union_comparison_results->to_string_cast
             ) {
+                $int_offset_value_type = self::getValueTypeForIntOffset($type, $offset_type->freeze());
+
                 if ($replacement_type) {
                     $generic_params = Type::combineUnionTypes(
                         $type->getGenericValueType(),
@@ -2927,12 +2931,14 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $generic_params,
+                        $int_offset_value_type
+                            ? Type::combineUnionTypes($int_offset_value_type, $replacement_type)
+                            : $generic_params,
                     );
                 } else {
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        $int_offset_value_type ?? $type->getValueTypeOfUnknownKey(),
                     );
                 }
 
@@ -2954,13 +2960,56 @@ final class ArrayFetchAnalyzer
 
                     $array_access_type = Type::combineUnionTypes(
                         $array_access_type,
-                        $type->getValueTypeOfUnknownKey(),
+                        self::getValueTypeForIntOffset($type, $offset_type->freeze())
+                            ?? $type->getValueTypeOfUnknownKey(),
                     );
                 } else {
                     $array_access_type = Type::getMixed();
                 }
             }
         }
+    }
+
+    /**
+     * The values of the shape an int offset that is not a literal may read, or null where they are all of them: an int
+     * offset never reads a string key, which PHP would have made an int key if it were numeric
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function getValueTypeForIntOffset(
+        TKeyedArray $type,
+        Union $offset_type,
+        bool $possibly_undefined = false,
+    ): ?Union {
+        if (!$offset_type->isInt(true)
+            || ($type->fallback_params !== null && $type->fallback_params[1]->isVanillaMixed())
+        ) {
+            return null;
+        }
+
+        $value_type = null;
+
+        foreach ($type->properties as $key => $property) {
+            if (is_int($key)) {
+                $value_type = Type::combineUnionTypes($property, $value_type);
+            }
+        }
+
+        $fallback_value_type = $type->fallback_params !== null
+            && !self::replaceTemplatesWithBounds($type->fallback_params[0])->isString()
+            ? $type->fallback_params[1]
+            : null;
+
+        if ($value_type === null && $fallback_value_type === null) {
+            return null;
+        }
+
+        return Type::combineUnionTypes(
+            $fallback_value_type,
+            $value_type,
+            literal_limit: TypeCombiner::LITERAL_LIMIT,
+            possibly_undefined: $possibly_undefined,
+        );
     }
 
     /**
@@ -3474,16 +3523,25 @@ final class ArrayFetchAnalyzer
             $valid_offset_type = Type::getInt();
         }
 
-        if (!UnionTypeComparator::isContainedBy(
+        $is_valid_offset = UnionTypeComparator::isContainedBy(
             $codebase,
             $offset_type->freeze(),
             $valid_offset_type,
             true,
-        )) {
-            $expected_offset_types[] = $valid_offset_type->getId();
+        );
 
-            $array_access_type = Type::getMixed();
-        } else {
+        if (!$is_valid_offset) {
+            $expected_offset_types[] = $valid_offset_type->getId();
+        }
+
+        if ($is_valid_offset
+            || (!$valid_offset_type->isNever()
+                && UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $offset_type->freeze(),
+                    $valid_offset_type,
+                ))
+        ) {
             $has_valid_offset = true;
 
             $array_access_type = Type::combineUnionTypes(
