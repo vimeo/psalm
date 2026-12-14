@@ -227,6 +227,35 @@ final class AtomicParts
     }
 
     /**
+     * The types of a union, with each type that stands for several kinds replaced by them: an array-key by an int
+     * and a string, a numeric or a scalar by each kind of value it may be
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     * @psalm-pure
+     */
+    public static function splitKinds(array $types): array
+    {
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            $parts = self::getKindParts($type);
+
+            if ($parts === null) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach ($parts as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
      * The types of a union, with each iterable and callable replaced by the array and the other types it may be. Next
      * to an array a callable stays whole, so that the offsets of that array are not reported as missing from the
      * callable.
