@@ -866,7 +866,8 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * An item under an item the reference created is not in scope: it is null, as the item is until it is written
+     * An item under an item the reference created is not in scope: it is null, as the item is until it is written.
+     * After `$e = &$a['x']['y']['z']` on an empty array only `$a['x']` is in scope, as null.
      *
      * @param list<string> $array_key_parts the parts of the var id of the item
      * @psalm-capabilities read-props
@@ -923,9 +924,17 @@ final class ArrayAssignmentAnalyzer
             }
 
             if ($array_type->hasType('null')) {
+                // an array or an object is what isset() leaves of a value of an unknown type, not what is written
+                // to an item that holds null until then
+                if ($item_type->hasArray() && $item_type->hasObjectType()) {
+                    return;
+                }
+
                 $array_type = $array_type->getBuilder();
                 $array_type->removeType('null');
-                $array_type = $array_type->isUnionEmpty() ? Type::getEmptyArray() : $array_type->freeze();
+                $array_type = $array_type->isUnionEmpty()
+                    ? Type::getEmptyArray()
+                    : Type::combineUnionTypes($array_type->freeze(), Type::getEmptyArray(), $codebase);
             }
 
             $key_values = self::getKeyValuesOfOffset($context, $key);
