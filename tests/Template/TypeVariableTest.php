@@ -1177,6 +1177,246 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'objectBuiltEmptyTakesTheTypeOfTheGenericPropertyItIsAssignedTo' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string> */
+                        public Bag $bag;
+
+                        public function __construct() {
+                            $b = new Bag();
+                            $this->bag = $b;
+                            $this->load();
+                            $first = $b->first();
+                            if ($first !== null) {
+                                echo strlen($first);
+                            }
+                        }
+
+                        private function load(): void { $this->bag->push("x"); }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyTakesTheTypeOfThePropertyOfAGenericObject' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    /** @template U */
+                    final class Holder {
+                        /** @var Bag<U>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    /** @param Holder<string> $holder */
+                    function f(Holder $holder): string {
+                        $b = new Bag();
+                        $holder->bag = $b;
+                        return $b->first() ?? "none";
+                    }
+
+                    /** @var Holder<string> */
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->bag = $b;
+                    $first = $b->first();',
+                'assertions' => [
+                    '$first' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyTakesTheTypeRequiredOfAnotherVariableOfIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    /** @param Bag<string> $bag */
+                    function fill(Bag $bag): void { $bag->push("x"); }
+
+                    $b = new Bag([]);
+                    $same = $b;
+                    fill($b);
+                    $first = $same->first();',
+                'assertions' => [
+                    '$first' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyKeepsItsTypeThroughTheTemplateOfACall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    /**
+                     * @template V
+                     * @param Bag<V> $bag
+                     */
+                    function inspect(Bag $bag): void {}
+
+                    /**
+                     * @template V
+                     * @param Bag<V> $bag
+                     * @param V $value
+                     */
+                    function add(Bag $bag, mixed $value): void { $bag->push($value); }
+
+                    $b = new Bag();
+                    $same = $b;
+                    inspect($b);
+                    $same->push(1);
+                    $first = $same->first();
+
+                    $c = new Bag();
+                    $same_c = $c;
+                    add($c, 1);
+                    $same_c->push("a");',
+                'assertions' => [
+                    '$first===' => '1|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyThenFilledWithWhatItTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+
+                        /** @var Bag<int>|Bag<string>|null */
+                        public ?Bag $either = null;
+
+                        public ?Bag $raw = null;
+                    }
+
+                    $holder = new Holder();
+
+                    $b = new Bag();
+                    foreach (["a", "b"] as $item) {
+                        $holder->bag = $b;
+                        $b->push($item);
+                    }
+                    (new Holder())->bag = $b;
+
+                    $either = new Bag();
+                    $holder->either = $either;
+                    $either->push(1);
+
+                    $raw = new Bag();
+                    $holder->raw = $raw;
+                    $first_of_raw = $raw->first();
+                    $raw->push(1);',
+                'assertions' => [
+                    '$first_of_raw' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyTakesTheTypeOfACovariantProperty' => [
+                'code' => '<?php
+                    /** @template-covariant T */
+                    interface Reader {
+                        /** @return T|null */
+                        public function first(): mixed;
+                    }
+
+                    /**
+                     * @template T
+                     * @implements Reader<T>
+                     */
+                    final class Bag implements Reader {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Reader<string>|null */
+                        public ?Reader $strings = null;
+
+                        /** @var Reader<string|int>|null */
+                        public ?Reader $scalars = null;
+
+                        /** @var iterable<string>|null */
+                        public ?iterable $iterable = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->scalars = $b;
+                    $holder->strings = $b;
+                    $b->push("a");
+                    $first = $b->first();
+
+                    $object = new ArrayObject();
+                    $holder->iterable = $object;
+                    $object[] = "a";
+                    $of_object = $object[0];',
+                'assertions' => [
+                    '$first===' => '\'a\'|null',
+                    '$of_object===' => '\'a\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'possiblyEmptyArray' => [
                 'code' => '<?php
                     /**
@@ -5336,6 +5576,149 @@ final class TypeVariableTest extends TestCase
                     . 'somefile.php:16:32 - Type \'hello\' should be a subtype of int',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'objectBuiltEmptyRejectsWhatThePropertyItIsAssignedToDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    function f(Holder $holder): void {
+                        $b = new Bag();
+                        $holder->bag = $b;
+                        $b->push(1);
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:34 - Type 1 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltFromAnEmptyArrayRejectsWhatTheStaticPropertyItIsAssignedToDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public static ?Bag $bag = null;
+                    }
+
+                    $b = new Bag([]);
+                    Holder::$bag = $b;
+                    $b->push(1);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:21:30 - Type 1 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyRejectsWhatTheListPropertyItIsAppendedToDoesNotTake' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var list<Bag<string>> */
+                        public array $bags = [];
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->bags[] = $b;
+                    $b->push(1);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:30 - Type 1 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToPropertiesOfDifferentTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $strings = null;
+
+                        /** @var Bag<int>|null */
+                        public ?Bag $ints = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->strings = $b;
+                    $holder->ints = $b;',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:25:37 - Type int should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyRejectsWhatNoTypeOfThePropertyTakes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<int>|Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $holder->bag = $b;
+                    $b->push(1.5);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:22:30 - Type float(1.5) should be a subtype of int|string',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'unionAlternativesAllViolated' => [
                 // what every alternative of the declared union requires is
