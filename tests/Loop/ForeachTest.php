@@ -2098,6 +2098,28 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $picked = string */;
                     }',
             ],
+            'foreachDefinesAnItemFirstWrittenInATry' => [
+                'code' => '<?php
+                    /** @param list<array{k: string}> $rows */
+                    function f(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            try {
+                                $items[$row["k"]]["t"] = random_int(0, 9);
+                            } catch (Exception $_) {
+                                echo "failed";
+                            }
+                            $items[$row["k"]]["y"] = 2;
+                        }
+                        $first = reset($items);
+                        if ($first !== false) {
+                            echo $first["y"];
+                        }
+                        foreach ($items as $item) {
+                            echo $item["y"];
+                        }
+                    }',
+            ],
             'superglobalReadInALoopIsDefinedAfterIt' => [
                 'code' => '<?php
                     function f(): array {
