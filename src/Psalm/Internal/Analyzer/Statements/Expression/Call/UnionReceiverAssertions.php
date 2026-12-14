@@ -10,19 +10,40 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Issue\CodeIssue;
+use Psalm\Issue\DocblockTypeContradiction;
+use Psalm\Issue\NoValue;
+use Psalm\Issue\ParadoxicalCondition;
+use Psalm\Issue\RedundantCast;
+use Psalm\Issue\RedundantCastGivenDocblockType;
 use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
+use Psalm\Issue\RedundantFlag;
+use Psalm\Issue\RedundantFunctionCall;
+use Psalm\Issue\RedundantFunctionCallGivenDocblockType;
+use Psalm\Issue\RedundantIdentityWithTrue;
+use Psalm\Issue\RedundantNullsafeOperator;
+use Psalm\Issue\RedundantPropertyInitializationCheck;
+use Psalm\Issue\TypeDoesNotContainNull;
+use Psalm\Issue\TypeDoesNotContainType;
+use Psalm\Issue\UnevaluatedCode;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_intersect_key;
 use function array_key_exists;
 use function array_map;
+use function array_pop;
 
 /**
  * The assertions of a call on one of several receiver types (`$a_or_b->check()`, `$a_or_b_class::check()`): each
  * receiver type asserts what it asserts on the variables as they were before the call, not after the assertions of
- * the others, and after the call the variables hold what they hold after the assertions of any of them
+ * the others, and after the call the variables hold what they hold after the assertions of any of them.
+ *
+ * The arguments are analysed for each receiver type too, a closure with the parameter types that one gives it: a
+ * condition, a cast or a call in them is only redundant if it is for each receiver type.
  *
  * @internal
  */
@@ -43,8 +64,17 @@ final class UnionReceiverAssertions
     /** @var list<CodeIssue> */
     private array $redundant_condition_issues = [];
 
+    /**
+     * For each receiver type the arguments were analysed for, the issues that only hold if they do for all of them
+     *
+     * @var list<array<string, list<CodeIssue>>>
+     */
+    private array $argument_issues = [];
+
+    private bool $is_new_receiver = true;
+
     private function __construct(
-        private readonly PhpParser\Node\Expr $call,
+        private readonly PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
         private readonly ?self $previous,
     ) {
     }
@@ -53,8 +83,9 @@ final class UnionReceiverAssertions
         PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
         Context $context,
         int $receiver_count,
+        bool $has_several_bounds = false,
     ): ?self {
-        if ($receiver_count < 2) {
+        if ($receiver_count < 2 && !$has_several_bounds) {
             return null;
         }
 
@@ -63,6 +94,24 @@ final class UnionReceiverAssertions
         $context->union_receiver_assertions = $receiver_assertions;
 
         return $receiver_assertions;
+    }
+
+    /**
+     * Whether the method is looked up in several types: those of the union that bounds a template
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasSeveralBounds(Atomic $receiver_type): bool
+    {
+        while ($receiver_type instanceof TTemplateParam) {
+            if (!$receiver_type->as->isSingleAtomic()) {
+                return true;
+            }
+
+            $receiver_type = $receiver_type->as->getSingleAtomic();
+        }
+
+        return false;
     }
 
     /**
@@ -78,12 +127,113 @@ final class UnionReceiverAssertions
     }
 
     /**
+     * The call on one of several receiver types whose arguments are $args
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    public static function forArguments(array $args, Context $context): ?self
+    {
+        $receiver_assertions = $context->union_receiver_assertions;
+
+        return $receiver_assertions !== null
+            && $args !== []
+            && !$receiver_assertions->call->isFirstClassCallable()
+            && $receiver_assertions->call->getArgs() === $args
+            ? $receiver_assertions
+            : null;
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function startReceiver(): void
     {
         $this->receiver_context = null;
         $this->receiver_asserted_var_ids = [];
+        $this->startReceiverBound();
+    }
+
+    /**
+     * Starts the call on one of the types of the union that bounds a template receiver
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function startReceiverBound(): void
+    {
+        $this->is_new_receiver = true;
+    }
+
+    public function startArguments(): void
+    {
+        IssueBuffer::startRecording();
+    }
+
+    public function endArguments(): void
+    {
+        $recorded_issues = IssueBuffer::clearRecordingLevel();
+        IssueBuffer::stopRecording();
+
+        // an intersection analyses them for the method of each of its members
+        $issues = $this->is_new_receiver ? [] : array_pop($this->argument_issues) ?? [];
+        $this->is_new_receiver = false;
+
+        foreach ($recorded_issues as $recorded_issue) {
+            $kind = self::getKindHoldingForEachReceiver($recorded_issue);
+
+            if ($kind === null) {
+                IssueBuffer::bubbleUp($recorded_issue);
+            } else {
+                $issues[IssueBuffer::getIssueLocationKey($kind, $recorded_issue)][] = $recorded_issue;
+            }
+        }
+
+        $this->argument_issues[] = $issues;
+    }
+
+    /**
+     * What an issue says of code that has no use or never runs, whether a docblock or a native type tells so: null for
+     * an issue that a single receiver type is enough to raise
+     *
+     * @psalm-pure
+     */
+    private static function getKindHoldingForEachReceiver(CodeIssue $issue): ?string
+    {
+        return match ($issue::class) {
+            RedundantCondition::class,
+            RedundantConditionGivenDocblockType::class,
+            RedundantPropertyInitializationCheck::class => 'redundant-condition',
+            DocblockTypeContradiction::class,
+            TypeDoesNotContainNull::class,
+            TypeDoesNotContainType::class => 'contradiction',
+            RedundantCast::class,
+            RedundantCastGivenDocblockType::class => 'redundant-cast',
+            RedundantFunctionCall::class,
+            RedundantFunctionCallGivenDocblockType::class => 'redundant-function-call',
+            NoValue::class,
+            ParadoxicalCondition::class,
+            RedundantFlag::class,
+            RedundantIdentityWithTrue::class,
+            RedundantNullsafeOperator::class,
+            UnevaluatedCode::class => $issue::getIssueType(),
+            default => null,
+        };
+    }
+
+    private function reportArgumentIssues(): void
+    {
+        if ($this->argument_issues === []) {
+            return;
+        }
+
+        $common_issues = array_intersect_key(...$this->argument_issues);
+
+        foreach ($this->argument_issues as $receiver_issues) {
+            foreach (array_intersect_key($receiver_issues, $common_issues) as $issues) {
+                foreach ($issues as $issue) {
+                    IssueBuffer::bubbleUp($issue);
+                }
+            }
+        }
     }
 
     /**
@@ -181,6 +331,8 @@ final class UnionReceiverAssertions
     public function endCall(Context $context, Codebase $codebase): void
     {
         $context->union_receiver_assertions = $this->previous;
+
+        $this->reportArgumentIssues();
 
         $asserted_var_ids = [];
 
