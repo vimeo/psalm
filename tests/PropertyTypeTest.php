@@ -2408,6 +2408,16 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyExistsGuardsTheReadOfAnUndeclaredPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->zz);
+                        }
+                    }',
+            ],
             'propertyExistsGuardsTheAssignmentAfterATryWhoseCatchLeaves' => [
                 'code' => '<?php
                     final class B {
@@ -11829,6 +11839,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnotherPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->yy);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAPropertyOfAnotherInterfaceObject' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i, I $j): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($j->zz);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnInterfacePropertyOutsideTheCheckedBranch' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo 1;
+                        }
+
+                        echo gettype($i->zz);
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Interfaces cannot have properties',
             ],
             'propertyExistsDoesNotGuardTheReadOfAPropertyOfAMixedValue' => [
                 'code' => '<?php
