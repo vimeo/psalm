@@ -4184,6 +4184,13 @@ final class BinaryOperationTest extends TestCase
                         return ($foo instanceof FooInterface ? $foo->toString() : null) ?? "Not a stringable foo";
                     }',
             ],
+            'coalesceNestedOffsetAfterIssetInOrChain' => [
+                'code' => '<?php
+
+                    function writtenForm(array $v): bool {
+                        return (isset($v[\'ca\'][\'tls\']) && true === $v[\'ca\'][\'tls\']) || true === ($v[\'ca\'][\'self\'] ?? null);
+                    }',
+            ],
             'handleLiteralInequalityWithInts' => [
                 'code' => '<?php
 
