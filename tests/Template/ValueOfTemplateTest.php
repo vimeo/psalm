@@ -23,6 +23,24 @@ final class ValueOfTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'looseEqualityOfAStringWithAnIntValueOfATemplateJugglesIt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, int>
+                     * @template K of array<int, string>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     * @param key-of<K> $k
+                     */
+                    function f($a, $v, $k, string $s): void {
+                        if ($v == $s) {
+                            /** @psalm-check-type-exact $s = numeric-string */;
+                        }
+                        if ($k == $s) {
+                            /** @psalm-check-type-exact $s = numeric-string */;
+                        }
+                    }',
+            ],
             'assertionOfValueOfABackedEnumTemplateNarrowsAnIntOrString' => [
                 'code' => '<?php
                     /** @template T of BackedEnum */

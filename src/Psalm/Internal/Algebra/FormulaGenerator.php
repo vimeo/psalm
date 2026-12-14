@@ -15,23 +15,35 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeReceiverState;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Codebase\TaintValidations;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanAnd;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualEqual;
+use Psalm\Node\Expr\BinaryOp\VirtualGreater;
+use Psalm\Node\Expr\BinaryOp\VirtualGreaterOrEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
 use Psalm\Node\Expr\BinaryOp\VirtualNotEqual;
 use Psalm\Node\Expr\BinaryOp\VirtualNotIdentical;
+use Psalm\Node\Expr\BinaryOp\VirtualSmaller;
+use Psalm\Node\Expr\BinaryOp\VirtualSmallerOrEqual;
+use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualBooleanNot;
+use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\Expr\VirtualEmpty;
 use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualPropertyFetch;
+use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsIdentical;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TConditional;
@@ -47,9 +59,11 @@ use function array_diff_key;
 use function array_filter;
 use function array_keys;
 use function array_map;
+use function array_reverse;
 use function array_values;
 use function count;
 use function in_array;
+use function is_array;
 use function is_string;
 use function spl_object_id;
 use function str_starts_with;
@@ -75,6 +89,31 @@ final class FormulaGenerator
         bool $inside_negation = false,
         bool $cache = true,
     ): array {
+        $node_data = $cache && $source instanceof StatementsAnalyzer
+            && ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            ? $source->node_data
+            : null;
+
+        // an `||` or `&&` chain asks for the formula of each of its left operands, which hold the rest of the chain
+        $cached_formula = $node_data?->getFormula($conditional);
+
+        if ($cached_formula !== null && $cached_formula[1] === $inside_negation) {
+            [$cached_conditional_id, , $cached_clauses] = $cached_formula;
+
+            return $cached_conditional_id === $conditional_object_id
+                ? $cached_clauses
+                : array_map(
+                    static fn(Clause $clause): Clause => $clause->withConditionalId(
+                        $cached_conditional_id,
+                        $conditional_object_id,
+                    ),
+                    $cached_clauses,
+                );
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd ||
             $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
         ) {
@@ -113,9 +152,21 @@ final class FormulaGenerator
                     $left_assertions,
                     static fn(Clause $clause): bool => !self::mentionsAnyAssigned($clause, $right_assigned_ids),
                 ));
+                $left_assertions = self::renameAssignedHaystacks(
+                    $left_assertions,
+                    $right_assigned_ids,
+                    $conditional->right,
+                );
             }
 
-            return [...$left_assertions, ...$right_assertions];
+            $clauses = [...$left_assertions, ...$right_assertions];
+
+            $node_data?->setFormula($conditional, $conditional_object_id, $inside_negation, $clauses);
+            // only the next level of the chain reads them again
+            $node_data?->forgetFormula($conditional->left);
+            $node_data?->forgetFormula($conditional->right);
+
+            return $clauses;
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr ||
@@ -168,7 +219,63 @@ final class FormulaGenerator
                 );
             }
 
-            return Algebra::combineOredClauses($left_clauses, $right_clauses, $conditional_object_id);
+            $clauses = Algebra::combineOredClauses($left_clauses, $right_clauses, $conditional_object_id);
+
+            $node_data?->setFormula($conditional, $conditional_object_id, $inside_negation, $clauses);
+            // only the next level of the chain reads them again
+            $node_data?->forgetFormula($conditional->left);
+            $node_data?->forgetFormula($conditional->right);
+
+            return $clauses;
+        }
+
+        // `$a xor $b` is `($a || $b) && (!$a || !$b)`; both sides always run, unlike those of `||`
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalXor
+            && !self::getAssignedVarIds($conditional->left, $this_class_name, self::getNodeData($source))
+            && !self::getAssignedVarIds($conditional->right, $this_class_name, self::getNodeData($source))
+        ) {
+            $and_expr = new VirtualBooleanAnd(
+                new VirtualBooleanOr($conditional->left, $conditional->right, $conditional->getAttributes()),
+                new VirtualBooleanOr(
+                    new VirtualBooleanNot($conditional->left, $conditional->left->getAttributes()),
+                    new VirtualBooleanNot($conditional->right, $conditional->right->getAttributes()),
+                    $conditional->getAttributes(),
+                ),
+                $conditional->getAttributes(),
+            );
+
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $xor_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $and_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $xor_clauses = null;
+            }
+
+            if ($xor_clauses !== null) {
+                // the halves of the expansion are no conditions of their own: one that is already known doesn't make
+                // the xor redundant
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $xor_clauses,
+                );
+            }
         }
 
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
@@ -176,6 +283,23 @@ final class FormulaGenerator
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
+            $compared_bool = self::getComparedBool($conditional, $source);
+
+            if ($compared_bool !== null) {
+                $conditional_call_clauses = self::getConditionalCallFormula(
+                    $conditional_object_id,
+                    $creating_object_id,
+                    $compared_bool[0],
+                    $this_class_name,
+                    $source,
+                    $compared_bool[1],
+                );
+
+                if ($conditional_call_clauses !== null) {
+                    return $conditional_call_clauses;
+                }
+            }
+
             $bool_comparison_clauses = self::getNullsafeMethodCallBoolComparisonClauses(
                 $conditional,
                 $conditional_object_id,
@@ -188,7 +312,8 @@ final class FormulaGenerator
                 return $bool_comparison_clauses;
             }
 
-            $nullsafe_expansion = self::expandNullsafePropertyNullComparison($conditional, $source);
+            $nullsafe_expansion = self::expandNullsafePropertyNullComparison($conditional, $source)
+                ?? self::expandNullsafeChainNullComparison($conditional, $this_class_name, $source);
 
             if ($nullsafe_expansion !== null) {
                 return self::getFormula(
@@ -215,6 +340,21 @@ final class FormulaGenerator
                     $codebase,
                     $inside_negation,
                     $cache,
+                );
+            }
+
+            $opposite_comparison = self::getOppositeComparison($conditional->expr, $source);
+
+            if ($opposite_comparison !== null) {
+                return self::getFormula(
+                    $conditional_object_id,
+                    spl_object_id($conditional->expr),
+                    $opposite_comparison,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
                 );
             }
 
@@ -343,6 +483,21 @@ final class FormulaGenerator
                 );
             }
 
+            $compared_bool = self::getComparedBool($conditional->expr, $source);
+
+            $conditional_call_clauses = self::getConditionalCallFormula(
+                $conditional_object_id,
+                spl_object_id($conditional->expr),
+                $compared_bool[0] ?? $conditional->expr,
+                $this_class_name,
+                $source,
+                !($compared_bool[1] ?? false),
+            );
+
+            if ($conditional_call_clauses !== null) {
+                return $conditional_call_clauses;
+            }
+
             return Algebra::negateFormula(
                 self::getFormula(
                     $conditional_object_id,
@@ -352,6 +507,7 @@ final class FormulaGenerator
                     $source,
                     $codebase,
                     !$inside_negation,
+                    $cache,
                 ),
             );
         }
@@ -522,11 +678,15 @@ final class FormulaGenerator
             }
         }
 
-        if ($conditional instanceof PhpParser\Node\Expr\Cast\Bool_) {
+        $bool_cast_operand = $conditional instanceof PhpParser\Node\Expr\Cast\Bool_
+            ? $conditional->expr
+            : AssertionFinder::getBoolvalArgument($conditional, $source);
+
+        if ($bool_cast_operand !== null) {
             return self::getFormula(
                 $conditional_object_id,
-                spl_object_id($conditional->expr),
-                $conditional->expr,
+                spl_object_id($bool_cast_operand),
+                $bool_cast_operand,
                 $this_class_name,
                 $source,
                 $codebase,
@@ -633,10 +793,40 @@ final class FormulaGenerator
             }
         }
 
+        $conditional_call_clauses = self::getConditionalCallFormula(
+            $conditional_object_id,
+            $creating_object_id,
+            $conditional,
+            $this_class_name,
+            $source,
+            false,
+        );
+
+        if ($conditional_call_clauses !== null) {
+            return $conditional_call_clauses;
+        }
+
         $anded_assertions = null;
 
         if ($cache && $source instanceof StatementsAnalyzer) {
             $anded_assertions = $source->node_data->getAssertions($conditional);
+        }
+
+        if ($conditional instanceof PhpParser\Node\Expr\Empty_ && !$conditional instanceof VirtualEmpty) {
+            $nullsafe_expansion = self::expandEmptyOfNullsafeChain($conditional, $this_class_name, $source);
+
+            if ($nullsafe_expansion !== null) {
+                return self::getFormula(
+                    $conditional_object_id,
+                    $creating_object_id,
+                    $nullsafe_expansion,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            }
         }
 
         if ($anded_assertions === null) {
@@ -654,34 +844,7 @@ final class FormulaGenerator
             }
         }
 
-        $clauses = [];
-
-        foreach ($anded_assertions as $assertions) {
-            foreach ($assertions as $var => $anded_types) {
-                $redefined = false;
-
-                if ($var[0] === '=') {
-                    $var = substr($var, 1);
-                    $redefined = true;
-                }
-
-                foreach ($anded_types as $orred_types) {
-                    $mapped_orred_types = [];
-                    foreach ($orred_types as $orred_type) {
-                        $mapped_orred_types[(string)$orred_type] = $orred_type;
-                    }
-                    $clauses[] = new Clause(
-                        [$var => $mapped_orred_types],
-                        $conditional_object_id,
-                        $creating_object_id,
-                        false,
-                        true,
-                        $orred_types[0]->hasEquality(),
-                        $redefined ? [$var => true] : [],
-                    );
-                }
-            }
-        }
+        $clauses = self::getClausesOfAssertions($anded_assertions, $conditional_object_id, $creating_object_id);
 
         $truthy = new Truthy();
 
@@ -732,20 +895,23 @@ final class FormulaGenerator
             }
         }
 
-        // `$x === $a?->p` with an `$x` that can't be null holds only if `$a` isn't null, a clause of its own so that
-        // its negation says nothing about `$a`: `$x !== $a?->p` is also true for another value of `$a->p`
-        $nullsafe_receiver_id = self::getReceiverOfANullsafeFetchIdenticalToANonNull(
+        // `$a?->p !== null` holds only if `$a` isn't null, a clause of its own so that its negation says nothing about
+        // `$a`: `$a?->p === null` is also true for a null `$a->p`
+        foreach (self::getReceiversOfANullsafeChainThatIsNotNull(
             $conditional,
+            true,
             $this_class_name,
             $source,
-        );
-
-        if ($nullsafe_receiver_id !== null) {
+        ) as $receiver_id) {
             $not_null = new IsNotType(new TNull());
+            // with conditional id 0, a receiver that is never null is only reported at its `?->`
             $receiver_clause = new Clause(
-                [$nullsafe_receiver_id => [(string) $not_null => $not_null]],
-                $conditional_object_id,
+                [$receiver_id => [(string) $not_null => $not_null]],
+                0,
                 $creating_object_id,
+                false,
+                true,
+                true,
             );
 
             // `$a?->p === true` already asserts the receiver through the truthiness of `$a?->p`, and a repeated
@@ -764,62 +930,135 @@ final class FormulaGenerator
             }
         }
 
-        // `$x !== $a?->p` with an `$x` that can't be null is also true where `$a` is null
-        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical) {
-            $receiver_id = self::getReceiverOfANullsafeFetchIdenticalToANonNull(
-                new VirtualIdentical($conditional->left, $conditional->right, $conditional->getAttributes()),
-                $this_class_name,
-                $source,
+        // `$a?->p === null` is also true where `$a` is null
+        foreach (self::getReceiversOfANullsafeChainThatIsNotNull(
+            $conditional,
+            false,
+            $this_class_name,
+            $source,
+        ) as $receiver_id) {
+            $null = new IsType(new TNull());
+            $clauses = array_map(
+                static fn(Clause $clause): Clause => isset($clause->possibilities[$receiver_id])
+                    ? $clause
+                    : new Clause(
+                        [...$clause->possibilities, $receiver_id => [(string) $null => $null]],
+                        $conditional_object_id,
+                        $creating_object_id,
+                        false,
+                        $clause->reconcilable,
+                        $clause->generated,
+                        $clause->redefined_vars,
+                    ),
+                $clauses,
             );
-
-            if ($receiver_id !== null) {
-                $null = new IsType(new TNull());
-                $clauses = array_map(
-                    static fn(Clause $clause): Clause => isset($clause->possibilities[$receiver_id])
-                        ? $clause
-                        : new Clause(
-                            [...$clause->possibilities, $receiver_id => [(string) $null => $null]],
-                            $conditional_object_id,
-                            $creating_object_id,
-                            false,
-                            $clause->reconcilable,
-                            $clause->generated,
-                            $clause->redefined_vars,
-                        ),
-                    $clauses,
-                );
-            }
         }
 
         return $clauses;
     }
 
-    private static function getReceiverOfANullsafeFetchIdenticalToANonNull(
+    /**
+     * The ids of the receivers of the `?->` of the chain whose result isn't null where the condition is $holds: those
+     * of `$a?->p` where `$a?->p === $x` holds with an `$x` that can't be null, where `$a?->p !== null`,
+     * `$a?->p instanceof A` or `is_string($a?->p)` does, and where `is_null($a?->p)` doesn't
+     *
+     * @return list<string>
+     */
+    private static function getReceiversOfANullsafeChainThatIsNotNull(
         PhpParser\Node\Expr $conditional,
+        bool $holds,
         ?string $this_class_name,
         FileSource $source,
-    ): ?string {
-        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
-            || !$source instanceof StatementsAnalyzer
+    ): array {
+        if (!$source instanceof StatementsAnalyzer) {
+            return [];
+        }
+
+        $chain = null;
+
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
         ) {
-            return null;
+            $is_strict = $conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical;
+            $are_equal = $holds === ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal);
+
+            foreach ([[$conditional->left, $conditional->right], [$conditional->right, $conditional->left]] as [
+                $operand,
+                $other_operand,
+            ]) {
+                if (AssertionFinder::getReceiversOfNullsafeLinks($operand) === []) {
+                    continue;
+                }
+
+                $other_operand_type = $source->node_data->getType($other_operand);
+
+                if ($are_equal
+                    ? $is_strict && $other_operand_type && !self::canBeNull($other_operand_type)
+                    : self::isNullLiteral($other_operand)
+                ) {
+                    $chain = $operand;
+                    break;
+                }
+            }
+        } elseif ($conditional instanceof PhpParser\Node\Expr\Instanceof_) {
+            $chain = $holds ? $conditional->expr : null;
+        } else {
+            $chain = AssertionFinder::getArgumentCheckedNotToBeNull($conditional, $holds, $source);
         }
 
-        foreach ([[$conditional->left, $conditional->right], [$conditional->right, $conditional->left]] as $operands) {
-            [$nullsafe_operand, $other_operand] = $operands;
-
-            if (!$nullsafe_operand instanceof PhpParser\Node\Expr\NullsafePropertyFetch) {
-                continue;
-            }
-
-            $other_operand_type = $source->node_data->getType($other_operand);
-
-            if ($other_operand_type && !self::canBeNull($other_operand_type)) {
-                return ExpressionIdentifier::getExtendedVarId($nullsafe_operand->var, $this_class_name, $source);
-            }
+        if ($chain === null) {
+            return [];
         }
 
-        return null;
+        $receiver_ids = [];
+        // what is evaluated after a receiver is read, and may change it
+        $evaluated_after = $conditional instanceof PhpParser\Node\Expr\Instanceof_ ? [$conditional->class] : [];
+
+        while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $chain instanceof PhpParser\Node\Expr\PropertyFetch
+            || $chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $chain instanceof PhpParser\Node\Expr\MethodCall
+            || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                if ($chain->dim !== null) {
+                    $evaluated_after[] = $chain->dim;
+                }
+            } else {
+                $evaluated_after[] = $chain->name;
+            }
+
+            if (($chain instanceof PhpParser\Node\Expr\MethodCall
+                    || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+                && !$chain->isFirstClassCallable()
+            ) {
+                $evaluated_after = [...$evaluated_after, ...$chain->getArgs()];
+            }
+
+            if ($chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $chain instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $receiver_id = ExpressionIdentifier::getExtendedVarId(
+                    self::withoutNullsafeFetches($chain->var),
+                    $this_class_name,
+                    $source,
+                );
+
+                if ($receiver_id !== null
+                    && !self::mayReassign($evaluated_after, $receiver_id, $this_class_name, $source)
+                ) {
+                    $receiver_ids[] = $receiver_id;
+                }
+            }
+
+            $chain = $chain->var;
+        }
+
+        return $receiver_ids;
     }
 
     /**
@@ -855,19 +1094,30 @@ final class FormulaGenerator
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): array {
-        if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-            && !$expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
+        $right_sides = [];
+
+        while ($expr instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
         ) {
+            $right_sides[] = $expr->right;
+            $expr = $expr->left;
+        }
+
+        if (!$right_sides) {
             return [];
         }
 
-        return [
-            ...self::getVarsAssignedByOredRightSides($expr->left, $this_class_name, $node_data),
-            ...array_diff_key(
-                self::getAssignedVarIds($expr->right, $this_class_name, $node_data),
-                self::getAssignedVarIds($expr->left, $this_class_name, $node_data),
-            ),
-        ];
+        // what the sides on the left of each right side assign, from the leftmost one
+        $left_assigned_var_ids = self::getAssignedVarIds($expr, $this_class_name, $node_data);
+        $var_ids = [];
+
+        foreach (array_reverse($right_sides) as $right_side) {
+            $right_assigned_var_ids = self::getAssignedVarIds($right_side, $this_class_name, $node_data);
+            $var_ids = [...$var_ids, ...array_diff_key($right_assigned_var_ids, $left_assigned_var_ids)];
+            $left_assigned_var_ids += $right_assigned_var_ids;
+        }
+
+        return $var_ids;
     }
 
     /**
@@ -896,7 +1146,7 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether the clause tests one of the variables, or an item or property of one
+     * Whether the clause tests one of the variables, an item or property of one, or an offset or property one names
      *
      * @param array<string, mixed> $var_ids
      * @psalm-pure
@@ -906,6 +1156,12 @@ final class FormulaGenerator
         foreach ($clause->possibilities as $var => $_) {
             if (isset($var_ids[$var]) || isset($var_ids[substr($var, 0, strcspn($var, '[-'))])) {
                 return true;
+            }
+
+            foreach ($var_ids as $var_id => $_) {
+                if (ExpressionIdentifier::dependsOnVar($var, $var_id)) {
+                    return true;
+                }
             }
         }
 
@@ -976,6 +1232,97 @@ final class FormulaGenerator
     }
 
     /**
+     * The clauses of a condition without what they say of an offset or a property of a variable that is mixed in
+     * $context, which isn't tracked (see Clause::forgetItemsOfMixedVars()), unless a clause of the condition is about
+     * the variable itself (`is_array($a) && isset($a["k"])`). As for an `if`, whose body gets what the right side of an
+     * `&&` condition sees (see AndAnalyzer), an `&&` condition keeps them.
+     *
+     * @param list<Clause> $clauses
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    public static function forgetItemsOfMixedVarsOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return $clauses;
+        }
+
+        $mixed_vars = self::getMixedVarsNotInClauses($clauses, $context);
+
+        if ($mixed_vars === []) {
+            return $clauses;
+        }
+
+        return array_map(
+            static fn(Clause $clause): Clause
+                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, []),
+            $clauses,
+        );
+    }
+
+    /**
+     * The variables that are mixed in $context and that no clause is about, with whether each may be unset
+     *
+     * @param list<Clause> $clauses
+     * @return array<string, bool>
+     * @psalm-capabilities read-props
+     */
+    private static function getMixedVarsNotInClauses(array $clauses, Context $context): array
+    {
+        $mixed_vars = [];
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            if ($type->isMixed()) {
+                $mixed_vars[$var_id] = $type->possibly_undefined || $type->possibly_undefined_from_try;
+            }
+        }
+
+        foreach ($clauses as $clause) {
+            $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
+        }
+
+        return $mixed_vars;
+    }
+
+    /**
+     * Where the negation of a condition only holds if a mixed variable that may be unset is set
+     * (`while (!isset($a["k"]))`), clauses saying it is set, for a condition forgetItemsOfMixedVarsOf() was applied to
+     *
+     * @param list<Clause> $clauses the clauses of the condition, with those on mixed variables
+     * @return list<Clause>
+     */
+    public static function getNegatedSetMixedVarClausesOf(
+        array $clauses,
+        PhpParser\Node\Expr $conditional,
+        Context $context,
+        int $conditional_object_id,
+        FileSource $source,
+        ?Codebase $codebase,
+    ): array {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+            || $conditional instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+        ) {
+            return [];
+        }
+
+        return self::getNegatedSetMixedVarClauses(
+            $clauses,
+            self::getMixedVarsNotInClauses($clauses, $context),
+            $conditional,
+            $conditional_object_id,
+            $context->self,
+            $source,
+            $codebase,
+        );
+    }
+
+    /**
      * Where the negation of a condition only holds if a mixed variable that may be unset is set
      * (`if (!isset($a["k"])) return;`), clauses saying it is set: the negation of a clause on its offset is otherwise
      * unknown
@@ -1017,6 +1364,7 @@ final class FormulaGenerator
             $set_clause = $clause->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $clause->possibilities),
                 $conditional_object_id,
+                [],
             );
 
             if ($set_clause !== $clause && !$set_clause->wedge) {
@@ -1064,9 +1412,14 @@ final class FormulaGenerator
             );
         }
 
+        if (self::isConditionalCall($conditional, $source)) {
+            return true;
+        }
+
         if (!$negated) {
-            // the negation of `empty($a[$b[0]])` has clauses its formula has not
-            return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source);
+            // the negations of `empty($a[$b[0]])` and `$a > $b` have clauses their formulas have not
+            return self::isEmptyOfOffsetWithoutId($conditional, $this_class_name, $source)
+                || self::getOppositeComparison($conditional, $source) !== null;
         }
 
         $formula = self::getFormula(
@@ -1089,6 +1442,138 @@ final class FormulaGenerator
     }
 
     /**
+     * @psalm-assert-if-true PhpParser\Node\Expr\CallLike $conditional
+     * @psalm-capabilities read-props
+     */
+    private static function isConditionalCall(PhpParser\Node\Expr $conditional, FileSource $source): bool
+    {
+        if (!($conditional instanceof PhpParser\Node\Expr\FuncCall
+                || $conditional instanceof PhpParser\Node\Expr\MethodCall
+                || $conditional instanceof PhpParser\Node\Expr\StaticCall)
+            || $conditional->isFirstClassCallable()
+            || !$source instanceof StatementsAnalyzer
+        ) {
+            return false;
+        }
+
+        $if_false_assertions = $source->node_data->getIfFalseAssertions($conditional);
+
+        // the result of a validation says what the validated value matches instead (see AssertionFinder)
+        return $if_false_assertions !== null
+            && $if_false_assertions !== []
+            && TaintValidations::getAssertions($source, $conditional) === [];
+    }
+
+    /**
+     * The formula of a call with `@psalm-assert-if-false` assertions, or with $negated of its negation: the assertions
+     * of that side hold, and those of the other side don't all hold, except on the variables the first ones are about
+     * (`@psalm-assert-if-true string $s` with `@psalm-assert-if-false null $s`). Null for another expression.
+     *
+     * @return list<Clause>|null
+     */
+    private static function getConditionalCallFormula(
+        int $conditional_object_id,
+        int $creating_object_id,
+        PhpParser\Node\Expr $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+        bool $negated,
+    ): ?array {
+        if (!self::isConditionalCall($conditional, $source)) {
+            return null;
+        }
+
+        $assertions = AssertionFinder::getConditionalCallAssertions($conditional, $this_class_name, $source);
+
+        if ($assertions === null) {
+            return null;
+        }
+
+        [$holding, $failing, , $failing_complete] = $negated
+            ? [$assertions[1], $assertions[0], $assertions[3], $assertions[2]]
+            : $assertions;
+
+        $clauses = self::getClausesOfAssertions($holding, $conditional_object_id, $creating_object_id);
+
+        // the other side doesn't fail as a whole where one of its tags asserted nothing
+        $failing_clauses = $failing_complete
+            ? self::getClausesOfAssertions($failing, $conditional_object_id, $creating_object_id)
+            : [];
+
+        if (!$failing_clauses) {
+            if ($clauses) {
+                return $clauses;
+            }
+
+            $conditional_ref = '*' . (int) $conditional->getAttribute('startFilePos')
+                . ':' . (int) $conditional->getAttribute('endFilePos');
+            $assertion = $negated ? new Falsy() : new Truthy();
+
+            return [new Clause(
+                [$conditional_ref => [(string) $assertion => $assertion]],
+                $conditional_object_id,
+                $creating_object_id,
+            )];
+        }
+
+        $asserted_vars = [];
+
+        foreach ($clauses as $clause) {
+            $asserted_vars += $clause->possibilities;
+        }
+
+        foreach (Algebra::negateFormula($failing_clauses) as $clause) {
+            if ($clause->wedge || array_diff_key($clause->possibilities, $asserted_vars)) {
+                $clauses[] = $clause;
+            }
+        }
+
+        return $clauses;
+    }
+
+    /**
+     * @param list<array<string, non-empty-list<non-empty-list<Assertion>>>> $anded_assertions
+     * @return list<Clause>
+     * @psalm-capabilities read-props
+     */
+    private static function getClausesOfAssertions(
+        array $anded_assertions,
+        int $conditional_object_id,
+        int $creating_object_id,
+    ): array {
+        $clauses = [];
+
+        foreach ($anded_assertions as $assertions) {
+            foreach ($assertions as $var => $anded_types) {
+                $redefined = false;
+
+                if ($var[0] === '=') {
+                    $var = substr($var, 1);
+                    $redefined = true;
+                }
+
+                foreach ($anded_types as $orred_types) {
+                    $mapped_orred_types = [];
+                    foreach ($orred_types as $orred_type) {
+                        $mapped_orred_types[(string)$orred_type] = $orred_type;
+                    }
+                    $clauses[] = new Clause(
+                        [$var => $mapped_orred_types],
+                        $conditional_object_id,
+                        $creating_object_id,
+                        false,
+                        true,
+                        $orred_types[0]->hasEquality(),
+                        $redefined ? [$var => true] : [],
+                    );
+                }
+            }
+        }
+
+        return $clauses;
+    }
+
+    /**
      * @psalm-assert-if-true PhpParser\Node\Expr\Empty_ $conditional
      */
     private static function isEmptyOfOffsetWithoutId(
@@ -1099,6 +1584,50 @@ final class FormulaGenerator
         return $conditional instanceof PhpParser\Node\Expr\Empty_
             && $conditional->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
             && ExpressionIdentifier::getExtendedVarId($conditional->expr, $this_class_name, $source) === null;
+    }
+
+    /**
+     * The comparison that holds when an order comparison of two variables is false (`$a <= $b` for `$a > $b`).
+     * The bounds the comparison takes from the int type of the other operand can't be negated, so the negation is
+     * the formula of this comparison. Neither can what a call that isn't false asserts (`strpos($a, 'x') === false`).
+     */
+    private static function getOppositeComparison(
+        PhpParser\Node\Expr $conditional,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr\BinaryOp {
+        if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            $false_position = AssertionFinder::hasFalseVariable($conditional, self::getNodeData($source));
+            $call = $false_position === AssertionFinder::ASSIGNMENT_TO_LEFT ? $conditional->right : $conditional->left;
+
+            return $false_position !== null
+                && $call instanceof PhpParser\Node\Expr\CallLike
+                && self::getNodeData($source)?->getIfTrueAssertions($call) !== null
+                    ? new VirtualNotIdentical($conditional->left, $conditional->right, $conditional->getAttributes())
+                    : null;
+        }
+
+        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp
+            || !$conditional->left instanceof PhpParser\Node\Expr\Variable
+            || !$conditional->right instanceof PhpParser\Node\Expr\Variable
+        ) {
+            return null;
+        }
+
+        $left = $conditional->left;
+        $right = $conditional->right;
+        $attributes = $conditional->getAttributes();
+
+        return match (true) {
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\Greater
+                => new VirtualSmallerOrEqual($left, $right, $attributes),
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+                => new VirtualSmaller($left, $right, $attributes),
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+                => new VirtualGreaterOrEqual($left, $right, $attributes),
+            $conditional instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
+                => new VirtualGreater($left, $right, $attributes),
+            default => null,
+        };
     }
 
     /**
@@ -1204,19 +1733,44 @@ final class FormulaGenerator
         return true;
     }
 
+    /**
+     * Whether an && or || anywhere in the node, closures included, assigns on its right side
+     */
     private static function hasAssigningRightSide(
-        PhpParser\Node\Expr $conditional,
+        PhpParser\Node $node,
         ?string $this_class_name,
         ?NodeDataProvider $node_data,
     ): bool {
-        return (new PhpParser\NodeFinder())->findFirst(
-            $conditional,
-            static fn(PhpParser\Node $node): bool => ($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
-                    || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
-                && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== [],
-        ) !== null;
+        if (($node instanceof PhpParser\Node\Expr\BinaryOp\BooleanAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
+                || $node instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr)
+            && self::getAssignedVarIds($node->right, $this_class_name, $node_data) !== []
+        ) {
+            return true;
+        }
+
+        foreach ($node->getSubNodeNames() as $name) {
+            /** @var mixed $sub_node */
+            $sub_node = $node->$name;
+
+            if ($sub_node instanceof PhpParser\Node) {
+                if (self::hasAssigningRightSide($sub_node, $this_class_name, $node_data)) {
+                    return true;
+                }
+            } elseif (is_array($sub_node)) {
+                /** @var mixed $item */
+                foreach ($sub_node as $item) {
+                    if ($item instanceof PhpParser\Node
+                        && self::hasAssigningRightSide($item, $this_class_name, $node_data)
+                    ) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1244,7 +1798,8 @@ final class FormulaGenerator
     }
 
     /**
-     * Whether the clause tests what one of the assignments writes, an item or property of it, or the array holding it
+     * Whether the clause tests what one of the assignments writes, an item or property of it, the array holding it, or
+     * an offset or property it names
      *
      * @param array<string, true> $assigned_ids
      * @psalm-pure
@@ -1252,18 +1807,84 @@ final class FormulaGenerator
     private static function mentionsAnyAssigned(Clause $clause, array $assigned_ids): bool
     {
         foreach ($clause->possibilities as $var => $_) {
-            foreach ($assigned_ids as $assigned_id => $_) {
-                if ($var === $assigned_id
-                    || str_starts_with($var, $assigned_id . '[')
-                    || str_starts_with($var, $assigned_id . '->')
-                    || str_starts_with($assigned_id, $var . '[')
-                ) {
-                    return true;
-                }
+            if (self::isChangedByAnyAssigned($var, $assigned_ids)) {
+                return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, true> $assigned_ids
+     * @psalm-pure
+     */
+    private static function isChangedByAnyAssigned(string $var, array $assigned_ids): bool
+    {
+        foreach ($assigned_ids as $assigned_id => $_) {
+            if ($var === $assigned_id
+                || str_starts_with($var, $assigned_id . '[')
+                || str_starts_with($var, $assigned_id . '->')
+                || str_starts_with($assigned_id, $var . '[')
+                || ExpressionIdentifier::dependsOnVar($var, $assigned_id)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * What `in_array($n, $a)` says of `$n` still holds once $expr changes `$a`, but it is about the array `$a` was: an
+     * id that is no variable keeps it apart from what `$a` is now
+     *
+     * @param list<Clause> $clauses
+     * @param array<string, true> $assigned_ids
+     * @return list<Clause>
+     */
+    private static function renameAssignedHaystacks(
+        array $clauses,
+        array $assigned_ids,
+        PhpParser\Node\Expr $expr,
+    ): array {
+        foreach ($clauses as $i => $clause) {
+            $possibilities = [];
+            $renamed = false;
+
+            foreach ($clause->possibilities as $var => $assertions) {
+                foreach ($assertions as $key => $assertion) {
+                    if (($assertion instanceof InArray || $assertion instanceof NotInArray)
+                        && $assertion->haystack !== null
+                        && self::isChangedByAnyAssigned($assertion->haystack, $assigned_ids)
+                    ) {
+                        $assertion = new ($assertion::class)(
+                            $assertion->type,
+                            '*' . (int) $expr->getAttribute('startFilePos') . ':' . $assertion->haystack,
+                            $assertion->always_held,
+                        );
+                        $key = (string) $assertion;
+                        $renamed = true;
+                    }
+
+                    $possibilities[$var][$key] = $assertion;
+                }
+            }
+
+            if ($renamed) {
+                $clauses[$i] = new Clause(
+                    $possibilities,
+                    $clause->creating_conditional_id,
+                    $clause->creating_object_id,
+                    $clause->wedge,
+                    $clause->reconcilable,
+                    $clause->generated,
+                    $clause->redefined_vars,
+                );
+            }
+        }
+
+        return $clauses;
     }
 
     /**
@@ -1381,13 +2002,13 @@ final class FormulaGenerator
 
         if ($conditional->left instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && self::isBoolLiteral($conditional->right)
+            && AssertionFinder::isBoolLiteral($conditional->right)
         ) {
             $nullsafe_call = $conditional->left;
             $literal_is_true = strtolower($conditional->right->name->getFirst()) === 'true';
         } elseif ($conditional->right instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && self::isBoolLiteral($conditional->left)
+            && AssertionFinder::isBoolLiteral($conditional->left)
         ) {
             $nullsafe_call = $conditional->right;
             $literal_is_true = strtolower($conditional->left->name->getFirst()) === 'true';
@@ -1474,7 +2095,22 @@ final class FormulaGenerator
             return false;
         }
 
-        foreach (self::getWrittenExprs($call->getArgs(), $node_data === null, $node_data) as $target) {
+        return self::mayReassign($call->getArgs(), $receiver_id, $this_class_name, $source, $node_data);
+    }
+
+    /**
+     * Whether evaluating the nodes can reassign the receiver, see argumentsMayReassign()
+     *
+     * @param array<PhpParser\Node> $nodes
+     */
+    private static function mayReassign(
+        array $nodes,
+        string $receiver_id,
+        ?string $this_class_name,
+        FileSource $source,
+        ?NodeDataProvider $node_data = null,
+    ): bool {
+        foreach (self::getWrittenExprs($nodes, $node_data === null, $node_data) as $target) {
             $target_id = is_string($target)
                 ? $target
                 : ExpressionIdentifier::getExtendedVarId($target, $this_class_name, $source);
@@ -1494,13 +2130,14 @@ final class FormulaGenerator
     /**
      * The expressions the nodes assign in the current scope, and with $with_arguments what they pass to calls, which
      * may take them by reference (with $node_data, only what they pass to by-reference parameters). The body of a
-     * closure assigns its own variables: only what it uses by reference is the outer scope's. With $node_data, the ids
-     * of the variables a closure that is called, or passed to a call, captures by reference are included too.
+     * closure assigns its own variables: only what it uses by reference is the outer scope's. What a reference is taken
+     * to counts as assigned, as it may be written through the reference. With $node_data, the ids of the variables a
+     * closure that is called, or passed to a call, captures by reference are included too.
      *
      * @param array<PhpParser\Node> $nodes
      * @return list<PhpParser\Node\Expr|string>
      */
-    private static function getWrittenExprs(
+    public static function getWrittenExprs(
         array $nodes,
         bool $with_arguments,
         ?NodeDataProvider $node_data = null,
@@ -1558,18 +2195,49 @@ final class FormulaGenerator
                     }
                 }
 
-                if ($node instanceof PhpParser\Node\Expr\Assign
-                    || $node instanceof PhpParser\Node\Expr\AssignRef
-                    || $node instanceof PhpParser\Node\Expr\AssignOp
-                    || $node instanceof PhpParser\Node\Expr\PreInc
-                    || $node instanceof PhpParser\Node\Expr\PreDec
-                    || $node instanceof PhpParser\Node\Expr\PostInc
-                    || $node instanceof PhpParser\Node\Expr\PostDec
-                ) {
+                if (ExpressionIdentifier::isVarWrite($node)) {
                     $this->addAssigned($node->var);
                 }
 
+                if ($node instanceof PhpParser\Node\Expr\AssignRef
+                    || ($node instanceof PhpParser\Node\Expr\Assign && self::bindsItemByReference($node->var))
+                ) {
+                    $this->targets[] = $node->expr;
+                } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
+                    $this->targets[] = $node->value;
+                } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_) {
+                    $this->addAssigned($node->valueVar);
+
+                    if ($node->keyVar !== null) {
+                        $this->addAssigned($node->keyVar);
+                    }
+
+                    if ($node->byRef || self::bindsItemByReference($node->valueVar)) {
+                        $this->targets[] = $node->expr;
+                    }
+                } elseif ($node instanceof PhpParser\Node\Stmt\Unset_) {
+                    foreach ($node->vars as $var) {
+                        $this->targets[] = $var;
+                    }
+                } elseif ($node instanceof PhpParser\Node\Stmt\Catch_ && $node->var !== null) {
+                    $this->targets[] = $node->var;
+                }
+
                 return null;
+            }
+
+            /** @psalm-capabilities read-props */
+            private static function bindsItemByReference(PhpParser\Node\Expr $target): bool
+            {
+                if ($target instanceof PhpParser\Node\Expr\List_ || $target instanceof PhpParser\Node\Expr\Array_) {
+                    foreach ($target->items as $item) {
+                        if ($item !== null && ($item->byRef || self::bindsItemByReference($item->value))) {
+                            return true;
+                        }
+                    }
+                }
+
+                return false;
             }
 
             /** @psalm-capabilities read-props|write-this-props */
@@ -1594,12 +2262,6 @@ final class FormulaGenerator
         $traverser->traverse($nodes);
 
         return $visitor->targets;
-    }
-
-    private static function isBoolLiteral(PhpParser\Node\Expr $expr): bool
-    {
-        return $expr instanceof PhpParser\Node\Expr\ConstFetch
-            && (strtolower($expr->name->getFirst()) === 'true' || strtolower($expr->name->getFirst()) === 'false');
     }
 
     /**
@@ -1666,6 +2328,158 @@ final class FormulaGenerator
             : new VirtualBooleanAnd($receiver_comparison, $property_comparison, $attributes);
     }
 
+    /**
+     * A chain with several `?->` that is null only by short-circuiting (`$a?->b?->c()`) is null exactly when the
+     * receiver of its last `?->` is (`$a?->b`), which is expanded in turn. With a single `?->`, AssertionFinder asserts
+     * on its receiver.
+     */
+    private static function expandNullsafeChainNullComparison(
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        if (!$conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
+            && !$conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+        ) {
+            return null;
+        }
+
+        if (self::isNullLiteral($conditional->right)) {
+            $chain = $conditional->left;
+            $null_operand = $conditional->right;
+            $chain_is_left = true;
+        } elseif (self::isNullLiteral($conditional->left)) {
+            $chain = $conditional->right;
+            $null_operand = $conditional->left;
+            $chain_is_left = false;
+        } else {
+            return null;
+        }
+
+        if ($chain instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || NullsafeChainState::of($chain) !== NullsafeChainState::ShortCircuit
+        ) {
+            return null;
+        }
+
+        $receiver = null;
+        $nullsafe_links = 0;
+        $calls = [];
+        $link = $chain;
+
+        while ($link instanceof PhpParser\Node\Expr\PropertyFetch
+            || $link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+            || $link instanceof PhpParser\Node\Expr\MethodCall
+            || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+        ) {
+            if ($link instanceof PhpParser\Node\Expr\MethodCall
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $calls[] = $link;
+            }
+
+            if ($link instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $link instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                $nullsafe_links++;
+                $receiver ??= $link->var;
+            }
+
+            $link = $link->var;
+        }
+
+        if ($receiver === null || $nullsafe_links < 2) {
+            return null;
+        }
+
+        $receiver_id = ExpressionIdentifier::getExtendedVarId(
+            self::withoutNullsafeFetches($receiver),
+            $this_class_name,
+            $source,
+        );
+
+        if ($receiver_id === null) {
+            return null;
+        }
+
+        // an argument that writes a receiver of the chain (`$a?->b?->c($a = null)`) changes what it is
+        foreach ($calls as $call) {
+            if (self::argumentsMayReassign(
+                $call,
+                $receiver_id,
+                $this_class_name,
+                $source,
+                self::getNodeData($source),
+            )) {
+                return null;
+            }
+        }
+
+        $traverser = new PhpParser\NodeTraverser(new PhpParser\NodeVisitor\CloningVisitor());
+        $receiver = $traverser->traverse([$receiver])[0] ?? null;
+
+        if (!$receiver instanceof PhpParser\Node\Expr) {
+            return null;
+        }
+
+        return self::createComparison($conditional, $receiver, $null_operand, $chain_is_left);
+    }
+
+    /**
+     * `empty($a?->b['k'])` is `empty($a?->b['k']) || $a === null`: it is true where the chain short-circuits, so a
+     * chain that is not empty has non-null receivers. The copies of the receivers have no types, as in
+     * expandNullsafePropertyNullComparison().
+     */
+    private static function expandEmptyOfNullsafeChain(
+        PhpParser\Node\Expr\Empty_ $conditional,
+        ?string $this_class_name,
+        FileSource $source,
+    ): ?PhpParser\Node\Expr {
+        $attributes = $conditional->getAttributes();
+        $traverser = new PhpParser\NodeTraverser(new PhpParser\NodeVisitor\CloningVisitor());
+        $expansion = null;
+
+        foreach (AssertionFinder::getReceiversOfNullsafeLinks($conditional->expr) as $receiver) {
+            $receiver_copy = $traverser->traverse([$receiver])[0] ?? null;
+
+            if (!$receiver_copy instanceof PhpParser\Node\Expr) {
+                continue;
+            }
+
+            $receiver_copy = self::withoutNullsafeFetches($receiver_copy);
+
+            if (ExpressionIdentifier::getExtendedVarId($receiver_copy, $this_class_name, $source) === null) {
+                continue;
+            }
+
+            $state = AssertionFinder::getNullsafeReceiverState($receiver, $source);
+
+            // a receiver that cannot be null says nothing, and a variable that may be undefined is checked like
+            // isset() does
+            if ($state === NullsafeReceiverState::NotNull) {
+                continue;
+            }
+
+            $is_null = $state === NullsafeReceiverState::Undefined
+                ? new VirtualBooleanNot(new VirtualIsset([$receiver_copy], $attributes), $attributes)
+                : new VirtualIdentical(
+                    $receiver_copy,
+                    new VirtualConstFetch(new PhpParser\Node\Name('null'), $attributes),
+                    $attributes,
+                );
+
+            $expansion = $expansion === null ? $is_null : new VirtualBooleanOr($expansion, $is_null, $attributes);
+        }
+
+        return $expansion === null
+            ? null
+            : new VirtualBooleanOr(
+                new VirtualEmpty(self::withoutNullsafeFetches($conditional->expr), $attributes),
+                $expansion,
+                $attributes,
+            );
+    }
+
     private static function createComparison(
         PhpParser\Node\Expr\BinaryOp $like,
         PhpParser\Node\Expr $operand,
@@ -1686,10 +2500,18 @@ final class FormulaGenerator
     }
 
     /**
-     * A chain of properties with every `?->` replaced by `->`
+     * A chain of properties and offsets with every `?->` replaced by `->`
      */
-    private static function withoutNullsafeFetches(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    public static function withoutNullsafeFetches(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
     {
+        if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $var = self::withoutNullsafeFetches($expr->var);
+
+            if ($var !== $expr->var) {
+                return new VirtualArrayDimFetch($var, $expr->dim, $expr->getAttributes());
+            }
+        }
+
         if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
             || $expr instanceof PhpParser\Node\Expr\PropertyFetch
         ) {

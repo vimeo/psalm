@@ -88,6 +88,50 @@ final class FileProviderContentsHashTest extends TestCase
         self::assertSame('in the editor', $this->provider->getContents($this->path));
     }
 
+    public function testASaveWithoutTheTextReadsTheFileFromDisk(): void
+    {
+        $this->provider->openFile($this->path);
+        $this->provider->setOpenContents($this->path, 'in the editor');
+        $this->provider->addTemporaryFileChanges($this->path, 'edited', 2);
+        file_put_contents($this->path, 'saved');
+
+        $this->provider->removeTemporaryFileChanges($this->path);
+        $this->provider->setOpenContents($this->path);
+
+        self::assertSame('saved', $this->provider->getContents($this->path));
+    }
+
+    public function testOpeningAFileReadsItFromDisk(): void
+    {
+        $this->provider->getContents($this->path);
+        file_put_contents($this->path, 'changed on disk');
+
+        $this->provider->openFile($this->path);
+
+        self::assertSame('changed on disk', $this->provider->getContents($this->path));
+    }
+
+    public function testReadingTheSourceKeepsTheContentsOfAnOpenFile(): void
+    {
+        $this->provider->openFile($this->path);
+        $this->provider->setOpenContents($this->path, 'in the editor');
+        file_put_contents($this->path, 'changed on disk');
+
+        self::assertSame('changed on disk', $this->provider->getContents($this->path, true));
+        self::assertSame('in the editor', $this->provider->getContents($this->path));
+    }
+
+    public function testTheSourceOfAnOpenFakeFileIsTheFile(): void
+    {
+        $provider = new FakeFileProvider();
+        $provider->registerFile($this->path, 'fake');
+        $provider->openFile($this->path);
+        $provider->setOpenContents($this->path, 'in the editor');
+
+        self::assertSame('fake', $provider->getContents($this->path, true));
+        self::assertSame('in the editor', $provider->getContents($this->path));
+    }
+
     public function testMissingFile(): void
     {
         $this->expectException(UnexpectedValueException::class);

@@ -9,6 +9,7 @@ use Amp\Parallel\Worker\Task;
 use Amp\Sync\Channel;
 use Override;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Codebase\Populator;
 use Psalm\Internal\Codebase\Scanner;
 use Psalm\Internal\Perf;
 use Psalm\IssueBuffer;
@@ -34,6 +35,10 @@ final class ShutdownScannerTask implements Task
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
         $statements_provider = $codebase->statements_provider;
+        $class_storages = $codebase->classlike_storage_provider->getAll();
+        $file_storages = $codebase->file_storage_provider->getAll();
+        Populator::shareEqualTypes($class_storages, $file_storages);
+
         $perf = Perf\Collector::workerData();
 
         return [
@@ -45,13 +50,17 @@ final class ShutdownScannerTask implements Task
             'diff_map' => $statements_provider->getDiffMap(),
             'deletion_ranges' => $statements_provider->getDeletionRanges(),
             'errors' => $statements_provider->getErrors(),
-            'classlike_storage' => $codebase->classlike_storage_provider->getAll(),
-            'file_storage' => $codebase->file_storage_provider->getAll(),
+            'classlike_storage' => $class_storages,
+            'file_storage' => $file_storages,
             'taint_data' => $codebase->taint_flow_graph,
             'global_constants' => InitScannerTask::withoutInherited('constants', $codebase->getAllStubbedConstants()),
             'unresolved_global_constants' => InitScannerTask::withoutInherited(
                 'unresolved_constants',
                 $codebase->getAllUnresolvedGlobalConstants(),
+            ),
+            'deprecated_global_constants' => InitScannerTask::withoutInherited(
+                'deprecated_constants',
+                $codebase->getAllDeprecatedGlobalConstants(),
             ),
             'global_functions' => InitScannerTask::withoutInherited(
                 'functions',

@@ -55,6 +55,12 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public bool $promoted_property = false;
 
     /**
+     * Whether the function-like may still hold the reference of a by-reference parameter once it has returned
+     * (`$this->foo = &$foo`): what the caller then assigns to its variable is written there too
+     */
+    public bool $may_keep_reference = false;
+
+    /**
      * @var list<AttributeStorage>
      */
     public array $attributes = [];
@@ -86,8 +92,7 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public function getId(): string
     {
         return ($this->type ? $this->type->getId() : 'mixed')
-            . ($this->is_variadic ? '...' : '')
-            . ($this->is_optional ? '=' : '');
+            . ($this->is_variadic ? '...' : ($this->is_optional ? '=' : ''));
     }
 
     /** @psalm-mutation-free */
@@ -145,11 +150,10 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
     public static function visitMutable(MutableTypeVisitor $visitor, &$node, bool $cloned): bool
     {
         foreach (['type', 'signature_type', 'out_type', 'closure_this_type', 'default_type'] as $key) {
-            if (!$node->{$key} instanceof TypeNode) {
+            if (!$node->{$key} instanceof Union) {
                 continue;
             }
 
-            /** @var TypeNode */
             $value = $node->{$key};
             $value_orig = $value;
             $result = $visitor->traverse($value);

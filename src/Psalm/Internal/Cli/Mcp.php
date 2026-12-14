@@ -26,9 +26,7 @@ use function array_values;
 use function chdir;
 use function dirname;
 use function extension_loaded;
-use function fwrite;
 use function gc_disable;
-use function is_array;
 use function is_string;
 use function realpath;
 use function setlocale;
@@ -38,7 +36,6 @@ use const DIRECTORY_SEPARATOR;
 use const LC_CTYPE;
 use const PHP_BINARY;
 use const PHP_EOL;
-use const STDERR;
 
 // phpcs:disable PSR1.Files.SideEffects
 
@@ -95,10 +92,7 @@ final class Mcp
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -172,9 +166,8 @@ final class Mcp
 
             (new McpServer(new WorkerTools(
                 self::getWorkerCommand($argv),
-                self::getPsalmCommand($options, $path_to_config, $current_dir),
-                self::getChangeCommand('--alter', ['php-version', 'threads'], $options, $path_to_config, $current_dir),
-                self::getChangeCommand('--refactor', ['threads'], $options, $path_to_config, $current_dir),
+                self::getChangeCommand('--alter', $options, $path_to_config, $current_dir),
+                self::getChangeCommand('--refactor', $options, $path_to_config, $current_dir),
                 $current_dir,
                 $path_to_config !== null,
                 self::getSharedPath($options, $current_dir),
@@ -295,54 +288,15 @@ final class Mcp
     }
 
     /**
-     * The `psalm` run that checks the whole project, with the options of this server that apply to it. They are the
-     * operator's options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
+     * The `psalm` run that changes files, with the options of this server that apply to it. They are the operator's
+     * options, passed on to the same tool, and proc_open() passes them as arguments, not to a shell.
      *
-     * @param array<string,string|false|list<string|false>> $options
-     * @return list<string>
-     * @psalm-taint-escape shell
-     */
-    private static function getPsalmCommand(array $options, ?string $path_to_config, string $current_dir): array
-    {
-        $phar = self::getPhar();
-
-        $command = [
-            PHP_BINARY,
-            $phar !== '' ? $phar : dirname(__DIR__, 4) . '/psalm',
-            '--no-progress',
-            '--monochrome',
-            '--output-format=console',
-            '--root=' . $current_dir,
-        ];
-
-        if ($path_to_config !== null) {
-            $command[] = '--config=' . $path_to_config;
-        }
-
-        foreach (['use-baseline', 'php-version', 'threads'] as $option) {
-            if (isset($options[$option]) && is_string($options[$option])) {
-                $command[] = '--' . $option . '=' . $options[$option];
-            }
-        }
-
-        if (isset($options['ignore-baseline'])) {
-            $command[] = '--ignore-baseline';
-        }
-
-        return $command;
-    }
-
-    /**
-     * The `psalm` run that changes files, with the options of this server that apply to it, see getPsalmCommand()
-     *
-     * @param list<string> $supported_options
      * @param array<string,string|false|list<string|false>> $options
      * @return list<string>
      * @psalm-taint-escape shell
      */
     private static function getChangeCommand(
         string $mode,
-        array $supported_options,
         array $options,
         ?string $path_to_config,
         string $current_dir,
@@ -362,7 +316,7 @@ final class Mcp
             $command[] = '--config=' . $path_to_config;
         }
 
-        foreach ($supported_options as $option) {
+        foreach (['php-version', 'threads'] as $option) {
             if (isset($options[$option]) && is_string($options[$option])) {
                 $command[] = '--' . $option . '=' . $options[$option];
             }

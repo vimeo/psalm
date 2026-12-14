@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -44,12 +49,104 @@ final class ScopeTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerVarThisOfAClassThatDoesNotExist')]
+    public function testVarThisOfAClassThatDoesNotExist(string $type, string $statement, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Known {
+                    public function known(): void;
+                }
+
+                final class Page {
+                    public function render(): void {
+                        /** @var ' . $type . ' $this */
+                        ' . $statement . '
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVarThisOfAClassThatDoesNotExist(): iterable
+    {
+        $reported = ['UndefinedDocblockClass:8', 'UndefinedDocblockClass:9'];
+
+        yield 'methodCall' => ['UnknownTemplate', '$this->header();', $reported];
+        yield 'callOfAMethodNamedByAVariable' => ['UnknownTemplate', '$name = "header"; $this->$name();', $reported];
+        yield 'arrayAccess' => ['UnknownTemplate', '$this["header"] = 1;', $reported];
+        yield 'methodCallOnAUnion' => ['Known|UnknownTemplate', '$this->known();', $reported];
+        yield 'methodCallOnAnIntersection' => ['UnknownTemplate&Known', '$this->known();', $reported];
+        yield 'methodCallOnAKnownClass' => ['Known', '$this->known();', []];
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueIsDefined' => [
+                'code' => '<?php
+                    foreach ([\'key1\' => \'v1\', \'key2\' => \'v2\'] as $k => $_) {
+                        if ($k === \'key1\') {
+                            $result = \'a\';
+                        } else if ($k === \'key2\') {
+                            $result = \'b\';
+                        }
+                        echo $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'variableAfterAnElseifChainMatchingEveryValueHasOnlyTheTypesOfItsBranches' => [
+                'code' => '<?php
+                    $i = rand(-5, 5);
+                    $x = 0;
+                    if ($i > 0) {
+                        $x = 1;
+                    } elseif ($i <= 0) {
+                        $x = 2;
+                    }',
+                'assertions' => [
+                    '$x===' => '1|2',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
+            'variableAssignedInTheBranchesOfAnElseifChainMatchingEveryValueThatDoNotLeaveIsDefined' => [
+                'code' => '<?php
+                    function f(bool $b): int {
+                        if ($b === true) {
+                            $v = 1;
+                        } elseif ($b === false) {
+                            return 0;
+                        }
+
+                        return $v;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+            ],
             'variableUnsetInABranchThatDoesNotReachTheCodeAfterIsDefined' => [
                 'code' => '<?php
                     function reassigned(bool $c): int {
@@ -233,6 +330,36 @@ final class ScopeTest extends TestCase
                         Binder::bind();
                         return $db->prepare("x");
                     }',
+            ],
+            'globalWrittenByAStaticMethodCalledThroughAClassAlias' => [
+                'code' => '<?php
+                    class A {
+                        public static function f(): void {
+                            $GLOBALS["g"] = "x";
+                        }
+                    }
+                    class_alias(A::class, "B");
+
+                    function viaName(): void {
+                        A::f();
+                    }
+
+                    function viaAlias(): void {
+                        B::f();
+                    }
+
+                    $g = 1;
+                    viaName();
+                    $after_name = $g;
+
+                    $g = 1;
+                    viaAlias();
+                    $after_alias = $g;',
+                'assertions' => [
+                    '$after_name===' => 'mixed',
+                    '$after_alias===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
             ],
             'globalDeclaredTypeAfterTransitiveCall' => [
                 'code' => '<?php
@@ -437,6 +564,23 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?php $this->write(new Psalm\Internal\LanguageServer\Message(new AdvancedJsonRpc\Notification("a"))); ?></h1>',
             ],
+            'varOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $f */
+                    $f = function (): void {};
+
+                    function h(): void {
+                        /** @var Psalm\Tests\LanguageServer\MockProtocolStream|Closure $g */
+                        $g = static fn(): int => 1;
+                    }',
+            ],
+            'psalmScopeThisOfAnAssignedClosureIsTheOnlyReferenceToTheClass' => [
+                'code' => '<?php
+                    /** @psalm-scope-this Psalm\Tests\LanguageServer\MockProtocolStream */
+                    $f = function (): string {
+                        return get_class($this);
+                    };',
+            ],
             'psalmScopeThisInTemplateFQCN' => [
                 'code' => '<?php
                     $e = new Exception(); // necessary to trick Psalm’s scanner for test
@@ -470,6 +614,51 @@ final class ScopeTest extends TestCase
                         ?>
                         <h1><?php $this->f(); ?></h1>
                         <?php
+                    }
+                    PHP,
+            ],
+            'psalmScopeThisReachesClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        /** @psalm-scope-this \A\View */
+                        $f = function (): void {
+                            $this->f();
+                        };
+                    }
+                    PHP,
+            ],
+            'psalmScopeThisReachesNestedClosures' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): int { return 1; } }
+                    }
+                    namespace B {
+                        /** @psalm-scope-this \A\View */
+                        $f = function (): \Closure {
+                            return function (): void {
+                                $this->f();
+                            };
+                        };
+                        $g = fn(): int => $this->f();
+                    }
+                    PHP,
+            ],
+            'psalmVarThisInsideClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        $f = function (): void {
+                            /** @var \A\View $this */
+                            $this->f();
+                        };
                     }
                     PHP,
             ],
@@ -528,6 +717,40 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueOfADocblockTypeIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param \'a\'|\'b\' $s */
+                    function f(string $s): int {
+                        if ($s === \'a\') {
+                            $y = 1;
+                        } elseif ($s === \'b\') {
+                            $y = 2;
+                        }
+
+                        return $y;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['RedundantConditionGivenDocblockType'],
+            ],
+            'variableAssignedInEveryBranchOfAnElseifChainNotMatchingEveryValueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $i): int {
+                        if ($i > 0) {
+                            $y = 1;
+                        } elseif ($i < 0) {
+                            $y = 2;
+                        }
+
+                        return $y;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varOfAnAssignedClosureNamesAClassThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @var No\Such\Thing|Closure $f */
+                    $f = function (): void {};',
+                'error_message' => 'UndefinedDocblockClass',
+            ],
             'unknownAnnotationOnAStatementIsReported' => [
                 'code' => '<?php
                     /** @psalm-not-an-annotation */
@@ -543,6 +766,22 @@ final class ScopeTest extends TestCase
                 ?>
                 <h1><?= $this->getMessage() ?></h1>',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'psalmScopeThisDoesNotReachEarlierClosure' => [
+                'code' => <<<'PHP'
+                    <?php
+                    namespace A {
+                        final class View { public function f(): void {} }
+                    }
+                    namespace B {
+                        $f = function (): void {
+                            $this->f();
+                        };
+                        /** @psalm-scope-this \A\View */
+                        $this->f();
+                    }
+                    PHP,
+                'error_message' => 'InvalidScope - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:9',
             ],
             'variableUnsetInACaseThatFallsThroughIsPossiblyUndefined' => [
                 'code' => '<?php
@@ -628,7 +867,7 @@ final class ScopeTest extends TestCase
                     }
 
                     echo $array;',
-                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Possibly undefined global '
+                'error_message' => 'PossiblyUndefinedGlobalVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:26 - Possibly undefined global '
                     . 'variable $array, first seen on line 3',
             ],
             'invalidGlobal' => [
@@ -755,7 +994,13 @@ final class ScopeTest extends TestCase
                     function a(): string {
                         static $foo = "foo";
 
-                        return $foo;
+                        if (rand(0, 1)) {
+                            return $foo;
+                        }
+
+                        $foo = 1;
+
+                        return "bar";
                     }',
                 'error_message' => 'MixedReturnStatement',
             ],

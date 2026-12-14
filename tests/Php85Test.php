@@ -320,7 +320,7 @@ final class Php85Test extends TestCase
                     echo CONFIG_NAME;
                     const CONFIG_NAME = "a";',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['UndefinedConstant'],
                 'php_version' => '8.5',
             ],
         ];

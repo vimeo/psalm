@@ -14,6 +14,7 @@ use PhpParser\Node\Stmt;
 use PhpParser\NodeFinder;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -22,17 +23,10 @@ use Psalm\Internal\TypeVisitor\FreshnessForgetter;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
-use Psalm\Type\Atomic\Scalar;
-use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TKeyedArray;
-use Psalm\Type\Atomic\TNever;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use UnexpectedValueException;
+use WeakMap;
 
-use function array_any;
 use function in_array;
 use function is_array;
 use function is_string;
@@ -57,6 +51,32 @@ final class ObjectHandOffAnalyzer
         'generator' => ['send', 'throw'],
         'fiber' => ['suspend', 'start', 'resume', 'throw'],
     ];
+
+    private const CALLEE_HANDS_OVER_OBJECTS = 1;
+    private const CALLEE_HANDS_OVER_THIS = 2;
+
+    /**
+     * Of the file being analyzed ($callee_hand_offs_file): a function called by name resolves to the declaration that
+     * file sees
+     *
+     * @see getCalleeHandOffs()
+     * @var ?WeakMap<FunctionLikeStorage, int>
+     */
+    private static ?WeakMap $callee_hand_offs = null;
+
+    /**
+     * The root and checked file paths of $callee_hand_offs
+     */
+    private static ?string $callee_hand_offs_file = null;
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$callee_hand_offs = null;
+        self::$callee_hand_offs_file = null;
+    }
 
     /**
      * @param list<Arg> $args
@@ -156,10 +176,8 @@ final class ObjectHandOffAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): bool {
-        return self::isHandOff($storage) || array_any(
-            GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $storage),
-            static fn(FunctionLikeStorage $callee): bool => $callee->hands_over_objects,
-        );
+        return self::isHandOff($storage)
+            || (self::getCalleeHandOffs($statements_analyzer, $storage) & self::CALLEE_HANDS_OVER_OBJECTS) !== 0;
     }
 
     /**
@@ -169,11 +187,54 @@ final class ObjectHandOffAnalyzer
         StatementsAnalyzer $statements_analyzer,
         FunctionLikeStorage $storage,
     ): bool {
-        return $storage->hands_over_this || array_any(
-            GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $storage),
-            // which it may be given
-            static fn(FunctionLikeStorage $callee): bool => $callee->hands_over_this || $callee->hands_over_objects,
-        );
+        return $storage->hands_over_this
+            || (self::getCalleeHandOffs($statements_analyzer, $storage) & self::CALLEE_HANDS_OVER_THIS) !== 0;
+    }
+
+    /**
+     * What the function-likes the function-like of $storage calls by name may hand over: CALLEE_HANDS_OVER_OBJECTS
+     * if one may hand over the objects it is given, CALLEE_HANDS_OVER_THIS if one may also hand over `$this` (which
+     * it may be given)
+     */
+    private static function getCalleeHandOffs(
+        StatementsAnalyzer $statements_analyzer,
+        FunctionLikeStorage $storage,
+    ): int {
+        if (!$storage->called_function_like_ids) {
+            return 0;
+        }
+
+        $file_key = $statements_analyzer->getRootFilePath() . "\0" . $statements_analyzer->getFilePath();
+
+        if (self::$callee_hand_offs === null || self::$callee_hand_offs_file !== $file_key) {
+            /** @var WeakMap<FunctionLikeStorage, int> */
+            self::$callee_hand_offs = new WeakMap();
+            self::$callee_hand_offs_file = $file_key;
+        }
+
+        $memo = self::$callee_hand_offs;
+        $hand_offs = $memo[$storage] ?? null;
+
+        if ($hand_offs !== null) {
+            return $hand_offs;
+        }
+
+        $hand_offs = 0;
+
+        foreach (GlobalAnalyzer::getFunctionLikesCalledBy($statements_analyzer, $storage) as $callee) {
+            if ($callee->hands_over_objects) {
+                $hand_offs = self::CALLEE_HANDS_OVER_OBJECTS | self::CALLEE_HANDS_OVER_THIS;
+                break;
+            }
+
+            if ($callee->hands_over_this) {
+                $hand_offs = self::CALLEE_HANDS_OVER_THIS;
+            }
+        }
+
+        $memo[$storage] = $hand_offs;
+
+        return $hand_offs;
     }
 
     /**
@@ -189,6 +250,27 @@ final class ObjectHandOffAnalyzer
         return $hands_over_receiver && ($callee_capabilities & Capabilities::WRITE_THIS_PROPS) !== 0
             ? Capabilities::WRITE_PROPS
             : Capabilities::NONE;
+    }
+
+    /** @psalm-capabilities read-props */
+    public static function isFiberSuspend(MethodStorage $storage): bool
+    {
+        return $storage->cased_name === 'suspend' && $storage->defining_fqcln === 'Fiber';
+    }
+
+    /**
+     * While a generator or a fiber is suspended, the rest of the program runs, and may write any property
+     */
+    public static function forgetWhatMayChangeWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        FunctionCallAnalyzer::forgetWhatCallablesMayWrite(
+            $context,
+            $statements_analyzer->getCodebase()->config,
+            Capabilities::ALL,
+            [],
+        );
     }
 
     /** @psalm-capabilities read-props */
@@ -215,7 +297,7 @@ final class ObjectHandOffAnalyzer
     ): void {
         $source = $statements_analyzer->getSource();
 
-        if (!$source instanceof FunctionLikeAnalyzer || ($type !== null && self::holdsNoObject($type))) {
+        if (!$source instanceof FunctionLikeAnalyzer || ($type !== null && $type->holdsNoObject())) {
             return;
         }
 
@@ -262,7 +344,7 @@ final class ObjectHandOffAnalyzer
         if ($node instanceof Expr) {
             $type = $statements_analyzer->node_data->getType($node);
 
-            if ($type !== null && self::holdsNoObject($type)) {
+            if ($type !== null && $type->holdsNoObject()) {
                 return;
             }
         }
@@ -411,7 +493,7 @@ final class ObjectHandOffAnalyzer
     {
         $type = $statements_analyzer->node_data->getType($expr);
 
-        return $type === null || self::holdsNoObject($type);
+        return $type === null || $type->holdsNoObject();
     }
 
     /**
@@ -434,34 +516,5 @@ final class ObjectHandOffAnalyzer
         }
 
         return $sub_nodes;
-    }
-
-    /**
-     * Only scalars and arrays of them: not even a closure or an iterator, which may hold an object
-     *
-     * @psalm-pure
-     */
-    private static function holdsNoObject(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TArray) {
-                if (!self::holdsNoObject($atomic_type->type_params[1])) {
-                    return false;
-                }
-            } elseif ($atomic_type instanceof TKeyedArray) {
-                if (!self::holdsNoObject($atomic_type->getGenericValueType())) {
-                    return false;
-                }
-            } elseif (!$atomic_type instanceof Scalar
-                && !$atomic_type instanceof TEnumCase
-                && !$atomic_type instanceof TNull
-                && !$atomic_type instanceof TVoid
-                && !$atomic_type instanceof TNever
-            ) {
-                return false;
-            }
-        }
-
-        return true;
     }
 }

@@ -341,6 +341,42 @@ final class AttributeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethodWithoutReturnType' => [
+                'code' => '<?php
+                    class A {
+                        /** @return int */
+                        public function run() {
+                            return 1;
+                        }
+                    }
+
+                    final class B extends A {
+                        #[ReturnTypeWillChange]
+                        public function run(): int {
+                            return 1;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWillChangeOnMethodAlsoOverridingNativeTentativeMethod' => [
+                'code' => '<?php
+                    interface TextOffset {
+                        public function getOffset(): string;
+                    }
+
+                    final class D extends DateTimeImmutable implements TextOffset {
+                        /** @psalm-capabilities read-props */
+                        #[ReturnTypeWillChange]
+                        public function getOffset(): string {
+                            return "+00:00";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute', 'ImplementedReturnTypeMismatch'],
+                'php_version' => '8.1',
+            ],
             'allowDynamicProperties' => [
                 'code' => '<?php
 
@@ -739,6 +775,42 @@ final class AttributeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethod' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public function run(int $a): array|false;
+                    }
+
+                    final class B extends A {
+                        #[ReturnTypeWillChange]
+                        public function run(int $a): array|false {
+                            return false;
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:27 - ReturnTypeWillChange has no effect on B::run',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
+            'returnTypeWillChangeOnOverrideOfUserDefinedMethodExtendingNative' => [
+                'code' => '<?php
+                    class P implements Countable {
+                        public function count(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class C extends P {
+                        #[ReturnTypeWillChange]
+                        public function count(): int {
+                            return 2;
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:9:27 - ReturnTypeWillChange has no effect on C::count',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'attributeClassHasNoAttributeAnnotation' => [
                 'code' => '<?php
                     class A {}
@@ -988,6 +1060,8 @@ final class AttributeTest extends TestCase
                     $r->getAttributes(Attr::class);
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'getAttributesOnMethodWithNonMethodAttribute' => [
                 'code' => '<?php
@@ -1004,6 +1078,7 @@ final class AttributeTest extends TestCase
                 ',
                 'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:39 - Attribute Attr cannot be used on a method',
                 'error_levels' => ['DeprecatedMethod'],
+                'php_version' => '8.0',
             ],
             'getAttributesOnPropertyWithNonPropertyAttribute' => [
                 'code' => '<?php

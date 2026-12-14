@@ -30,6 +30,10 @@ final class EnumCaseStorage implements HasAttributesInterface
         public CodeLocation $stmt_location,
         public bool $deprecated = false,
         public array $attributes = [],
+        /**
+         * The taints of its value (`@psalm-taint-source`)
+         */
+        public int $taint_source_types = 0,
     ) {
     }
 

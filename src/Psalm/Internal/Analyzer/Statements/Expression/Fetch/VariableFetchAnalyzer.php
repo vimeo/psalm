@@ -237,11 +237,13 @@ final class VariableFetchAnalyzer
             $context->vars_in_scope[$var_name] = $type;
             $context->vars_possibly_in_scope[$var_name] = true;
 
-            $codebase->analyzer->addNodeReference(
-                $statements_analyzer->getFilePath(),
-                $stmt,
-                $var_name,
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $stmt,
+                    $var_name,
+                );
+            }
 
             return true;
         }
@@ -257,7 +259,11 @@ final class VariableFetchAnalyzer
 
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
             $expr_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context);
+            $context->inside_isset = $was_inside_isset;
             $context->inside_general_use = $was_inside_general_use;
 
             // any variable assigned so far may be the one fetched
@@ -302,8 +308,8 @@ final class VariableFetchAnalyzer
             ) {
                 if ($array_assignment || $assigned_to_reference) {
                     if ($array_assignment) {
-                        // if we're in an array assignment, let's assign the variable because PHP allows it
-                        $stmt_type = Type::getArray();
+                        // writing an item to an undefined variable creates the array
+                        $stmt_type = Type::getEmptyArray();
                     } else {
                         // If a variable is assigned by reference to a variable that
                         // does not exist, they are automatically initialized as `null`
@@ -328,10 +334,9 @@ final class VariableFetchAnalyzer
                         // Since this variable was created by being assigned to as a reference (ie for
                         // `$a = &$b` this variable is $b), we need to analyze it as an assignment to null.
                         AssignmentAnalyzer::analyze($statements_analyzer, $stmt, null, $stmt_type, $context, null);
-
-                        // Stop here, we don't want it to be considered possibly undefined like the array case.
-                        return true;
                     }
+
+                    return true;
                 } elseif (!$context->inside_isset
                     || $statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
                 ) {
@@ -482,13 +487,18 @@ final class VariableFetchAnalyzer
                 $stmt,
                 $context->inside_isset
                     ? $stmt_type
-                    : ($stmt_type->possibly_undefined
-                        && !$stmt_type->possibly_undefined_from_try
-                        && !$array_assignment
-                        && !$stmt_type->isNullable()
+                    : ($array_assignment
+                        && ($stmt_type->possibly_undefined || $stmt_type->possibly_undefined_from_try)
                         && !$stmt_type->hasMixed()
-                        ? $stmt_type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze()
-                        : $stmt_type->setPossiblyUndefined(false)),
+                        // where it isn't defined, the item written creates the array
+                        ? Type::combineUnionTypes($stmt_type->setPossiblyUndefined(false, false), Type::getEmptyArray())
+                        : ($stmt_type->possibly_undefined
+                            && !$stmt_type->possibly_undefined_from_try
+                            && !$array_assignment
+                            && !$stmt_type->isNullable()
+                            && !$stmt_type->hasMixed()
+                            ? $stmt_type->setPossiblyUndefined(false)->getBuilder()->addType(new TNull())->freeze()
+                            : $stmt_type->setPossiblyUndefined(false))),
             );
 
             // a variable some branches or a loop's previous iterations define
@@ -496,8 +506,9 @@ final class VariableFetchAnalyzer
                 && !$stmt_type->possibly_undefined_from_try
                 && !$context->inside_isset
                 && !$context->inside_unset
-                // assigning it by reference defines it
+                // assigning it by reference or an item to it defines it
                 && !$assigned_to_reference
+                && !$array_assignment
             ) {
                 // extract() defines variables without a first appearance
                 $first_appearance = $statements_analyzer->getFirstAppearance($var_name);
@@ -531,7 +542,11 @@ final class VariableFetchAnalyzer
                 }
             }
 
-            if ($stmt_type->possibly_undefined_from_try && !$context->inside_isset && !$assigned_to_reference) {
+            if ($stmt_type->possibly_undefined_from_try
+                && !$context->inside_isset
+                && !$assigned_to_reference
+                && !$array_assignment
+            ) {
                 if ($context->is_global) {
                     IssueBuffer::maybeAdd(
                         new PossiblyUndefinedGlobalVariable(
@@ -720,9 +735,10 @@ final class VariableFetchAnalyzer
         );
         $graph->addSource($taint_source);
 
-        $type = $type->setParentNodes([
-            $taint_source->id => $taint_source,
-        ]);
+        // a superglobal read starts a flow of its own, any other variable keeps where its value came from
+        $type = self::isSuperGlobal($var_name)
+            ? $type->setParentNodes([$taint_source->id => $taint_source])
+            : $type->addParentNodes([$taint_source->id => $taint_source]);
     }
 
     /**
@@ -893,18 +909,7 @@ final class VariableFetchAnalyzer
             ]);
         }
 
-        if ($var_id === '$_COOKIE') {
-            $type = new TArray(
-                [
-                    new Union([new TNonEmptyString(), new TInt()]),
-                    Type::getString(),
-                ],
-            );
-
-            return new Union([$type]);
-        }
-
-        if (in_array($var_id, ['$_GET', '$_POST', '$_REQUEST'], true)) {
+        if (in_array($var_id, ['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'], true)) {
             $array_key = new Union([new TNonEmptyString(), new TInt()]);
             $array = new TNonEmptyArray(
                 [
@@ -929,7 +934,23 @@ final class VariableFetchAnalyzer
             return new Union([$type]);
         }
 
-        if ($var_id === '$_SERVER' || $var_id === '$_ENV') {
+        if ($var_id === '$_ENV') {
+            // only the environment, which may set any name to ''
+            return new Union([TKeyedArray::make(
+                [
+                    'HOME'      => new Union([new TString()], ['possibly_undefined' => true]),
+                    'PATH'      => new Union([new TString()], ['possibly_undefined' => true]),
+                    'USER'      => new Union([new TString()], ['possibly_undefined' => true]),
+                    // phpunit
+                    'APP_DEBUG' => new Union([new TBool(), new TString()], ['possibly_undefined' => true]),
+                    'APP_ENV'   => new Union([new TString()], ['possibly_undefined' => true]),
+                ],
+                null,
+                [Type::getNonEmptyString(), Type::getString()],
+            )]);
+        }
+
+        if ($var_id === '$_SERVER') {
             $string_helper = new Union([new TString()], ['possibly_undefined' => true]);
             $non_empty_string_helper = new Union([new TNonEmptyString()], ['possibly_undefined' => true]);
 
@@ -961,14 +982,15 @@ final class VariableFetchAnalyzer
                 'QUERY_STRING'         => $string_helper,
                 // empty in CLI
                 'DOCUMENT_ROOT'        => $string_helper,
-                'HTTP_ACCEPT'          => $non_empty_string_helper,
-                'HTTP_ACCEPT_CHARSET'  => $non_empty_string_helper,
-                'HTTP_ACCEPT_ENCODING' => $non_empty_string_helper,
-                'HTTP_ACCEPT_LANGUAGE' => $non_empty_string_helper,
-                'HTTP_CONNECTION'      => $non_empty_string_helper,
-                'HTTP_HOST'            => $non_empty_string_helper,
-                'HTTP_REFERER'         => $non_empty_string_helper,
-                'HTTP_USER_AGENT'      => $non_empty_string_helper,
+                // the headers are the client's, and an empty value is allowed: `curl -H 'Referer;'`
+                'HTTP_ACCEPT'          => $string_helper,
+                'HTTP_ACCEPT_CHARSET'  => $string_helper,
+                'HTTP_ACCEPT_ENCODING' => $string_helper,
+                'HTTP_ACCEPT_LANGUAGE' => $string_helper,
+                'HTTP_CONNECTION'      => $string_helper,
+                'HTTP_HOST'            => $string_helper,
+                'HTTP_REFERER'         => $string_helper,
+                'HTTP_USER_AGENT'      => $string_helper,
                 'HTTPS'                => $string_helper,
                 'REMOTE_ADDR'          => $non_empty_string_helper,
                 'REMOTE_HOST'          => $non_empty_string_helper,
@@ -985,8 +1007,8 @@ final class VariableFetchAnalyzer
                 'SCRIPT_NAME'          => $non_empty_string_helper,
                 'REQUEST_URI'          => $non_empty_string_helper,
                 'PHP_AUTH_DIGEST'      => $non_empty_string_helper,
-                'PHP_AUTH_USER'        => $non_empty_string_helper,
-                'PHP_AUTH_PW'          => $non_empty_string_helper,
+                'PHP_AUTH_USER'        => $string_helper,
+                'PHP_AUTH_PW'          => $string_helper,
                 'AUTH_TYPE'            => $non_empty_string_helper,
                 'PATH_INFO'            => $non_empty_string_helper,
                 'ORIG_PATH_INFO'       => $non_empty_string_helper,
@@ -995,42 +1017,39 @@ final class VariableFetchAnalyzer
                 'CONTENT_TYPE'         => $string_helper,
                 // common, misc stuff
                 'FCGI_ROLE'            => $non_empty_string_helper,
-                'HOME'                 => $non_empty_string_helper,
-                'HTTP_CACHE_CONTROL'   => $non_empty_string_helper,
-                'HTTP_COOKIE'          => $non_empty_string_helper,
-                'HTTP_PRIORITY'        => $non_empty_string_helper,
-                'PATH'                 => $non_empty_string_helper,
+                'HOME'                 => $string_helper,
+                'HTTP_CACHE_CONTROL'   => $string_helper,
+                'HTTP_COOKIE'          => $string_helper,
+                'HTTP_PRIORITY'        => $string_helper,
+                'PATH'                 => $string_helper,
                 'REDIRECT_STATUS'      => $non_empty_string_helper,
                 'REQUEST_SCHEME'       => $non_empty_string_helper,
-                'USER'                 => $non_empty_string_helper,
+                'USER'                 => $string_helper,
                 // common, misc headers
-                'HTTP_UPGRADE_INSECURE_REQUESTS' => $non_empty_string_helper,
-                'HTTP_X_FORWARDED_PROTO'         => $non_empty_string_helper,
-                'HTTP_CLIENT_IP'                 => $non_empty_string_helper,
-                'HTTP_X_REAL_IP'                 => $non_empty_string_helper,
-                'HTTP_X_FORWARDED_FOR'           => $non_empty_string_helper,
-                'HTTP_CF_CONNECTING_IP'          => $non_empty_string_helper,
-                'HTTP_CF_IPCOUNTRY'              => $non_empty_string_helper,
-                'HTTP_CF_VISITOR'                => $non_empty_string_helper,
-                'HTTP_CDN_LOOP'                  => $non_empty_string_helper,
+                'HTTP_UPGRADE_INSECURE_REQUESTS' => $string_helper,
+                'HTTP_X_FORWARDED_PROTO'         => $string_helper,
+                'HTTP_CLIENT_IP'                 => $string_helper,
+                'HTTP_X_REAL_IP'                 => $string_helper,
+                'HTTP_X_FORWARDED_FOR'           => $string_helper,
+                'HTTP_CF_CONNECTING_IP'          => $string_helper,
+                'HTTP_CF_IPCOUNTRY'              => $string_helper,
+                'HTTP_CF_VISITOR'                => $string_helper,
+                'HTTP_CDN_LOOP'                  => $string_helper,
                 // common, misc browser headers
-                'HTTP_DNT'                => $non_empty_string_helper,
-                'HTTP_SEC_FETCH_DEST'     => $non_empty_string_helper,
-                'HTTP_SEC_FETCH_USER'     => $non_empty_string_helper,
-                'HTTP_SEC_FETCH_MODE'     => $non_empty_string_helper,
-                'HTTP_SEC_FETCH_SITE'     => $non_empty_string_helper,
-                'HTTP_SEC_CH_UA_PLATFORM' => $non_empty_string_helper,
-                'HTTP_SEC_CH_UA_MOBILE'   => $non_empty_string_helper,
-                'HTTP_SEC_CH_UA'          => $non_empty_string_helper,
+                'HTTP_DNT'                => $string_helper,
+                'HTTP_SEC_FETCH_DEST'     => $string_helper,
+                'HTTP_SEC_FETCH_USER'     => $string_helper,
+                'HTTP_SEC_FETCH_MODE'     => $string_helper,
+                'HTTP_SEC_FETCH_SITE'     => $string_helper,
+                'HTTP_SEC_CH_UA_PLATFORM' => $string_helper,
+                'HTTP_SEC_CH_UA_MOBILE'   => $string_helper,
+                'HTTP_SEC_CH_UA'          => $string_helper,
                 // phpunit
                 'APP_DEBUG' => $bool_string_helper,
                 'APP_ENV'   => $string_helper,
+                'argv'      => $argv_helper,
+                'argc'      => $positive_int_helper,
             ];
-
-            if ($var_id === '$_SERVER') {
-                $arr['argv'] = $argv_helper;
-                $arr['argc'] = $positive_int_helper;
-            }
 
             $detailed_type = TKeyedArray::make(
                 $arr,

@@ -51,6 +51,80 @@ final class TypeIntersectionTest extends TestCase
         $this->assertSame('iterable<string, int>&Countable', $intersection->getId());
     }
 
+    public function testLiteralsIntersectTheSameLiteralAndTheOtherTypes(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $mask = 'int-mask<1, 2, 4, 8, 16, 32, 64, 128, 256>';
+
+        foreach ([
+            [$mask, $mask, true, Type::parseString($mask)->getId()],
+            [$mask, 'int<500, max>|float', false, '500|501|502|503|504|505|506|507|508|509|510|511'],
+            ['1|2|3', '1|2|3|4', true, '1|2|3'],
+            ['0|1|2|3|4|5|6|7|8|9', '1|2|3|positive-int', true, '1|2|3|4|5|6|7|8|9'],
+            ['0|1|2|3|4|5|6|7|8|9', 'int<2, 4>', true, '2|3|4'],
+            ['1|2|3', '1.0|2.0', true, null],
+            ['1|2.0', '1.0|2.0', true, 'float(2)'],
+            ['1.0|2|float', '1|2|3|4', true, '1|2|3|4'],
+            ['1.0|2|float', '1|2|3|4', false, '2'],
+            ['1.0|2|float', '1.0|2.0', false, 'float(1)|float(2)'],
+            ["'1.0'|1.0|1", 'numeric', true, "'1.0'|1|float(1)"],
+            ["'a'|'b'", "'b'|string", true, "'a'|'b'"],
+            ["'a'|1|2.0", "'a'|'b'|1|2", true, "'a'|1"],
+        ] as [$left, $right, $allow_float_int_equality, $expected]) {
+            $intersection = Type::intersectUnionTypes(
+                Type::parseString($left),
+                Type::parseString($right),
+                $codebase,
+                false,
+                $allow_float_int_equality,
+            );
+            $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+        }
+    }
+
+    public function testLiteralIntersectionKeepsTheFlagsBothTypesHave(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $docblock = Type::parseString("1|3|'a'|'c'")->setProperties([
+            'from_docblock' => true,
+            'possibly_undefined' => true,
+        ]);
+
+        $intersection = Type::intersectUnionTypes(
+            $docblock,
+            Type::parseString("3|4|'a'|'b'|non-empty-string")->setProperties(['possibly_undefined' => true]),
+            $codebase,
+        );
+        $this->assertNotNull($intersection);
+        $this->assertSame("'a'|'c'|3", $intersection->getId());
+        $this->assertTrue($intersection->possibly_undefined);
+        $this->assertFalse($intersection->from_docblock);
+
+        $intersection = Type::intersectUnionTypes($docblock, Type::parseString("1|'c'|int"), $codebase);
+        $this->assertNotNull($intersection);
+        $this->assertSame("'c'|1|3", $intersection->getId());
+        $this->assertFalse($intersection->possibly_undefined);
+    }
+
+    public function testLiteralStringAndRefinedStringIntersectIntoTheLiteralString(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+
+        foreach ([
+            ['literal-string', 'lowercase-string', 'literal-string'],
+            ['literal-string', 'non-empty-lowercase-string', 'non-empty-literal-string'],
+            ['literal-string', 'non-falsy-string', 'non-empty-literal-string'],
+            ['literal-string', 'numeric-string', 'non-empty-literal-string'],
+            ['non-empty-literal-string', 'lowercase-string', 'non-empty-literal-string'],
+            ['non-empty-literal-string', 'lowercase-string&numeric-string', 'non-empty-literal-string'],
+        ] as [$literal, $refined, $expected]) {
+            foreach ([[$literal, $refined], [$refined, $literal]] as [$left, $right]) {
+                $intersection = Type::intersectUnionTypes(Type::parseString($left), Type::parseString($right), $codebase);
+                $this->assertSame($expected, $intersection?->getId(), "$left & $right");
+            }
+        }
+    }
+
     public function testArrayIntersectionPreservesNestedGenericElements(): void
     {
         $value = new Union([new TTemplateParam('T', Type::getMixed(), 'test')]);

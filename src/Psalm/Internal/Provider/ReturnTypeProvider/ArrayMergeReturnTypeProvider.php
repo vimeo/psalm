@@ -5,7 +5,11 @@ declare(strict_types=1);
 namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
+use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
+use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -13,7 +17,11 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
@@ -23,6 +31,7 @@ use Psalm\Type\Union;
 use function array_merge;
 use function array_values;
 use function count;
+use function is_int;
 use function is_string;
 use function max;
 
@@ -55,15 +64,100 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             return Type::getMixed();
         }
 
-        $is_replace = $event->getFunctionId() === 'array_replace';
+        $function_id = $event->getFunctionId();
+        $codebase = $statements_source->getCodebase();
+
+        $args = [];
+        foreach ($call_args as $call_arg) {
+            if (!($call_arg_type = $statements_source->node_data->getType($call_arg->value))) {
+                return $function_id === 'array_merge_recursive' ? null : Type::getArray();
+            }
+
+            // a template is merged, or unpacked, as its bound
+            $args[] = [ArrayAnalyzer::getUnpackedType($codebase, $call_arg_type), $call_arg->unpack];
+        }
+
+        // the shapes kept apart in an argument are merged one at a time, with each shape of the other arguments
+        $arg_lists = [[]];
+        foreach ($args as [$arg_type, $unpack]) {
+            $arg_lists = self::addArg($arg_lists, $arg_type, $unpack);
+        }
+
+        if (count($arg_lists) === 1) {
+            return self::getReturnTypeForArgs($arg_lists[0], $function_id, $codebase);
+        }
+
+        $return_types = [];
+        foreach ($arg_lists as $arg_list) {
+            $return_type = self::getReturnTypeForArgs($arg_list, $function_id, $codebase);
+            if ($return_type === null) {
+                return null;
+            }
+
+            $return_types = [...$return_types, ...array_values($return_type->getAtomicTypes())];
+        }
+
+        return TypeCombiner::combine($return_types, $codebase);
+    }
+
+    /**
+     * Adds an argument to each list of arguments, once for each shape kept apart in it. An unpacked list of a known
+     * length adds its items, each as an argument.
+     *
+     * @param non-empty-list<list<array{Union, bool}>> $arg_lists
+     * @return non-empty-list<list<array{Union, bool}>>
+     * @psalm-pure
+     */
+    private static function addArg(array $arg_lists, Union $type, bool $unpack): array
+    {
+        $next_arg_lists = [];
+
+        foreach (ArrayAnalyzer::getTypePerDisjointShape($type) as $shape_type) {
+            $unpacked_list = $unpack && $shape_type->isSingleAtomic() ? $shape_type->getSingleAtomic() : null;
+
+            if (!$unpacked_list instanceof TKeyedArray
+                || $unpacked_list->fallback_params !== null
+                || $unpacked_list->getMinCount() !== $unpacked_list->getMaxCount()
+            ) {
+                foreach ($arg_lists as $arg_list) {
+                    $next_arg_lists[] = [...$arg_list, [$shape_type, $unpack]];
+                }
+
+                continue;
+            }
+
+            $shape_arg_lists = $arg_lists;
+            foreach ($unpacked_list->properties as $item_type) {
+                $shape_arg_lists = self::addArg($shape_arg_lists, $item_type, false);
+            }
+
+            $next_arg_lists = [...$next_arg_lists, ...$shape_arg_lists];
+        }
+
+        if (count($next_arg_lists) > ArrayAnalyzer::MAX_SHAPE_COMBINATIONS) {
+            $next_arg_lists = [];
+            foreach ($arg_lists as $arg_list) {
+                $next_arg_lists[] = [...$arg_list, [$type, $unpack]];
+            }
+        }
+
+        return $next_arg_lists;
+    }
+
+    /**
+     * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getReturnTypeForArgs(array $args, string $function_id, Codebase $codebase): ?Union
+    {
+        $is_replace = $function_id === 'array_replace';
 
         // merging recursively only equals merging for arrays that share no key: their keys are known
-        if ($event->getFunctionId() === 'array_merge_recursive') {
+        if ($function_id === 'array_merge_recursive') {
             $seen_keys = [];
 
-            foreach ($call_args as $call_arg) {
-                $call_arg_type = $statements_source->node_data->getType($call_arg->value);
-                $keyed_array = $call_arg_type && !$call_arg->unpack && $call_arg_type->isSingleAtomic()
+            foreach ($args as [$call_arg_type, $unpack]) {
+                $keyed_array = !$unpack && $call_arg_type->isSingleAtomic()
                     ? $call_arg_type->getSingleAtomic()
                     : null;
 
@@ -84,8 +178,6 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $inner_value_types = [];
         $inner_key_types = [];
 
-        $codebase = $statements_source->getCodebase();
-
         $generic_properties = [];
         $class_strings = [];
         $all_keyed_arrays = true;
@@ -95,31 +187,26 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         $all_empty = true;
 
         $max_keyed_array_size = 0;
+        // whether array_merge() appends an item under a new int key: such a merge adds keys each time it runs
+        $appends_items = false;
 
         // after an array with an unknown number of int keys, the elements of the next lists land at unknown positions
         $offsets_unknown = false;
 
-        foreach ($call_args as $call_arg) {
-            if (!($call_arg_type = $statements_source->node_data->getType($call_arg->value))) {
-                return Type::getArray();
-            }
-
+        foreach ($args as [$call_arg_type, $unpack]) {
             $arg_has_unknown_length = false;
 
             foreach ($call_arg_type->getAtomicTypes() as $type_part) {
                 $unpacking_indefinite_number_of_args = false;
                 $unpacking_possibly_empty = false;
-                if ($call_arg->unpack) {
+                if ($unpack) {
                     if ($type_part instanceof TKeyedArray) {
                         if (!$type_part->fallback_params
                             && $type_part->getMinCount() === $type_part->getMaxCount()
                         ) {
                             $unpacked_type_parts = [];
                             foreach ($type_part->properties as $t) {
-                                $unpacked_type_parts = array_merge(
-                                    $unpacked_type_parts,
-                                    $t->getAtomicTypes(),
-                                );
+                                $unpacked_type_parts = [...$unpacked_type_parts, ...array_values($t->getAtomicTypes())];
                             }
                         } else {
                             $unpacked_type_parts = $type_part
@@ -157,6 +244,32 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             count($unpacked_type_part->properties),
                         );
 
+                        // the unknown keys of the shape may be any key merged before it that the shape does not
+                        // list; array_merge() appends int keys, so only array_replace() replaces them
+                        if ($unpacked_type_part->fallback_params !== null) {
+                            [$fallback_key_type, $fallback_value_type] = $unpacked_type_part->fallback_params;
+
+                            foreach ($generic_properties as $key => $known_type) {
+                                if (($is_replace || is_string($key))
+                                    && !isset($unpacked_type_part->properties[$key])
+                                    && self::canHoldKey($fallback_key_type, $key)
+                                ) {
+                                    $generic_properties[$key] = Type::combineUnionTypes(
+                                        $known_type,
+                                        $fallback_value_type,
+                                        $codebase,
+                                    );
+                                }
+                            }
+                        }
+
+                        // a shape that is not a list does not order its int keys: only a single one has a known offset
+                        $shape_offsets_unknown = $offsets_unknown
+                            || (!$unpacked_type_part->is_list
+                                && (self::hasSeveralIntKeys($unpacked_type_part)
+                                    || ($unpacked_type_part->fallback_params !== null
+                                        && self::canHoldAnInt($unpacked_type_part->fallback_params[0]))));
+
                         $added_inner_values = false;
                         foreach ($unpacked_type_part->properties as $key => $type) {
                             if (!$type->possibly_undefined && !$unpacking_possibly_empty) {
@@ -167,7 +280,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             } elseif (!$is_replace) {
                                 if ($unpacking_indefinite_number_of_args
                                     || $type->possibly_undefined
-                                    || $offsets_unknown
+                                    || $shape_offsets_unknown
                                 ) {
                                     $added_inner_values = true;
                                     $inner_value_types = array_merge(
@@ -176,11 +289,12 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     );
                                 } else {
                                     $generic_properties[] = $type;
+                                    $appends_items = true;
                                 }
                                 continue;
                             }
 
-                            if (isset($unpacked_type_part->class_strings[$key])) {
+                            if (is_string($key) && isset($unpacked_type_part->class_strings[$key])) {
                                 $class_strings[$key] = true;
                             }
 
@@ -193,8 +307,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 }
                                 $generic_properties[$key] = $type;
                             } else {
-                                $was_possibly_undefined = $generic_properties[$key]->possibly_undefined
-                                    || $unpacking_possibly_empty;
+                                $was_possibly_undefined = $generic_properties[$key]->possibly_undefined;
 
                                 $generic_properties[$key] = Type::combineUnionTypes(
                                     $generic_properties[$key],
@@ -202,7 +315,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                     $codebase,
                                     false,
                                     true,
-                                    500,
+                                    TypeCombiner::LITERAL_LIMIT,
                                     $was_possibly_undefined,
                                 );
                             }
@@ -210,6 +323,11 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
                         if (!$unpacked_type_part->is_list) {
                             $all_nonempty_lists = false;
+
+                            // array_replace() keeps the keys, so a shape that is not a list stays unlisted
+                            if ($is_replace) {
+                                $all_int_offsets = false;
+                            }
                         }
 
                         if ($added_inner_values) {
@@ -262,7 +380,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                         $arg_has_unknown_length = $arg_has_unknown_length
                             || self::canHoldAnInt($unpacked_type_part->type_params[0]);
 
-                        if (!$unpacked_type_part->type_params[0]->isInt()) {
+                        // array_replace() keeps the keys, so only array_merge() renumbers int keys into a list
+                        if ($is_replace || !$unpacked_type_part->type_params[0]->isInt()) {
                             $all_int_offsets = false;
                         }
 
@@ -304,10 +423,15 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
 
         $generic_property_count = count($generic_properties);
 
+        // a merge that adds no key to its biggest shape keeps that shape whatever its size. One that appends no item
+        // returns the union of its arguments' keys, so running it again on its result adds no key: it keeps the shape
+        // up to maxShapedArraySize keys
         if ($generic_properties
-            && $generic_property_count < 64
-            && ($generic_property_count < $max_keyed_array_size * 2
-                || $generic_property_count < 16)
+            && ($generic_property_count <= $max_keyed_array_size
+                || ($generic_property_count < 64
+                    && ($generic_property_count < $max_keyed_array_size * 2
+                        || $generic_property_count < 16))
+                || (!$appends_items && $generic_property_count <= $codebase->config->max_shaped_array_size))
         ) {
             $objectlike = TKeyedArray::make(
                 $generic_properties,
@@ -319,6 +443,23 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             );
 
             return new Union([$objectlike]);
+        }
+
+        // a shape too big to keep goes into the generic array
+        if ($generic_properties) {
+            if ($generic_property_count > $codebase->config->max_shaped_array_size) {
+                Perf\Collector::cap('shaped_array.size');
+            }
+
+            $shape = TKeyedArray::make($generic_properties, $class_strings ?: null);
+            [$shape_key_type, $shape_value_type] = $shape instanceof TKeyedArray
+                ? [$shape->getGenericKeyType(), $shape->getGenericValueType()]
+                : $shape->type_params;
+            $inner_key_types = array_merge($inner_key_types, array_values($shape_key_type->getAtomicTypes()));
+            $inner_value_types = array_merge($inner_value_types, array_values($shape_value_type->getAtomicTypes()));
+
+            $inner_key_type = TypeCombiner::combine($inner_key_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
         }
 
         if ($all_empty) {
@@ -356,6 +497,65 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         return Type::getArray();
+    }
+
+    /**
+     * Whether a key type can hold the key. Psalm types a key that PHP casts to an int, like `'5'`, as an int, so int
+     * types hold only int keys and string types only string keys. Literal, int range and refined string types can also
+     * rule a key out; any other type, a template or a class-string among them, may hold it.
+     *
+     * @param array-key $key
+     * @psalm-pure
+     */
+    private static function canHoldKey(Union $key_type, int|string $key): bool
+    {
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt) {
+                $holds_key = is_int($key)
+                    && (!$atomic_type instanceof TLiteralInt || $atomic_type->value === $key)
+                    && (!$atomic_type instanceof TIntRange || $atomic_type->contains($key));
+            } elseif (!$atomic_type instanceof TString) {
+                $holds_key = true;
+            } elseif (is_int($key)) {
+                $holds_key = false;
+            } elseif ($atomic_type instanceof TLiteralClassString) {
+                $holds_key = true;
+            } elseif ($atomic_type instanceof TLiteralString) {
+                $holds_key = $atomic_type->value === $key;
+            } else {
+                $refinements = StringRefinement::get($atomic_type);
+                $holds_key = $refinements === null
+                    || $refinements === 0
+                    || ($refinements & ~StringRefinement::getOfValue($key)) === 0;
+            }
+
+            if ($holds_key) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function hasSeveralIntKeys(TKeyedArray $shape): bool
+    {
+        $has_int_key = false;
+        foreach ($shape->properties as $key => $_) {
+            if (is_string($key)) {
+                continue;
+            }
+
+            if ($has_int_key) {
+                return true;
+            }
+
+            $has_int_key = true;
+        }
+
+        return false;
     }
 
     /**

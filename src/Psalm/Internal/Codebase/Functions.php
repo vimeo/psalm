@@ -22,6 +22,7 @@ use Psalm\Internal\Provider\FunctionReturnTypeProvider;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\Atomic\TNamedObject;
 use UnexpectedValueException;
@@ -37,6 +38,7 @@ use function rtrim;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcmp;
 use function strtolower;
 use function substr;
 
@@ -178,11 +180,63 @@ final class Functions
     }
 
     /**
+     * Whether a string names a native function, a stubbed one or one declared in code the file can see
+     */
+    public function isNameOfAFunction(string $name, ?string $file_path): bool
+    {
+        if (InternalCallMapHandler::inCallMap($name)) {
+            return true;
+        }
+
+        $function_id = strtolower($name);
+
+        if ($function_id !== '' && $function_id[0] === '\\') {
+            $function_id = substr($function_id, 1);
+        }
+
+        if (isset(self::$stubbed_functions[$function_id])) {
+            return true;
+        }
+
+        return $file_path !== null
+            && $this->file_storage_provider->has($file_path)
+            && isset($this->file_storage_provider->get($file_path)->declaring_function_ids[$function_id]);
+    }
+
+    /**
+     * Whether a function is a native one with several signatures, of which its storage has only the first
+     */
+    public function hasSeveralSignatures(string $function_id, FunctionStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$this->hasStubbedFunction($function_id)
+            && count(InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? []) > 1;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addGlobalFunction(string $function_id, FunctionStorage $storage): void
     {
         self::$stubbed_functions[strtolower($function_id)] = $storage;
+    }
+
+    /**
+     * The global functions of the storage of a file that was scanned again become those of its new storage
+     *
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function replaceGlobalFunctions(FileStorage $replaced, FileStorage $file_storage): void
+    {
+        foreach ($replaced->functions as $function_id => $storage) {
+            $function_id_lc = strtolower($function_id);
+
+            if (isset($file_storage->functions[$function_id])
+                && (self::$stubbed_functions[$function_id_lc] ?? null) === $storage
+            ) {
+                self::$stubbed_functions[$function_id_lc] = $file_storage->functions[$function_id];
+            }
+        }
     }
 
     /**
@@ -208,12 +262,39 @@ final class Functions
     }
 
     /**
+     * Whether a scanned file other than the given one, and not a stub, has given the global function its
+     * declaration. Of the declarations of several files, the first one scanned is kept, as for classes.
+     *
+     * @psalm-capabilities read-props|read-globals
+     */
+    public function isDeclaredInAnotherCodeFile(string $function_id, string $file_path, Scanner $scanner): bool
+    {
+        $declaring_file_path = (self::$stubbed_functions[strtolower($function_id)] ?? null)?->location?->file_path;
+
+        return $declaring_file_path !== null
+            && $declaring_file_path !== $file_path
+            && !$scanner->isStubFile($declaring_file_path);
+    }
+
+    /**
+     * Adds the functions a scanning process declared. Of the declarations of several processes, the one in the
+     * smallest path is kept, which is the one a single process keeps: it takes its files in path order.
+     *
      * @param array<lowercase-string, FunctionStorage> $stubs
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|read-globals|write-globals
      */
     public function addGlobalFunctions(array $stubs): void
     {
-        self::$stubbed_functions += $stubs;
+        foreach ($stubs as $function_id => $storage) {
+            $file_path = $storage->location?->file_path;
+            $kept_file_path = (self::$stubbed_functions[$function_id] ?? null)?->location?->file_path;
+
+            if (!isset(self::$stubbed_functions[$function_id])
+                || ($file_path !== null && $kept_file_path !== null && strcmp($file_path, $kept_file_path) < 0)
+            ) {
+                self::$stubbed_functions[$function_id] = $storage;
+            }
+        }
     }
 
     /**
@@ -398,9 +479,9 @@ final class Functions
 
         foreach ($function_map as $function_name => $function) {
             foreach ($match_function_patterns as $pattern) {
-                $pattern_lc = strtolower($pattern);
-
                 if (str_ends_with($pattern, '*')) {
+                    $pattern_lc = strtolower($pattern);
+
                     if (!str_starts_with($function_name, rtrim($pattern_lc, '*'))) {
                         continue;
                     }

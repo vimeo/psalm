@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\BaselineMatcher;
+use Psalm\Internal\Codebase\ClassLikes;
 use Psalm\Internal\ExecutionEnvironment\BuildInfoCollector;
 use Psalm\Internal\ExecutionEnvironment\GitInfoCollector;
 use Psalm\Internal\Perf;
@@ -52,13 +53,16 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_search;
+use function array_slice;
 use function array_splice;
 use function array_sum;
 use function array_values;
+use function count;
 use function debug_print_backtrace;
 use function dirname;
 use function explode;
-use function file_put_contents;
+use function fclose;
+use function fopen;
 use function fwrite;
 use function hash;
 use function implode;
@@ -118,12 +122,23 @@ final class IssueBuffer
     /** @var array<int, array<int, CodeIssue>> */
     private static array $recorded_issues = [];
 
+    /** @var array<int, bool> whether each recording level is the one of a trial analysis */
+    private static array $trial_recording_levels = [];
+
     /**
      * The recorded issues that are fixable: bubbleUp() adds them as such
      *
      * @var ?WeakMap<CodeIssue, true>
      */
     private static ?WeakMap $recorded_fixable_issues = null;
+
+    /**
+     * The headline of each issue whose message explains a type mismatch, and its outline: kept out of CodeIssue, whose
+     * subclasses are the plugins'
+     *
+     * @var ?WeakMap<CodeIssue, array{string, ?string}>
+     */
+    private static ?WeakMap $headlines = null;
 
     /**
      * The issues raised while collecting them, before the config or a suppression filters them, keyed by
@@ -187,6 +202,9 @@ final class IssueBuffer
             self::$raised_issue_keys[] = $raised_issue_keys;
         }
 
+        // only an issue psalter has a fix for can be fixable, whatever the caller says
+        $is_fixable = $is_fixable && ProjectAnalyzer::canFixIssue($e);
+
         $config = Config::getInstance();
         $project_analyzer = ProjectAnalyzer::getInstance();
         $codebase = $project_analyzer->getCodebase();
@@ -205,6 +223,24 @@ final class IssueBuffer
         }
 
         return self::add($e, $is_fixable);
+    }
+
+    /**
+     * Like accepts(), but also true for an issue recorded (in a loop) to be added once the recording ends: for a
+     * caller whose analysis goes on differently once the issue is reported, which must not depend on the recording
+     *
+     * @param string[] $suppressed_issues
+     */
+    public static function acceptsOrRecords(CodeIssue $e, array $suppressed_issues = []): bool
+    {
+        $recorded_count = self::$recording_level > 0 ? count(self::$recorded_issues[self::$recording_level]) : null;
+
+        // a plugin may report other issues while this one is checked (BeforeAddIssueEvent)
+        return self::accepts($e, $suppressed_issues)
+            || ($recorded_count !== null
+                && in_array($e, array_slice(self::$recorded_issues[self::$recording_level], $recorded_count), true)
+                && ProjectAnalyzer::getInstance()->show_issues
+                && Config::getInstance()->getReportingLevelForIssue($e) === Config::REPORT_ERROR);
     }
 
     /**
@@ -245,6 +281,12 @@ final class IssueBuffer
         // Taint issues are only computed when running taint analysis, so outside
         // of it their suppressions can never be observed as used - don't report them.
         if (!$taint_analysis && str_starts_with($issue_type, 'Tainted')) {
+            return;
+        }
+
+        // Suppressing TaintedInput stops taint tracking in the code it covers, so no issue is raised there for it to
+        // be observed as used. Unless it can't stop it, because some taint issue is unsuppressible.
+        if ($issue_type === 'TaintedInput' && Config::getInstance()->isSuppressible($issue_type)) {
             return;
         }
 
@@ -406,7 +448,7 @@ final class IssueBuffer
         }
 
         // Make issue type for trace variable specific ("Trace" => "Trace~$var").
-        $trace_var = $issue_type === 'Trace' && preg_match('/^(\$.+?):/', $e->message, $m) === 1 && isset($m[1])
+        $trace_var = $issue_type === 'Trace' && preg_match('/^(\$.+?):/', $e->message, $m) === 1
             ? '~' . $m[1]
             : '';
 
@@ -465,12 +507,25 @@ final class IssueBuffer
     }
 
     /**
+     * Sets the message of the issue without the lines that follow it to explain a type mismatch, and that headline
+     * with the entries of the value's array shape left out, when those lines name each one that fails
+     *
+     * @internal
+     */
+    public static function setHeadline(CodeIssue $issue, string $headline, ?string $headline_outline): void
+    {
+        self::$headlines ??= new WeakMap();
+        self::$headlines[$issue] = [$headline, $headline_outline];
+    }
+
+    /**
      * @param IssueData::SEVERITY_* $severity
      */
     private static function toIssueData(CodeIssue $e, string $severity, bool $is_fixable): IssueData
     {
         $issue_data = $e->toIssueData($severity);
         $issue_data->is_fixable = $is_fixable;
+        [$issue_data->headline, $issue_data->headline_outline] = self::$headlines[$e] ?? [null, null];
 
         return $issue_data;
     }
@@ -550,31 +605,54 @@ final class IssueBuffer
     /**
      * @psalm-external-mutation-free
      */
-    private static function removeRecordedIssue(string $issue_type, int $file_offset): void
-    {
-        $recorded_issues = self::$recorded_issues[self::$recording_level];
-        $filtered_issues = [];
+    private static function removeRecordedIssue(
+        string $file_path,
+        string $issue_type,
+        int $file_offset,
+        bool $enclosing_levels,
+    ): void {
+        // a loop around the one being analysed may have recorded the issue, as in the header of a nested foreach
+        $lowest_level = $enclosing_levels ? 1 : self::$recording_level;
 
-        foreach ($recorded_issues as $issue) {
-            [$from] = $issue->code_location->getSelectionBounds();
+        for ($level = self::$recording_level; $level >= $lowest_level; --$level) {
+            $filtered_issues = [];
 
-            if ($issue::getIssueType() !== $issue_type || $from !== $file_offset) {
-                $filtered_issues[] = $issue;
+            foreach (self::$recorded_issues[$level] as $issue) {
+                [$from] = $issue->code_location->getSelectionBounds();
+
+                // an included file is analysed while the loops of its includer record
+                if ($issue::getIssueType() !== $issue_type
+                    || $from !== $file_offset
+                    || $issue->getFilePath() !== $file_path
+                ) {
+                    $filtered_issues[] = $issue;
+                }
+            }
+
+            self::$recorded_issues[$level] = $filtered_issues;
+
+            /** @psalm-suppress ImpureStaticProperty the trial levels are only read */
+            if (self::$trial_recording_levels[$level] ?? false) {
+                break;
             }
         }
-
-        self::$recorded_issues[self::$recording_level] = $filtered_issues;
     }
 
     /**
      * This will try to remove an issue that has been added for emission
      *
+     * @param bool $enclosing_levels whether to also remove the issue from what the enclosing recording levels hold,
+     *                               up to the one of a trial analysis
      * @psalm-external-mutation-free
      */
-    public static function remove(string $file_path, string $issue_type, int $file_offset): void
-    {
+    public static function remove(
+        string $file_path,
+        string $issue_type,
+        int $file_offset,
+        bool $enclosing_levels = true,
+    ): void {
         if (self::$recording_level > 0) {
-            self::removeRecordedIssue($issue_type, $file_offset);
+            self::removeRecordedIssue($file_path, $issue_type, $file_offset, $enclosing_levels);
         }
 
         if (!isset(self::$issues_data[$file_path])) {
@@ -700,11 +778,17 @@ final class IssueBuffer
 
     /**
      * @param array<string, array<int, int>> $unused_suppressions
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals|write-globals
      */
     public static function addUnusedSuppressions(array $unused_suppressions): void
     {
-        self::$unused_suppressions += $unused_suppressions;
+        foreach ($unused_suppressions as $file => $offsets) {
+            if (!isset(self::$unused_suppressions[$file])) {
+                self::$unused_suppressions[$file] = $offsets;
+            } else {
+                self::$unused_suppressions[$file] += $offsets;
+            }
+        }
     }
 
     /**
@@ -756,6 +840,108 @@ final class IssueBuffer
                 );
             }
         }
+    }
+
+    /**
+     * The baseline entries that more issues were expected for than were found
+     *
+     * @param array<string,array<string,array{o:int, s:array<int, string>}>> $issue_baseline what is left of the
+     *                                                                                      baseline after the issues
+     *                                                                                      consumed it
+     * @return array<string, list<IssueData>> the issues under the file names of the baseline
+     * @psalm-pure
+     */
+    public static function getUnusedBaselineEntries(array $issue_baseline): array
+    {
+        $issues = [];
+
+        foreach ($issue_baseline as $file_path => $baseline_issues) {
+            foreach ($baseline_issues as $issue_name => $issue) {
+                if ($issue['o'] !== 0) {
+                    $issues[$file_path][] = new IssueData(
+                        IssueData::SEVERITY_ERROR,
+                        0,
+                        0,
+                        UnusedBaselineEntry::getIssueType(),
+                        sprintf(
+                            'Baseline for issue "%s" has %d extra %s.',
+                            $issue_name,
+                            $issue['o'],
+                            $issue['o'] === 1 ? 'entry' : 'entries',
+                        ),
+                        $file_path,
+                        '',
+                        '',
+                        '',
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        UnusedBaselineEntry::SHORTCODE,
+                        UnusedBaselineEntry::ERROR_LEVEL,
+                    );
+                }
+            }
+        }
+
+        return $issues;
+    }
+
+    /**
+     * The `issueHandlers` suppressions of psalm.xml that no issue of a full run used
+     *
+     * @return list<IssueData>
+     * @psalm-mutation-free
+     */
+    public static function getUnusedIssueHandlerSuppressions(Config $config): array
+    {
+        $issues = [];
+
+        foreach ($config->getIssueHandlers() as $type => $handler) {
+            foreach ($handler->getFilters() as $filter) {
+                if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
+                    continue;
+                }
+
+                $selectors = $filter->getSelectors();
+
+                if ($selectors !== []) {
+                    $selected = str_replace($config->base_dir, '', implode(', ', $selectors));
+                } elseif ($filter->hasMissingPaths()) {
+                    $selected = 'paths that do not exist';
+                } else {
+                    $selected = 'an errorLevel without paths or references';
+                }
+
+                $issues[] = new IssueData(
+                    IssueData::SEVERITY_ERROR,
+                    0,
+                    0,
+                    UnusedIssueHandlerSuppression::getIssueType(),
+                    sprintf(
+                        'Suppressed issue type "%s" for %s was not thrown.',
+                        $type,
+                        $selected,
+                    ),
+                    $config->source_filename ?? '',
+                    '',
+                    '',
+                    '',
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    UnusedIssueHandlerSuppression::SHORTCODE,
+                    UnusedIssueHandlerSuppression::ERROR_LEVEL,
+                );
+            }
+        }
+
+        return $issues;
     }
 
     /**
@@ -847,9 +1033,12 @@ final class IssueBuffer
             foreach (self::$issues_data as $file_path => $file_issues) {
                 usort(
                     $file_issues,
-                    static fn(IssueData $d1, IssueData $d2): int => [$d1->file_path, $d1->line_from, $d1->column_from]
+                    // the message too, so that a baseline entry for one of several issues at a location
+                    // covers the same one whatever order the workers sent them in
+                    static fn(IssueData $d1, IssueData $d2): int =>
+                        [$d1->file_path, $d1->line_from, $d1->column_from, $d1->type, $d1->message]
                         <=>
-                        [$d2->file_path, $d2->line_from, $d2->column_from],
+                        [$d2->file_path, $d2->line_from, $d2->column_from, $d2->type, $d2->message],
                 );
                 self::$issues_data[$file_path] = $file_issues;
             }
@@ -882,34 +1071,18 @@ final class IssueBuffer
             }
 
             if ($codebase->config->find_unused_baseline_entry) {
-                foreach ($issue_baseline as $file_path => $issues) {
-                    foreach ($issues as $issue_name => $issue) {
-                        if ($issue['o'] !== 0) {
-                            $issues_data[$file_path][] = new IssueData(
-                                IssueData::SEVERITY_ERROR,
-                                0,
-                                0,
-                                UnusedBaselineEntry::getIssueType(),
-                                sprintf(
-                                    'Baseline for issue "%s" has %d extra %s.',
-                                    $issue_name,
-                                    $issue['o'],
-                                    $issue['o'] === 1 ? 'entry' : 'entries',
-                                ),
-                                $file_path,
-                                '',
-                                '',
-                                '',
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                0,
-                                UnusedBaselineEntry::SHORTCODE,
-                                UnusedBaselineEntry::ERROR_LEVEL,
-                            );
+                // a run of some files can't tell whether these issues are gone
+                if (!$codebase->analyzer->analyzed_data_consolidated) {
+                    foreach ($issue_baseline as $file_path => $_) {
+                        foreach (ClassLikes::CONSOLIDATED_DATA_ISSUES as $issue_class) {
+                            unset($issue_baseline[$file_path][$issue_class::getIssueType()]);
                         }
+                    }
+                }
+
+                foreach (self::getUnusedBaselineEntries($issue_baseline) as $file_path => $file_issues) {
+                    foreach ($file_issues as $issue_data) {
+                        $issues_data[$file_path][] = $issue_data;
                     }
                 }
             }
@@ -917,39 +1090,8 @@ final class IssueBuffer
 
         if ($codebase->config->find_unused_issue_handler_suppression) {
             if ($is_full && !$codebase->diff_run) {
-                foreach ($codebase->config->getIssueHandlers() as $type => $handler) {
-                    foreach ($handler->getFilters() as $filter) {
-                        if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
-                            continue;
-                        }
-                        $issues_data['config'][] = new IssueData(
-                            IssueData::SEVERITY_ERROR,
-                            0,
-                            0,
-                            UnusedIssueHandlerSuppression::getIssueType(),
-                            sprintf(
-                                'Suppressed issue type "%s" for %s was not thrown.',
-                                $type,
-                                str_replace(
-                                    $codebase->config->base_dir,
-                                    '',
-                                    implode(', ', [...$filter->getFiles(), ...$filter->getDirectories()]),
-                                ),
-                            ),
-                            $codebase->config->source_filename ?? '',
-                            '',
-                            '',
-                            '',
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            0,
-                            UnusedIssueHandlerSuppression::SHORTCODE,
-                            UnusedIssueHandlerSuppression::ERROR_LEVEL,
-                        );
-                    }
+                foreach (self::getUnusedIssueHandlerSuppressions($codebase->config) as $issue_data) {
+                    $issues_data['config'][] = $issue_data;
                 }
             }
         }
@@ -957,14 +1099,14 @@ final class IssueBuffer
         Perf\Collector::step('output');
 
         // The report is written to the terminal, not into a web page, so it goes to STDOUT rather than through echo.
-        fwrite(
-            STDOUT,
-            self::getOutput(
-                $issues_data,
-                $project_analyzer->stdout_report_options,
-                $codebase->analyzer->getTotalTypeCoverage($codebase),
-            ),
+        $report = self::getReport(
+            $issues_data,
+            $project_analyzer->stdout_report_options,
+            $codebase->analyzer->getTotalTypeCoverage($codebase),
         );
+        foreach ($report->createParts() as $part) {
+            fwrite(STDOUT, $part);
+        }
 
         foreach ($issues_data as $file_issues) {
             foreach ($file_issues as $issue_data) {
@@ -1015,14 +1157,22 @@ final class IssueBuffer
             if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
                 throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
             }
-            file_put_contents(
-                $report_options->output_path,
-                self::getOutput(
-                    $issues_data,
-                    $report_options,
-                    $codebase->analyzer->getTotalTypeCoverage($codebase),
-                ),
+            $report_file = fopen($report_options->output_path, 'wb');
+            if ($report_file === false) {
+                // fopen() warned about it, as file_put_contents() did
+                continue;
+            }
+            $report = self::getReport(
+                $issues_data,
+                $report_options,
+                $codebase->analyzer->getTotalTypeCoverage($codebase),
             );
+            foreach ($report->createParts() as $part) {
+                fwrite($report_file, $part);
+            }
+            fclose($report_file);
+            // a report in one part would stay in memory while the next one is built
+            unset($part);
         }
 
         Perf\Collector::step('summary');
@@ -1357,19 +1507,19 @@ final class IssueBuffer
         $messageWithPadding = str_repeat(' ', $leftPadding) . $message
             . str_repeat(' ', $blockSize - strlen($message) - $leftPadding);
 
-        // top and bottom sides of the color block
-        $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
-
-        // background color, 42 = green
-        $background = "42";
-
-        // foreground/text color, 30 = black
-        $foreground = "30";
-
-        // text style, 1 = bold
-        $style = "2";
-
         if ($use_color) {
+            // top and bottom sides of the color block
+            $paddingTop = $paddingBottom = str_repeat(' ', $blockSize);
+
+            // background color, 42 = green
+            $background = "42";
+
+            // foreground/text color, 30 = black
+            $foreground = "30";
+
+            // text style, 1 = bold
+            $style = "2";
+
             echo "\e[{$background};{$style}m{$paddingTop}\e[0m" . "\n";
             echo "\e[{$background};{$foreground};{$style}m{$messageWithPadding}\e[0m" . "\n";
             echo "\e[{$background};{$style}m{$paddingBottom}\e[0m" . "\n";
@@ -1389,6 +1539,18 @@ final class IssueBuffer
         ReportOptions $report_options,
         array $mixed_counts = [0, 0],
     ): string {
+        return self::getReport($issues_data, $report_options, $mixed_counts)->create();
+    }
+
+    /**
+     * @param array<string, array<int, IssueData>> $issues_data
+     * @param array{int, int} $mixed_counts
+     */
+    private static function getReport(
+        array $issues_data,
+        ReportOptions $report_options,
+        array $mixed_counts,
+    ): Report {
         $total_expression_count = $mixed_counts[0] + $mixed_counts[1];
         $mixed_expression_count = $mixed_counts[0];
 
@@ -1396,7 +1558,7 @@ final class IssueBuffer
 
         $format = $report_options->format;
 
-        $output = match ($format) {
+        return match ($format) {
             Report::TYPE_COMPACT => new CompactReport(
                 $normalized_data,
                 self::$fixable_issue_counts,
@@ -1490,8 +1652,6 @@ final class IssueBuffer
                 $report_options,
             ),
         };
-
-        return $output->create();
     }
 
     /**
@@ -1522,6 +1682,7 @@ final class IssueBuffer
         self::$error_count = 0;
         self::$recording_level = 0;
         self::$recorded_issues = [];
+        self::$trial_recording_levels = [];
         self::$unused_suppressions = [];
         self::$used_suppressions = [];
     }
@@ -1554,12 +1715,15 @@ final class IssueBuffer
     /**
      * Increase the recording level in order to start recording issues instead of adding them while in a loop
      *
+     * @param bool $is_trial whether what is analysed until stopRecording() may not hold for the code: remove() then
+     *                       leaves what the enclosing levels recorded
      * @psalm-external-mutation-free
      */
-    public static function startRecording(): void
+    public static function startRecording(bool $is_trial = false): void
     {
         ++self::$recording_level;
         self::$recorded_issues[self::$recording_level] = [];
+        self::$trial_recording_levels[self::$recording_level] = $is_trial;
     }
 
     /**

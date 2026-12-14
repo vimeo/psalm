@@ -8,7 +8,6 @@ use Closure;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Issue\DocblockTypeContradiction;
@@ -22,12 +21,12 @@ use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\DoesNotHaveMethod;
 use Psalm\Storage\Assertion\Empty_;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\HasAtLeastCount;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
-use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -71,6 +70,7 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_push;
 use function assert;
 use function count;
@@ -100,6 +100,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         int &$failed_reconciliation = Reconciler::RECONCILIATION_EMPTY,
         bool $is_equality = false,
         bool $inside_loop = false,
+        ?string $file_path = null,
     ): ?Union {
         $old_var_type_string = $existing_var_type->getId();
 
@@ -199,35 +200,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion instanceof NotInArray) {
-            $new_var_type = $assertion->type;
-
-            $intersection = Type::intersectUnionTypes(
-                $new_var_type,
-                $existing_var_type,
-                $codebase,
-            );
-
-            if ($intersection === null) {
-                if ($key && $code_location) {
-                    self::triggerIssueForImpossible(
-                        $existing_var_type,
-                        $existing_var_type->getId(),
-                        $key,
-                        $assertion,
-                        true,
-                        $negated,
-                        $code_location,
-                        $suppressed_issues,
-                    );
-                }
-
-                $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
-            }
-
-            return $existing_var_type;
-        }
-
         if ($assertion instanceof Falsy || $assertion instanceof Empty_) {
             return self::reconcileFalsyOrEmpty(
                 $assertion,
@@ -270,6 +242,28 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof DoesNotHaveExactCount) {
+            // a list has as many items as it has required ones or more: one more than that if it isn't that many
+            if (array_all(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
+                    && $atomic->is_list
+                    && $atomic->getMinCount() === $assertion->count
+                    && (count($atomic->properties) > $assertion->count || $atomic->fallback_params !== null),
+            )) {
+                return SimpleAssertionReconciler::reconcile(
+                    new HasAtLeastCount($assertion->count + 1),
+                    $codebase,
+                    $existing_var_type,
+                    $key,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $inside_loop,
+                    $file_path,
+                );
+            }
+
             return $existing_var_type;
         }
 
@@ -402,6 +396,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $suppressed_issues,
                 $failed_reconciliation,
                 $is_equality,
+                $codebase,
             );
         }
 
@@ -456,6 +451,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $existing_var_type,
                 $codebase,
                 $assertion_type,
+                $file_path ?? $code_location?->file_path,
             );
         }
 
@@ -466,11 +462,12 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         Union $existing_var_type,
         Codebase $codebase,
         TCallable $assertion_type,
+        ?string $file_path,
     ): Union {
         $existing_var_type = $existing_var_type->getBuilder();
         foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $type) {
             if ($type instanceof TLiteralString
-                && InternalCallMapHandler::inCallMap($type->value)
+                && $codebase->functions->isNameOfAFunction($type->value, $file_path)
             ) {
                 $existing_var_type->removeType($atomic_key);
                 continue;
@@ -974,13 +971,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 $existing_var_type->removeType('string');
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral(''));
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
-            } elseif ($string_atomic_type::class === TNonEmptyString::class) {
-                $existing_var_type->removeType('string');
-                $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
-            } elseif ($string_atomic_type::class === TNonEmptyLowercaseString::class) {
-                $existing_var_type->removeType('string');
-                $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
-            } elseif ($string_atomic_type::class === TNonEmptyNonspecificLiteralString::class) {
+            } elseif ($string_atomic_type::class === TNonEmptyString::class
+                || $string_atomic_type::class === TNonEmptyLowercaseString::class
+                || $string_atomic_type::class === TNonEmptyNonspecificLiteralString::class
+            ) {
                 $existing_var_type->removeType('string');
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
             }
@@ -1034,6 +1028,9 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             $existing_var_type->addType(new TEmptyNumeric());
         }
 
+        // a value that may be undefined is empty without being falsy, so a bound that is never falsy is no issue
+        $possibly_undefined = $existing_var_type->possibly_undefined || $existing_var_type->possibly_undefined_from_try;
+
         foreach ($existing_var_type->getAtomicTypes() as $type_key => $existing_var_atomic_type) {
             if ($existing_var_atomic_type instanceof TTemplateParam) {
                 if (!$existing_var_atomic_type->as->isMixed()) {
@@ -1047,7 +1044,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                         $code_location,
                         $suppressed_issues,
                         $template_did_fail,
-                        $recursive_check,
+                        $recursive_check || $possibly_undefined,
                     ));
 
                     if ($template_did_fail !== Reconciler::RECONCILIATION_EMPTY) {
@@ -1108,6 +1105,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     $non_scalar_types[] = new TCallableObject($type->from_docblock, $type);
                 }
             } elseif (!($type instanceof Scalar)) {
+                // an object, an array or null can be loosely equal to a scalar (`new Foo == true`, `null == 0`)
+                if ($assertion instanceof IsNotLooselyEqual) {
+                    $redundant = false;
+                }
+
                 $non_scalar_types[] = $type;
             } else {
                 $redundant = false;
@@ -1184,6 +1186,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
                 $redundant = false;
             } elseif (!$type->isObjectType()) {
+                // a scalar can be loosely equal to an object (`1 == $object`, `true == $object`)
+                if ($assertion instanceof IsNotLooselyEqual && $type instanceof Scalar) {
+                    $redundant = false;
+                }
+
                 $non_object_types[] = $type;
             } else {
                 $redundant = false;
@@ -1448,6 +1455,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         array $suppressed_issues,
         int &$failed_reconciliation,
         bool $is_equality,
+        ?Codebase $codebase = null,
     ): Union {
         $old_var_type_string = $existing_var_type->getId();
         $compared_with_one_value = self::isComparedWithOneValue($assertion);
@@ -1493,6 +1501,17 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                     ...self::getScalarPartsOfKinds($type, [TFloat::class, TInt::class, TBool::class]),
                 );
             } elseif (!$type instanceof TString) {
+                // `5 == "5"`, `null == ""`, and an object with `__toString()` is compared as a string
+                if ($assertion instanceof IsNotLooselyEqual
+                    && ($type instanceof Scalar
+                        || $type instanceof TNull
+                        || ($type->isObjectType()
+                            && ($codebase === null
+                                || SimpleAssertionReconciler::canBeStringableObject($codebase, $type))))
+                ) {
+                    $redundant = false;
+                }
+
                 $non_string_types[] = $type;
             } else {
                 $redundant = false;
@@ -1706,6 +1725,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
     /**
      * @param list<Atomic> $types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function combineRemainingTypes(array $types, Union $existing_var_type): ?Union
     {
@@ -1761,6 +1781,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if ($type instanceof TNamedObject
                 && $codebase->classOrInterfaceExists($type->value)
                 && self::isMethodAlwaysDeclared($codebase, $type->value, $assertion->method)
+                && (!$assertion->callable
+                    || SimpleAssertionReconciler::isMethodPublic($codebase, $type->value, $assertion->method))
             ) {
                 $found_class_with_method = true;
 

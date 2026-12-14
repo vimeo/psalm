@@ -47,8 +47,8 @@ final class TaintKind
     public const USER_SECRET = (1 << 25);
     public const SYSTEM_SECRET = (1 << 26);
     /**
-     * @internal What a flow had of `ssrf`, `file`, `url_path` and `redirect` before the place of a value in a string
-     * removed it (see TaintShadows)
+     * @internal What a flow had of `ssrf`, `file`, `url_path`, `redirect` and `url_scheme` before the place of a value
+     * in a string removed it (see TaintShadows)
      */
     public const SHADOW_SSRF = (1 << 27);
     /** @internal */
@@ -64,12 +64,19 @@ final class TaintKind
      * DataFlowGraph::HEX_DECODING_PATH_TYPE): never a sink
      */
     public const ENCODED_INPUT = (1 << 32);
+    /** @internal */
+    public const SHADOW_URL_SCHEME = (1 << 33);
+    /**
+     * A value an attacker must not be able to guess, such as a random token or a hash of data and a secret key:
+     * comparing it takes a time that depends on how much of it the other value matches
+     */
+    public const SECRET_KEY = (1 << 34);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
      * user-controlled sources (e.g. $_GET, $_POST) so they propagate to any
      * input sink.
-     * Excludes USER_SECRET and SYSTEM_SECRET, which represent
+     * Excludes USER_SECRET, SYSTEM_SECRET and SECRET_KEY, which represent
      * sensitive data leaking out rather than untrusted data flowing in.
      */
     public const ALL_INPUT = (1 << 25) - 1;
@@ -92,7 +99,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 33;
+    public const BUILTIN_TAINT_COUNT = 35;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
@@ -127,6 +134,7 @@ final class TaintKind
         'extract' => self::INPUT_EXTRACT,
         'user_secret' => self::USER_SECRET,
         'system_secret' => self::SYSTEM_SECRET,
+        'secret_key' => self::SECRET_KEY,
         'llm_prompt' => self::INPUT_LLM_PROMPT,
 
         'input_except_sleep' => self::ALL_INPUT & ~self::INPUT_SLEEP,

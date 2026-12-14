@@ -20,7 +20,6 @@ use function chdir;
 use function explode;
 use function fwrite;
 use function gc_disable;
-use function is_array;
 use function is_numeric;
 use function is_string;
 use function setlocale;
@@ -112,10 +111,7 @@ final class LanguageServer
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -287,9 +283,7 @@ final class LanguageServer
             $clientConfiguration->baseline = $options['use-baseline'];
         }
 
-        if (isset($options['disable-on-change']) && is_numeric($options['disable-on-change'])) {
-            $clientConfiguration->onchangeLineLimit = (int) $options['disable-on-change'];
-        }
+        $clientConfiguration->onchangeLineLimit = self::getOnchangeLineLimit($options);
 
         if (isset($options['on-change-debounce-ms']) && is_numeric($options['on-change-debounce-ms'])) {
             $clientConfiguration->onChangeDebounceMs = (int) $options['on-change-debounce-ms'];
@@ -368,6 +362,28 @@ final class LanguageServer
         );
     }
 
+    /**
+     * The line limit of --disable-on-change: 0 when the option is given without a value, so that no change is
+     * analyzed, the given line count when it has one, and null (no limit) when it isn't given
+     *
+     * @param array<string,string|false|list<string|false>> $options
+     * @psalm-pure
+     */
+    public static function getOnchangeLineLimit(array $options): ?int
+    {
+        if (!isset($options['disable-on-change'])) {
+            return null;
+        }
+
+        $value = $options['disable-on-change'];
+
+        if ($value === false) {
+            return 0;
+        }
+
+        return is_numeric($value) ? (int) $value : null;
+    }
+
     /** @param array<string,string|false|list<string|false>> $options */
     private static function createPathMapper(array $options, string $server_start_dir): PathMapper
     {
@@ -391,7 +407,6 @@ final class LanguageServer
                 );
                 exit(1);
             }
-            /** @psalm-suppress PossiblyUndefinedArrayOffset we just checked that we have the separator*/
             [$server_dir, $client_dir] = explode(':', $map_folder, 2);
             if (!strlen($server_dir) || !strlen($client_dir)) {
                 fwrite(

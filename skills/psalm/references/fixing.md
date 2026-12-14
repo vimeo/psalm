@@ -25,7 +25,8 @@ symbol has no caller outside the analysed code (`@api` in [annotations.md](annot
 `--safe-types` only adds types Psalm got from code, not from docblocks.
 
 Moving and renaming classes and methods: `vendor/bin/psalm-refactor`, with `--dry-run` to see the diff first, see
-`docs/manipulating_code/refactoring.md`.
+`docs/manipulating_code/refactoring.md`. It reads the code for the same PHP version as `psalm`
+(`phpVersion`, `composer.json`, `--php-version`).
 
 ## Order of fixes
 

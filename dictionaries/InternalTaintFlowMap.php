@@ -67,6 +67,11 @@ return [
     'fscanf' => ['stream'],
     'parse_ini_string' => ['ini_string' => 'unserialization'],
     // standard: variables and serialization
+    // a scalar cast from an array lacks the taints of its elements (see CastAnalyzer::getArrayConversionSuffix())
+    'boolval' => ['value' => 'bool-cast-of-array'],
+    'doubleval' => ['value' => 'float-cast-of-array'],
+    'floatval' => ['value' => 'float-cast-of-array'],
+    'intval' => ['value' => 'int-cast-of-array'],
     'get_object_vars' => ['object'],
     'serialize' => ['value' => 'serialization'],
     'unserialize' => ['data' => 'unserialization'],
@@ -169,6 +174,19 @@ return [
     'transliterator_transliterate' => ['string'],
     'uconverter::convert' => ['str'],
     'uconverter::transcode' => ['str'],
+    // other notations of a number: only a secret survives (see InternalTaintEscapeMap.php)
+    'base_convert' => ['num'],
+    'gmp_init' => ['num'],
+    'gmp_strval' => ['num'],
+    // hash: only a secret it is computed from survives (see InternalTaintEscapeMap.php)
+    'crypt' => ['string', 'salt'],
+    'hash_copy' => ['context'],
+    'hash_final' => ['context'],
+    'hash_hkdf' => ['key'],
+    'hash_hmac_file' => ['key'],
+    'hash_pbkdf2' => ['password', 'salt'],
+    'openssl_digest' => ['data'],
+    'sodium_crypto_generichash' => ['message'],
     // xml
     'xmlreader::xml' => ['source'],
     // random

@@ -14,6 +14,7 @@ use Psalm\Internal\Fork\Pool;
 use Psalm\Internal\Fork\ScannerTask;
 use Psalm\Internal\Fork\ShutdownScannerTask;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -50,6 +51,7 @@ use function ksort;
 use function ltrim;
 use function min;
 use function realpath;
+use function str_contains;
 use function str_ends_with;
 use function strlen;
 use function strtolower;
@@ -89,6 +91,7 @@ use const SORT_STRING;
  *     taint_data: ?TaintFlowGraph,
  *     global_constants: array<string, Union>,
  *     unresolved_global_constants: array<string, UnresolvedConstantComponent>,
+ *     deprecated_global_constants: array<string, true>,
  *     global_functions: array<lowercase-string, FunctionStorage>,
  *     perf?: WorkerPerf,
  * }
@@ -585,6 +588,7 @@ final class Scanner
             );
 
             Perf\Collector::poolStart('scan', $file_count);
+            Preloader::preload($this->progress);
             await($pool->runAll(new InitScannerTask));
             Perf\Collector::poolStep('init_us');
             $pool->run(
@@ -600,12 +604,7 @@ final class Scanner
 
             Perf\Collector::poolStep('run_us');
 
-            // Wait for all tasks to complete and collect the results.
-            $forked_pool_data = $pool->runAll(new ShutdownScannerTask);
-
-            foreach ($forked_pool_data as $pool_data) {
-                $pool_data = $pool_data->await();
-
+            foreach ($pool->runAllThenKill(new ShutdownScannerTask) as $pool_data) {
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
                 IssueBuffer::addIssues($pool_data['issues']);
@@ -628,7 +627,10 @@ final class Scanner
                     $this->codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
                 }
 
-                $this->codebase->file_storage_provider->addMore($pool_data['file_storage']);
+                $this->codebase->file_storage_provider->addMore(
+                    $pool_data['file_storage'],
+                    $this->codebase->functions,
+                );
                 $this->codebase->classlike_storage_provider->addMore(
                     $pool_data['classlike_storage'],
                     $earlier_classlike_storages,
@@ -641,13 +643,13 @@ final class Scanner
 
                 $this->codebase->addGlobalConstantTypes($pool_data['global_constants']);
                 $this->codebase->addUnresolvedGlobalConstants($pool_data['unresolved_global_constants']);
+                $this->codebase->addDeprecatedGlobalConstants($pool_data['deprecated_global_constants']);
                 $this->codebase->functions->addGlobalFunctions($pool_data['global_functions']);
 
                 Perf\Collector::mergeDone();
             }
 
-            // the workers are reaped when the pool goes, and their CPU time is the pool's
-            unset($pool, $forked_pool_data, $pool_data);
+            unset($pool, $pool_data);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
@@ -691,9 +693,12 @@ final class Scanner
                     $this->reflection->registerClass($reflected_class);
                     $this->reflected_classlikes_lc[$fq_classlike_name_lc] = true;
                 } elseif ($this->fileExistsForClassLike($classlikes, $fq_classlike_name)) {
-                    $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
-                        $fq_classlike_name_lc,
-                    ));
+                    // a name the autoloader finds a file for is declared there, whatever a class_alias() gives it
+                    if (!isset($this->classlike_files[$fq_classlike_name_lc])) {
+                        $fq_classlike_name_lc = strtolower($classlikes->getUnAliasedName(
+                            $fq_classlike_name_lc,
+                        ));
+                    }
 
                     // even though we've checked this above, calling the method invalidates it
                     if (isset($this->classlike_files[$fq_classlike_name_lc])) {
@@ -762,6 +767,30 @@ final class Scanner
         }
 
         $file_storage = $this->file_storage_provider->get($file_path);
+        $shallow_storage = null;
+
+        if ($from_cache
+            && $will_analyze
+            && !$file_storage->deep_scan
+            && !$this->codebase->register_stub_files
+        ) {
+            // the file was scanned shallowly, as the class-likes the autoload files name are: scan it into new
+            // storages, which also replace the shallow ones in the cache (else it skips them, for the same contents)
+            $shallow_storage = $file_storage;
+            $from_cache = false;
+
+            if (Perf\Collector::$enabled) {
+                Perf\Collector::setScan('rescanned_deep', strlen($file_contents));
+            }
+
+            $this->file_storage_provider->cache?->forget($file_path);
+
+            foreach ($shallow_storage->classlikes_in_file as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlike_storage_provider->cache?->forget($fq_classlike_name_lc, $file_path);
+            }
+
+            $file_storage = $this->file_storage_provider->create($file_path);
+        }
 
         $file_scanner->scan(
             $this->codebase,
@@ -769,6 +798,10 @@ final class Scanner
             $from_cache,
             $this->progress,
         );
+
+        if ($shallow_storage !== null) {
+            $this->codebase->functions->replaceGlobalFunctions($shallow_storage, $file_storage);
+        }
 
         if ($from_cache) {
             $exhumed_classlike_names = [];
@@ -788,6 +821,7 @@ final class Scanner
                         Perf\Collector::setScan('reused_then_rescanned', strlen($file_contents));
                     }
 
+                    $this->file_storage_provider->cache?->forget($file_path);
                     $file_storage = $this->file_storage_provider->create($file_path);
 
                     $file_scanner->scan(
@@ -850,26 +884,36 @@ final class Scanner
                     }
                 }
             }
-            if ($this->codebase->register_autoload_files
-                || $this->codebase->all_constants_global
-            ) {
-                foreach ($file_storage->constants as $name => $type) {
-                    // like on a fresh scan (see ReflectorVisitor, ExpressionScanner), a declaration that doesn't tell
-                    // its type doesn't replace the constant defined in this process: native, or by the autoloader
-                    if ($type->isMixed() && defined($name)) {
-                        continue;
-                    }
+            $all_constants_global = $this->codebase->register_autoload_files
+                || $this->codebase->all_constants_global;
 
-                    $this->codebase->addGlobalConstantType($name, $type);
+            foreach ($file_storage->constants as $name => $type) {
+                // like on a fresh scan (see ReflectorVisitor, ExpressionScanner): the constants of a namespace are
+                // known in every file, and a declaration that doesn't tell its type doesn't replace the constant
+                // defined in this process (native, or by the autoloader)
+                if ((!$all_constants_global && !str_contains($name, '\\'))
+                    || ($type->isMixed() && defined($name))
+                ) {
+                    continue;
+                }
 
-                    if (isset($file_storage->unresolved_constants[$name])) {
-                        $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
-                    }
+                $this->codebase->addGlobalConstantType($name, $type);
+
+                if (isset($file_storage->deprecated_constants[$name])) {
+                    $this->codebase->addDeprecatedGlobalConstant($name);
+                }
+
+                if (isset($file_storage->unresolved_constants[$name])) {
+                    $this->codebase->addUnresolvedGlobalConstant($name, $file_storage->unresolved_constants[$name]);
                 }
             }
 
             foreach ($file_storage->classlike_aliases as $aliased_name => $unaliased_name) {
                 $this->codebase->classlikes->addClassAlias($unaliased_name, $aliased_name);
+            }
+
+            foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             }
         }
     }
@@ -1125,13 +1169,14 @@ final class Scanner
         try {
             if (Perf\Collector::$enabled) {
                 $deep = isset($this->files_to_deep_scan[$file_path]);
-                $perf_start = Perf\Collector::fileStart();
+                $file_name = $this->config->shortenFileName($file_path);
+                $perf_start = Perf\Collector::fileStart($file_path, $file_name);
                 // what it stays at if the file is not scanned at all
                 Perf\Collector::setScan('cold', 0);
                 $this->scanFile($file_path, $this->config->getFiletypeScanners(), $deep);
                 Perf\Collector::scanEnd(
                     $file_path,
-                    $this->config->shortenFileName($file_path),
+                    $file_name,
                     $perf_start,
                     $deep,
                 );

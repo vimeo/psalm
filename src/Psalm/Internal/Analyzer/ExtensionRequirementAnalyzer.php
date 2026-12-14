@@ -154,6 +154,6 @@ final class ExtensionRequirementAnalyzer
     ): bool {
         return isset($declared_extensions[str_replace(' ', '-', $extension)])
             || ($extension === 'zend opcache' && isset($declared_extensions['opcache']))
-            || ($context?->vars_in_scope[Context::getExtensionVarId($extension)] ?? null)?->isTrue() === true;
+            || ($context->vars_in_scope[Context::getExtensionVarId($extension)] ?? null)?->isTrue() === true;
     }
 }

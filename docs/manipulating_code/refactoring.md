@@ -12,6 +12,12 @@ Only the files of the project change: a class of a dependency can't be moved or 
 vendor/bin/psalm-refactor --rename "Ns1\Foo::bar" --to "Ns1\Foo::baz" --dry-run
 ```
 
+The code is read for the PHP version of the project, as `psalm` reads it: `phpVersion` in `psalm.xml`, else `require.php` in `composer.json`. `--php-version` overrides both:
+
+```
+vendor/bin/psalm-refactor --move "Ns1\Foo::bar" --into "Ns2\Baz" --php-version=7.4
+```
+
 ## Moving all classes from one namespace to another
 
 ```

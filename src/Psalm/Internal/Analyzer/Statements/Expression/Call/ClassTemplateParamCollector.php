@@ -6,12 +6,14 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use AssertionError;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\StarProjection;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\ClassLikeStorage;
@@ -31,6 +33,40 @@ use function array_search;
  */
 final class ClassTemplateParamCollector
 {
+    /**
+     * The template params of a call through `__call()`, with those of the object `__call()` runs on, which type what it
+     * writes to the object, next to those of the method called (a method of a mixin of the class)
+     *
+     * @param array<string, array<string, Union>> $class_template_params
+     * @return array<string, array<string, Union>>
+     */
+    public static function addMagicCallParams(
+        Codebase $codebase,
+        array $class_template_params,
+        ClassLikeStorage $class_storage,
+        ?Atomic $lhs_type_part,
+        bool $self_call,
+    ): array {
+        $magic_method_class_storage = $codebase->methods->getClassLikeStorageForMethod(
+            new MethodIdentifier($class_storage->name, '__call'),
+        );
+
+        $magic_call_params = self::collect(
+            $codebase,
+            $magic_method_class_storage,
+            $class_storage,
+            '__call',
+            $lhs_type_part,
+            $self_call,
+        ) ?? [];
+
+        foreach ($magic_call_params as $template_name => $params_by_class) {
+            $class_template_params[$template_name] = $params_by_class + ($class_template_params[$template_name] ?? []);
+        }
+
+        return $class_template_params;
+    }
+
     /**
      * @param lowercase-string $method_name
      * @return array<string, non-empty-array<string, Union>>|null
@@ -217,7 +253,7 @@ final class ClassTemplateParamCollector
         TGenericObject $lhs_type_part,
     ): array {
         $lhs_type_params = TemplateDefaults::fillTypeArguments(
-            $lhs_type_part->type_params,
+            TemplateStandinTypeReplacer::readGeneratorReturn($lhs_type_part->value, $lhs_type_part->type_params),
             $class_storage,
             $codebase,
             $lhs_type_part->from_docblock,
@@ -356,7 +392,9 @@ final class ClassTemplateParamCollector
         foreach ($class_template_params as $template_name => $defining_classes) {
             foreach ($defining_classes as $defining_class => $_) {
                 $offset = self::getOwnTemplateOffset($static_class_storage, $defining_class, $template_name);
-                $projection = $offset === null ? null : $lhs_type_part->getProjection($offset);
+                $projection = $offset === null
+                    ? null
+                    : self::getProjection($static_class_storage, $lhs_type_part, $offset);
 
                 if ($offset !== null && $projection?->isUnknown()) {
                     $star_templates[$template_name][$defining_class]
@@ -374,7 +412,7 @@ final class ClassTemplateParamCollector
         $own_input_bounds = [];
 
         foreach (array_keys($static_class_storage->template_types ?? []) as $offset => $template_name) {
-            $projection = $lhs_type_part->getProjection($offset);
+            $projection = self::getProjection($static_class_storage, $lhs_type_part, $offset);
 
             if ($projection?->isUnknown()) {
                 $own_stars[$template_name][$static_class_storage->name]
@@ -418,6 +456,33 @@ final class ClassTemplateParamCollector
         }
 
         $template_result->markStarBindings($star_templates, $input_bounds);
+    }
+
+    /**
+     * The projection of a type argument of the receiver: a `contravariant X` whose `X` is the bound of the template
+     * is exactly `X`, as no type between them is left
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getProjection(
+        ClassLikeStorage $static_class_storage,
+        TGenericObject $lhs_type_part,
+        int $offset,
+    ): ?TypeArgumentProjection {
+        $projection = $lhs_type_part->getProjection($offset);
+
+        if ($projection !== TypeArgumentProjection::Contravariant || !isset($lhs_type_part->type_params[$offset])) {
+            return $projection;
+        }
+
+        $template_name = array_keys($static_class_storage->template_types ?? [])[$offset] ?? null;
+        $bound = $template_name !== null
+            ? $static_class_storage->template_types[$template_name][$static_class_storage->name] ?? null
+            : null;
+
+        return $bound !== null && $bound->getId() === $lhs_type_part->type_params[$offset]->getId()
+            ? null
+            : $projection;
     }
 
     /**
@@ -554,12 +619,15 @@ final class ClassTemplateParamCollector
                     $static_fq_class_name,
                     $static_template_types,
                 )];
-            } elseif ($type_extends_atomic instanceof TClassConstant) {
+            } elseif (ConstFetchAnalyzer::isConstantType($codebase, $type_extends_atomic)) {
+                $fq_classlike_name = $type_extends_atomic instanceof TClassConstant
+                    ? $type_extends_atomic->fq_classlike_name
+                    : null;
                 $expanded = TypeExpander::expandAtomic(
                     $codebase,
                     $type_extends_atomic,
-                    $type_extends_atomic->fq_classlike_name,
-                    $type_extends_atomic->fq_classlike_name,
+                    $fq_classlike_name,
+                    $fq_classlike_name,
                     null,
                     true,
                     true,

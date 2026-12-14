@@ -49,11 +49,17 @@ final class FakeFileProvider extends FileProvider
     #[Override]
     public function getContents(string $file_path, bool $go_to_source = false): string
     {
-        if (!$go_to_source && isset($this->temp_files[$file_path])) {
-            return $this->temp_files[$file_path]['content'];
+        if (!$go_to_source) {
+            if (isset($this->temp_files[$file_path])) {
+                return $this->temp_files[$file_path]['content'];
+            }
+
+            if (isset($this->open_buffers[$file_path])) {
+                return $this->open_buffers[$file_path];
+            }
         }
 
-        return $this->open_buffers[$file_path] ?? $this->fake_files[$file_path] ?? parent::getContents($file_path);
+        return $this->fake_files[$file_path] ?? parent::getContents($file_path, $go_to_source);
     }
 
     #[Override]
