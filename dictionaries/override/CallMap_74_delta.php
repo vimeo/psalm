@@ -16,6 +16,10 @@ return array (
       'cert' => 'resource|string',
       'key' => 'array<array-key, mixed>|resource|string',
     ),
+    'password_algos' => 
+    array (
+      0 => 'list<string>',
+    ),
     'reflectionproperty::gettype' => 
     array (
       0 => 'ReflectionType|null',
@@ -1479,6 +1483,19 @@ return array (
         0 => 'false|string',
         'format' => 'string',
         '...args=' => 'mixed',
+      ),
+    ),
+    'password_get_info' => 
+    array (
+      'old' => 
+      array (
+        0 => 'array{algo: int, algoName: string, options: array<string, mixed>}',
+        'hash' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
+        'hash' => 'string',
       ),
     ),
     'password_hash' => 

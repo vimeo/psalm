@@ -1459,6 +1459,45 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyAssignedToAnObjectCastOfAnArrayIsReadAfterABranch' => [
+                'code' => '<?php
+                    function reassignedInBranch(bool $b): void {
+                        $o = (object) ["p" => 1];
+                        $o->p = 2;
+                        if ($b) {
+                            $o = (object) ["p" => "a"];
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = "a"|2 */
+                    }
+
+                    function compoundWrites(): void {
+                        $o = (object) ["n" => 1, "s" => "a"];
+                        $o->n++;
+                        $o->s .= "x";
+                        $n = $o->n;
+                        $s = $o->s;
+                        /** @psalm-check-type-exact $n = 2 */
+                        /** @psalm-check-type-exact $s = "ax" */
+                    }
+
+                    function assignedInBranch(bool $b): void {
+                        $o = (object) ["p" => 1];
+                        if ($b) {
+                            $o->p = "b";
+                        }
+                        $p = $o->p;
+                        /** @psalm-check-type-exact $p = "b"|1 */
+                    }
+
+                    function appended(): void {
+                        $o = (object) ["list" => [1]];
+                        $o->list[] = "x";
+                        /** @psalm-check-type-exact $o = object{list: list{1, "x"}}&stdClass */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
             'objectAnalyzedOnceUnderOneOfSeveralNames' => [
                 'code' => '<?php
                     final class A {
@@ -1960,6 +1999,59 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'appendInitializesAnUninitializedPropertyOfAUnionWithArray' => [
+                'code' => '<?php
+                    final class Executor
+                    {
+                        /** @var list<string>|string */
+                        private array|string $statements;
+
+                        public function __construct(string $table)
+                        {
+                            $this->statements[] = "DELETE FROM " . $table;
+                        }
+
+                        /** @return list<string>|string */
+                        public function get(): array|string
+                        {
+                            return $this->statements;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfAUnionWithArrayAndArrayAccess' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayAccess<string, string>|array<string, string> */
+                        public ArrayAccess|array $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedIterableProperty' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var iterable<string, string> */
+                        public iterable $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
                     final class A {
@@ -2316,6 +2408,16 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyExistsGuardsTheReadOfAnUndeclaredPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->zz);
+                        }
+                    }',
+            ],
             'propertyExistsGuardsTheAssignmentAfterATryWhoseCatchLeaves' => [
                 'code' => '<?php
                     final class B {
@@ -2460,6 +2562,45 @@ final class PropertyTypeTest extends TestCase
                      */
                     function f(object $o) {
                         return property_exists($o, "zz") ? $o->zz : null;
+                    }',
+            ],
+            'propertyExistsGuardsTheReadOnceTheObjectIsPassedToABuiltinThatWritesNoProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ForbiddenCode */
+                            var_dump($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function g(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ImplicitToStringCast */
+                            $path = realpath($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $path, $b->zz;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function nothing(B $_b): int {
+                        return 1;
+                    }
+
+                    function h(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            forward_static_call("nothing", $b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
                     }',
             ],
             'propertyExistsGuardsTheAssignmentsOfAnUndeclaredPropertyInAClassWithAMagicSetter' => [
@@ -8544,6 +8685,70 @@ final class PropertyTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'offsetWriteToAnUninitializedReadonlyPropertyOfAUnionWithArray' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var list<string>|string */
+                        public readonly array|string $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'offsetWriteToAnUninitializedPropertyOfAUnionWithoutArray' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayObject<int, string>|string */
+                        public ArrayObject|string $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAnUninitializedMixedPropertyDocumentedAsAnObject' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var ArrayObject<int, string> */
+                        public mixed $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values[] = $name;
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'compoundOffsetWriteToAnUninitializedPropertyOfAUnionWithArray' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|ArrayAccess<string, string> */
+                        private array|ArrayAccess $values;
+
+                        public function __construct()
+                        {
+                            $this->values["a"] .= "x";
+                        }
+                    }',
+                'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'compoundOffsetWriteToAnUninitializedArrayProperty' => [
                 'code' => '<?php
                     final class Bag
@@ -11515,6 +11720,47 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
             ],
+            'issetDoesNotGuardTheAssignmentOnceABuiltinCallsAFunctionThatUnsetsThePropertyOfTheObject' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function forget(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        unset($b->zz);
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            call_user_func("forget", $b);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceArrayReducePassesTheObjectToAClosureThatUnsetsTheProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            array_reduce(
+                                [1],
+                                function (B $c, int $_i): B {
+                                    /** @psalm-suppress UndefinedPropertyFetch */
+                                    unset($c->zz);
+                                    return $c;
+                                },
+                                $b,
+                            );
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - Instance property B::$zz is not defined',
+            ],
             'issetDoesNotGuardTheAssignmentOnceAPropertyOfAnyNameIsUnset' => [
                 'code' => '<?php
                     class B {
@@ -11593,6 +11839,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnotherPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->yy);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAPropertyOfAnotherInterfaceObject' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i, I $j): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($j->zz);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnInterfacePropertyOutsideTheCheckedBranch' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo 1;
+                        }
+
+                        echo gettype($i->zz);
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Interfaces cannot have properties',
             ],
             'propertyExistsDoesNotGuardTheReadOfAPropertyOfAMixedValue' => [
                 'code' => '<?php

@@ -23,7 +23,6 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -132,30 +131,37 @@ final class SimpleTypeInferer
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
             ) {
                 return Type::getBool();
             }
 
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
-                return null;
+            if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
+                return BinaryOpAnalyzer::getComparisonType(
+                    $stmt,
+                    self::infer(
+                        $codebase,
+                        $nodes,
+                        $stmt->left,
+                        $aliases,
+                        $file_source,
+                        $existing_class_constants,
+                        $fq_classlike_name,
+                    ),
+                    self::infer(
+                        $codebase,
+                        $nodes,
+                        $stmt->right,
+                        $aliases,
+                        $file_source,
+                        $existing_class_constants,
+                        $fq_classlike_name,
+                    ),
+                    $codebase->analysis_php_version_id,
+                );
             }
 
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
-                return new Union(
-                    [
-                        new TLiteralInt(-1),
-                        new TLiteralInt(0),
-                        new TLiteralInt(1),
-                    ],
-                );
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+                return null;
             }
 
             $stmt_left_type = self::infer(
@@ -514,15 +520,21 @@ final class SimpleTypeInferer
                 return null;
             }
 
+            if ($type_to_invert->isMixed()) {
+                return Type::getMixed();
+            }
+
             $new_types = [];
             $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                if (($type_part instanceof TInt || $type_part instanceof TFloat)
-                    && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
-                ) {
-                    $new_types []= UnaryPlusMinusAnalyzer::negate($type_part, $may_overflow);
-                } else {
-                    $new_types []= $type_part;
+                $result_types = UnaryPlusMinusAnalyzer::getResultTypes(
+                    $type_part,
+                    $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
+                    $may_overflow,
+                );
+
+                foreach ($result_types as $result_type) {
+                    $new_types[] = $result_type;
                 }
             }
 
