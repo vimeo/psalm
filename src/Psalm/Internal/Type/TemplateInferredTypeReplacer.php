@@ -145,6 +145,7 @@ final class TemplateInferredTypeReplacer
                     $atomic_type,
                     $inferred_lower_bounds,
                     $key,
+                    $template_result,
                 );
 
                 if ($template_type) {
@@ -747,6 +748,7 @@ final class TemplateInferredTypeReplacer
         TTemplateParam $atomic_type,
         array $inferred_lower_bounds,
         string $key,
+        TemplateResult $template_result,
     ): ?Union {
         $template_type = null;
 
@@ -762,7 +764,10 @@ final class TemplateInferredTypeReplacer
             $template_type = $traversed_type;
 
             if ($template_type->isMixed() && !$atomic_type->as->isMixed()) {
-                $template_type = $atomic_type->as;
+                // a bound that names other templates is what they were inferred as
+                $template_type = $atomic_type->as->getTemplateTypes()
+                    ? self::replaceTypes($atomic_type->as, $template_result, $codebase)
+                    : $atomic_type->as;
             }
 
             if ($atomic_type->extra_types) {
@@ -969,6 +974,11 @@ final class TemplateInferredTypeReplacer
             )
             : null;
 
+        if ($template_type) {
+            // the condition is on what the result of a call holds
+            $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+        }
+
         $subject_type = $atomic_type->subject_type;
         $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
@@ -1042,6 +1052,10 @@ final class TemplateInferredTypeReplacer
                     $comparison_result,
                 )) {
                     $matching_if_types[] = $candidate_atomic_type;
+
+                    if ($atomic_type->is_condition_widened) {
+                        $matching_else_types[] = $candidate_atomic_type;
+                    }
 
                     continue;
                 }

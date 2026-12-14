@@ -84,7 +84,7 @@ class TArray extends Atomic
 
         if ($this instanceof TNonEmptyArray
             && $other_type instanceof TNonEmptyArray
-            && $this->count !== $other_type->count
+            && ($this->count !== $other_type->count || $this->min_count !== $other_type->min_count)
         ) {
             return false;
         }
