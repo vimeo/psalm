@@ -34,6 +34,13 @@ final class SwitchScope
     public array $new_vars_possibly_in_scope = [];
 
     /**
+     * The types of the variables some cases define, possibly undefined after the switch
+     *
+     * @var array<string, Union>
+     */
+    public array $partial_new_vars = [];
+
+    /**
      * @var array<string, Union>|null
      */
     public ?array $redefined_vars = null;
@@ -110,6 +117,14 @@ final class SwitchScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The references released on every way out of the cases so far, those to the loops around the switch included,
+     * null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * @param array<string, true> $null_array_offsets_read
      * @psalm-external-mutation-free
      */
@@ -118,5 +133,16 @@ final class SwitchScope
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $null_array_offsets_read);
+    }
+
+    /**
+     * @param array<string, array{string, string}> $released_references
+     * @psalm-external-mutation-free
+     */
+    public function keepReleasedReferences(array $released_references): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $released_references
+            : array_intersect_key($this->released_references, $released_references);
     }
 }
