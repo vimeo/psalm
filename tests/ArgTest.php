@@ -1240,6 +1240,11 @@ final class ArgTest extends TestCase
                         return [0 => 1, 5 => "a"];
                     }
 
+                    /** @return list{0?: bool} */
+                    function maybeOne(): array {
+                        return random_int(0, 1) ? [true] : [];
+                    }
+
                     /** @var list<int> $prefix */
                     $prefix = [];
 
@@ -1249,7 +1254,8 @@ final class ArgTest extends TestCase
                     $int_keys = pair(...inTheOrderOfTheShape());
                     $unsealed_list = pair(...unsealed());
                     $after_a_list_of_unknown_length = second(...$prefix, ...aStringAndABool());
-                    $without_an_order = same(...unsealedWithoutAnOrder());',
+                    $without_an_order = same(...unsealedWithoutAnOrder());
+                    $after_an_optional_element = pair(...maybeOne(), ...intAndString());',
                 'assertions' => [
                     '$list===' => 'list{int, string}',
                     '$after_an_argument===' => 'list{5, string}',
@@ -1258,6 +1264,7 @@ final class ArgTest extends TestCase
                     '$unsealed_list===' => 'list{int, string}',
                     '$after_a_list_of_unknown_length===' => 'bool|int|string',
                     '$without_an_order===' => 'int|string',
+                    '$after_an_optional_element===' => 'list{bool, int|string}',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
