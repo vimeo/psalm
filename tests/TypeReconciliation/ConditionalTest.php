@@ -6774,6 +6774,55 @@ final class ConditionalTest extends TestCase
                     }
                     ',
             ],
+            'intersectionWithAnObjectIsTruthyUnlessTheObjectMayBeFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param (T&Countable)|null $value
+                     */
+                    function object(mixed $value): void {
+                        if (!$value) {
+                            /** @psalm-check-type-exact $value = null */
+                            echo "null";
+                        }
+                    }
+
+                    /**
+                     * @template T of SimpleXMLElement
+                     * @param T&Countable $value
+                     */
+                    function boundedByXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&SimpleXMLElement&Countable $value
+                     */
+                    function intersectedWithXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }
+
+                    /** @param Countable&SimpleXMLElement $value */
+                    function countableXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'SimpleXMLElementNotAlwaysTruthy' => [
                 'code' => '<?php
                     $lilstring = "";
