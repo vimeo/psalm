@@ -11,6 +11,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\DataFlow\LiteralPaths;
 use Psalm\Internal\DataFlow\NodeTable;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\Internal\Perf;
@@ -216,6 +217,12 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $non_object_arguments = [];
 
     private NodeTable $table;
+
+    /**
+     * The paths from the values written in the code, whose sources aren't in $sources either, until
+     * connectSinksAndSources() adds both to the graph
+     */
+    private LiteralPaths $literal_paths;
 
     /**
      * Whether the graph keeps its edges once resolved, for --dump-taint-graph to print them
@@ -460,6 +467,7 @@ final class TaintFlowGraph extends DataFlowGraph
     public function __construct()
     {
         $this->table = new NodeTable();
+        $this->literal_paths = new LiteralPaths();
     }
 
     /**
@@ -757,7 +765,26 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         // a key or a name in a path type can have a + too
-        if (str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1) {
+        $has_steps = str_contains($path_type, '+') && preg_match(self::STEPS_REGEX, $path_type) === 1;
+
+        if (HardcodedSecrets::isSource($from)) {
+            if (!$has_steps && $this->addLiteralPath(
+                $from,
+                $to,
+                $path_type,
+                $added_taints | TaintShadows::of($added_taints),
+                $removed_taints | TaintShadows::of($removed_taints) | $position_removed_taints,
+                $restored_taints,
+            )) {
+                return;
+            }
+
+            if (!isset($this->sources[$from->id])) {
+                $this->addSource($from);
+            }
+        }
+
+        if ($has_steps) {
             // each step leads to a node of its own, as two nodes have one path
             foreach (explode('|', $path_type) as $steps) {
                 $step_node = $from;
@@ -792,6 +819,71 @@ final class TaintFlowGraph extends DataFlowGraph
             $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * Adds the path of a value written in the code to $literal_paths, or none if it removes all the taints of the
+     * value. Returns false if a record can't hold it.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function addLiteralPath(
+        DataFlowNode $from,
+        DataFlowNode $to,
+        string $path_type,
+        int $added_taints,
+        int $removed_taints,
+        int $restored_taints,
+    ): bool {
+        $is_stopped = ($from->taints & ~$removed_taints) === 0 && $added_taints === 0 && $restored_taints === 0;
+
+        if ($is_stopped && !$this->literal_paths->hasTarget($to->id) && !isset($this->sources[$from->id])) {
+            return true;
+        }
+
+        $row = $this->table->encodeTaint($from);
+
+        if ($row === null) {
+            return false;
+        }
+
+        if ($is_stopped) {
+            // in place of the path a previous analysis of a loop added
+            $this->literal_paths->remove($to->id, $row);
+        } else {
+            $this->literal_paths->add(
+                $to->id,
+                $row,
+                $path_type,
+                self::getPathLength($from, $to),
+                $added_taints,
+                $removed_taints,
+                $restored_taints,
+            );
+        }
+
+        return true;
+    }
+
+    /**
+     * Adds the values written in the code with a path to the graph, and their paths
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function addLiteralPaths(): void
+    {
+        foreach ($this->literal_paths->getTargets() as $to_id) {
+            foreach ($this->literal_paths->take($to_id) as [$row, $type, $length, $added, $removed, $restored]) {
+                $from_id = $this->table->getTaintId($row);
+                $this->sources[$from_id] ??= $row;
+                $this->mergePath(
+                    $from_id,
+                    $row,
+                    $to_id,
+                    $this->getPath($type, $length, $added, $removed, $restored),
+                );
+            }
+        }
     }
 
     /**
@@ -894,7 +986,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function isSource(DataFlowNode $node): bool
     {
-        return isset($this->sources[$node->id]);
+        // the sources of values written in the code are only added with $literal_paths
+        return isset($this->sources[$node->id]) || HardcodedSecrets::isSource($node);
     }
 
     /**
@@ -1789,10 +1882,10 @@ final class TaintFlowGraph extends DataFlowGraph
      * The graph of a forked worker goes back to the main process serialized: hundreds of thousands of nodes and
      * paths on a large code base. Each id is written once, in a list of them, and the nodes, sources, sinks and
      * paths refer to it by its index there, so that after unserialize() the keys of all those arrays share one
-     * string per id. The rows of the nodes (see NodeTable) go as they are, with the table of their strings. The
-     * paths go as a string of integers: for each node with paths from it, its index, the number of its paths, and
-     * for each, the index of the node it goes to and that of its Path in a list of the distinct ones. A source or
-     * sink with the row of the node of its id is written as null.
+     * string per id. The rows of the nodes (see NodeTable) and the records of $literal_paths go as they are, with the
+     * table of their strings. The paths go as a string of integers: for each node with paths from it, its index, the
+     * number of its paths, and for each, the index of the node it goes to and that of its Path in a list of the
+     * distinct ones. A source or sink with the row of the node of its id is written as null.
      *
      * @return array<string, mixed>
      * @psalm-capabilities read-props
@@ -1802,6 +1895,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $data = get_object_vars($this);
         unset(
             $data['table'],
+            $data['literal_paths'],
             $data['nodes'],
             $data['sources'],
             $data['sinks'],
@@ -1827,6 +1921,12 @@ final class TaintFlowGraph extends DataFlowGraph
         $data['sinks'] = $this->serializeRows($this->sinks, $ids, $indexes);
         $data['nodes'] = $node_rows;
         unset($node_rows);
+
+        $literal_targets = [];
+
+        foreach ($this->literal_paths->getTargets() as $to_id) {
+            $literal_targets[] = $indexes[$to_id] ??= self::addId($ids, $to_id);
+        }
 
         $paths = [];
         $path_indexes = [];
@@ -1868,6 +1968,8 @@ final class TaintFlowGraph extends DataFlowGraph
         $data['ids'] = $ids;
         $data['edges'] = implode('', $edges);
         $data['paths'] = $paths;
+        $data['literal_targets'] = pack('V*', ...$literal_targets);
+        $data['literal_paths'] = $this->literal_paths->export();
         $data['strings'] = $this->table->strings;
         $data['file_paths'] = $this->table->file_paths;
         $data['file_names'] = $this->table->file_names;
@@ -1920,6 +2022,8 @@ final class TaintFlowGraph extends DataFlowGraph
      *     sinks: array{string, list<string|DataFlowNode|null>},
      *     edges: string,
      *     paths: list<array{string, int, int, int, int}>,
+     *     literal_targets: string,
+     *     literal_paths: array{list<string>, list<array<string, string>>, list<array{string, int, int, int}>},
      *     strings: list<string>,
      *     file_paths: list<string>,
      *     file_names: list<string>,
@@ -1942,6 +2046,16 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->sources = self::unserializeRows($data['sources'], $ids, $nodes);
         $this->sinks = self::unserializeRows($data['sinks'], $ids, $nodes);
         unset($nodes);
+
+        $literal_targets = [];
+        /** @var array<int, int> $target_indexes */
+        $target_indexes = $data['literal_targets'] === '' ? [] : unpack('V*', $data['literal_targets']);
+
+        foreach ($target_indexes as $index) {
+            $literal_targets[] = $ids[$index];
+        }
+
+        $this->literal_paths = LiteralPaths::import($literal_targets, ...$data['literal_paths']);
 
         $paths = [];
         foreach ($data['paths'] as [$type, $length, $added_taints, $removed_taints, $restored_taints]) {
@@ -1974,6 +2088,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['sinks'],
             $data['edges'],
             $data['paths'],
+            $data['literal_targets'],
+            $data['literal_paths'],
             $data['strings'],
             $data['file_paths'],
             $data['file_names'],
@@ -2081,6 +2197,7 @@ final class TaintFlowGraph extends DataFlowGraph
         ) {
             // the rows of the first graph merged are rows of a copy of its table
             $this->table = clone $other->table;
+            $this->literal_paths = clone $other->literal_paths;
             $this->sources = $other->sources;
             $this->sinks = $other->sinks;
             $this->nodes = $other->nodes;
@@ -2093,6 +2210,7 @@ final class TaintFlowGraph extends DataFlowGraph
             self::importRows($this->sinks, $other->sinks, $strings, $files);
             self::importRows($this->nodes, $other->nodes, $strings, $files);
             self::importRows($this->stack_trace_sinks, $other->stack_trace_sinks, $strings, $files);
+            $this->literal_paths->merge($other->literal_paths, $strings, $files);
         }
 
         foreach ($other->stack_trace_arguments as $from_id => $sink_ids) {
@@ -2265,6 +2383,9 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->stack_trace_arguments = [];
+
+        Perf\Collector::step('taint.prepare.literal_paths');
+        $this->addLiteralPaths();
 
         Perf\Collector::step('taint.prepare.sort');
 

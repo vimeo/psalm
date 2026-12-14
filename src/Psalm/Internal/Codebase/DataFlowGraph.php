@@ -146,24 +146,28 @@ abstract class DataFlowGraph
             return;
         }
 
-        $length = 0;
-
-        if ($from->code_location
-            && $to->code_location
-            && $from->code_location->file_path === $to->code_location->file_path
-        ) {
-            $to_line = $to->code_location->raw_line_number;
-            $from_line = $from->code_location->raw_line_number;
-            $length = abs($to_line - $from_line);
-        }
-
         $this->forward_edges[$from_id][$to_id] = $this->getPath(
             $path_type,
-            $length,
+            self::getPathLength($from, $to),
             $added_taints | TaintShadows::of($added_taints),
             $removed_taints | TaintShadows::of($removed_taints) | $position_removed_taints,
             $restored_taints,
         );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    protected static function getPathLength(DataFlowNode $from, DataFlowNode $to): int
+    {
+        if ($from->code_location
+            && $to->code_location
+            && $from->code_location->file_path === $to->code_location->file_path
+        ) {
+            return abs($to->code_location->raw_line_number - $from->code_location->raw_line_number);
+        }
+
+        return 0;
     }
 
     /**

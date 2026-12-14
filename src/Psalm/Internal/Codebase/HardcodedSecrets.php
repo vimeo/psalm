@@ -15,8 +15,11 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
+use function ctype_digit;
 use function mb_strimwidth;
 use function str_starts_with;
+use function strlen;
+use function strtolower;
 
 /**
  * The values written in the code (TaintKind::HARDCODED_SECRET): a string literal, or a constant holding one, is a
@@ -28,13 +31,16 @@ use function str_starts_with;
  * what follows it isn't written in the code (see removedAfter()).
  *
  * The literals are many, the sinks few: their flows are resolved on their own (see
- * TaintFlowGraph::connectSinksAndSources()).
+ * TaintFlowGraph::connectSinksAndSources()), and their paths kept apart until then (see LiteralPaths).
  *
  * @internal
  */
 final class HardcodedSecrets
 {
     private const FILE_SCHEME = 'file://';
+
+    /** The label of the node the literals of an array go through (see ArrayAnalyzer::addPathsOfLiteralItems()) */
+    public const ARRAY_LABEL = 'array[...]';
 
     /**
      * $type, the type of $stmt, a string literal or the fetch of a constant, with a source if it is a string written in
@@ -71,13 +77,56 @@ final class HardcodedSecrets
         $declared_source = $type->parent_nodes[$source->id] ?? null;
         if ($declared_source !== null) {
             $source = $source->setTaints($declared_source->taints | TaintKind::HARDCODED_SECRET);
+            $graph->addSource($source);
         } else {
+            // the graph adds the source with its first path: most strings go nowhere
             $statements_analyzer->variable_use_graph?->addTaintOnlySource($source);
         }
 
-        $graph->addSource($source);
-
         return $type->addParentNodes([$source->id => $source]);
+    }
+
+    /**
+     * Whether $node is the source of a value written in the code, and of no other taint. A parameter taking a key can
+     * have the same taints, but is specialized to a call, not to its own place (see DataFlowNode::getForTaint()).
+     *
+     * @psalm-mutation-free
+     */
+    public static function isSource(DataFlowNode $node): bool
+    {
+        if ($node->taints !== TaintKind::HARDCODED_SECRET
+            || $node->unspecialized_id !== $node->label
+            || $node->specialization_key === null
+            || $node->code_location === null
+        ) {
+            return false;
+        }
+
+        $place = strtolower($node->code_location->file_name) . ':' . $node->code_location->raw_file_start;
+
+        // the key can have the suffix of the body analysed after the place
+        return str_starts_with($node->specialization_key, $place)
+            && !ctype_digit($node->specialization_key[strlen($place)] ?? '');
+    }
+
+    /**
+     * Whether a value of type $type is written in the code where it is used: all that flows into it is its sources
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasOnlySources(Union $type): bool
+    {
+        if ($type->parent_nodes === [] || !$type->allSpecificLiterals() || $type->isFromTypeVariable()) {
+            return false;
+        }
+
+        foreach ($type->parent_nodes as $parent_node) {
+            if (!self::isSource($parent_node)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

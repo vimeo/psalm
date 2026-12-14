@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression;
 
+use PhpParser;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TInt;
@@ -110,6 +111,14 @@ final class ArrayCreationInfo
      * @var array<string, DataFlowNode>
      */
     public array $parent_taint_nodes = [];
+
+    /**
+     * The items holding a value written in the code and nothing else (see HardcodedSecrets), with the sources of the
+     * value and what the paths to the array have after their type for the key
+     *
+     * @var list<array{PhpParser\Node\ArrayItem, array<string, DataFlowNode>, string}>
+     */
+    public array $literal_items = [];
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are

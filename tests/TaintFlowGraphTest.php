@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use PhpParser\Node\Scalar\String_;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
@@ -11,6 +12,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\DataFlow\LiteralPaths;
 use Psalm\Internal\DataFlow\Path;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
@@ -61,14 +63,17 @@ final class TaintFlowGraphTest extends TestCase
 {
     /**
      * Analyzes each file into its own partial taint graph (as a worker would),
-     * merges them in the given order, resolves and returns a stable, fully
+     * merges them in the given order, serialized as by a worker if $serialize, resolves and returns a stable, fully
      * descriptive fingerprint of every taint issue produced.
      *
      * @param array<string, string> $files
      * @return list<string>
      */
-    private function analyzeWithMergeOrder(array $files, bool $reverse_merge_order): array
-    {
+    private function analyzeWithMergeOrder(
+        array $files,
+        bool $reverse_merge_order,
+        bool $serialize = false,
+    ): array {
         IssueBuffer::clear();
 
         $this->project_analyzer->trackTaintedInputs();
@@ -103,6 +108,8 @@ final class TaintFlowGraphTest extends TestCase
             );
             $file_analyzer->analyze(new Context());
 
+            /** @var TaintFlowGraph $partial */
+            $partial = $serialize ? unserialize(serialize($partial)) : $partial;
             $partials[] = $partial;
         }
 
@@ -204,6 +211,146 @@ final class TaintFlowGraphTest extends TestCase
 
         $this->assertCount(3, $forward);
         $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+    }
+
+    /**
+     * The values written in the code are merged with the graphs of the files they are in, their paths too when several
+     * files give them to the same parameter, also as serialized by the workers
+     */
+    public function testHardcodedSecretsAreMerged(): void
+    {
+        $files = [
+            'signer.php' => '<?php
+                final class Signer {
+                    public const KEY = "key of the class";
+                    /** @param array{key: string, mode: string} $options */
+                    public static function sign(string $key, array $options): void {
+                        hash_hmac("sha256", "data", $key);
+                        hash_hmac("sha256", "data", $options["key"]);
+                    }
+                }',
+            'first.php' => '<?php
+                Signer::sign("first", ["key" => "key of the first", "mode" => "strict"]);
+                Signer::sign(Signer::KEY, ["key" => (string) getenv("KEY"), "mode" => "strict"]);',
+            'second.php' => '<?php
+                Signer::sign("second", ["key" => (string) getenv("KEY"), "mode" => "strict"]);',
+        ];
+
+        $forward = $this->analyzeWithMergeOrder($files, false);
+
+        // the three keys of the calls, and the one in an array
+        $this->assertCount(4, $forward);
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, false, true));
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true, true));
+    }
+
+    /**
+     * Nearly every string of a code base has a path: each is a few bytes of the graph until it is resolved, and one
+     * that stops at once is none (see LiteralPaths)
+     */
+    public function testPathsOfValuesWrittenInTheCodeAreCompact(): void
+    {
+        $array = DataFlowNode::getForAssignment('array[...]', $this->getLiteralLocation(0));
+
+        $literals = [];
+        foreach (range(1, 10_000) as $i) {
+            $literals[] = $this->getLiteral($i);
+        }
+
+        $graph = new TaintFlowGraph();
+        $memory = memory_get_usage();
+
+        foreach ($literals as $literal) {
+            $graph->addPath($literal, $array, 'concat', 0, TaintKind::HARDCODED_SECRET);
+        }
+        $this->assertLessThan(100_000, memory_get_usage() - $memory);
+
+        foreach ($literals as $literal) {
+            $graph->addPath($literal, $array, 'arrayvalue-assignment');
+        }
+        $this->assertLessThan(10_000 * 250, memory_get_usage() - $memory);
+    }
+
+    /**
+     * The analysis of a loop adds the path of a value again, in place of the one it added before
+     */
+    public function testPathOfAValueWrittenInTheCodeIsReplaced(): void
+    {
+        $array = DataFlowNode::getForAssignment('array[...]', $this->getLiteralLocation(0));
+
+        // joined records, and records by source
+        foreach ([3, 40] as $count) {
+            $graph = new TaintFlowGraph();
+            $expected = new TaintFlowGraph();
+
+            foreach ([0, TaintKind::HARDCODED_SECRET, TaintKind::INPUT_HTML] as $removed_taints) {
+                foreach (range(1, $count) as $i) {
+                    $source = $this->getLiteral($i);
+                    $graph->addPath($source, $array, 'arrayvalue-assignment', 0, $removed_taints);
+
+                    if ($removed_taints === TaintKind::INPUT_HTML) {
+                        $expected->addPath($source, $array, 'arrayvalue-assignment', 0, $removed_taints);
+                    }
+                }
+            }
+
+            $expected_paths = self::getLiteralPaths($expected, $array->id);
+            $this->assertCount($count, $expected_paths);
+            $this->assertSame($expected_paths, self::getLiteralPaths($graph, $array->id));
+        }
+    }
+
+    /**
+     * The paths of a value whose location a record can't hold are those of any other source
+     */
+    public function testPathOfAValueWithAnotherLocationIsReplaced(): void
+    {
+        $location = new Raw('$a = 1;', self::$src_dir_path . 'somefile.php', 'somefile.php', 0, 4);
+        $source = DataFlowNode::getForTaint("'value'", $location, TaintKind::HARDCODED_SECRET);
+        $array = DataFlowNode::getForAssignment('array[...]', $this->getLiteralLocation(0));
+        $get_removed_taints = static function (TaintFlowGraph $graph) use ($source, $array): int {
+            /** @var array<string, array<string, Path>> $forward_edges */
+            $forward_edges = (new ReflectionProperty(TaintFlowGraph::class, 'forward_edges'))->getValue($graph);
+
+            return $forward_edges[$source->id][$array->id]->removed_taints;
+        };
+
+        $graph = new TaintFlowGraph();
+        $graph->addPath($source, $array, 'arrayvalue-assignment');
+        $this->assertSame([], self::getLiteralPaths($graph, $array->id));
+        $this->assertSame(0, $get_removed_taints($graph));
+
+        $graph->addPath($source, $array, 'arrayvalue-assignment', 0, TaintKind::HARDCODED_SECRET);
+        $this->assertSame(TaintKind::HARDCODED_SECRET, $get_removed_taints($graph) & TaintKind::HARDCODED_SECRET);
+    }
+
+    /**
+     * The source of a string literal at $offset
+     */
+    private function getLiteral(int $offset): DataFlowNode
+    {
+        return DataFlowNode::getForTaint("'value'", $this->getLiteralLocation($offset), TaintKind::HARDCODED_SECRET);
+    }
+
+    private function getLiteralLocation(int $offset): CodeLocation
+    {
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $source = new FileAnalyzer($this->project_analyzer, $file_path, 'somefile.php');
+        $literal = new String_('value', ['startFilePos' => $offset, 'endFilePos' => $offset + 6, 'startLine' => 1]);
+
+        return new CodeLocation($source, $literal);
+    }
+
+    /**
+     * @return list<array{string, string, int, int, int, int}>
+     */
+    private static function getLiteralPaths(TaintFlowGraph $graph, string $to_id): array
+    {
+        $literal_paths = (new ReflectionProperty(TaintFlowGraph::class, 'literal_paths'))->getValue($graph);
+        self::assertInstanceOf(LiteralPaths::class, $literal_paths);
+
+        return $literal_paths->take($to_id);
     }
 
     /**
