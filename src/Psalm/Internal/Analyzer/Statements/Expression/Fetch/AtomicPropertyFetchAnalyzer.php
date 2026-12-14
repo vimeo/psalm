@@ -127,11 +127,7 @@ final class AtomicPropertyFetchAnalyzer
             return;
         }
 
-        if ($lhs_type_part instanceof TObjectWithProperties) {
-            if (!isset($lhs_type_part->properties[$prop_name])) {
-                return;
-            }
-
+        if ($lhs_type_part instanceof TObjectWithProperties && isset($lhs_type_part->properties[$prop_name])) {
             $has_valid_fetch_type = true;
 
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -215,6 +211,7 @@ final class AtomicPropertyFetchAnalyzer
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
         ) {
             $interface_exists = false;
+            $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
             self::handleNonExistentClass(
                 $statements_analyzer,
@@ -229,6 +226,7 @@ final class AtomicPropertyFetchAnalyzer
                 $override_property_visibility,
                 $context->inside_isset,
                 $intersected_with_class,
+                $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
@@ -1546,6 +1544,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$override_property_visibility,
         bool $inside_isset,
         bool $intersected_with_class,
+        bool $property_was_found,
     ): void {
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
@@ -1633,8 +1632,8 @@ final class AtomicPropertyFetchAnalyzer
                     return;
                 }
 
-                // isset() and ?? only test whether the property is there
-                if (!$inside_isset && IssueBuffer::accepts(
+                // isset() and ?? only test whether the property is there, one that property_exists() found is
+                if (!$inside_isset && !$property_was_found && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),

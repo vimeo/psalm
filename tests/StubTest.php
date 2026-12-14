@@ -1732,13 +1732,29 @@ final class StubTest extends DeferredAnalyzerTestCase
             '7.0',
             '<?php
                 $a = new SomeClass;
-                $a->something("zzz");',
+                $a->something("zzz");
+
+                function classValue(VersionDependentClass $value): int {
+                    return $value->value();
+                }
+
+                function functionValue(): int {
+                    return versionDependentFunction();
+                }',
         ];
         yield '8.0' => [
             '8.0',
             '<?php
                 $a = new SomeClass;
-                $a->something();',
+                $a->something();
+
+                function classValue(VersionDependentClass $value): string {
+                    return $value->value();
+                }
+
+                function functionValue(): string {
+                    return versionDependentFunction();
+                }',
         ];
     }
 
@@ -1769,6 +1785,16 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->addFile($file_path, $code);
 
         $this->analyzeFile($file_path, new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        self::assertSame(
+            7_00_00,
+            $codebase->classlike_storage_provider->get('VersionDependentClass')->since_php_version_id,
+        );
+        self::assertSame(
+            7_00_00,
+            $codebase->functions->getAllStubbedFunctions()['versiondependentfunction']->since_php_version_id,
+        );
     }
 
     public function testPreloadedStubOfBuiltinClassKeepsUndeclaredMethods(): void

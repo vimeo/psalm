@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -314,7 +315,12 @@ final class ExistingAtomicStaticCallAnalyzer
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $declaring_method_storage = self::getMethodStorage($codebase, $declaring_method_id);
-        $static_property_mutations = $declaring_method_storage?->static_property_mutations;
+        $static_property_mutations = $declaring_method_storage === null
+            ? []
+            : ParamPropertyMutationResolver::getStaticPropertyMutations(
+                $statements_analyzer,
+                $declaring_method_storage,
+            );
 
         if ($declaring_method_storage !== null) {
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
@@ -336,7 +342,7 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($static_property_mutations !== null
+        if ($static_property_mutations !== []
             && !$context->collect_initializations
         ) {
             $appearing_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
@@ -809,12 +815,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 ))->traverse($return_type_candidate);
             }
 
-            $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
                 $return_type_candidate,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
-                $codebase,
+                $overload,
                 $class_storage,
             );
 
