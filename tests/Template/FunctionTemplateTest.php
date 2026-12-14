@@ -54,6 +54,149 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'genericObjectForAUnionOfAGenericAndItsBareTemplateBindsTheGeneric' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $val */
+                        public function __construct(public $val) {}
+                    }
+
+                    /** @template T */
+                    class Holder {
+                        /** @param T $val */
+                        public function __construct(public $val) {}
+                    }
+
+                    /** @extends Holder<string> */
+                    final class StringHolder extends Holder {}
+
+                    /**
+                     * @template TFinal
+                     * @param Box<TFinal>|TFinal $v
+                     * @return TFinal
+                     */
+                    function unbox($v) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @template TFinal
+                     * @param Holder<TFinal>|TFinal $v
+                     * @return TFinal
+                     */
+                    function unhold($v) {
+                        throw new Exception();
+                    }
+
+                    /** @template T */
+                    interface Wrap {}
+
+                    /**
+                     * @template T
+                     * @implements Wrap<T>
+                     */
+                    final class IntWrap implements Wrap {}
+
+                    /**
+                     * @template TFinal
+                     * @param Wrap<TFinal>|TFinal $v
+                     * @return TFinal
+                     */
+                    function unwrap($v) {
+                        throw new Exception();
+                    }
+
+                    /**
+                     * @param Box<int> $box
+                     * @param Box<int>|int $boxOrInt
+                     * @param IntWrap<int> $wrapped
+                     */
+                    function f(Box $box, StringHolder $holder, float $plain, Box|int $boxOrInt, IntWrap $wrapped): void {
+                        $boxed = unbox($box);
+                        $held = unhold($holder);
+                        $bare = unbox($plain);
+                        $other = unhold($box);
+                        $either = unbox($boxOrInt);
+                        $unwrapped = unwrap($wrapped);
+                        /** @psalm-check-type-exact $boxed = int */;
+                        /** @psalm-check-type-exact $held = string */;
+                        /** @psalm-check-type-exact $bare = float */;
+                        /** @psalm-check-type-exact $other = Box<int> */;
+                        /** @psalm-check-type-exact $either = int */;
+                        /** @psalm-check-type-exact $unwrapped = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectAGenericAtomOfTheUnionDoesNotTakeBindsTheBareTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $val */
+                        public function __construct(public $val) {}
+                    }
+
+                    /**
+                     * @template TFinal
+                     * @param Box<array<TFinal>>|TFinal $v
+                     * @return TFinal
+                     */
+                    function unboxArr($v) {
+                        throw new Exception();
+                    }
+
+                    /** @param Box<int> $boxInt */
+                    function f(Box $boxInt): Box {
+                        return unboxArr($boxInt);
+                    }
+
+                    /** @var Box<int> $box_int */
+                    $box_int = new Box(1);
+                    $a = unboxArr($box_int);',
+                'assertions' => [
+                    '$a===' => 'Box<int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'genericObjectForAClassTemplateBoundByAGenericAndItsBareTemplateBindsTheGeneric' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $val */
+                        public function __construct(private $val) {}
+
+                        /** @return T */
+                        public function unbox() {
+                            return $this->val;
+                        }
+                    }
+
+                    /**
+                     * @template TFinal
+                     * @template T as Box<TFinal>|TFinal
+                     */
+                    final class Unboxer {
+                        /** @param T $boxOrVal */
+                        public function __construct(public $boxOrVal) {}
+
+                        /** @return TFinal */
+                        public function unboxed() {
+                            throw new Exception();
+                        }
+                    }
+
+                    $boxed = (new Unboxer(new Box(0)))->unboxed();
+                    $plain = (new Unboxer(0))->unboxed();',
+                'assertions' => [
+                    '$boxed===' => '0',
+                    '$plain===' => '0',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureBeforeTheArgumentBindingItsParamTemplate' => [
                 'code' => '<?php
                     /**
@@ -219,6 +362,116 @@ final class FunctionTemplateTest extends TestCase
                     $r = map(function ($i) use (&$n) { $n = 1; return $i; }, ints($n));',
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedArgument'],
+            ],
+            'methodTemplateBoundedByAClassTemplateGivenMixedIsWhatTheClassTemplateIs' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /**
+                         * @template U of T
+                         * @param U $u
+                         * @return U
+                         */
+                        public function same(mixed $u): mixed { return $u; }
+
+                        /**
+                         * @template U of list<T>
+                         * @param U $u
+                         * @return U
+                         */
+                        public function sameList(mixed $u): mixed { return $u; }
+                    }
+
+                    /** @var Box<int> $box */
+                    $box = new Box();
+
+                    /** @var mixed $mixed */
+                    $mixed = $_GET["x"];
+
+                    $same = $box->same($mixed);
+                    $list = $box->sameList($mixed);',
+                'assertions' => [
+                    '$same===' => 'int',
+                    '$list===' => 'list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.1',
+            ],
+            'templateBoundedByATemplateGivenMixedIsWhatItsBoundWasInferredAs' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function second(mixed $a, mixed $b): mixed { return $b; }
+
+                    /**
+                     * @template T
+                     * @template U of list<T>
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function secondList(mixed $a, mixed $b): mixed { return $b; }
+
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @template V of U
+                     * @param T $a
+                     * @param V $b
+                     * @return V
+                     */
+                    function chained(mixed $a, mixed $b): mixed { return $b; }
+
+                    function f(mixed $m, int $i): void {
+                        $both_mixed = second($m, $m);
+                        /** @psalm-check-type-exact $both_mixed = mixed */
+                        $list = secondList($i, $m);
+                        /** @psalm-check-type-exact $list = list<int> */
+                        $chained = chained($m, $m);
+                        /** @psalm-check-type-exact $chained = mixed */
+                        $ints = second($i, $i);
+                        /** @psalm-check-type-exact $ints = int */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'UnusedVariable'],
+                'php_version' => '8.0',
+            ],
+            'templateWithABoundNamingItselfOrAnIntersectionGivenMixed' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param T $a
+                     * @return T
+                     */
+                    function pick(mixed $a): mixed { return $a; }
+
+                    /**
+                     * @template T
+                     * @template U of T&Countable
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function countableSecond(mixed $a, mixed $b): mixed { return $b; }
+
+                    function m(): mixed { return 1; }
+
+                    $picked = pick(m());
+                    $countable = countableSecond(m(), m());',
+                'assertions' => [
+                    '$picked===' => 'Comparable<mixed>',
+                    '$countable===' => 'Countable',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
             ],
             'concatenatingATemplateBoundByStringable' => [
                 'code' => '<?php
@@ -7264,6 +7517,24 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'templateBoundedByATemplateGivenMixedIsMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U of T
+                     * @param T $a
+                     * @param U $b
+                     * @return U
+                     */
+                    function second(mixed $a, mixed $b): mixed { return $b; }
+
+                    function f(mixed $m): void {
+                        $r = second($m, $m);
+                    }',
+                'error_message' => 'MixedAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'concatenatingATemplateBoundByStringableInAPureFunctionIsImpure' => [
                 'code' => '<?php

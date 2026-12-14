@@ -22,6 +22,7 @@ use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -32,8 +33,10 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyMixed;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
@@ -68,6 +71,30 @@ use const PHP_INT_MAX;
  */
 final class UnionTypeComparator
 {
+    /**
+     * Which of every int, string, numeric string and float a union takes: the class must match exactly, as int ranges
+     * and literals have other keys, but non-empty-string, lowercase-string… share the `string` key
+     *
+     * @return array{int: bool, string: bool, numeric-string: bool, float: bool}
+     * @psalm-pure
+     */
+    private static function getWholeScalarTypes(Union $union): array
+    {
+        $types = $union->getAtomicTypes();
+        $array_key = isset($types['array-key']) && $types['array-key']::class === TArrayKey::class;
+        $string = $array_key || (isset($types['string']) && $types['string']::class === TString::class);
+
+        return [
+            'int' => $array_key || (isset($types['int']) && $types['int']::class === TInt::class),
+            'string' => $string,
+            // numeric strings are never empty
+            'numeric-string' => $string
+                || (isset($types['string']) && $types['string']::class === TNonEmptyString::class)
+                || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class),
+            'float' => isset($types['float']) && $types['float']::class === TFloat::class,
+        ];
+    }
+
     /**
      * Does the input param type match the given param type
      */
@@ -131,6 +158,8 @@ final class UnionTypeComparator
             }
         }
 
+        $container_whole_types = self::getWholeScalarTypes($container_type);
+
         foreach ($input_atomic_types as $input_type_part) {
             if ($input_type_part instanceof TNull && $ignore_null && !$has_type_variable_part) {
                 continue;
@@ -154,10 +183,10 @@ final class UnionTypeComparator
                 }
 
                 if ($union_comparison_result) {
-                    $union_comparison_result->type_variable_upper_bounds[] = [
-                        $input_type_part->name,
-                        new TemplateBound($container_type),
-                    ];
+                    $upper_bound = new TemplateBound($container_type);
+                    $upper_bound->from_union_part = !$input_type->isSingleAtomic();
+
+                    $union_comparison_result->type_variable_upper_bounds[] = [$input_type_part->name, $upper_bound];
                 }
 
                 continue;
@@ -203,7 +232,8 @@ final class UnionTypeComparator
             $part_reasons = [];
 
             if ($input_type_part instanceof TArrayKey
-                && ($container_type->hasInt() && $container_type->hasString())
+                && $container_whole_types['int']
+                && $container_whole_types['string']
             ) {
                 continue;
             }
@@ -374,9 +404,9 @@ final class UnionTypeComparator
                 }
 
                 if ($input_type_part instanceof TNumeric
-                    && $container_type->hasString()
-                    && $container_type->hasInt()
-                    && $container_type->hasFloat()
+                    && $container_whole_types['numeric-string']
+                    && $container_whole_types['int']
+                    && $container_whole_types['float']
                 ) {
                     $scalar_type_match_found = false;
                     $is_atomic_contained_by = true;
@@ -1330,6 +1360,7 @@ final class UnionTypeComparator
                 $first_bound->arg_offset,
             );
             $merged_bound->from_union_alternatives = true;
+            $merged_bound->from_union_part = true;
             $merged_bound->from_invariant_argument_mirror = $all_mirrors;
             $merged_bound->from_argument_requirement = $all_requirements;
 

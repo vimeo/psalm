@@ -258,39 +258,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
     }
 
-    /**
-     * Reports a class or an enum named after a type or a keyword, and returns false if it can't be analysed
-     */
-    private function checkClassName(
-        PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class,
-        PhpParser\Node\Identifier $name,
-        string $fq_class_name,
-    ): bool {
-        $suppressed_issues = $this->storage->suppressed_issues + $this->getSuppressedIssues();
-
-        if (self::isReservedClassName($fq_class_name)) {
-            IssueBuffer::maybeAdd(
-                new ReservedWord(
-                    $name->name . ' is a reserved word',
-                    new CodeLocation($this, $name, null, true),
-                    $name->name,
-                ),
-                $suppressed_issues,
-            );
-
-            return false;
-        }
-
-        self::checkDeprecatedName(
-            $this,
-            $class instanceof PhpParser\Node\Stmt\Enum_ ? 'an enum' : 'a class',
-            $name,
-            $suppressed_issues,
-        );
-
-        return true;
-    }
-
     private function analyzeClass(
         Context $class_context,
         ?Context $global_context,
@@ -311,7 +278,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
-        if ($class->name && !$this->checkClassName($class, $class->name, $fq_class_name)) {
+        if ($class->name
+            && !self::checkClassLikeName(
+                $this,
+                $class instanceof PhpParser\Node\Stmt\Enum_ ? 'an enum' : 'a class',
+                $class->name,
+                $fq_class_name,
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            )
+        ) {
             return;
         }
 
@@ -1255,7 +1230,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $signature_classes = array_filter(
                             $property_storage->signature_type->getAtomicTypes(),
                             static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                                && !self::isReservedClassName($atomic->value),
+                                && !self::isReservedClassName($atomic->value, $codebase),
                         );
 
                         if ($signature_classes) {
