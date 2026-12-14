@@ -301,7 +301,7 @@ final class ExpressionScanner
 
     /**
      * Records the calls the function-like of $storage passes its parameters, captured variables and, of a method,
-     * `$this` to, or calls methods of them with (see FunctionLikeStorage::$param_calls)
+     * `$this`, or properties of those to, or calls methods of them with (see FunctionLikeStorage::$param_calls)
      */
     private static function scanParamCalls(
         Codebase $codebase,
@@ -326,7 +326,7 @@ final class ExpressionScanner
             }
 
             $callee_ids = [strtolower('$' . $node->var->name . '::' . $node->name->name)];
-            $storage->param_calls[] = [$node->var->name, $callee_ids[0], null];
+            $storage->param_calls[] = [$node->var->name, $callee_ids[0], null, null];
         } elseif ($node instanceof PhpParser\Node\Expr\StaticCall
             && $node->class instanceof PhpParser\Node\Expr\Variable
             && is_string($node->class->name)
@@ -352,19 +352,72 @@ final class ExpressionScanner
                 continue;
             }
 
-            if (!$arg->value instanceof PhpParser\Node\Expr\Variable
-                || !is_string($arg->value->name)
-                || !($arg->value->name === 'this'
+            $var = $arg->value;
+            $property = null;
+
+            // the property of the variable, if a by-reference parameter would write one or something it holds
+            while ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $var instanceof PhpParser\Node\Expr\PropertyFetch
+            ) {
+                $property = $var instanceof PhpParser\Node\Expr\PropertyFetch
+                    && $var->name instanceof PhpParser\Node\Identifier
+                        ? [$var->name->name, $var === $arg->value]
+                        : null;
+                $var = $var->var;
+            }
+
+            if (!$var instanceof PhpParser\Node\Expr\Variable
+                || !is_string($var->name)
+                || ($property === null && $var !== $arg->value)
+                || !($var->name === 'this'
                     ? $storage instanceof MethodStorage
-                    : self::isParamOrCapture($storage, $arg->value->name))
+                    : self::isParamOrCapture($storage, $var->name))
             ) {
                 continue;
             }
 
             foreach ($callee_ids as $callee_id) {
-                $storage->param_calls[] = [$arg->value->name, $callee_id, $arg->name->name ?? $offset];
+                $storage->param_calls[] = [$var->name, $callee_id, $arg->name->name ?? $offset, $property];
             }
         }
+    }
+
+    /**
+     * The arguments of a function call that a builtin function takes by reference and writes
+     *
+     * @return list<PhpParser\Node\Expr>
+     */
+    public static function getArgumentsWrittenByBuiltin(
+        PhpParser\Node\Expr\FuncCall $node,
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+    ): array {
+        $written = [];
+
+        foreach (self::getFunctionIds($name, $aliases) as $function_id) {
+            // these only move the internal pointer of the array, or read it
+            if (in_array($function_id, ['reset', 'end', 'next', 'prev', 'extract'], true)) {
+                continue;
+            }
+
+            foreach ($node->getArgs() as $offset => $arg) {
+                if ($arg->unpack) {
+                    continue;
+                }
+
+                foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
+                    if (ParamPropertyMutationResolver::takesArgumentByReference(
+                        $callable->params ?? [],
+                        $arg->name->name ?? $offset,
+                    )) {
+                        $written[] = $arg->value;
+                        break;
+                    }
+                }
+            }
+        }
+
+        return $written;
     }
 
     /**

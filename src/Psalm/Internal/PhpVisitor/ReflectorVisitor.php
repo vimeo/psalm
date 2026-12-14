@@ -650,6 +650,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             $this->recordStaticPropertyMutation($node->valueVar);
         }
 
+        $this->recordPropertiesWrittenByReference($node);
+
         if ($node instanceof PhpParser\Node\Stmt\Unset_) {
             foreach ($node->vars as $var) {
                 // unsetting a whole property of `$this` leaves it uninitialized: it is not assigned
@@ -934,6 +936,34 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         }
 
         return false;
+    }
+
+    /**
+     * Records the properties that $node binds to a reference, or passes to a builtin function that writes them. Those
+     * passed to other function-likes are in FunctionLikeStorage::$param_calls: their parameters are not known yet.
+     */
+    private function recordPropertiesWrittenByReference(PhpParser\Node $node): void
+    {
+        $targets = [];
+
+        if ($node instanceof PhpParser\Node\Expr\AssignRef) {
+            $targets[] = $node->expr;
+        } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
+            $targets[] = $node->value;
+        } elseif ($node instanceof PhpParser\Node\Stmt\Foreach_ && $node->byRef) {
+            $targets[] = new PhpParser\Node\Expr\ArrayDimFetch($node->expr);
+        } elseif ($node instanceof PhpParser\Node\Expr\FuncCall
+            && $node->name instanceof Name
+            && !$node->isFirstClassCallable()
+            && self::passesStateOutsideItself($node)
+        ) {
+            $targets = ExpressionScanner::getArgumentsWrittenByBuiltin($node, $node->name, $this->aliases);
+        }
+
+        foreach ($targets as $target) {
+            $this->recordThisPropertyMutation($target);
+            $this->recordStaticPropertyMutation($target);
+        }
     }
 
     /**
