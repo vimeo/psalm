@@ -58,6 +58,7 @@ use Psalm\Type\Union;
 use function array_all;
 use function array_any;
 use function array_diff_key;
+use function array_filter;
 use function array_merge;
 use function array_shift;
 use function array_values;
@@ -1435,7 +1436,7 @@ final class AtomicTypeComparator
             && !$second_comparison_result->to_string_cast
         ) || ($first_comparison_result->type_coerced
             && $second_comparison_result->type_coerced
-        ) || self::canShapeBeIdenticalToArray($codebase, $type1_part, $type2_part)) {
+        ) || self::canShapeBeIdenticalToArray($codebase, $type1_part, $type2_part, $allow_interface_equality)) {
             return true;
         }
 
@@ -1608,35 +1609,62 @@ final class AtomicTypeComparator
         return true;
     }
 
-    private static function canShapeBeIdenticalToArray(Codebase $codebase, Atomic $first, Atomic $second): bool
-    {
+    private static function canShapeBeIdenticalToArray(
+        Codebase $codebase,
+        Atomic $first,
+        Atomic $second,
+        bool $allow_empty,
+    ): bool {
         if ($first instanceof TKeyedArray && $second instanceof TKeyedArray) {
             return self::canKeyedArraysBeIdentical($codebase, $first, $second);
         }
 
         if ($first instanceof TKeyedArray && $second instanceof TArray) {
-            return self::canKeyedArrayBeIdenticalToArray($codebase, $first, $second);
+            return self::canKeyedArrayBeIdenticalToArray($codebase, $first, $second, $allow_empty);
         }
 
         return $second instanceof TKeyedArray
             && $first instanceof TArray
-            && self::canKeyedArrayBeIdenticalToArray($codebase, $second, $first);
+            && self::canKeyedArrayBeIdenticalToArray($codebase, $second, $first, $allow_empty);
     }
 
     /**
      * Whether some array of the shape could be one of the generic array: each key the shape requires can be a key of
-     * the array, with a value both can have, and when one of them is not empty, so is some item of the shape
+     * the array, with a value both can have, and when the empty array is not what they share (one of them is not
+     * empty, or `$allow_empty` is false), some item of the shape is an item of the array. A shape of disjoint shapes
+     * is identical to the array when one of them is.
      */
-    private static function canKeyedArrayBeIdenticalToArray(Codebase $codebase, TKeyedArray $shape, TArray $array): bool
-    {
-        if ($array->isEmptyArray()) {
-            return !$shape->isNonEmpty();
+    private static function canKeyedArrayBeIdenticalToArray(
+        Codebase $codebase,
+        TKeyedArray $shape,
+        TArray $array,
+        bool $allow_empty,
+    ): bool {
+        if ($shape->disjoint_shapes !== null || $shape->disjoint_shapes_beside_empty !== null) {
+            foreach ($shape->getDisjointMembers() as $member) {
+                if ($member instanceof TKeyedArray
+                    ? self::canKeyedArrayBeIdenticalToArray($codebase, $member, $array, $allow_empty)
+                    : $allow_empty && !$array instanceof TNonEmptyArray
+                ) {
+                    return true;
+                }
+            }
+
+            return false;
         }
+
+        if ($array->isEmptyArray()) {
+            return $allow_empty && !$shape->isNonEmpty();
+        }
+
+        $has_required_key = false;
 
         foreach ($shape->properties as $key => $property) {
             if ($property->possibly_undefined) {
                 continue;
             }
+
+            $has_required_key = true;
 
             $key_type = new Union([is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key)]);
 
@@ -1647,11 +1675,22 @@ final class AtomicTypeComparator
             }
         }
 
-        if (!$array instanceof TNonEmptyArray || $shape->isNonEmpty()) {
+        if ($has_required_key
+            || ($allow_empty && !$array instanceof TNonEmptyArray && !$shape->isNonEmpty())
+        ) {
             return true;
         }
 
-        foreach ($shape->properties as $key => $property) {
+        // every array that has an item has the first one of a list
+        $items = $shape->is_list
+            ? [0 => $shape->properties[0] ?? ($shape->fallback_params[1] ?? null)]
+            : $shape->properties;
+
+        foreach ($items as $key => $property) {
+            if ($property === null) {
+                continue;
+            }
+
             $key_type = new Union([is_int($key) ? new TLiteralInt($key) : Type::getAtomicStringFromLiteral($key)]);
 
             if (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, $array->type_params[0])
@@ -1661,11 +1700,22 @@ final class AtomicTypeComparator
             }
         }
 
-        return $shape->fallback_params !== null
+        if ($shape->is_list || $shape->fallback_params === null) {
+            return false;
+        }
+
+        // the rest of the shape has the keys it does not declare
+        $undeclared_key_types = array_filter(
+            $array->type_params[0]->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !($atomic instanceof TLiteralInt || $atomic instanceof TLiteralString)
+                || !isset($shape->properties[$atomic->value]),
+        );
+
+        return $undeclared_key_types !== []
             && UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
                 $shape->fallback_params[0],
-                $array->type_params[0],
+                new Union($undeclared_key_types),
             )
             && UnionTypeComparator::canExpressionTypesBeIdentical(
                 $codebase,
