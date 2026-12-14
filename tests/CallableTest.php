@@ -4975,7 +4975,7 @@ final class CallableTest extends TestCase
             ],
             'firstClassCallablesAcceptingExtraArguments' => [
                 'code' => '<?php
-                    /** @param callable(int, string):mixed $cb */
+                    /** @param callable(int, string, string):mixed $cb */
                     function takes(callable $cb): void {}
                     function positive(int $n): bool { return $n > 0; }
                     takes(positive(...));
@@ -8554,7 +8554,25 @@ final class CallableTest extends TestCase
                     /** @param callable(int, string, string, int):mixed $cb */
                     function takes(callable $cb): void {}
                     takes(is_int(...));',
-                'error_message' => 'PossiblyInvalidArgument',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'builtinClosureWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param Closure(int, string, string, int):mixed $cb */
+                    function takes(Closure $cb): void {}
+                    takes(is_int(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'fixedBuiltinForVariadicCallable' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):bool $cb */
+                    function takes(callable $cb): void {}
+                    takes(is_int(...));',
+                'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

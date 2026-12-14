@@ -6,7 +6,6 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
@@ -18,7 +17,6 @@ use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
-use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TEmptyMixed;
@@ -95,60 +93,6 @@ final class UnionTypeComparator
                 || (isset($types['numeric-string']) && $types['numeric-string']::class === TNumericString::class),
             'float' => isset($types['float']) && $types['float']::class === TFloat::class,
         ];
-    }
-
-    /**
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    private static function hasCompatibleArity(Atomic $input_type_part, TCallable $container_type_part): bool
-    {
-        // A closure made from a builtin rejects excess arguments, while a user-defined one ignores them.
-        if ($container_type_part->params === null
-            || (!$input_type_part instanceof TCallable
-                && !($input_type_part instanceof TClosure
-                    && $input_type_part->callable_id !== null
-                    && InternalCallMapHandler::inCallMap($input_type_part->callable_id)))
-        ) {
-            return true;
-        }
-
-        $container_all_param_count = count($container_type_part->params);
-        $container_fixed_param_count = $container_all_param_count;
-        $container_required_param_count = 0;
-        foreach ($container_type_part->params as $index => $container_param) {
-            if ($container_param->is_variadic === true) {
-                // a variadic parameter and the optional ones before it may get no argument at all
-                $container_all_param_count = PHP_INT_MAX;
-                $container_fixed_param_count = $container_required_param_count;
-            } elseif (!$container_param->is_optional) {
-                $container_required_param_count = $index + 1;
-            }
-        }
-
-        $input_required_param_count = 0;
-        if (!is_array($input_type_part->params)) {
-            // it's not declared, there can be an arbitrary number of params
-            $input_all_param_count = PHP_INT_MAX;
-        } else {
-            $input_all_param_count = count($input_type_part->params);
-            foreach ($input_type_part->params as $index => $input_param) {
-                if ($input_param->is_variadic === true) {
-                    $input_all_param_count = PHP_INT_MAX;
-                } elseif (!$input_param->is_optional) {
-                    $input_required_param_count = $index + 1;
-                }
-            }
-        }
-
-        // For closures, CallableTypeComparator checks required parameters according to strictOptionalCallableParams.
-        if ($input_type_part instanceof TClosure) {
-            return $container_fixed_param_count <= $input_all_param_count;
-        }
-
-        return $container_fixed_param_count <= $input_all_param_count
-            && $container_required_param_count <= $input_all_param_count
-            && $input_required_param_count <= $container_all_param_count
-            && $input_required_param_count <= $container_required_param_count;
     }
 
     /**
@@ -347,10 +291,47 @@ final class UnionTypeComparator
                     continue;
                 }
 
+                // if params are specified
                 if ($container_type_part instanceof TCallable
-                    && !self::hasCompatibleArity($input_type_part, $container_type_part)
+                    && is_array($container_type_part->params)
+                    && $input_type_part instanceof TCallable
                 ) {
-                    continue;
+                    $container_all_param_count = count($container_type_part->params);
+                    $container_fixed_param_count = $container_all_param_count;
+                    $container_required_param_count = 0;
+                    foreach ($container_type_part->params as $index => $container_param) {
+                        if ($container_param->is_variadic === true) {
+                            // a variadic parameter and the optional ones before it may get no argument at all
+                            $container_all_param_count = PHP_INT_MAX;
+                            $container_fixed_param_count = $container_required_param_count;
+                        } elseif (!$container_param->is_optional) {
+                            $container_required_param_count = $index + 1;
+                        }
+                    }
+
+                    $input_required_param_count = 0;
+                    if (!is_array($input_type_part->params)) {
+                        // it's not declared, there can be an arbitrary number of params
+                        $input_all_param_count = PHP_INT_MAX;
+                    } else {
+                        $input_all_param_count = count($input_type_part->params);
+                        foreach ($input_type_part->params as $index => $input_param) {
+                            if ($input_param->is_variadic === true) {
+                                $input_all_param_count = PHP_INT_MAX;
+                            } elseif (!$input_param->is_optional) {
+                                $input_required_param_count = $index + 1;
+                            }
+                        }
+                    }
+
+                    // too few or too many non-optional params provided in callback
+                    if ($container_fixed_param_count > $input_all_param_count
+                        || $container_required_param_count > $input_all_param_count
+                        || $input_required_param_count > $container_all_param_count
+                        || $input_required_param_count > $container_required_param_count
+                    ) {
+                        continue;
+                    }
                 }
 
                 if ($union_comparison_result) {
