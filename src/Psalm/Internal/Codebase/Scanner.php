@@ -578,6 +578,7 @@ final class Scanner
 
             // the workers forget these (InitScannerTask), so the merge has to keep them over a later declaration
             $earlier_classlike_storages = ClassLikeStorageProvider::getAll();
+            $earlier_file_storages = $this->file_storage_provider->getNew();
 
             // Run scanning one file at a time, splitting the set of
             // files up among a given number of child processes.
@@ -604,8 +605,6 @@ final class Scanner
 
             Perf\Collector::poolStep('run_us');
 
-            $file_storages = [];
-
             foreach ($pool->runAllThenKill(new ShutdownScannerTask) as $pool_data) {
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
@@ -629,7 +628,10 @@ final class Scanner
                     $this->codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
                 }
 
-                $file_storages += $pool_data['file_storage'];
+                $this->codebase->file_storage_provider->addMore(
+                    $pool_data['file_storage'],
+                    $this->codebase->functions,
+                );
                 $this->codebase->classlike_storage_provider->addMore(
                     $pool_data['classlike_storage'],
                     $earlier_classlike_storages,
@@ -648,13 +650,10 @@ final class Scanner
                 Perf\Collector::mergeDone();
             }
 
-            $this->codebase->file_storage_provider->addMore(
-                $file_storages,
-                $files_to_scan,
-                $this->codebase->functions,
-            );
+            $this->file_storage_provider->orderNew($earlier_file_storages, $files_to_scan);
+            Perf\Collector::mergeDone();
 
-            unset($pool, $pool_data, $file_storages);
+            unset($pool, $pool_data, $earlier_file_storages);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
