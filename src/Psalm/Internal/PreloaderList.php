@@ -738,6 +738,7 @@ final class PreloaderList {
         \Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\PartialApplicationAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\RekeyedArrayTaints::class,
+        \Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer::class,
         \Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\ExistingAtomicStaticCallAnalyzer::class,
