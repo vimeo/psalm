@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Internal;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Json\Json;
 use Psalm\Tests\TestCase;
+
+use function array_map;
+use function implode;
 
 final class JsonTest extends TestCase
 {
@@ -25,5 +29,36 @@ final class JsonTest extends TestCase
                 . '"column_to":9}]',
             Json::encode([$node]),
         );
+    }
+
+    /**
+     * @param list<array<array-key, mixed>> $items
+     */
+    #[DataProvider('provideListsEncodedInParts')]
+    public function testAListEncodedInPartsIsTheListEncoded(array $items, int $options): void
+    {
+        $this->assertSame(
+            Json::encode($items, $options),
+            $items === []
+                ? '[]'
+                : '[' . implode(',', array_map(
+                    static fn(array $item): string => Json::encodeListItem($item, $options),
+                    $items,
+                )) . Json::endList($options),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{list<array<array-key, mixed>>, int}>
+     * @psalm-pure
+     */
+    public static function provideListsEncodedInParts(): iterable
+    {
+        $items = [['a' => 1, 'b' => ['c' => "line\nbreak", 'd' => []]], ['a' => 2, 'b' => null]];
+
+        yield 'compact' => [$items, Json::DEFAULT];
+        yield 'pretty' => [$items, Json::PRETTY];
+        yield 'empty compact' => [[], Json::DEFAULT];
+        yield 'empty pretty' => [[], Json::PRETTY];
     }
 }
