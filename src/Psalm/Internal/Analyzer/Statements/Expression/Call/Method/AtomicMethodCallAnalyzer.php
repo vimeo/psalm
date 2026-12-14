@@ -1112,6 +1112,10 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             );
         }
 
+        if ($stmt->isFirstClassCallable()) {
+            return;
+        }
+
         // the call costs what a call of its callable type would; without one, the object may do anything
         $capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
             $statements_analyzer,
