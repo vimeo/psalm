@@ -585,6 +585,7 @@ final class IntRangeTest extends TestCase
                     $mixed = 1;
                     /** @var int<min, -3> $negativeRange */
                     $negativeRange = -5;
+                    /** @var int $anything */
                     $anything = rand();
 
                     $a = $positive % -5;

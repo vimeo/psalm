@@ -294,6 +294,7 @@ final class ClassConstAnalyzer
                         $context,
                         $const_class_storage,
                         $const_class_storage->name,
+                        $stmt->class,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                         false,
                     );
@@ -854,6 +855,7 @@ final class ClassConstAnalyzer
             $context,
             $const_class_storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         )) {
             if ($const_storage?->deprecated) {
@@ -1025,15 +1027,16 @@ final class ClassConstAnalyzer
         $first_const = $stmt->consts[0] ?? null;
 
         if ($first_const) {
-            $first_const_storage = $class_storage->constants[$first_const->name->name];
+            // a constant named like an enum case has no storage
+            $first_const_storage = $class_storage->constants[$first_const->name->name] ?? null;
 
             AttributesAnalyzer::analyze(
                 $statements_analyzer,
                 $context,
-                $first_const_storage,
+                $first_const_storage ?? $class_storage->enum_cases[$first_const->name->name],
                 $stmt->attrGroups,
                 Attribute::TARGET_CLASS_CONSTANT,
-                $first_const_storage->suppressed_issues + $statements_analyzer->getSuppressedIssues(),
+                ($first_const_storage->suppressed_issues ?? []) + $statements_analyzer->getSuppressedIssues(),
             );
         }
 
@@ -1041,8 +1044,10 @@ final class ClassConstAnalyzer
             ExpressionAnalyzer::analyze($statements_analyzer, $const->value, $context);
 
             // Check assigned type matches docblock type
-            if ($assigned_type = $statements_analyzer->node_data->getType($const->value)) {
-                $const_storage = $class_storage->constants[$const->name->name];
+            $const_storage = $class_storage->constants[$const->name->name] ?? null;
+            if ($const_storage !== null
+                && ($assigned_type = $statements_analyzer->node_data->getType($const->value))
+            ) {
                 $const_storage_type = $const_storage->type;
 
                 if ($const_storage_type !== null

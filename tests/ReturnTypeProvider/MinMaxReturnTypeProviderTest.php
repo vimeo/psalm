@@ -38,6 +38,18 @@ final class MinMaxReturnTypeProviderTest extends TestCase
                 '$max' => 'string',
             ],
         ];
+        yield 'templatedArray' => [
+            'code' => '<?php
+                /**
+                 * @template T of non-empty-list<int>
+                 * @param T $numbers
+                 */
+                function largest(array $numbers): int {
+                    return max($numbers);
+                }
+            ',
+            'assertions' => [],
+        ];
         yield 'maxIntRange' => [
             'code' => '<?php
                 $headers = fgetcsv(fopen("test.txt", "r"));

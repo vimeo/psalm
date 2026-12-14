@@ -28,7 +28,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
 use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
@@ -36,7 +35,6 @@ use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_shift;
-use function assert;
 use function count;
 use function implode;
 use function strtolower;
@@ -439,12 +437,11 @@ final class AttributesAnalyzer
         }
 
         $arg_type = $statements_analyzer->getNodeTypeProvider()->getType($arg->value);
-        if ($arg_type === null || !$arg_type->isSingleAtomic() || !$arg_type->hasLiteralString()) {
+        if ($arg_type === null || !$arg_type->isSingleStringLiteral()) {
             return;
         }
 
-        $class_string = $arg_type->getSingleAtomic();
-        assert($class_string instanceof TLiteralString);
+        $class_string = $arg_type->getSingleStringLiteral();
 
         $codebase = $statements_analyzer->getCodebase();
 
