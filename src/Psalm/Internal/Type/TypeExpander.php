@@ -153,8 +153,8 @@ final class TypeExpander
                 $throw_on_unresolvable_constant,
             );
 
-            // the alias keeps the bits of an int-mask of literals, which its expansion may not show (e.g. with a `|null`)
-            $part_int_mask_bits = $type_alias?->int_mask_bits
+            // the alias keeps the bits of an int-mask of literals, which its expansion may not show (`...|null`)
+            $part_int_mask_bits = $type_alias->int_mask_bits
                 ?? ($is_int_mask ? IntMask::getExpandedBits($parts) : null);
 
             if ($part_int_mask_bits !== null) {
@@ -333,7 +333,7 @@ final class TypeExpander
     /**
      * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isIntMaskAlias(ClassTypeAlias $type_alias): bool
     {
