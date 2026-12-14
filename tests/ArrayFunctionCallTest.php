@@ -2646,6 +2646,21 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a' => 'list<int>',
                 ],
             ],
+            'arrayReverseOfAnArrayThatMayBeFalseOrNull' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_reverse($lines);
+                    /** @var array<string, int>|null $map */
+                    $b = array_reverse($map, true);
+                    /** @var list{int, string}|false $pair */
+                    $c = array_reverse($pair);',
+                'assertions' => [
+                    '$a===' => 'list<string>',
+                    '$b===' => 'array<string, int>',
+                    '$c===' => 'list{string, int}',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument', 'PossiblyNullArgument'],
+            ],
             'arrayReverseDontPreserveKeyExplicitArg' => [
                 'code' => '<?php
                     $d = array_reverse(["a", "b", 1, "d" => 4], false);',
@@ -5308,6 +5323,17 @@ final class ArrayFunctionCallTest extends TestCase
                     '$result' => 'array<array-key, mixed>',
                 ],
             ],
+            'arrayPadOfAnArrayThatMayBeFalse' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_pad($lines, 10, "");
+                    $b = array_pad($lines, 2, null);',
+                'assertions' => [
+                    '$a===' => 'list{string, string, string, string, string, string, string, string, string, string, ...<string>}',
+                    '$b===' => 'list{null|string, null|string, ...<string>}',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+            ],
             'arrayChunk' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int} $arr */
@@ -5347,6 +5373,18 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $e = list<non-empty-list<int>> */;
                         /** @psalm-check-type-exact $g = list<non-empty-array<string, int>> */;
                     }',
+            ],
+            'arrayChunkOfAnArrayThatMayBeFalseOrNull' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_chunk($lines, 2);
+                    /** @var non-empty-array<string, int>|null $map */
+                    $b = array_chunk($map, 2, true);',
+                'assertions' => [
+                    '$a===' => 'list<non-empty-list<string>>',
+                    '$b===' => 'non-empty-list<non-empty-array<string, int>>',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument', 'PossiblyNullArgument'],
             ],
             'arrayChunkPreservedKeys' => [
                 'code' => '<?php

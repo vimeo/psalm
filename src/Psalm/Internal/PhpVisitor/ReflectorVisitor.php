@@ -33,6 +33,7 @@ use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\PhpStormMetaScanner;
 use Psalm\Internal\Type\LegacyEmptyArrayFinder;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\LegacySyntax;
@@ -300,6 +301,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
             }
 
             $this->type_aliases = [...$this->type_aliases, ...$classlike_node_scanner->type_aliases];
+
+            foreach ($classlike_node_scanner->type_aliases as $type_alias) {
+                if ($type_alias instanceof LinkableTypeAlias) {
+                    $this->file_storage->type_imports[] = $type_alias;
+                }
+            }
         } elseif ($node instanceof PhpParser\Node\Stmt\TryCatch) {
             foreach ($node->catches as $catch) {
                 foreach ($catch->types as $catch_type) {

@@ -3891,7 +3891,7 @@ final class AssertionFinder
      * @return Atomic|null|false the atomic to assert, null if there is nothing to assert,
      *                           false if get_debug_type() never returns the value
      */
-    private static function getGetdebugtypeAtomic(string $type_name): Atomic|null|false
+    private static function getGetdebugtypeAtomic(string $type_name, ?Codebase $codebase): Atomic|null|false
     {
         if (in_array($type_name, ['null', 'bool', 'int', 'float', 'string', 'array'], true)) {
             return Atomic::create($type_name);
@@ -3905,12 +3905,7 @@ final class AssertionFinder
         $name_part = '[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*';
 
         if (!preg_match('/^' . $name_part . '(\\\\' . $name_part . ')*$/', $type_name)
-            || ClassLikeAnalyzer::isReservedClassName($type_name)
-            || in_array(
-                strtolower($type_name),
-                ['array', 'callable', 'iterable', 'never', 'self', 'parent', 'static'],
-                true,
-            )
+            || ClassLikeAnalyzer::isReservedClassName($type_name, $codebase)
         ) {
             return false;
         }
@@ -3980,7 +3975,7 @@ final class AssertionFinder
         } elseif (str_starts_with($type_name, 'resource (')) {
             $assertion = new IsIdentical(new TResource());
         } else {
-            $atomic = self::getGetdebugtypeAtomic($type_name);
+            $atomic = self::getGetdebugtypeAtomic($type_name, $codebase);
 
             if ($atomic === false) {
                 IssueBuffer::maybeAdd(

@@ -38,6 +38,7 @@ use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\TraitSelfResolver;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\InvalidScalarArgument;
@@ -76,6 +77,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
@@ -85,6 +87,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -93,6 +96,7 @@ use UnexpectedValueException;
 use function array_any;
 use function array_count_values;
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -2394,17 +2398,28 @@ abstract class CallAnalyzer
                     }
 
                     // type variables of different instantiations that stand for the same type are one type
-                    $equality_types = array_unique(
-                        array_map(
-                            static fn($bound_with_equality) => TypeVariableTracker::resolveTypeVariables(
-                                $bound_with_equality->type,
+                    $equality_types = array_map(
+                        static fn(TemplateBound $bound): Union => TypeVariableResolver::resolveForMessage(
+                            TypeVariableTracker::resolveTypeVariables(
+                                $bound->type,
                                 $statements_analyzer->getCodebase(),
-                            )->getId(),
-                            $bounds_with_equality,
+                            ),
+                            $statements_analyzer->getCodebase(),
                         ),
+                        $bounds_with_equality,
                     );
 
-                    if (count($equality_types) > 1) {
+                    $are_compatible = self::areEqualityBoundsCompatible(
+                        $statements_analyzer->getCodebase(),
+                        $bounds_with_equality,
+                        $equality_types,
+                    );
+
+                    $equality_types = array_unique(
+                        array_map(static fn(Union $type): string => $type->getId(), $equality_types),
+                    );
+
+                    if (!$are_compatible) {
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
                                 'Incompatible types found for ' . $template_name . ' (must have only one of ' .
@@ -2417,14 +2432,34 @@ abstract class CallAnalyzer
                     } else {
                         foreach ($lower_bounds as $lower_bound) {
                             if ($lower_bound->equality_bound_classlike === null) {
+                                $is_contained = true;
+
                                 foreach ($bounds_with_equality as $bound_with_equality) {
-                                    if (UnionTypeComparator::isContainedBy(
+                                    $comparison_result = new TypeComparisonResult();
+
+                                    if (!UnionTypeComparator::isContainedBy(
                                         $statements_analyzer->getCodebase(),
                                         $lower_bound->type,
                                         $bound_with_equality->type,
+                                        union_comparison_result: $comparison_result,
                                     )) {
-                                        continue 2;
+                                        $is_contained = false;
+                                        break;
                                     }
+
+                                    // the function may add the value to each `Coll<`_0>` a call returned
+                                    if (self::isVariableOfCallResult($bound_with_equality->type)) {
+                                        $statements_analyzer->type_variable_tracker->addBounds(
+                                            $comparison_result->type_variable_lower_bounds,
+                                            [],
+                                            $code_location,
+                                            $statements_analyzer->getSuppressedIssues(),
+                                        );
+                                    }
+                                }
+
+                                if ($is_contained) {
+                                    continue;
                                 }
 
                                 IssueBuffer::maybeAdd(
@@ -2443,6 +2478,68 @@ abstract class CallAnalyzer
                 }
             }
         }
+    }
+
+    /**
+     * Whether the invariant type arguments bound to a template can be the same type. Those of declared types have to be
+     * the same one, but the variable of the result of a call can be widened.
+     *
+     * @param non-empty-array<int, TemplateBound> $bounds
+     * @param non-empty-array<int, Union> $types what the bounds stand for, by the key of the bound
+     */
+    private static function areEqualityBoundsCompatible(Codebase $codebase, array $bounds, array $types): bool
+    {
+        while ($bounds) {
+            $key = array_key_first($bounds);
+            $bound = $bounds[$key];
+            $is_open = self::isVariableOfCallResult($bound->type);
+            unset($bounds[$key]);
+
+            foreach ($bounds as $other_key => $other_bound) {
+                if ($types[$key]->getId() === $types[$other_key]->getId()) {
+                    continue;
+                }
+
+                $is_other_open = self::isVariableOfCallResult($other_bound->type);
+
+                // the combiner merges the generic objects of one key: `Coll<int>|Coll<5>` is a `Coll<int>`
+                if (($is_open || $is_other_open)
+                    && (($is_open && $is_other_open) || $bound->arg_offset === $other_bound->arg_offset)
+                    && TGenericObject::getTypeParamKey($types[$key])
+                        === TGenericObject::getTypeParamKey($types[$other_key])
+                ) {
+                    continue;
+                }
+
+                if ($is_open !== $is_other_open
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $types[$is_open ? $key : $other_key],
+                        $types[$is_open ? $other_key : $key],
+                    )
+                ) {
+                    continue;
+                }
+
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isVariableOfCallResult(Union $type): bool
+    {
+        if (!$type->isSingleAtomic()) {
+            return false;
+        }
+
+        $variable = $type->getSingleAtomic();
+
+        return $variable instanceof TTypeVariable && $variable->bounds?->from_call === true;
     }
 
     /**

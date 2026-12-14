@@ -515,7 +515,10 @@ final class AssignmentAnalyzer
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
 
-        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign) {
+        // A foreach has already evaluated its iterable and supplied the type of the item.
+        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
+            && !$statements_analyzer->node_data->isEvaluated($base_assign_value)
+        ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
             $base_assign_value = $base_assign_value->expr;
