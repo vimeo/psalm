@@ -11,10 +11,18 @@ use Symfony\Component\Process\Process;
 
 use function dirname;
 use function extension_loaded;
+use function file_get_contents;
+use function is_readable;
+use function json_encode;
+use function rmdir;
+use function sys_get_temp_dir;
 use function trim;
+use function uniqid;
 use function var_export;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_BINARY;
+use const PHP_OS_FAMILY;
 
 final class PsalmRestarterTest extends TestCase
 {
@@ -134,12 +142,147 @@ final class PsalmRestarterTest extends TestCase
         );
     }
 
+    public function testTheRestartedProcessUsesHugePages(): void
+    {
+        foreach (['/proc/sys/vm/nr_hugepages', '/proc/sys/vm/nr_overcommit_hugepages'] as $path) {
+            if (PHP_OS_FAMILY !== 'Linux' || !is_readable($path) || trim((string) file_get_contents($path)) !== '0') {
+                $this->markTestSkipped('Huge pages are only used on Linux without a hugetlb pool');
+            }
+        }
+
+        $this->assertSame('"1"', self::getHugePagesVariableAfterRestart(false));
+    }
+
+    public function testTheRestartKeepsTheHugePagesSettingOfTheUser(): void
+    {
+        $this->assertSame('"0"', self::getHugePagesVariableAfterRestart('0'));
+    }
+
+    public function testTheRestartedProcessKeepsItsCompiledCodeInTheFileCacheDirectory(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-opcache-', true);
+
+        $this->assertSame(
+            json_encode([$directory, '1']),
+            self::getFileCacheSettingsAfterRestart($directory, []),
+        );
+        $this->assertDirectoryExists($directory);
+        rmdir($directory);
+    }
+
+    public function testTheRestartedProcessRevalidatesTheFileCacheOfTheUser(): void
+    {
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('Restarted processes use no file cache on Windows');
+        }
+
+        $this->assertSame(
+            json_encode([sys_get_temp_dir(), '1']),
+            self::getFileCacheSettingsAfterRestart(null, ['file_cache' => sys_get_temp_dir()]),
+        );
+    }
+
+    public function testTheRestartedProcessUsesNoFileCacheWithoutADirectory(): void
+    {
+        $this->assertSame(json_encode(['', '0']), self::getFileCacheSettingsAfterRestart(null, []));
+    }
+
+    public function testTheRestartedProcessUsesNoFileCacheInADirectoryItCantCreate(): void
+    {
+        $this->assertSame(json_encode(['', '0']), self::getFileCacheSettingsAfterRestart(__FILE__ . '/opcache', []));
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, ?string, ?string, bool}>
+     */
+    public static function provideHugePagesSystems(): iterable
+    {
+        yield 'Linux without a hugetlb pool' => ['Linux', '0', '0', true];
+        yield 'Linux with a hugetlb pool' => ['Linux', '64', '0', false];
+        yield 'Linux with a hugetlb pool that grows on demand' => ['Linux', '0', '64', false];
+        yield 'Linux with unreadable settings' => ['Linux', null, null, false];
+        yield 'macOS' => ['Darwin', null, null, false];
+        yield 'Windows' => ['Windows', null, null, false];
+    }
+
+    #[DataProvider('provideHugePagesSystems')]
+    public function testHugePagesAreOnlyUsedOnLinuxWithoutAHugetlbPool(
+        string $os_family,
+        ?string $pool_size,
+        ?string $pool_overcommit,
+        bool $expected,
+    ): void {
+        $arguments = var_export($os_family, true) . ', ' . var_export($pool_size, true) . ', '
+            . var_export($pool_overcommit, true);
+
+        $this->assertSame(
+            $expected ? 'true' : 'false',
+            self::runWithOpcacheSettings(
+                [],
+                "json_encode((fn(): bool => self::canUseHugePages($arguments))"
+                    . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\')))',
+            ),
+        );
+    }
+
+    public function testAKernelSettingOutsideOfOpenBasedirIsIgnored(): void
+    {
+        $this->assertSame(
+            'null',
+            self::runWithOpcacheSettings(
+                [],
+                '(function (): string {'
+                    . ' \Psalm\Internal\ErrorHandler::install();'
+                    . ' ini_set(\'open_basedir\', ' . var_export(dirname(__DIR__, 3), true) . ');'
+                    . ' return json_encode(self::readKernelSetting(\'/proc/sys/vm/nr_hugepages\'));'
+                    . ' })->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+            ),
+        );
+    }
+
+    /**
+     * @param string|false $value false removes the variable
+     */
+    private static function getHugePagesVariableAfterRestart(string|false $value): string
+    {
+        $command = '[PHP_BINARY, \'-r\', \'echo json_encode(getenv("USE_ZEND_ALLOC_HUGE_PAGES"));\']';
+
+        return self::runWithOpcacheSettings(
+            [],
+            "(function (): void { \$this->restart($command); })"
+                . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+            ['USE_ZEND_ALLOC_HUGE_PAGES' => $value],
+        );
+    }
+
+    /**
+     * @param array<string, string> $settings
+     */
+    private static function getFileCacheSettingsAfterRestart(?string $directory, array $settings): string
+    {
+        $command = '[PHP_BINARY, \'-r\', \'echo json_encode([ini_get("opcache.file_cache"),'
+            . ' ini_get("opcache.validate_timestamps")]);\']';
+
+        return self::runWithOpcacheSettings(
+            $settings,
+            '(function (): void { $this->file_cache_directory = ' . var_export($directory, true) . ';'
+                . " \$this->restart($command); })"
+                . '->call(new \Psalm\Internal\Fork\PsalmRestarter(\'PSALM\'))',
+        );
+    }
+
     /**
      * Prints an expression in a PHP process with Psalm's opcache settings, changed by the given ones
      *
      * @param array<string, string> $settings
+     * @param array<string, string|false> $env
      */
-    private static function runWithOpcacheSettings(array $settings, string $expression): string
+    private static function runWithOpcacheSettings(array $settings, string $expression, array $env = []): string
     {
         $settings += [
             'enable' => '1',
@@ -163,7 +306,7 @@ final class PsalmRestarterTest extends TestCase
         }
 
         $autoload = var_export(dirname(__DIR__, 3) . '/vendor/autoload.php', true);
-        $process = new Process([PHP_BINARY, ...$options, '-r', "require $autoload; echo $expression;"]);
+        $process = new Process([PHP_BINARY, ...$options, '-r', "require $autoload; echo $expression;"], null, $env);
         $process->mustRun();
 
         return trim($process->getOutput());
