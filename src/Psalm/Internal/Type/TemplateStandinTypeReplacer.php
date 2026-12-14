@@ -1410,6 +1410,7 @@ final class TemplateStandinTypeReplacer
         $part_key = substr($part_key, 0, strcspn($part_key, '<['));
 
         if ($part_key === $key) {
+            $atomic_input_type = TemplateDefaults::bindBareUse($atomic_input_type, $codebase, true);
             $matching_atomic_types[self::getMatchKey($atomic_input_type)] = $atomic_input_type;
             return;
         }
@@ -1884,7 +1885,8 @@ final class TemplateStandinTypeReplacer
             return array_values($template_type->getAtomicTypes());
         }
 
-        $replacement_type = $template_type;
+        // a bound (`@template T of Foo`) constrains the arguments: `Foo` stands for its bounds, not its defaults
+        $replacement_type = TemplateDefaults::bindBareUsesToBounds($template_type, $codebase);
 
         $extra_types = [];
 
@@ -3188,6 +3190,9 @@ final class TemplateStandinTypeReplacer
         ?array &$input_unbound_offsets = null,
     ): array {
         $input_unbound_offsets = [];
+
+        // an input without type arguments stands for the defaults of its class, as a declared one does
+        $input_type_part = TemplateDefaults::bindBareUse($input_type_part, $codebase, true);
 
         if ($input_type_part instanceof TGenericObject || $input_type_part instanceof TIterable) {
             $input_type_params = $input_type_part instanceof TGenericObject
