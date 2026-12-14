@@ -242,6 +242,10 @@ final class LoopAnalyzer
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
 
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
+
+            if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+                $loop_scope->keepReleasedReferences($continue_context->released_references);
+            }
         } else {
             $original_parent_context = clone $loop_parent_context;
             $original_protected_var_ids = $loop_parent_context->protected_var_ids;
@@ -583,6 +587,10 @@ final class LoopAnalyzer
                 $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
 
                 self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
+
+                if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+                    $loop_scope->keepReleasedReferences($continue_context->released_references);
+                }
 
                 // if there are no changes to the types, no need to re-examine
                 if (!$has_changes && !$force_pass) {
@@ -1180,9 +1188,8 @@ final class LoopAnalyzer
 
         self::keepReferencesReleasedOnEveryPath(
             $loop_parent_context,
-            $continue_context,
             $loop_scope,
-            $pre_conditions,
+            [...$pre_conditions, ...$post_expressions],
             $always_enters_loop,
         );
 
@@ -1254,27 +1261,18 @@ final class LoopAnalyzer
     }
 
     /**
-     * After the loop, a reference was released only if it was released at the end of the body, at every `break` and
-     * `continue`, and before the loop unless it is always entered
+     * After the loop, a reference was released only if it was released at the end of each pass over the body, at every
+     * `break` and `continue`, and before the loop unless it is always entered
      *
-     * @param list<PhpParser\Node\Expr> $pre_conditions
+     * @param array<PhpParser\Node\Expr> $exprs_after_the_body
      */
     private static function keepReferencesReleasedOnEveryPath(
         Context $loop_parent_context,
-        Context $continue_context,
         LoopScope $loop_scope,
-        array $pre_conditions,
+        array $exprs_after_the_body,
         bool $always_enters_loop,
     ): void {
-        $released_references = $loop_scope->released_references_at_jumps;
-
-        if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
-            $released_references = $released_references === null
-                ? $continue_context->released_references
-                : array_intersect_key($released_references, $continue_context->released_references);
-        }
-
-        $released_references ??= [];
+        $released_references = $loop_scope->released_references ?? [];
 
         if (!$always_enters_loop) {
             $released_references = array_intersect_key(
@@ -1283,9 +1281,8 @@ final class LoopAnalyzer
             );
         }
 
-        // the conditions run once more after the last iteration
         $loop_parent_context->keepReferencesReleasedOnEveryPath(
-            Context::withoutReferencesReboundIn($released_references, $pre_conditions),
+            Context::withoutReferencesReboundIn($released_references, $exprs_after_the_body),
         );
     }
 
@@ -1443,9 +1440,8 @@ final class LoopAnalyzer
         if ($always_enters_loop) {
             self::keepReferencesReleasedOnEveryPath(
                 $context,
-                $inner_loop_context,
                 $loop_scope,
-                $pre_conditions,
+                [...$pre_conditions, ...$post_expressions],
                 true,
             );
         }

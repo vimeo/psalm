@@ -213,6 +213,12 @@ final class TernaryAnalyzer
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
 
+            $context->detachReferencesReboundIn(
+                $completing_context,
+                $statements_analyzer,
+                $if_exits ? [$stmt->else] : ($stmt->if ? [$stmt->if] : []),
+            );
+
             foreach ($completing_context->getRedefinedVars($context->vars_in_scope) as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
             }

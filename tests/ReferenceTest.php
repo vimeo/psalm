@@ -1624,6 +1624,415 @@ final class ReferenceTest extends TestCase
                     echo $b;',
                 'assertions' => ['$a===' => "'x'|1"],
             ],
+            'referenceReboundInTheOnlySideOfATernaryThatGoesOnDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    rand(0, 1) ? throw new Exception() : ($r = &$b);
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => '1'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'referenceBoundBackBeforeABreakWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackBeforeAContinueWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                            continue;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInAnElseThatBreaksWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            echo 1;
+                        } else {
+                            $r = &$a;
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInAnElseifThatBreaksWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        if (rand(0, 1)) {
+                            echo 1;
+                        } elseif (rand(0, 1)) {
+                            $r = &$a;
+                            break;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackBeforeTheBreakOfACaseWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    switch (rand(0, 3)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                $r = &$a;
+                                break;
+                            }
+                            break;
+                        default:
+                            echo 1;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInACaseThatContinuesALoopWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    foreach ([1, 2] as $_) {
+                        switch (rand(0, 3)) {
+                            case 1:
+                                $r = &$a;
+                                continue 2;
+                            default:
+                                echo 1;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackBeforeACaughtThrowWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $r = &$b;
+                    try {
+                        if (rand(0, 1)) {
+                            $r = &$a;
+                            throw new Exception();
+                        }
+                    } catch (Exception $_) {
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackForAWhileInATryWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        try {
+                            $r = &$a;
+                            echo random_int(0, 1);
+                            $r = &$b;
+                        } catch (Exception $_) {
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheFinallyABreakGoesThroughWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    foreach ([1, 2] as $_) {
+                        try {
+                            $r = &$b;
+                            break;
+                        } finally {
+                            $r = &$a;
+                        }
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheFinallyTheBreakOfACaseGoesThroughWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            try {
+                                $r = &$b;
+                                break;
+                            } finally {
+                                $r = &$a;
+                            }
+                        default:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheConditionOfAnIfWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        if (rand(0, 1) && ($r = &$a)) {
+                            echo 1;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheLeftOperandOfAnAndWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        rand(0, 1) && ($r = &$a) && rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheLeftOperandOfAnOrWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        rand(0, 1) || ($r = &$a) || rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheConditionOfAnIfWithAnOrWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        if (rand(0, 1) || ($r = &$a)) {
+                            echo 1;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackThroughAPossibleReferenceWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        if (rand(0, 1)) {
+                            $q = &$a;
+                        } else {
+                            $q = &$b;
+                        }
+                        $r = &$q;
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceReboundFromTheSecondIterationWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    $n = &$a;
+                    do {
+                        $r = &$n;
+                        $n = &$b;
+                    } while (rand(0, 1));
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundBackInTheLoopExpressionOfAForWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        for ($i = 0; $i < 2; $i++, $r = &$a) {
+                            $r = &$b;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|1"],
+            ],
+            'referenceBoundToTheReturnOfACallWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    function &same(int &$i): int {
+                        return $i;
+                    }
+                    $a = 1;
+                    $b = 2;
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &same($a);
+                    } else {
+                        $r = &same($a);
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int"],
+            ],
+            'referenceReboundInTheLeftOperandOfAnAndDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $c = ($r = &$b) && rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "int<0, 1>"],
+            ],
+            'referenceReboundInTheFirstOperandOfALongOrDoesNotWriteToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $c = rand(0, $r = &$b) || rand(0, 1) || rand(0, 1) || rand(0, 1) || rand(0, 1);
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "int<0, 1>"],
+            ],
+            'referenceBoundBackInTheConditionOfADoWhileWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        do {
+                            $r = &$b;
+                        } while (rand(0, 1) && ($r = &$a));
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheConditionOfAWhileWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    if (rand(0, 1)) {
+                        $r = &$b;
+                        while (($r = &$a) && rand(0, 1)) {
+                            $r = &$b;
+                        }
+                    } else {
+                        $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
+            'referenceBoundBackInTheFinallyTheBreakOfACaseThatEndsGoesThroughWritesToTheVariableItWasBoundTo' => [
+                'code' => '<?php
+                    $a = rand(0, 1);
+                    $b = rand(0, 1);
+                    $r = &$a;
+                    switch (rand(0, 1)) {
+                        case 1:
+                            if (rand(0, 1)) {
+                                try {
+                                    $r = &$b;
+                                    break;
+                                } finally {
+                                    $r = &$a;
+                                }
+                            }
+                            exit;
+                        default:
+                            $r = &$b;
+                    }
+                    $r = "x";
+                    echo $b;',
+                'assertions' => ['$a===' => "'x'|int<0, 1>"],
+            ],
             'referenceReboundInALoopThatMayNotRunWritesToTheVariableItWasBoundTo' => [
                 'code' => '<?php
                     $a = 1;

@@ -205,11 +205,11 @@ final class LoopScope
     public ?array $null_array_offsets_read_at_jumps = null;
 
     /**
-     * The references released on every `break` and `continue` path so far, null before there is one
+     * The references released at every `break`, `continue` and end of the body so far, null before there is one
      *
      * @var array<string, array{string, string}>|null
      */
-    public ?array $released_references_at_jumps = null;
+    public ?array $released_references = null;
 
     /**
      * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
@@ -227,9 +227,21 @@ final class LoopScope
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_jumps, $context->null_array_offsets_read);
-        $this->released_references_at_jumps = $this->released_references_at_jumps === null
-            ? $context->released_references
-            : array_intersect_key($this->released_references_at_jumps, $context->released_references);
+        $this->keepReleasedReferences(
+            // the finally may bind them back
+            $context->finally_scope === $this->loop_parent_context->finally_scope ? $context->released_references : [],
+        );
+    }
+
+    /**
+     * @param array<string, array{string, string}> $released_references
+     * @psalm-external-mutation-free
+     */
+    public function keepReleasedReferences(array $released_references): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $released_references
+            : array_intersect_key($this->released_references, $released_references);
     }
 
     /**

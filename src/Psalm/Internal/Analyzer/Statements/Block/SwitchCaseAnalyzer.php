@@ -539,10 +539,11 @@ final class SwitchCaseAnalyzer
         }
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
-            $switch_scope->addWayOut(
-                $case_scope->null_array_offsets_read_at_breaks,
-                $case_scope->released_references_at_breaks ?? [],
-            );
+            $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+        }
+
+        if ($case_scope->released_references_at_breaks !== null) {
+            $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
@@ -1265,6 +1266,7 @@ final class SwitchCaseAnalyzer
             $statements_analyzer->getCodebase(),
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
+        $switch_scope->keepReleasedReferences($case_context->released_references);
 
         if (!$case->cond
             && $switch_var_id
@@ -1301,7 +1303,7 @@ final class SwitchCaseAnalyzer
                 ];
             }
         } else {
-            $switch_scope->addWayOut($case_context->null_array_offsets_read, $case_context->released_references);
+            $switch_scope->addWayOut($case_context->null_array_offsets_read);
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 

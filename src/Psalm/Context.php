@@ -847,11 +847,22 @@ final class Context
     }
 
     /**
+     * The variable was bound to an unknown one: it may be bound back to what it was released from
+     */
+    public function forgetReleasedReferencesOf(string $var_id): void
+    {
+        $this->released_references = array_filter(
+            $this->released_references,
+            static fn(array $var_ids): bool => $var_ids[0] !== $var_id && $var_ids[1] !== $var_id,
+        );
+    }
+
+    /**
      * The variable was just bound by reference to another one, and to what that one is bound to
      *
      * @psalm-external-mutation-free
      */
-    public function forgetReleasedReferencesOf(string $var_id): void
+    public function forgetReferencesReleasedFromBoundOnes(string $var_id): void
     {
         if ($this->released_references) {
             foreach ($this->getVarsPossiblyBoundWith($var_id) as $bound_var_id) {
@@ -933,9 +944,12 @@ final class Context
                     $bound_var_ids[$referenced_id] = true;
                 }
             }
+
+            foreach (array_intersect_key($this->references_possibly_bound_to, $bound_var_ids) as $target_ids) {
+                $bound_var_ids += $target_ids;
+            }
         } while (count($bound_var_ids) > $count);
 
-        $bound_var_ids += $this->references_possibly_bound_to[$var_id] ?? [];
         unset($bound_var_ids[$var_id]);
 
         return array_keys($bound_var_ids);
