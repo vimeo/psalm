@@ -662,11 +662,16 @@ final class AssertionFinder
             );
         }
 
-        // `($a ?? D) !== D` with a literal `D`: a null or missing `$a` gives `D`, so `$a` is set and not null
-        if ($negated
-            && ($coalesced_var_name = self::getCoalescedLiteralVarId($conditional, $this_class_name, $source)) !== null
-        ) {
-            return [[$coalesced_var_name => [[new IsIsset()]]]];
+        // `($a ?? D) === D` with a literal `D` holds exactly when `!isset($a) || $a === D`, so the negation is
+        // `isset($a) && $a !== D`
+        if (($coalesced_literal = self::getCoalescedLiteralComparison($conditional, $this_class_name, $source)) !== null) {
+            [$coalesced_var_name, $literal_atomic] = $coalesced_literal;
+            $loose = $conditional instanceof Equal || $conditional instanceof NotEqual;
+            $equal = $loose ? new IsLooselyEqual($literal_atomic) : new IsIdentical($literal_atomic);
+
+            return $negated
+                ? [[$coalesced_var_name => [[new IsIsset()], [$equal->getNegation()]]]]
+                : [[$coalesced_var_name => [[new IsNotIsset(), $equal]]]];
         }
 
         $node_data = $source instanceof StatementsAnalyzer ? $source->node_data : null;
@@ -3194,30 +3199,42 @@ final class AssertionFinder
     }
 
     /**
-     * The id of `$a` in `($a ?? D) <op> D` with a literal `D` on both sides
+     * The id of `$a` and the literal type `D` in `($a ?? D) <op> D` with a literal `D` on both sides
+     *
+     * @return array{string, TLiteralString|TLiteralInt}|null
      */
-    private static function getCoalescedLiteralVarId(
+    private static function getCoalescedLiteralComparison(
         PhpParser\Node\Expr\BinaryOp $conditional,
         ?string $this_class_name,
         FileSource $source,
-    ): ?string {
+    ): ?array {
         $operands = [
             [$conditional->left, $conditional->right],
             [$conditional->right, $conditional->left],
         ];
 
         foreach ($operands as [$coalesce, $literal]) {
-            if ($coalesce instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
-                && (
-                    $coalesce->right instanceof PhpParser\Node\Scalar\String_
-                        && $literal instanceof PhpParser\Node\Scalar\String_
-                    || $coalesce->right instanceof PhpParser\Node\Scalar\LNumber
-                        && $literal instanceof PhpParser\Node\Scalar\LNumber
-                )
+            if (!$coalesce instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+                continue;
+            }
+
+            if ($coalesce->right instanceof PhpParser\Node\Scalar\String_
+                && $literal instanceof PhpParser\Node\Scalar\String_
                 && $coalesce->right->value === $literal->value
             ) {
-                return ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source);
+                $literal_atomic = new TLiteralString($literal->value);
+            } elseif ($coalesce->right instanceof Int_
+                && $literal instanceof Int_
+                && $coalesce->right->value === $literal->value
+            ) {
+                $literal_atomic = new TLiteralInt($literal->value);
+            } else {
+                continue;
             }
+
+            $var_id = ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source);
+
+            return $var_id === null ? null : [$var_id, $literal_atomic];
         }
 
         return null;

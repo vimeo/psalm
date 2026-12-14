@@ -3675,16 +3675,25 @@ final class IssetTest extends TestCase
                         return ($m[2] ?? \'\') !== \'\' ? (int) $m[2] : null;
                     }',
             ],
-            'coalescedLiteralComparisonKeepsNarrowingOfVariable' => [
+            'coalescedLiteralComparisonNarrowsBothBranches' => [
                 'code' => '<?php
-                    /** @param non-empty-string|null $a */
+                    /** @param ?string $a */
                     function f(?string $a): void {
                         if (($a ?? \'\') !== \'\') {
                             /** @psalm-check-type-exact $a = non-empty-string */;
+                        } else {
+                            /** @psalm-check-type-exact $a = \'\'|null */;
                         }
-                        if (($a ?? \'\') != \'\') {
-                            /** @psalm-check-type-exact $a = non-empty-string */;
+                    }',
+            ],
+            'coalescedLiteralIdenticalEarlyReturnKeepsOffsetSet' => [
+                'code' => '<?php
+                    /** @param list{0: string, 1: string, 2?: string} $m */
+                    function f(array $m): int {
+                        if (($m[2] ?? \'\') === \'\') {
+                            return 0;
                         }
+                        return (int) $m[2];
                     }',
             ],
             'itemOfAnItemThatMayBeMissingMayBeMissing' => [
