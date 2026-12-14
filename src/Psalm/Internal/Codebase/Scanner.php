@@ -604,6 +604,8 @@ final class Scanner
 
             Perf\Collector::poolStep('run_us');
 
+            $file_storages = [];
+
             foreach ($pool->runAllThenKill(new ShutdownScannerTask) as $pool_data) {
                 Perf\Collector::addWorkerData($pool_data['perf'] ?? null);
 
@@ -627,10 +629,7 @@ final class Scanner
                     $this->codebase->taint_flow_graph->addGraph($pool_data['taint_data']);
                 }
 
-                $this->codebase->file_storage_provider->addMore(
-                    $pool_data['file_storage'],
-                    $this->codebase->functions,
-                );
+                $file_storages += $pool_data['file_storage'];
                 $this->codebase->classlike_storage_provider->addMore(
                     $pool_data['classlike_storage'],
                     $earlier_classlike_storages,
@@ -649,7 +648,13 @@ final class Scanner
                 Perf\Collector::mergeDone();
             }
 
-            unset($pool, $pool_data);
+            $this->codebase->file_storage_provider->addMore(
+                $file_storages,
+                $files_to_scan,
+                $this->codebase->functions,
+            );
+
+            unset($pool, $pool_data, $file_storages);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {

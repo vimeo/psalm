@@ -1043,6 +1043,49 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolKnowsTheSameFunctionsAsASingleProcess(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The file of A gets f() through B if B's file is populated before it. 201 of each, as an odd number puts
+        // A and B in different workers when two take turns.
+        for ($i = 0; $i < 201; $i++) {
+            file_put_contents(self::$tmpDir . "/src/A$i.php", "<?php\nfunction a$i(B$i \$_b): int { return f$i(); }\n");
+            file_put_contents(self::$tmpDir . "/src/B$i.php", "<?php\nclass B$i { public ?C$i \$c = null; }\n");
+            file_put_contents(
+                self::$tmpDir . "/src/C$i.php",
+                "<?php\nclass C$i {}\nfunction f$i(): int { return 1; }\n",
+            );
+        }
+
+        $undefined_functions = [];
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $undefined_functions[$threads] = [];
+            foreach ($issues as $issue) {
+                if ($issue['type'] === 'UndefinedFunction') {
+                    $undefined_functions[$threads][] = $issue['message'];
+                }
+            }
+            sort($undefined_functions[$threads]);
+        }
+
+        $this->assertSame($undefined_functions[1], $undefined_functions[2]);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
     public function testClassesArePreloadedWhenTheFilesOfAPluginMakeTheAnalysisFork(): void
     {
         $this->runPsalmInit(1);
