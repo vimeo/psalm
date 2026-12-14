@@ -951,9 +951,11 @@ final class LoopAnalyzer
                     ;
 
                     // a mixed value the loop condition narrowed (`non-empty-mixed`) is not narrowed where the loop
-                    // is left, so it is combined with the type it had before the loop
+                    // is left, and a narrowed mixed the loop assigned may not hold the type before the loop, which is
+                    // still there where the loop is left before it ran: they are combined
                     $loop_parent_context->vars_in_scope[$var_id] = $loop_parent_context->vars_in_scope[$var_id]
                         ->hasMixed()
+                        || !$continue_context->vars_in_scope[$var_id]->isVanillaMixed()
                         ? Type::combineUnionTypes(
                             $loop_parent_context->vars_in_scope[$var_id],
                             $continue_context->vars_in_scope[$var_id],
