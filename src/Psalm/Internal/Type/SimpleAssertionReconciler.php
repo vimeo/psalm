@@ -2894,7 +2894,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
+        foreach (AtomicParts::splitIterablesAndCallables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);
@@ -3360,7 +3360,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($string_atomic_type::class === TString::class) {
                 unset($types['string']);
-                $types []= new TNonFalsyString();
+                $types []= new TNonFalsyString(is_php_binary: $string_atomic_type->is_php_binary);
             } elseif ($string_atomic_type::class === TLowercaseString::class
                 || $string_atomic_type::class === TNonEmptyLowercaseString::class
             ) {
@@ -3398,7 +3398,11 @@ final class SimpleAssertionReconciler extends Reconciler
                             $types []= new TIntRange($literal_type->min_bound, -1);
                         }
                         if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
-                            $types []= new TIntRange(1, $literal_type->max_bound);
+                            $types []= new TIntRange(
+                                1,
+                                $literal_type->max_bound,
+                                dependent_list_key: $literal_type->dependent_list_key,
+                            );
                         }
                     }
                 }

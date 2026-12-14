@@ -21,6 +21,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFirstLastReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayFlipReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayIntersectKeyReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeyFirstLastReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\ArrayKeysValuesReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMergeReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayPadReturnTypeProvider;
@@ -36,6 +37,7 @@ use Psalm\Internal\Provider\ReturnTypeProvider\ArrayUniqueReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayUserCompareDiffReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\BasenameReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\CountReturnTypeProvider;
+use Psalm\Internal\Provider\ReturnTypeProvider\CurlGetinfoReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DateCreateReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DateReturnTypeProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\DirnameReturnTypeProvider;
@@ -108,6 +110,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(ArrayIntersectKeyReturnTypeProvider::class);
         $this->registerClass(ArrayDiffKeyReturnTypeProvider::class);
         $this->registerClass(ArrayKeyFirstLastReturnTypeProvider::class);
+        $this->registerClass(ArrayKeysValuesReturnTypeProvider::class);
         $this->registerClass(ArrayMapReturnTypeProvider::class);
         $this->registerClass(ArrayMergeReturnTypeProvider::class);
         $this->registerClass(ArrayPadReturnTypeProvider::class);
@@ -159,6 +162,7 @@ final class FunctionReturnTypeProvider
         $this->registerClass(GetCalledClassReturnTypeProvider::class);
         $this->registerClass(GetParentClassReturnTypeProvider::class);
         $this->registerClass(HrtimeReturnTypeProvider::class);
+        $this->registerClass(CurlGetinfoReturnTypeProvider::class);
         $this->registerClass(HashReturnTypeProvider::class);
         $this->registerClass(MbStrtolowerReturnTypeProvider::class);
         $this->registerClass(IniGetReturnTypeProvider::class);
@@ -194,7 +198,9 @@ final class FunctionReturnTypeProvider
      */
     public function has(string $function_id): bool
     {
-        return isset(self::$handlers[strtolower($function_id)]);
+        $function_id = strtolower($function_id);
+
+        return isset(self::$handlers[$function_id]) || LiteralCallEvaluator::has($function_id);
     }
 
     /**
@@ -209,14 +215,15 @@ final class FunctionReturnTypeProvider
     ): ?Union {
         $function_id = strtolower($function_id);
 
+        $event = new FunctionReturnTypeProviderEvent(
+            $statements_source,
+            $function_id,
+            $stmt,
+            $context,
+            $code_location,
+        );
+
         foreach (self::$handlers[$function_id] ?? [] as $function_handler) {
-            $event = new FunctionReturnTypeProviderEvent(
-                $statements_source,
-                $function_id,
-                $stmt,
-                $context,
-                $code_location,
-            );
             $return_type = $function_handler($event);
 
             if ($return_type) {
@@ -224,7 +231,8 @@ final class FunctionReturnTypeProvider
             }
         }
 
-        return null;
+        // after the plugins, which can give these functions another return type
+        return LiteralCallEvaluator::has($function_id) ? LiteralCallEvaluator::evaluate($event) : null;
     }
 
     /**
