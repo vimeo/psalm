@@ -372,11 +372,15 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
             $lhs_type_part,
             $static_type,
             $args,
-            $result,
             $template_result,
             $overload,
             $premixin_type_params,
         );
+
+        // set here rather than in fetch(), whose early returns (e.g. for a return type provider) would skip it
+        if (!$is_first_class_callable && $codebase->methods->getMethodReturnsByRef($method_id)) {
+            $result->returns_by_ref = true;
+        }
 
         if (($method_storage?->has_yield || $method_storage?->returns_fresh) && !$is_first_class_callable) {
             // a generator method always returns a new generator, and `@psalm-return-fresh` a new object: nothing
