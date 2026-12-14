@@ -27,9 +27,12 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntMaskOf;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyOf;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TObject;
@@ -38,6 +41,7 @@ use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
+use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplatePropertiesOf;
 use Psalm\Type\Atomic\TTrue;
@@ -49,7 +53,9 @@ use ReflectionClass;
 
 use function basename;
 use function class_exists;
+use function count;
 use function glob;
+use function str_repeat;
 
 final class AtomicIdTest extends TestCase
 {
@@ -136,7 +142,16 @@ final class AtomicIdTest extends TestCase
         yield 'resource' => [new TResource(), 'resource', 'resource'];
         yield 'scalar' => [new TScalar(), 'scalar', 'scalar'];
         yield 'string' => [new TString(), 'string', 'string'];
-        yield 'templateIndexedAccess' => [new TTemplateIndexedAccess('T', 'K', 'Foo'), 'T[K]', 'T[K]'];
+        yield 'templateIndexedAccess' => [
+            new TTemplateIndexedAccess('T', new Union([new TTemplateParam('K', Type::getInt(), 'Foo')]), 'Foo'),
+            'T[K]',
+            'T[K]',
+        ];
+        yield 'templateIndexedAccessByALiteral' => [
+            new TTemplateIndexedAccess('T', new Union([new TLiteralInt(0)]), 'Foo'),
+            'T[0]',
+            'T[int]',
+        ];
         yield 'templatePropertiesOf' => [
             new TTemplatePropertiesOf('T', 'Foo', $template, null),
             'properties-of<T:Foo as object>',
@@ -155,6 +170,49 @@ final class AtomicIdTest extends TestCase
             'value-of<T:Foo as object>',
         ];
         yield 'void' => [new TVoid(), 'void', 'void'];
+    }
+
+    public function testTemplateIndexedAccessKeysTellScopesApart(): void
+    {
+        $offset = static fn(string $scope): Union => new Union([new TTemplateParam('K', Type::getInt(), $scope)]);
+
+        $first = new TTemplateIndexedAccess('T', $offset('fn-a'), 'Foo');
+        $second = new TTemplateIndexedAccess('T', $offset('fn-b'), 'Foo');
+        $other_array = new TTemplateIndexedAccess('T', $offset('fn-a'), 'Bar');
+
+        $this->assertSame('T[K]', $first->getId());
+        $this->assertSame($first->getId(), $second->getId());
+        $this->assertNotSame($first->getKey(), $second->getKey());
+        $this->assertNotSame($first->getKey(), $other_array->getKey());
+        $this->assertCount(3, (new Union([$first, $second, $other_array]))->getAtomicTypes());
+    }
+
+    public function testTemplateIndexedAccessKeysTellOffsetsApart(): void
+    {
+        $access = static fn(Atomic $offset, Atomic ...$offsets): TTemplateIndexedAccess
+            => new TTemplateIndexedAccess('T', new Union([$offset, ...$offsets]), 'Foo');
+        $key_of = static fn(string $scope): TTemplateKeyOf
+            => new TTemplateKeyOf('K', $scope, new Union([new TTemplateParam('K', Type::getArray(), $scope)]));
+        $long = str_repeat('a', 90);
+
+        $distinct = [
+            $access(TLiteralString::make('a'), TLiteralString::make('b')),
+            $access(TLiteralString::make("a)|string(b")),
+            $access(TLiteralString::make("a),8:string(b")),
+            $access(new TString()),
+            $access(new TNonEmptyString()),
+            $access(TLiteralString::make($long . '1')),
+            $access(TLiteralString::make($long . '2')),
+            $access($key_of('fn-a')),
+            $access($key_of('fn-b')),
+        ];
+
+        $this->assertCount(count($distinct), (new Union($distinct))->getAtomicTypes());
+
+        $swapped = $access(TLiteralString::make('b'), TLiteralString::make('a'));
+
+        $this->assertSame($distinct[0]->getKey(), $swapped->getKey());
+        $this->assertTrue((new Union([$distinct[0]]))->equals(new Union([$swapped])));
     }
 
     public function testIdMustBeWrittenByADirectSubclass(): void

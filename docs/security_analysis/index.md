@@ -243,6 +243,22 @@ function search(DOMXPath $xpath): void {
 > **Tip:** In PCRE, `$` matches before a trailing newline as well as the end of the string — and a newline can split a
 > shell command. Add the `D` modifier or end the pattern with `\z` to forbid trailing newlines.
 
+A dot can make a `..` segment of a URL path (`url_path`), and so can `%` (`%2e%2e`). A pattern allowing dots still
+removes `url_path` when it allows no other characters than ASCII letters, digits, `_`, `~`, `-` and dots, and every
+match holds one of these other than a dot, outside any group: such a string is no `.` or `..` segment, nor makes one
+with what is put around it. A part cut out of it can be one, so a function cutting the string (`substr()`, `rtrim()`,
+the precision of `sprintf()`, ...) gives the taint back. `base64_encode()` returns no dot or `%`, so it removes
+`url_path` too:
+
+```php
+<?php
+$host = (string) $_GET['host'];
+if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
+    file_get_contents('https://api.example.com/sites/' . $host . '/stats'); // no issue
+    file_get_contents('https://api.example.com/sites/' . substr($host, 2) . '/stats'); // TaintedUrlPath
+}
+```
+
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
 trusts the check as long as the variable holding the URL isn't assigned again:
 
@@ -884,9 +900,9 @@ issue:
 | `url_path` | [TaintedUrlPath](../running_psalm/issues/TaintedUrlPath.md) | `.` or `..` segments in a URL path (including URL-encoded) |
 | `sleep` | [TaintedSleep](../running_psalm/issues/TaintedSleep.md) | Controlling wait durations (`sleep()`, cURL timeouts, ...; carried by numbers too) |
 | `llm_prompt` | [TaintedLlmPrompt](../running_psalm/issues/TaintedLlmPrompt.md) | Prompt injection into an LLM |
-| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
-| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
-| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()` |
+| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)), or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
+| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()`, or passing it to a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
 
 `user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
 of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`

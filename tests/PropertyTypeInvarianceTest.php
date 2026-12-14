@@ -13,6 +13,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_map;
 use function sort;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -728,6 +729,26 @@ final class PropertyTypeInvarianceTest extends TestCase
                     {
                         /** @var string */
                         protected $mightExist = "";
+                    }',
+                'error_message' => 'NonInvariantDocblockPropertyType',
+            ],
+            'variantClosurePropertiesDifferingAfterTheAbbreviationOfALongLiteral' => [
+                'code' => '<?php
+                    class ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '1\' */
+                        public Closure $f;
+
+                        public function __construct()
+                        {
+                            $this->f = fn(): string => \'' . str_repeat('a', 80) . '1\';
+                        }
+                    }
+
+                    final class ChildClass extends ParentClass
+                    {
+                        /** @var Closure(): \'' . str_repeat('a', 80) . '2\' */
+                        public Closure $f;
                     }',
                 'error_message' => 'NonInvariantDocblockPropertyType',
             ],

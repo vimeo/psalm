@@ -47,12 +47,11 @@ final class BreakAnalyzer
 
         $break_depth = $stmt->num instanceof PhpParser\Node\Scalar\Int_ ? $stmt->num->value : 1;
         [$target_index, $loops_between, $target_scope] = self::getJumpTarget($context, $break_depth);
-        $inner_break_types = $target_index >= 0 ? array_slice($context->break_types, $target_index + 1) : [];
         $targets_switch = $target_index >= 0 && $context->break_types[$target_index] === 'switch';
 
-        $leaving_switch = true;
-
         if ($loop_scope) {
+            $leaving_switch = true;
+
             if ($targets_switch && $loops_between === 0) {
                 $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_LEAVE_SWITCH;
             } else {
@@ -181,6 +180,7 @@ final class BreakAnalyzer
 
         if ($targets_switch) {
             $case_scope = $context->case_scope;
+            $inner_break_types = array_slice($context->break_types, $target_index + 1);
 
             foreach ($inner_break_types as $break_type) {
                 if ($break_type === 'switch') {
