@@ -3097,6 +3097,175 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'inferArgOfAClosureInAShape' => [
+                'code' => '<?php
+                    /** @param array{onSave: callable(int): void, label?: string, onLoad?: callable(string): void} $options */
+                    function configure(array $options): void
+                    {
+                        $options["onSave"](1);
+                    }
+
+                    configure([
+                        "label" => "a",
+                        "onLoad" => function ($name): void {
+                            /** @psalm-check-type-exact $name = string */;
+                            echo $name;
+                        },
+                        "onSave" => function ($id): void {
+                            /** @psalm-check-type-exact $id = int */;
+                            echo $id + 1;
+                        },
+                    ]);',
+            ],
+            'inferArgOfAClosureInAList' => [
+                'code' => '<?php
+                    /** @param list<callable(string): bool> $filters */
+                    function applyFilters(array $filters, string $value): bool
+                    {
+                        foreach ($filters as $filter) {
+                            if (!$filter($value)) {
+                                return false;
+                            }
+                        }
+
+                        return true;
+                    }
+
+                    applyFilters([fn($text) => $text !== "", fn($text) => strlen($text) < 10], "abc");',
+            ],
+            'inferArgOfAClosureInAnArrayGivenToAMethodOrAConstructor' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Events
+                    {
+                        /**
+                         * @param T $value
+                         * @param iterable<string, Closure(int): void> $listeners
+                         */
+                        public function __construct(public mixed $value, iterable $listeners)
+                        {
+                            foreach ($listeners as $listener) {
+                                $listener(1);
+                            }
+                        }
+
+                        /** @param array<string, Closure(T): void> $listeners */
+                        public function add(array $listeners): void
+                        {
+                            foreach ($listeners as $listener) {
+                                $listener($this->value);
+                            }
+                        }
+                    }
+
+                    $events = new Events("a", ["b" => function ($value): void {
+                        echo $value + 1;
+                    }]);
+                    $events->add(["c" => function ($value): void {
+                        echo strlen($value);
+                    }]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'inferArgOfAClosureInANestedArray' => [
+                'code' => '<?php
+                    /** @param array{events: array<string, list<callable(int): void>>} $options */
+                    function configure(array $options): void {}
+
+                    configure(["events" => ["save" => [function ($id): void {
+                        /** @psalm-check-type-exact $id = int */;
+                    }]]]);',
+            ],
+            'inferArgOfAClosureInAShapeByItsKey' => [
+                'code' => '<?php
+                    final class Options
+                    {
+                        public const ON_SAVE = "onSave";
+                    }
+
+                    /** @param array{onSave: callable(int): void, 5: callable(string): void, 6: callable(float): void} $options */
+                    function configure(array $options): void {}
+
+                    configure([
+                        Options::ON_SAVE => function ($id): void {
+                            /** @psalm-check-type-exact $id = int */;
+                        },
+                        "5" => function ($name): void {
+                            /** @psalm-check-type-exact $name = string */;
+                        },
+                        function ($price): void {
+                            /** @psalm-check-type-exact $price = float */;
+                        },
+                    ]);',
+            ],
+            'inferArgOfAClosureInAnArrayOfAUnion' => [
+                'code' => '<?php
+                    /** @param null|callable(int): void|array{cb: callable(int): void}|list<callable(string): void> $options */
+                    function configure($options): void {}
+
+                    configure(["cb" => function ($value): void {
+                        /** @psalm-check-type-exact $value = int */;
+                    }]);
+                    configure([function ($value): void {
+                        /** @psalm-check-type-exact $value = string */;
+                    }]);',
+            ],
+            'inferArgOfAClosureInAnArrayByAnotherArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @param list<callable(T): bool> $filters
+                     */
+                    function checkAfter($value, array $filters): void {}
+
+                    /**
+                     * @template T
+                     * @param list<callable(T): bool> $filters
+                     * @param T $value
+                     */
+                    function checkBefore(array $filters, $value): void {}
+
+                    /** @param array{a: string} $row */
+                    function check(array $row): void
+                    {
+                        checkAfter($row, [fn($value) => strlen($value["a"]) > 1]);
+                        checkBefore([fn($value) => strlen($value["a"]) > 1], $row);
+                    }',
+            ],
+            'closureInAnArrayCapturingByReferenceKeepsItsPlace' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param list<callable(T): void> $callbacks
+                     * @param T $value
+                     */
+                    function run(array $callbacks, $value): void {}
+
+                    run([function (int $_) use (&$count): void { $count = 1; }], isset($count) ? 1 : 2);',
+            ],
+            'closureInAnArrayKeepsItsDeclaredTypes' => [
+                'code' => '<?php
+                    /** @param list<callable(int): void> $callbacks */
+                    function run(array $callbacks): void {}
+
+                    run([
+                        function (int|string $value): void {
+                            /** @psalm-check-type-exact $value = int */;
+                        },
+                        /** @param int|string $value */
+                        function ($value): void {
+                            /** @psalm-check-type-exact $value = int|string */;
+                        },
+                        "a" => /** @param int|string $value */ function ($value): void {
+                            /** @psalm-check-type-exact $value = int|string */;
+                        },
+                    ]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument'],
+                'php_version' => '8.0',
+            ],
             'inferArgFromClassContextWithNamedArguments' => [
                 'code' => '<?php
                     final class Calc
@@ -8572,6 +8741,25 @@ final class CallableTest extends TestCase
                     $y = [$a_instance, "bar"];
                     foo($y);',
                 'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'closureInAnArrayWhoseKeyTheShapeDoesNotHaveHasNoInferredParam' => [
+                'code' => '<?php
+                    /** @param array{onSave: callable(int): void, ...} $options */
+                    function configure(array $options): void {}
+
+                    configure(["onSave" => "dechex", "other" => function ($id): void {}]);',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'closureInAnArrayUsingItsInferredParamWrongly' => [
+                'code' => '<?php
+                    /** @param array{onSave: callable(int): void} $options */
+                    function configure(array $options): void {}
+
+                    configure(["onSave" => function ($id): void {
+                        echo strlen($id);
+                    }]);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['MissingClosureParamType', 'MixedArgument'],
             ],
             'callableMissingOptionalMultipleParams' => [
                 'code' => '<?php
