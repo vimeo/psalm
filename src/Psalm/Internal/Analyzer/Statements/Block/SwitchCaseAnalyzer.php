@@ -13,6 +13,7 @@ use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssertionFinder;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
@@ -111,7 +112,7 @@ final class SwitchCaseAnalyzer
             $case_context->branch_point = (int) $stmt->getAttribute('startFilePos');
         }
 
-        $case_scope = $case_context->case_scope = new CaseScope($case_context);
+        $case_scope = $case_context->case_scope = new CaseScope($case_context, $stmt);
         $case_scope->outer_case_scope = $original_context->case_scope;
 
         // what the earlier cases said of a variable this case condition assigns is not true of the new value
@@ -542,7 +543,15 @@ final class SwitchCaseAnalyzer
             $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
         }
 
-        self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
+        self::addBreakVars(
+            $statements_analyzer,
+            $context,
+            $case_context,
+            $case_scope,
+            $switch_scope,
+            $case_exit_type,
+            $ends_unless_breaking,
+        );
 
         unset($case_scope->parent_context);
         unset($case_context->case_scope);
@@ -1124,6 +1133,7 @@ final class SwitchCaseAnalyzer
      * Augments the information with data from break statements
      */
     private static function addBreakVars(
+        StatementsAnalyzer $statements_analyzer,
         Context $context,
         Context $case_context,
         CaseScope $case_scope,
@@ -1169,9 +1179,12 @@ final class SwitchCaseAnalyzer
                         unset($switch_scope->new_vars_in_scope[$var_id]);
                         $switch_scope->unknown_offsets[$var_id] = true;
                     } else {
-                        $switch_scope->new_vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $switch_scope->new_vars_in_scope[$var_id] = IfAnalyzer::combineTypesOfNewVar(
+                            $statements_analyzer,
                             $case_scope->break_vars[$var_id],
                             $type,
+                            $var_id,
+                            $case_scope->switch,
                         );
                     }
                 } else {
@@ -1357,8 +1370,13 @@ final class SwitchCaseAnalyzer
                         unset($switch_scope->new_vars_in_scope[$new_var]);
                         $switch_scope->unknown_offsets[$new_var] = true;
                     } else {
-                        $switch_scope->new_vars_in_scope[$new_var] =
-                            Type::combineUnionTypes($case_context->vars_in_scope[$new_var], $type);
+                        $switch_scope->new_vars_in_scope[$new_var] = IfAnalyzer::combineTypesOfNewVar(
+                            $statements_analyzer,
+                            $case_context->vars_in_scope[$new_var],
+                            $type,
+                            $new_var,
+                            $case_context->case_scope?->switch,
+                        );
                     }
                 }
 

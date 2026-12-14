@@ -20,16 +20,14 @@ use function array_intersect_key;
 final class IfScope
 {
     /**
+     * The if statement, null for the condition of a ternary or the left operand of an `||`
+     */
+    public ?PhpParser\Node\Stmt\If_ $stmt = null;
+
+    /**
      * @var array<string, Union>|null
      */
     public ?array $new_vars = null;
-
-    /**
-     * The code of the branches whose types are in $new_vars
-     *
-     * @var list<PhpParser\Node>
-     */
-    public array $merged_branch_nodes = [];
 
     /**
      * Offsets some branches reaching the end know to be set and others not (e.g. by `isset()`): the type of the

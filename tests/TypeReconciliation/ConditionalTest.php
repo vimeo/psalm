@@ -7779,7 +7779,7 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
-            'mixedItemWrittenAtAnOffsetInIfStaysMixed' => [
+            'mixedItemWrittenAtAnOffsetInIfStaysUnioned' => [
                 'code' => '<?php
                     /** @var array<string, mixed> $c */
                     $c = [];
@@ -7790,7 +7790,127 @@ final class ConditionalTest extends TestCase
 
                     $after = $c["i"];',
                 'assertions' => [
+                    '$after===' => 'array{a: 1, ...<array-key, mixed>}|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemKnownNotEmptyInEveryBranchStaysNotEmpty' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $c */
+                    $c = [];
+
+                    if (is_array($c["i"]) && $c["i"]) {
+                        echo 1;
+                    } elseif (!$c["i"]) {
+                        exit;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => 'non-empty-mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemAssignedInTheConditionOfAnIfStaysUnioned' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $c */
+                    $c = [];
+
+                    if (rand(0, 1) && ($c["i"] = 5)) {
+                        echo 1;
+                    } elseif (is_string($c["i"])) {
+                        echo 2;
+                    } else {
+                        echo 3;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => '5|mixed|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemOfAnArrayAssignedInIfStaysUnioned' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $c */
+                    $c = [];
+
+                    if (is_string($c["i"])) {
+                        $c = ["i" => 5];
+                        echo $c["i"];
+                    } else {
+                        echo 1;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => '5|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemCheckedInASwitchStaysMixed' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $c */
+                    $c = [];
+
+                    switch (true) {
+                        case is_string($c["i"]):
+                            echo 1;
+                            break;
+                        case is_int($c["i"]):
+                            echo 2;
+                            break;
+                        default:
+                            echo 3;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
                     '$after===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemCheckedBeforeABreakStaysMixed' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $c */
+                    $c = [];
+
+                    switch (rand(0, 1)) {
+                        case 1:
+                            if (is_string($c["i"])) {
+                                echo 1;
+                                break;
+                            }
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            exit;
+                        default:
+                            exit;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemAssignedInASwitchCaseStaysUnioned' => [
+                'code' => '<?php
+                    /** @var array<string, mixed> $c */
+                    $c = [];
+
+                    switch (true) {
+                        case is_string($c["i"]):
+                            $c["i"] = 5;
+                            break;
+                        default:
+                            echo 2;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => '5|mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
@@ -7842,6 +7962,21 @@ final class ConditionalTest extends TestCase
                     $after = $c["i"];',
                 'assertions' => [
                     '$after===' => 'int<0, 9>|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'partlyMixedItemCheckedInIfKeepsItsOtherPart' => [
+                'code' => '<?php
+                    /** @var array<string, int|mixed> $c */
+                    $c = [];
+
+                    if (isset($c["i"]["a"])) {
+                        echo 1;
+                    }
+
+                    $after = $c["i"];',
+                'assertions' => [
+                    '$after===' => 'int|mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],

@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Issue\ContinueOutsideLoop;
@@ -205,12 +206,17 @@ final class BreakAnalyzer
             }
 
             foreach ($context->vars_in_scope as $var_id => $type) {
-                $case_scope->break_vars[$var_id] = Type::combineUnionTypes(
-                    $is_first_break || isset($case_scope->break_vars[$var_id])
-                        ? $type
-                        : $type->setPossiblyUndefined(true),
-                    $case_scope->break_vars[$var_id] ?? null,
-                );
+                $break_type = $case_scope->break_vars[$var_id] ?? null;
+
+                $case_scope->break_vars[$var_id] = $break_type !== null
+                    ? IfAnalyzer::combineTypesOfNewVar(
+                        $statements_analyzer,
+                        $type,
+                        $break_type,
+                        $var_id,
+                        $case_scope->switch,
+                    )
+                    : ($is_first_break ? $type : $type->setPossiblyUndefined(true));
             }
         }
 

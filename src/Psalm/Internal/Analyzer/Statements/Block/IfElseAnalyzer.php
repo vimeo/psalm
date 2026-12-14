@@ -86,6 +86,7 @@ final class IfElseAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         $if_scope = new IfScope();
+        $if_scope->stmt = $stmt;
 
         $parent_remove_vars_before_if = $context->parent_remove_vars;
         $pre_if_vars = $context->vars_in_scope;
