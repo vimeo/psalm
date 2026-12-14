@@ -21,6 +21,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -29,6 +30,7 @@ use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function is_int;
+use function is_numeric;
 
 use const PHP_INT_MIN;
 
@@ -95,7 +97,13 @@ final class UnaryPlusMinusAnalyzer
         bool &$may_overflow,
         array &$result_types,
     ): void {
-        if ($type_part instanceof TInt || $type_part instanceof TFloat) {
+        if ($type_part instanceof TLiteralString && is_numeric($type_part->value)) {
+            $number = $is_minus ? -$type_part->value : +$type_part->value;
+
+            $result_types[] = is_int($number)
+                ? new TLiteralInt($number, $type_part->from_docblock)
+                : new TLiteralFloat($number, $type_part->from_docblock);
+        } elseif ($type_part instanceof TInt || $type_part instanceof TFloat) {
             $result_types[] = $is_minus ? self::negate($type_part, $may_overflow) : $type_part;
         } elseif ($type_part instanceof TTemplateParam) {
             foreach ($type_part->as->getAtomicTypes() as $as_type_part) {
@@ -121,7 +129,7 @@ final class UnaryPlusMinusAnalyzer
      * @param bool $may_overflow set when the operand may be PHP_INT_MIN, whose negation is a float
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public static function negate(TInt|TFloat $type_part, bool &$may_overflow): TInt|TFloat
+    private static function negate(TInt|TFloat $type_part, bool &$may_overflow): TInt|TFloat
     {
         if ($type_part instanceof TLiteralInt) {
             /** @var int|float $value */

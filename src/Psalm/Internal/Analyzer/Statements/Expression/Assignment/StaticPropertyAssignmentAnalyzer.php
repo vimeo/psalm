@@ -201,11 +201,11 @@ final class StaticPropertyAssignmentAnalyzer
 
                 $source_analyzer = $statements_analyzer->getSource()->getSource();
 
-                $prop_name_name = $prop_name->name;
-
                 if ($source_analyzer instanceof ClassAnalyzer
                     && $fq_class_name === $source_analyzer->getFQCLN()
                 ) {
+                    $prop_name_name = $prop_name->name;
+
                     $source_analyzer->inferred_property_types[$prop_name_name] = Type::combineUnionTypes(
                         $assignment_value_type,
                         $source_analyzer->inferred_property_types[$prop_name_name] ?? null,
@@ -281,7 +281,11 @@ final class StaticPropertyAssignmentAnalyzer
 
             if ($var_id) {
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
-                $context->vars_in_scope[$var_id] = $assignment_value_type;
+                $context->vars_in_scope[$var_id] = InstancePropertyAssignmentAnalyzer::getStoredType(
+                    $codebase,
+                    $assignment_value_type,
+                    $class_storage->properties[$prop_name->name]->signature_type ?? null,
+                );
             }
         }
 

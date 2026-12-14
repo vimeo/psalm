@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -43,9 +44,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     }
 
                     /**
-                     * @return Closure
-                     *
-                     * @psalm-return Closure[impure]<T>(T):\\N\\T
+                     * @psalm-return \\Closure[impure]<T>(T):\\N\\T
                      */
                     function wrap(): \\Closure {
                         return make();
@@ -201,6 +200,22 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
             ],
+            'dontAddMissingReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo() { }',
+                'output' => '<?php
+                    function foo() { }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
             'addMissingVoidReturnType71' => [
                 'input' => '<?php
                     function foo() { }',
@@ -328,9 +343,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     namespace Foo;
 
                     /**
-                     * @return Closure
-                     *
-                     * @psalm-return Closure[pure](array &$_, array|int &...$_):bool
+                     * @psalm-return \Closure[pure](array &$_, array|int &...$_):bool
                      */
                     function foo(): \Closure {
                         return \array_multisort(...);
@@ -350,12 +363,129 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                     namespace Foo;
 
                     /**
-                     * @return Closure
-                     *
-                     * @psalm-return Closure[pure]<TKey of array-key, TValue>(array<TKey, TValue>...):array<TKey, TValue>
+                     * @psalm-return \Closure[pure]<TKey of array-key, TValue>(array<TKey, TValue>...):array<TKey, TValue>
                      */
                     function foo(): \Closure {
                         return \array_merge(...);
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeWritesTheClosureClassOfANamespace' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    function foo(bool $b) {
+                        return $b ? function (): void {} : null;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    /**
+                     * @return \Closure|null
+                     *
+                     * @psalm-return \Closure[pure]():void|null
+                     */
+                    function foo(bool $b) {
+                        return $b ? function (): void {} : null;
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeWritesAnImportedClosureClassAsImported' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    use Closure;
+
+                    function foo(bool $b) {
+                        return $b ? function (): void {} : null;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    use Closure;
+
+                    /**
+                     * @return Closure|null
+                     *
+                     * @psalm-return Closure[pure]():void|null
+                     */
+                    function foo(bool $b) {
+                        return $b ? function (): void {} : null;
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeWritesTheClosureClassOfTheGlobalNamespace' => [
+                'input' => '<?php
+                    function foo(bool $b) {
+                        return $b ? function (): void {} : null;
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return Closure|null
+                     *
+                     * @psalm-return Closure[pure]():void|null
+                     */
+                    function foo(bool $b) {
+                        return $b ? function (): void {} : null;
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+            ],
+            'addMissingReturnTypeOfACallableObjectWithASignature' => [
+                'input' => '<?php
+                    namespace Foo;
+
+                    final class A {}
+                    interface I {}
+
+                    /** @param callable(A):A|array $c */
+                    function foo($c) {
+                        if (!is_array($c)) {
+                            return $c;
+                        }
+                        return null;
+                    }
+
+                    /** @param I&callable(A):A $c */
+                    function bar($c) {
+                        return $c;
+                    }',
+                'output' => '<?php
+                    namespace Foo;
+
+                    final class A {}
+                    interface I {}
+
+                    /**
+                     * @param callable(A):A|array $c
+                     *
+                     * @return callable-object|callable-string|null
+                     *
+                     * @psalm-return callable-object(A):A|callable-string|null
+                     */
+                    function foo($c) {
+                        if (!is_array($c)) {
+                            return $c;
+                        }
+                        return null;
+                    }
+
+                    /**
+                     * @param I&callable(A):A $c
+                     *
+                     * @return I&callable-object
+                     *
+                     * @psalm-return I&(callable-object(A):A)
+                     */
+                    function bar($c) {
+                        return $c;
                     }',
                 'php_version' => '8.1',
                 'issues_to_fix' => ['MissingReturnType'],
@@ -697,7 +827,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      *
                      * @psalm-return list<list<Baz&Qux>>
                      */
-                    function foo(array $s) {
+                    function foo(array $s): array {
                         return $s;
                     }',
                 'php_version' => '8.1',
@@ -1791,11 +1921,11 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
             'returnIntOrFalse80' => [
                 'input' => '<?php
                     function a() {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'output' => '<?php
                     function a(): int|false {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
