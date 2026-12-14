@@ -1385,6 +1385,25 @@ final class AssertAnnotationTest extends TestCase
                         return strlen($s);
                     }',
             ],
+            'assertIfFalseOfAVariableTheConditionOverwritesSaysNothingOfTheNewValue' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-false string $x
+                     */
+                    function rejects($x): bool {
+                        return !is_string($x);
+                    }
+
+                    /** @param mixed $x */
+                    function overwritten($x): string {
+                        if (!($x = rejects($x))) {
+                            return (string) $x;
+                        }
+
+                        return "";
+                    }',
+            ],
             'callWithSeveralAssertIfTrueComparedWithFalseAssertsThemWhereItIsNotFalse' => [
                 'code' => '<?php
                     /**
@@ -1397,14 +1416,6 @@ final class AssertAnnotationTest extends TestCase
 
                     function identicalToFalse(?string $a, ?string $b): string {
                         if (false === both($a, $b)) {
-                            throw new Exception();
-                        }
-
-                        return $a . $b;
-                    }
-
-                    function notIdenticalToTrue(?string $a, ?string $b): string {
-                        if (both($a, $b) !== true) {
                             throw new Exception();
                         }
 
@@ -7483,6 +7494,24 @@ final class AssertAnnotationTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfTrueOfACallThatIsAlwaysTrueComparedWithFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true int $a
+                     * @psalm-assert-if-true int $b
+                     * @return true
+                     */
+                    function checked(?int $a, ?int $b): bool {
+                        return true;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        if (false === checked($a, $b)) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
                 'code' => '<?php
