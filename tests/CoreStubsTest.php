@@ -395,13 +395,13 @@ final class CoreStubsTest extends TestCase
             }
             ',
         ];
-        yield 'sprintf yields a string for possible empty string param' => [
+        yield 'sprintf yields an empty string for an empty string param' => [
             'code' => '<?php
 
             $a = sprintf("%s", "");
             ',
             'assertions' => [
-                '$a===' => 'string',
+                '$a===' => "''",
             ],
         ];
         yield 'sprintf accepts Stringable values' => [
@@ -797,6 +797,19 @@ final class CoreStubsTest extends TestCase
                 '$b===' => 'DOMDocument|null',
                 '$c===' => 'DOMDocument|null',
                 '$d===' => 'DOMDocument|null',
+            ],
+        ];
+        yield 'saveXML() of a whole document is not empty' => [
+            'code' => '<?php
+                $doc = new DOMDocument();
+                $whole = $doc->saveXML();
+                $withoutDeclaration = $doc->saveXML(null, LIBXML_NOXMLDECL);
+                $node = $doc->saveXML($doc->createTextNode(""));
+            ',
+            'assertions' => [
+                '$whole===' => 'false|non-empty-string',
+                '$withoutDeclaration===' => 'false|string',
+                '$node===' => 'false|string',
             ],
         ];
         yield 'ownerDocument of a node without a document is checked before it is used' => [
