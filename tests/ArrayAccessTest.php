@@ -13,6 +13,7 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_column;
 use function array_filter;
 use function array_keys;
 use function array_map;
@@ -535,6 +536,71 @@ final class ArrayAccessTest extends TestCase
         );
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testEnsureBothArrayOffsetsExistInADestructuringWithAMixedKey(): void
+    {
+        $this->assertBothOffsetIssuesInADestructuringWith(
+            '/**
+                 * @param array{known: int, ...<array-key, int>} $arr
+                 * @param mixed $key
+                 */
+                function f(array $arr, $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+    }
+
+    public function testEnsureBothArrayOffsetsExistInADestructuringWithAKeyOfATemplateWithoutABound(): void
+    {
+        $this->assertBothOffsetIssuesInADestructuringWith(
+            '/**
+                 * @template K
+                 * @param K $key
+                 * @param array{known: int, ...<array-key, int>} $arr
+                 */
+                function f(array $arr, $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+    }
+
+    public function testEnsureBothArrayOffsetsExistInADestructuringWithAStringOrIntKey(): void
+    {
+        $this->assertBothOffsetIssuesInADestructuringWith(
+            '/**
+                 * @param array{known: int, ...<array-key, int>} $arr
+                 */
+                function f(array $arr, string|int $key): int {
+                    [$key => $value] = $arr;
+
+                    return $value;
+                }',
+        );
+    }
+
+    private function assertBothOffsetIssuesInADestructuringWith(string $function): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $config = Config::getInstance();
+        $config->ensure_array_string_offsets_exist = true;
+        $config->ensure_array_int_offsets_exist = true;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php ' . $function);
+
+        $this->analyzeFile($file_path, new Context());
+
+        $types = array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type');
+        sort($types);
+
+        self::assertSame(['PossiblyUndefinedIntArrayOffset', 'PossiblyUndefinedStringArrayOffset'], $types);
     }
 
     public function testNoIssueWhenUsingArrayValuesOnNonEmptyArray(): void

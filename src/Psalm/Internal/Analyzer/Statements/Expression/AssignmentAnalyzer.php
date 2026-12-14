@@ -3000,7 +3000,10 @@ final class AssignmentAnalyzer
                 continue;
             }
 
-            $may_be_string = $may_be_string || $fallback_key instanceof TString || $fallback_key instanceof TArrayKey;
+            $may_be_string = $may_be_string
+                || $fallback_key instanceof TString
+                || $fallback_key instanceof TArrayKey
+                || $fallback_key instanceof TMixed;
             $may_be_int = $may_be_int || !$fallback_key instanceof TString;
         }
 
