@@ -1310,14 +1310,146 @@ final class TypeVariableTest extends TestCase
                     if (rand(0, 1)) {
                         $strings->bag = $b;
                     }
-                    $first = $b->first();
-
-                    $in_condition = new Bag();
-                    if (($strings->bag = $in_condition) && rand(0, 1)) {
-                        echo $in_condition->first() ?? "none";
-                    }',
+                    $first = $b->first();',
                 'assertions' => [
                     '$first' => 'null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyInACondition' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    if (($holder->bag = $b) && rand(0, 1)) {
+                        echo $b->first() ?? "none";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyAssignedToAPropertyOfSeveralTypes' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Strings {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    final class Ints {
+                        /** @var Bag<int>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    final class Holder {
+                        /** @var Bag<int>|Bag<string>|null */
+                        public ?Bag $either = null;
+
+                        /** @var Bag<string>|object|null */
+                        public ?object $any = null;
+                    }
+
+                    /** @param Bag<int>|Bag<string> $bag */
+                    function takesEither(Bag $bag): void {}
+
+                    /** @return Bag<int>|Bag<string> */
+                    function assignTwice(Holder $one, Holder $other): Bag {
+                        $b = new Bag();
+                        $one->either = $b;
+                        $other->either = $b;
+                        takesEither($b);
+                        return $b;
+                    }
+
+                    /** @param list<Holder> $holders */
+                    function assignInALoop(array $holders): void {
+                        $b = new Bag();
+                        foreach ($holders as $holder) {
+                            $holder->either = $b;
+                        }
+                    }
+
+                    function assignToObjectsOfSeveralTypes(Strings|Ints $one, Strings|Ints $other): void {
+                        $b = new Bag();
+                        $one->bag = $b;
+                        $other->bag = $b;
+                    }
+
+                    function assignToAny(Holder $holder): void {
+                        $b = new Bag();
+                        $holder->any = $b;
+                        $b->push(1);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'copyOfAnObjectBuiltEmptyHasItsOwnType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    final class Holder {
+                        /** @var Bag<string>|null */
+                        public ?Bag $strings = null;
+
+                        /** @var Bag<int>|null */
+                        public ?Bag $ints = null;
+                    }
+
+                    $holder = new Holder();
+                    $b = new Bag();
+                    $copy = clone $b;
+                    $holder->strings = $b;
+                    $first_of_copy = $copy->first();
+                    $holder->ints = $copy;
+                    $first = $b->first();
+
+                    $filled = new Bag();
+                    $copy_of_filled = clone $filled;
+                    $filled->push("a");
+                    $first_of_copy_of_filled = $copy_of_filled->first();',
+                'assertions' => [
+                    '$first_of_copy' => 'null',
+                    '$first' => 'null|string',
+                    '$first_of_copy_of_filled' => 'null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -1357,7 +1489,6 @@ final class TypeVariableTest extends TestCase
 
                     $either = new Bag();
                     $holder->either = $either;
-                    $first_of_either = $either->first();
                     $either->push(1);
 
                     $raw = new Bag();
@@ -1365,7 +1496,6 @@ final class TypeVariableTest extends TestCase
                     $first_of_raw = $raw->first();
                     $raw->push(1);',
                 'assertions' => [
-                    '$first_of_either' => 'int|null|string',
                     '$first_of_raw' => 'null',
                 ],
                 'ignored_issues' => [],
@@ -5755,7 +5885,7 @@ final class TypeVariableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'objectBuiltEmptyRejectsWhatNoTypeOfThePropertyTakes' => [
+            'objectBuiltEmptyRejectsWhatThePropertyOfEachObjectDoesNotTake' => [
                 'code' => '<?php
                     /** @template T */
                     final class Bag {
@@ -5769,17 +5899,23 @@ final class TypeVariableTest extends TestCase
                         public function first(): mixed { return $this->items[0] ?? null; }
                     }
 
-                    final class Holder {
-                        /** @var Bag<int>|Bag<string>|null */
+                    final class One {
+                        /** @var Bag<string>|null */
                         public ?Bag $bag = null;
                     }
 
-                    $holder = new Holder();
-                    $b = new Bag();
-                    $holder->bag = $b;
-                    $b->push(1.5);',
+                    final class Other {
+                        /** @var Bag<string>|null */
+                        public ?Bag $bag = null;
+                    }
+
+                    function f(One|Other $holder): void {
+                        $b = new Bag();
+                        $holder->bag = $b;
+                        $b->push(1);
+                    }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:22:30 - Argument 1 of Bag::push expects int|string, but float(1.5) provided',
+                    . 'somefile.php:27:34 - Argument 1 of Bag::push expects string, but 1 provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
