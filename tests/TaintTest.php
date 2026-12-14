@@ -29281,6 +29281,21 @@ final class TaintTest extends TestCase
                     echo render($_GET["names"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'mixedItemOnlyNarrowedInABranchKeepsItsTaints' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function render(array $c): void {
+                        if (is_string($c["name"])) {
+                            $c["name"] .= "!";
+                        } elseif (is_array($c["name"])) {
+                            $c["name"]["a"] = $_GET["a"];
+                        }
+
+                        /** @psalm-suppress MixedArrayAccess */
+                        echo (string) $c["name"]["a"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintPropertySetInSpecializedCallAndReadInAnother' => [
                 'code' => '<?php
                     final class Holder {

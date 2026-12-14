@@ -26,6 +26,7 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Type;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -601,6 +602,8 @@ final class IfAnalyzer
             }
         }
 
+        $if_scope->merged_branch_nodes = [...$if_scope->merged_branch_nodes, ...$branch_nodes];
+
         if ($if_scope->new_vars === null) {
             if ($update_new_vars) {
                 $if_scope->new_vars = array_diff_key($if_context->vars_in_scope, $outer_context->vars_in_scope);
@@ -615,11 +618,22 @@ final class IfAnalyzer
                     unset($if_scope->new_vars[$new_var]);
                     $if_scope->unknown_offsets[$new_var] = true;
                 } else {
-                    $if_scope->new_vars[$new_var] = Type::combineUnionTypes(
-                        $type,
-                        $if_context->vars_in_scope[$new_var],
-                        $codebase,
-                    );
+                    $new_type = Type::combineUnionTypes($type, $if_context->vars_in_scope[$new_var], $codebase);
+
+                    // an item first read by the condition, which the branches only narrowed
+                    if ($new_type->hasMixed()
+                        && !$new_type->isMixed()
+                        && !isset($if_scope->elseif_cond_assigned_var_ids[$new_var])
+                        && !self::mayAssignAsAWhole(
+                            $if_scope->merged_branch_nodes,
+                            $new_var,
+                            $statements_analyzer,
+                        )
+                    ) {
+                        $new_type = $new_type->setTypes([new TMixed()]);
+                    }
+
+                    $if_scope->new_vars[$new_var] = $new_type;
                 }
             }
         }

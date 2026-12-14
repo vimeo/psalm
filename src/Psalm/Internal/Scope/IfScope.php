@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scope;
 
+use PhpParser;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Clause;
@@ -22,6 +23,13 @@ final class IfScope
      * @var array<string, Union>|null
      */
     public ?array $new_vars = null;
+
+    /**
+     * The code of the branches whose types are in $new_vars
+     *
+     * @var list<PhpParser\Node>
+     */
+    public array $merged_branch_nodes = [];
 
     /**
      * Offsets some branches reaching the end know to be set and others not (e.g. by `isset()`): the type of the
