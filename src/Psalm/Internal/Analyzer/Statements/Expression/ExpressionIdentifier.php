@@ -359,7 +359,7 @@ final class ExpressionIdentifier
                     } else {
                         $offset = $stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch
                             ? self::getIdOfItemOffset($stmt, $stmt->dim, $this_class_name, $source)
-                            : self::getArithmeticOffsetKey($stmt->dim);
+                            : self::getArithmeticOffsetKey($stmt->dim, $source);
                     }
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                     $offset = self::getIdOfItemOffset($stmt, $stmt->dim, $this_class_name, $source);
@@ -368,7 +368,7 @@ final class ExpressionIdentifier
                     || $stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
                     || $stmt->dim instanceof PhpParser\Node\Expr\Cast
                 ) {
-                    $offset = self::getArithmeticOffsetKey($stmt->dim);
+                    $offset = self::getArithmeticOffsetKey($stmt->dim, $source);
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                 ) {
@@ -546,17 +546,24 @@ final class ExpressionIdentifier
     }
 
     /**
-     * A canonical key for an arithmetic offset expression, parenthesizing every operation
-     * so distinct expressions can never share a key: `$i + 1` becomes `($i+1)` and
-     * `($i + 1) * 2` becomes `(($i+1)*2)`. Null when the expression is not arithmetic over
-     * variables and integer literals: keys of impure or non-arithmetic expressions cannot
-     * be tracked soundly, so they keep no id, as before. Float literals are untracked
-     * because their lossy string representation can make distinct offsets share a key.
+     * A canonical key for an arithmetic or scalar-cast offset expression, parenthesizing
+     * every operation so distinct expressions can never share a key: `$i + 1` becomes
+     * `($i+1)`, `($i + 1) * 2` becomes `(($i+1)*2)`, and `(int) $b` becomes `((int)$b)`.
+     * Supports `(int)` and `(bool)` casts only when the operand type cannot be an array or
+     * object (since mutating an array element or object can change the cast result without
+     * reassigning the variable). `(string)` casts are excluded because `__toString()` may
+     * be impure, and `(float)` casts are excluded because float offsets are invalid.
+     * Null when the expression is not a supported arithmetic/cast expression over variables
+     * and integer literals: keys of impure or unsupported expressions cannot be tracked
+     * soundly, so they keep no id, as before. Float literals are untracked because their
+     * lossy string representation can make distinct offsets share a key.
      *
      * @psalm-capabilities read-props
      */
-    public static function getArithmeticOffsetKey(PhpParser\Node\Expr $expr): ?string
-    {
+    public static function getArithmeticOffsetKey(
+        PhpParser\Node\Expr $expr,
+        ?FileSource $source = null,
+    ): ?string {
         if ($expr instanceof PhpParser\Node\Scalar\Int_) {
             return (string) $expr->value;
         }
@@ -568,7 +575,7 @@ final class ExpressionIdentifier
         if ($expr instanceof PhpParser\Node\Expr\UnaryMinus
             || $expr instanceof PhpParser\Node\Expr\UnaryPlus
         ) {
-            $inner = self::getArithmeticOffsetKey($expr->expr);
+            $inner = self::getArithmeticOffsetKey($expr->expr, $source);
 
             if ($inner === null) {
                 return null;
@@ -581,21 +588,32 @@ final class ExpressionIdentifier
 
         if ($expr instanceof PhpParser\Node\Expr\Cast\Int_
             || $expr instanceof PhpParser\Node\Expr\Cast\Bool_
-            || $expr instanceof PhpParser\Node\Expr\Cast\Double
         ) {
-            $inner = self::getArithmeticOffsetKey($expr->expr);
+            if (!$source instanceof StatementsAnalyzer) {
+                return null;
+            }
+
+            $operand_type = $source->node_data->getType($expr->expr);
+
+            if ($operand_type === null
+                || $operand_type->hasArray()
+                || $operand_type->hasIterable()
+                || $operand_type->hasObjectType()
+                || $operand_type->hasMixed()
+                || $operand_type->hasTemplate()
+            ) {
+                return null;
+            }
+
+            $inner = self::getArithmeticOffsetKey($expr->expr, $source);
 
             if ($inner === null) {
                 return null;
             }
 
-            $casts = [
-                PhpParser\Node\Expr\Cast\Int_::class => 'int',
-                PhpParser\Node\Expr\Cast\Bool_::class => 'bool',
-                PhpParser\Node\Expr\Cast\Double::class => 'float',
-            ];
+            $cast = $expr instanceof PhpParser\Node\Expr\Cast\Int_ ? 'int' : 'bool';
 
-            return '((' . $casts[get_class($expr)] . ')' . $inner . ')';
+            return '((' . $cast . ')' . $inner . ')';
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus
@@ -605,8 +623,8 @@ final class ExpressionIdentifier
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Mod
             || $expr instanceof PhpParser\Node\Expr\BinaryOp\Pow
         ) {
-            $left = self::getArithmeticOffsetKey($expr->left);
-            $right = self::getArithmeticOffsetKey($expr->right);
+            $left = self::getArithmeticOffsetKey($expr->left, $source);
+            $right = self::getArithmeticOffsetKey($expr->right, $source);
 
             if ($left === null || $right === null) {
                 return null;
