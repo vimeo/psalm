@@ -301,12 +301,7 @@ final class ForeachAnalyzer
         }
 
         if ($value_type !== null) {
-            // Each iteration assigns the value even if the array offset was optional.
-            $value_type = $value_type->setProperties([
-                'by_ref' => $stmt->byRef,
-                'possibly_undefined' => false,
-                'possibly_undefined_from_try' => false,
-            ]);
+            $value_type = $value_type->setProperties(['by_ref' => $stmt->byRef]);
         } else {
             $value_type = new Union([new TMixed()], ['by_ref' => $stmt->byRef]);
         }
