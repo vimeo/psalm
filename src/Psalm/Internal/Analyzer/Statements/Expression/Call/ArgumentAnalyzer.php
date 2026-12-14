@@ -1308,8 +1308,6 @@ final class ArgumentAnalyzer
     ): void {
         $codebase = $statements_analyzer->getCodebase();
 
-        $input_type = self::getCallablePairOfScope($codebase, $input_type, $context->self);
-
         if ($param_type->hasUnconstrainedMixed()) {
             if ($codebase->infer_types_from_usage
                 && !$param_type->from_docblock
@@ -1578,7 +1576,9 @@ final class ArgumentAnalyzer
 
         $type_match_found = UnionTypeComparator::isContainedBy(
             $codebase,
-            $input_type,
+            $param_type->hasCallableType()
+                ? self::getCallablePairOfScope($codebase, $input_type, $context->self)
+                : $input_type,
             $param_type,
             true,
             !isset($param_type->getAtomicTypes()['true']),
