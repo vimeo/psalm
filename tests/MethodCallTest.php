@@ -1333,14 +1333,18 @@ final class MethodCallTest extends TestCase
             'aVariablePassedByReferenceToTwoTargetsIsLimitedToWhatEitherAllows' => [
                 'code' => '<?php
                     final class A {
+                        public int $kept = 0;
+
                         public function m(int &$x): void {
-                            $x = 1;
+                            $this->kept = &$x;
                         }
                     }
 
                     final class B {
+                        public int|string $kept = 0;
+
                         public function m(int|string &$x): void {
-                            $x = "a";
+                            $this->kept = &$x;
                         }
                     }
 
@@ -6657,14 +6661,18 @@ final class MethodCallTest extends TestCase
             'aVariablePassedByReferenceToTwoTargetsIsLimitedToTheTypesOfBoth' => [
                 'code' => '<?php
                     final class A {
+                        public int $kept = 0;
+
                         public function m(int &$x): void {
-                            $x = 1;
+                            $this->kept = &$x;
                         }
                     }
 
                     final class B {
+                        public int|string $kept = 0;
+
                         public function m(int|string &$x): void {
-                            $x = "a";
+                            $this->kept = &$x;
                         }
                     }
 
@@ -6674,21 +6682,25 @@ final class MethodCallTest extends TestCase
                         $x = 2.5;
                         return $x;
                     }',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:25 - Variable $x is limited to values of type int|string',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:25 - Variable $x is limited to values of type int|string',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
             'aVariablePassedByReferenceToATargetThatNeverReturnsIsNotLimitedByIt' => [
                 'code' => '<?php
                     final class A {
+                        public int $kept = 0;
+
                         public function m(int &$x): void {
-                            $x = 1;
+                            $this->kept = &$x;
                         }
                     }
 
                     final class B {
+                        public int|string $kept = 0;
+
                         public function m(int|string &$x): never {
-                            $x = "a";
+                            $this->kept = &$x;
                             exit;
                         }
                     }
@@ -6699,21 +6711,25 @@ final class MethodCallTest extends TestCase
                         $x = "b";
                         return $x;
                     }',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - Variable $x is limited to values of type int',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:22:25 - Variable $x is limited to values of type int',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
             'aVariablePassedByReferenceToAStaticTargetThatNeverReturnsIsNotLimitedByIt' => [
                 'code' => '<?php
                     final class A {
+                        public static int $kept = 0;
+
                         public static function m(int &$x): void {
-                            $x = 1;
+                            self::$kept = &$x;
                         }
                     }
 
                     final class B {
+                        public static int|string $kept = 0;
+
                         public static function m(int|string &$x): never {
-                            $x = "a";
+                            self::$kept = &$x;
                             exit;
                         }
                     }
@@ -6725,7 +6741,7 @@ final class MethodCallTest extends TestCase
                         $x = "b";
                         return $x;
                     }',
-                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:25 - Variable $x is limited to values of type int',
+                'error_message' => 'ReferenceConstraintViolation - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:25 - Variable $x is limited to values of type int',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
