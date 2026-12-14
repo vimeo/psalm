@@ -7948,20 +7948,24 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
-            'partlyMixedItemCheckedInIfKeepsItsOtherPart' => [
+            'mixedItemNotNullInTheOnlyBranchReachingTheEndStaysNotNull' => [
                 'code' => '<?php
-                    /** @var array<string, int|mixed> $c */
-                    $c = [];
-
-                    if (isset($c["i"]["a"])) {
-                        echo 1;
+                    final class Entry {
+                        public string $class = "";
                     }
 
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'int|mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
+                    /** @param array<string, mixed|null|Entry> $data */
+                    function f(array $data, string $name): void {
+                        if (rand(0, 1) || !isset($data[$name])) {
+                            return;
+                        } elseif (rand(0, 1)) {
+                            echo 1;
+                        }
+
+                        echo gettype($data[$name]->class);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedArgument'],
             ],
             'mixedItemCheckedInIfCanBeCheckedAgain' => [
                 'code' => '<?php

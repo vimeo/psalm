@@ -21,6 +21,13 @@ final class CaseScope
     public ?array $break_vars = null;
 
     /**
+     * The variables at each `break` out of the switch in the case, combined in $break_vars
+     *
+     * @var list<array<string, Union>>
+     */
+    public array $vars_at_breaks = [];
+
+    /**
      * The references where a break leaves the switch: one that a break rebound is not bound as before after it
      *
      * @var list<array<string, string>>
@@ -61,6 +68,7 @@ final class CaseScope
      */
     public function addBreak(Context $context): void
     {
+        $this->vars_at_breaks[] = $context->vars_in_scope;
         $this->vars_possibly_in_scope_at_breaks += $context->vars_possibly_in_scope;
 
         foreach ($context->parent_remove_vars as $var_id => $stamp) {

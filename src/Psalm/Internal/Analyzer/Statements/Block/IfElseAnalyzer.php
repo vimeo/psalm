@@ -39,6 +39,7 @@ use function array_filter;
 use function array_intersect;
 use function array_intersect_key;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_slice;
 use function array_unique;
@@ -360,8 +361,19 @@ final class IfElseAnalyzer
         }
 
         if ($if_scope->new_vars) {
+            $vars_at_ends = array_map(
+                static fn(Context $end_context): array => $end_context->vars_in_scope,
+                $if_scope->end_contexts,
+            );
+
             foreach ($if_scope->new_vars as $var_id => &$type) {
-                if (IfAnalyzer::isNarrowedMixedItem($statements_analyzer, $stmt, $var_id, $type)) {
+                if (IfAnalyzer::isNarrowedMixedItem(
+                    $statements_analyzer,
+                    $stmt,
+                    $var_id,
+                    $type,
+                    $vars_at_ends,
+                )) {
                     unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
                     continue;
                 }

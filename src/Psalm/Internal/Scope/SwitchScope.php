@@ -21,6 +21,13 @@ final class SwitchScope
     public ?array $new_vars_in_scope = null;
 
     /**
+     * The variables where each way out of a case reaches the code after the switch
+     *
+     * @var list<array<string, Union>>
+     */
+    public array $vars_at_ends = [];
+
+    /**
      * Offsets some cases reaching the end know to be set and others not (e.g. by `isset()`): the type of the
      * array tells as much
      *

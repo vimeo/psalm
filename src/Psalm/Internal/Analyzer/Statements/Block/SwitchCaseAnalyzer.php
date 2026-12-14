@@ -1135,6 +1135,8 @@ final class SwitchCaseAnalyzer
             return;
         }
 
+        $switch_scope->vars_at_ends = [...$switch_scope->vars_at_ends, ...$case_scope->vars_at_breaks];
+
         if ($switch_scope->possibly_redefined_vars === null) {
             $switch_scope->possibly_redefined_vars = array_intersect_key(
                 $case_scope->break_vars,
@@ -1299,6 +1301,7 @@ final class SwitchCaseAnalyzer
             }
         } else {
             $switch_scope->addWayOut($case_context->null_array_offsets_read);
+            $switch_scope->vars_at_ends[] = $case_context->vars_in_scope;
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 

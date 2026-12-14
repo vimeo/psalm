@@ -231,7 +231,13 @@ final class SwitchAnalyzer
             }
 
             foreach ($switch_scope->new_vars_in_scope ?? [] as $var_id => $type) {
-                if (IfAnalyzer::isNarrowedMixedItem($statements_analyzer, $stmt, $var_id, $type)) {
+                if (IfAnalyzer::isNarrowedMixedItem(
+                    $statements_analyzer,
+                    $stmt,
+                    $var_id,
+                    $type,
+                    $switch_scope->vars_at_ends,
+                )) {
                     unset($switch_scope->new_vars_in_scope[$var_id]);
                 }
             }
