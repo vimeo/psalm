@@ -677,6 +677,18 @@ final class ScalarTypeComparator
             return true;
         }
 
+        // a string may be numeric
+        if ($container_type_part instanceof TNumeric
+            && $input_type_part instanceof TString
+            && !$input_type_part instanceof TLiteralString
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
         if ($input_type_part instanceof TNumeric) {
             if ($container_type_part->isNumericType()) {
                 if ($atomic_comparison_result) {
