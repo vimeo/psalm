@@ -23,7 +23,6 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
-use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -36,7 +35,6 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
-use function assert;
 use function count;
 use function is_string;
 use function strtolower;
@@ -133,30 +131,37 @@ final class SimpleTypeInferer
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BooleanOr
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalAnd
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\LogicalOr
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Greater
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
             ) {
                 return Type::getBool();
             }
 
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
-                return null;
+            if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
+                return BinaryOpAnalyzer::getComparisonType(
+                    $stmt,
+                    self::infer(
+                        $codebase,
+                        $nodes,
+                        $stmt->left,
+                        $aliases,
+                        $file_source,
+                        $existing_class_constants,
+                        $fq_classlike_name,
+                    ),
+                    self::infer(
+                        $codebase,
+                        $nodes,
+                        $stmt->right,
+                        $aliases,
+                        $file_source,
+                        $existing_class_constants,
+                        $fq_classlike_name,
+                    ),
+                    $codebase->analysis_php_version_id,
+                );
             }
 
-            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
-                return new Union(
-                    [
-                        new TLiteralInt(-1),
-                        new TLiteralInt(0),
-                        new TLiteralInt(1),
-                    ],
-                );
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Coalesce) {
+                return null;
             }
 
             $stmt_left_type = self::infer(
@@ -414,22 +419,23 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
+            $class_name = $stmt->class instanceof PhpParser\Node\Name ? $stmt->class->toString() : null;
+
             if ($stmt->class instanceof PhpParser\Node\Name
                 && $stmt->name instanceof PhpParser\Node\Identifier
-                && $stmt->class->getParts() !== ['static']
-                && $stmt->class->getParts() !== ['parent']
-                && ($stmt->class->getParts() !== ['self'] || $fq_classlike_name !== null)
+                && $class_name !== 'static'
+                && $class_name !== 'parent'
+                && ($class_name !== 'self' || $fq_classlike_name !== null)
             ) {
                 if (isset($existing_class_constants[$stmt->name->name])
                     && $existing_class_constants[$stmt->name->name]->type
                 ) {
-                    if ($stmt->class->getParts() === ['self']) {
+                    if ($class_name === 'self') {
                         return $existing_class_constants[$stmt->name->name]->type;
                     }
                 }
 
-                if ($stmt->class->getParts() === ['self']) {
-                    assert($fq_classlike_name !== null);
+                if ($class_name === 'self') {
                     $const_fq_class_name = $fq_classlike_name;
                 } else {
                     $const_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
@@ -561,16 +567,19 @@ final class SimpleTypeInferer
                 return null;
             }
 
+            if ($type_to_invert->isMixed()) {
+                return Type::getMixed();
+            }
+
             $new_types = [];
             $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                if (($type_part instanceof TInt || $type_part instanceof TFloat)
-                    && $stmt instanceof PhpParser\Node\Expr\UnaryMinus
-                ) {
-                    $new_types []= UnaryPlusMinusAnalyzer::negate($type_part, $may_overflow);
-                } else {
-                    $new_types []= $type_part;
-                }
+                UnaryPlusMinusAnalyzer::addResultTypes(
+                    $type_part,
+                    $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
+                    $may_overflow,
+                    $new_types,
+                );
             }
 
             // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
