@@ -3955,6 +3955,55 @@ final class ArrayAccessTest extends TestCase
                         return $x["a"] ?? 0;
                     }',
             ],
+            'issetOfSeveralLiteralKeysOnAShapeOrArrayAccessDefinesTheOffset' => [
+                'code' => '<?php
+                    /** @var array{num?: int, track?: int}|ArrayAccess<string, int> $tags */
+                    $tags = $_GET["x"];
+                    /** @var "num"|"track" $key */
+                    $key = $_GET["y"];
+                    if (isset($tags[$key])) {
+                        $a = $tags[$key];
+                    } else {
+                        $a = 0;
+                    }
+
+                    $b = isset($tags[$key]) && $tags[$key] > 1;',
+                'assertions' => [
+                    '$a===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'coalesceOfSeveralLiteralKeysOnAShapeOrArrayAccessIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @var array{num?: int, track?: int}|ArrayAccess<string, int> $tags */
+                    $tags = $_GET["x"];
+                    /** @var "num"|"track" $key */
+                    $key = $_GET["y"];
+                    $a = $tags[$key] ?? 0;',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'issetOfSeveralLiteralKeysKeepsTheValueTypesOfAllObjects' => [
+                'code' => '<?php
+                    /** @var array{num?: int}|ArrayAccess<string, int>|ArrayObject<string, string> $tags */
+                    $tags = $_GET["x"];
+                    /** @var "num"|"track" $key */
+                    $key = $_GET["y"];
+                    if (isset($tags[$key])) {
+                        $a = $tags[$key];
+                    } else {
+                        $a = 0;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int|null|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'appendToASplDoublyLinkedList' => [
                 'code' => '<?php
                     /** @var SplDoublyLinkedList<int> $dll */
@@ -6146,6 +6195,38 @@ final class ArrayAccessTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'offsetOfSeveralLiteralKeysOnAShapeOrArrayAccessIsPossiblyUndefinedWhereIssetIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @param array{num?: int, track?: int}|ArrayAccess<string, int> $tags
+                     * @param "num"|"track" $key
+                     */
+                    function f(array|ArrayAccess $tags, string $key): void {
+                        if (!isset($tags[$key])) {
+                            $a = $tags[$key];
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'offsetOfSeveralLiteralKeysOnAShapeOrArrayAccessIsPossiblyUndefinedOutsideIsset' => [
+                'code' => '<?php
+                    /**
+                     * @param array{num?: int, track?: int}|ArrayAccess<string, int> $tags
+                     * @param "num"|"track" $key
+                     */
+                    function f(array|ArrayAccess $tags, string $key): void {
+                        if (isset($tags[$key])) {
+                            echo "set";
+                        }
+
+                        $a = $tags[$key];
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:30',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'unsetOfAnElementOfAnArrayAccessItemThatIsNotAnArrayIsStillReported' => [
                 'code' => '<?php
                     /** @param ArrayObject<string, int> $collection */
