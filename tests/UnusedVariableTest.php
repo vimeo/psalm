@@ -1483,6 +1483,54 @@ final class UnusedVariableTest extends TestCase
                         return -1;
                     }',
             ],
+            'variableABranchThatThrowsAssignsIsUsedInTheCatch' => [
+                'code' => '<?php
+                    function import(string $path): string
+                    {
+                        try {
+                            if (!is_file($path)) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+                'php_version' => '8.0',
+            ],
+            'variableABranchThatThrowsInANestedTryAssignsIsUsedInTheOuterCatch' => [
+                'code' => '<?php
+                    function risky(): void {
+                        if (rand(0, 1) === 1) {
+                            throw new LogicException();
+                        }
+                    }
+
+                    function load(string $name): void {
+                        try {
+                            if ($name !== "") {
+                                try {
+                                    if ($name === "get") {
+                                        $name = "other";
+                                        throw new RuntimeException();
+                                    }
+                                } catch (RuntimeException $e) {
+                                }
+
+                                risky();
+                                return;
+                            }
+                        } catch (LogicException $e) {
+                            echo $name;
+                        }
+                    }
+
+                    load((string) getmypid());',
+            ],
             'tryCatchWithUseInIf' => [
                 'code' => '<?php
                     function example_string() : string {
@@ -1787,6 +1835,31 @@ final class UnusedVariableTest extends TestCase
 
                     while (rand(0, 1)) {
                         foo(++$a);
+                    }',
+            ],
+            'incrementOfAStringReadsTheValueAssignedBefore' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next1(string $s) {
+                        $n = $s;
+                        $n++;
+                        return $n;
+                    }',
+            ],
+            'prefixIncrementOfAStringIsUsedThroughItsResult' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function printNext(string $s): void {
+                        $out = ++$s;
+                        echo $out;
+                    }
+
+                    /** @param numeric-string $s */
+                    function printNextAtOnce(string $s): void {
+                        echo ++$s;
                     }',
             ],
             'afterMethodExistsCheck' => [
@@ -2321,6 +2394,23 @@ final class UnusedVariableTest extends TestCase
                             echo $a;
                         }
                     }',
+            ],
+            'useVariableOverwrittenInTheCatchInsideFinally' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    $step = 0;
+                    try {
+                        mightThrow();
+                    } catch (Exception) {
+                        $step = 1;
+                        mightThrow();
+                        $step = 2;
+                    } finally {
+                        echo $step;
+                    }
+                    PHP,
             ],
             'usedVarInCatchAndAfter' => [
                 'code' => '<?php
@@ -3718,6 +3808,26 @@ final class UnusedVariableTest extends TestCase
                     echo $a;
                 ',
             ],
+            'referenceBoundInACaseIsUsedByAnotherCaseOfTheSwitchInALoop' => [ // #17046
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens, string $value): void {
+                        $state = "start";
+                        foreach ($tokens as $token) {
+                            switch ($state) {
+                                case "start":
+                                    $current = &$value;
+                                    $state = "next";
+                                    break;
+                                case "next":
+                                    echo $current, $token;
+                                    break;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable', 'MixedArgument'],
+            ],
             'referenceToAByRefParamReboundInAnIfIsUsedAfterIt' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $data */
@@ -4347,6 +4457,27 @@ final class UnusedVariableTest extends TestCase
                         $a++;
                     }',
                 'error_message' => 'UnusedVariable',
+            ],
+            'prefixIncrementOfAStringOnlyReturnedIsUnusedAsOfAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @param numeric-string $s
+                     * @return int|float
+                     */
+                    function next2(string $s) {
+                        return ++$s;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:34',
+            ],
+            'incrementOfAStringNeverReadIsUnused' => [
+                'code' => '<?php
+                    /** @param numeric-string $next */
+                    function previous(string $next): string {
+                        $previous = $next;
+                        $next++;
+                        return $previous;
+                    }',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
             ],
             'ifInBothBranchesWithoutReference' => [
                 'code' => '<?php

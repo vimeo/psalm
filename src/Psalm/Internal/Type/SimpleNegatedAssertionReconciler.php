@@ -21,12 +21,12 @@ use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\DoesNotHaveMethod;
 use Psalm\Storage\Assertion\Empty_;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\HasAtLeastCount;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
-use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -70,6 +70,7 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_push;
 use function assert;
 use function count;
@@ -199,27 +200,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion instanceof NotInArray) {
-            if (SimpleAssertionReconciler::getTypeInArray($codebase, $existing_var_type, $assertion->type) === null) {
-                if ($key && $code_location) {
-                    self::triggerIssueForImpossible(
-                        $existing_var_type,
-                        $existing_var_type->getId(),
-                        $key,
-                        $assertion,
-                        true,
-                        $negated,
-                        $code_location,
-                        $suppressed_issues,
-                    );
-                }
-
-                $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
-            }
-
-            return $existing_var_type;
-        }
-
         if ($assertion instanceof Falsy || $assertion instanceof Empty_) {
             return self::reconcileFalsyOrEmpty(
                 $assertion,
@@ -262,6 +242,28 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof DoesNotHaveExactCount) {
+            // a list has as many items as it has required ones or more: one more than that if it isn't that many
+            if (array_all(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
+                    && $atomic->is_list
+                    && $atomic->getMinCount() === $assertion->count
+                    && (count($atomic->properties) > $assertion->count || $atomic->fallback_params !== null),
+            )) {
+                return SimpleAssertionReconciler::reconcile(
+                    new HasAtLeastCount($assertion->count + 1),
+                    $codebase,
+                    $existing_var_type,
+                    $key,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $inside_loop,
+                    $file_path,
+                );
+            }
+
             return $existing_var_type;
         }
 
