@@ -128,6 +128,26 @@ final class CastTest extends TestCase
             ],
         ];
 
+        yield 'curlHandleToInt' => [
+            'code' => '<?php
+                function id(CurlHandle $handle): int {
+                    return (int) $handle;
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'curlMultiHandleToInt' => [
+            'code' => '<?php
+                $id = (int) curl_multi_init();',
+            'assertions' => [
+                '$id===' => 'int',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
         yield 'arithmeticOnDigitStringOutsideIntRangeIsFloat' => [
             'code' => '<?php
                 $a = "99999999999999999999" + 1;
