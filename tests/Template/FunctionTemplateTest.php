@@ -6889,6 +6889,18 @@ final class FunctionTemplateTest extends TestCase
                         return $first === $second;
                     }',
             ],
+            'templatesOfFloatOrBoolAndIntOrBoolShareBoolOnceIdentical' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of float|bool
+                     * @template TSecond of int|bool
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function boolIfSame($first, $second): ?bool {
+                        return $first === $second ? $first : null;
+                    }',
+            ],
             'templateBoundIsNarrowedByAnIdenticalValueOfTheOtherSide' => [
                 'code' => '<?php
                     /** @param positive-int $i */
@@ -9828,6 +9840,34 @@ final class FunctionTemplateTest extends TestCase
                         return $condition ? $first->name : "";
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'templatesIntersectedWithTwoFinalClassesCannotBeAssertedIdentical' => [
+                'code' => '<?php
+                    final class User {}
+                    final class Order {}
+
+                    /**
+                     * @template TExpected
+                     * @param TExpected $expected
+                     * @param mixed $actual
+                     * @psalm-assert =TExpected $actual
+                     */
+                    function assertSame($expected, $actual): void {
+                        if ($expected !== $actual) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template TFirst of User|Order
+                     * @template TSecond of User|Order
+                     * @param TFirst&User $first
+                     * @param TSecond&Order $second
+                     */
+                    function check($first, $second): void {
+                        assertSame($first, $second);
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'returnTemplateWithoutIntersectedArrayShape' => [
                 'code' => '<?php
