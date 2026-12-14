@@ -638,8 +638,13 @@ final class MethodCallAnalyzer extends CallAnalyzer
             array_any($lhs_types, UnionReceiverAssertions::hasSeveralBounds(...)),
         );
 
+        $targets_vars = CallTargetsVars::startCall($context, $call_count);
+
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
+                $targets_vars?->startTarget($context, $result->arguments_analyzed);
+                $arguments_analyzed_before = $result->arguments_analyzed;
+
                 $aside = $result->setAsideFoundMethods();
 
                 $union_receiver_assertions?->startReceiver();
@@ -707,6 +712,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // a correlated call's missing methods are reported once every receiver is known
                 $result->addBackFoundMethods($aside, $correlated_call);
 
+                $targets_vars?->endTarget(
+                    $context,
+                    $returns,
+                    !$arguments_analyzed_before && $result->arguments_analyzed,
+                );
+
                 if ($call_count > 1) {
                     if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
@@ -726,6 +737,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
             }
         }
+
+        $targets_vars?->endCall($context, $codebase);
 
         $union_receiver_assertions?->endCall($context, $codebase);
 
