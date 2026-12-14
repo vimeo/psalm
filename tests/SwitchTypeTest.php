@@ -758,6 +758,41 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'assignmentInCaseConditionAfterFallthroughAssigningUndefinedBefore' => [
+                'code' => '<?php
+                    function g(): string {
+                        return (string) random_int(0, 9);
+                    }
+
+                    function undefinedBefore(bool $a): void {
+                        switch (true) {
+                            case $a:
+                                $y = "a";
+                                // fallthrough
+                            case ($y = g()) !== "":
+                                echo $y;
+                                return;
+                        }
+                    }',
+            ],
+            'assignmentInCaseConditionAfterFallthroughAssigningNullBefore' => [
+                'code' => '<?php
+                    function g(): string {
+                        return (string) random_int(0, 9);
+                    }
+
+                    function nullBefore(bool $a): void {
+                        $x = null;
+                        switch (true) {
+                            case $a:
+                                $x = "a";
+                                // fallthrough
+                            case ($x = g()) !== "":
+                                echo strlen($x);
+                                return;
+                        }
+                    }',
+            ],
             'groupedCasesThatContinueOrBreakALoop' => [
                 'code' => '<?php
                     /** @param list<string> $l */
@@ -3995,6 +4030,24 @@ final class SwitchTypeTest extends TestCase
                             }
                         }
                         echo $q;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'assignmentInCaseConditionAfterFallthroughUndefinedOnFallthrough' => [
+                'code' => '<?php
+                    function g(): string {
+                        return (string) random_int(0, 9);
+                    }
+
+                    function undefinedOnFallthrough(bool $a): void {
+                        switch (true) {
+                            case $a:
+                                echo "a";
+                                // fallthrough
+                            case ($z = g()) !== "":
+                                echo $z;
+                                return;
+                        }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
