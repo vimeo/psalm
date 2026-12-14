@@ -4306,6 +4306,77 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'callableOffsetIsset' => [
+                'code' => '<?php
+                    function a(callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object|string */
+                        }
+
+                        if (isset($h[1])) {
+                            $y = $h[1];
+                            /** @psalm-check-type-exact $y = string */
+                        }
+
+                        if (!isset($h[0])) {
+                            return;
+                        }
+
+                        $z = $h[0];
+                        /** @psalm-check-type $z = non-empty-string|object */
+                    }
+
+                    function nullableCallable(?callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableOffsetCoalesce' => [
+                'code' => '<?php
+                    function b(callable $h): void {
+                        $x = $h[0] ?? null;
+                        /** @psalm-check-type-exact $x = null|object|string */
+
+                        $y = $h[1] ?? null;
+                        /** @psalm-check-type-exact $y = null|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableOffsetAssertion' => [
+                'code' => '<?php
+                    function c(callable $h): void {
+                        if (is_object($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object */
+                        } else {
+                            $y = $h[0];
+                            /** @psalm-check-type $y = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableTemplateOffsetIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $h
+                     */
+                    function d(callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type $x = non-empty-string|object */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
             'noLeakyClassType' => [
                 'code' => '<?php
                     class A {
@@ -6703,6 +6774,89 @@ final class ConditionalTest extends TestCase
                     }
                     ',
             ],
+            'intersectionWithAnObjectIsTruthyUnlessTheObjectMayBeFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param (T&Countable)|null $value
+                     */
+                    function object(mixed $value): void {
+                        if (!$value) {
+                            /** @psalm-check-type-exact $value = null */
+                            echo "null";
+                        }
+                    }
+
+                    /**
+                     * @template T of SimpleXMLElement
+                     * @param T&Countable $value
+                     */
+                    function boundedByXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&SimpleXMLElement&Countable $value
+                     */
+                    function intersectedWithXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }
+
+                    /** @param Countable&SimpleXMLElement $value */
+                    function countableXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'falsyObjectIntersectionWithTruthyTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param T&SimpleXMLElement $value
+                     */
+                    function xmlCount($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return count($value);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&SimpleXMLIterator $value
+                     */
+                    function emptyIterator($value): bool {
+                        return empty($value);
+                    }
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T&SimpleXMLElement $value
+                     * @return true
+                     */
+                    function truthyXml($value): bool {
+                        return (bool) $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'SimpleXMLElementNotAlwaysTruthy' => [
                 'code' => '<?php
                     $lilstring = "";
@@ -8182,6 +8336,23 @@ final class ConditionalTest extends TestCase
 
                         if (get_debug_type($x) === "int") {
                             /** @psalm-check-type-exact $x = int */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeOfAClassWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    namespace A;
+
+                    final class never {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|never $x): void {
+                        if (get_debug_type($x) === "A\\\\never") {
+                            $x->foo();
                         }
                     }',
                 'assertions' => [],

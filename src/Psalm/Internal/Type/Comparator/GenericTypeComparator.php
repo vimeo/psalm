@@ -284,6 +284,10 @@ final class GenericTypeComparator
                         && !$contravariant
                         && !$container_param->had_template
                     ) {
+                        foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
+                            $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
+                        }
+
                         $lower_bounds_before = count($param_comparison_result->type_variable_lower_bounds);
 
                         // Make sure types are basically the same
@@ -306,7 +310,10 @@ final class GenericTypeComparator
                                 ->from_invariant_argument_mirror = true;
                         }
 
-                        if (!$reverse_contained || $param_comparison_result->type_coerced) {
+                        if (!$reverse_contained
+                            || $param_comparison_result->type_coerced
+                            || !self::fitsLimitsOfCall($codebase, $container_param, $input_param)
+                        ) {
                             if ($container_param->hasStaticObject()
                                 && $input_param->isStaticObject()
                             ) {
@@ -429,6 +436,31 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether the type variable of a call can be widened to what an invariant param requires: a `callable(R)` given a
+     * `fn(Dog $d)` limits `R` to `Dog`
+     */
+    private static function fitsLimitsOfCall(Codebase $codebase, Union $required_type, Union $input_param): bool
+    {
+        $variable = $input_param->isSingleAtomic() ? $input_param->getSingleAtomic() : null;
+
+        if (!$variable instanceof TTypeVariable || !$variable->bounds?->from_call) {
+            return true;
+        }
+
+        foreach ($variable->bounds->upper_bounds as $limit) {
+            // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
+            if ($limit->from_constructor_argument
+                && !$limit->type->containsAnyLiteral()
+                && !UnionTypeComparator::isContainedBy($codebase, $required_type, $limit->type)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
