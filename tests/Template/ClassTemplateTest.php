@@ -51,6 +51,42 @@ final class ClassTemplateTest extends TestCase
         );
     }
 
+    public function testPossiblyNullReturnedForATemplateBoundedByObjectIsReportedLikeForAClass(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T of object */
+                final class Registry {
+                    /** @param array<string, T> $services */
+                    public function __construct(private array $services) {}
+
+                    /** @return T */
+                    public function get(string $name) {
+                        return $this->services[$name] ?? null;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['NullableReturnStatement', 9],
+                ['InvalidNullableReturnType', 7],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testImportAliasNamedLikeClassTemplateInDocblockMethodParamDefault(): void
     {
         Config::getInstance()->add_param_default_to_docblock_type = true;
@@ -3530,6 +3566,244 @@ final class ClassTemplateTest extends TestCase
                         return iterableToArray($t);
                     }',
             ],
+            'classTemplateInParamOfStaticMethodIsBoundByTheImplementingClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Collection
+                    {
+                        /**
+                         * @param list<T> $items
+                         * @return static
+                         */
+                        public static function from(array $items): static;
+                    }
+
+                    /** @implements Collection<int> */
+                    final class Ints implements Collection
+                    {
+                        public static function from(array $items): static { return new self(); }
+                    }
+
+                    Ints::from([1]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classTemplateInParamOfStaticMethodIsWhatTheChildExtendsItWith' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @param T $value */
+                        abstract public static function plain($value): void;
+                    }
+
+                    /** @extends Base<int> */
+                    final class Ints extends Base
+                    {
+                        /** @param int $value */
+                        public static function plain($value): void {}
+                    }
+
+                    /** @template T */
+                    trait Holder
+                    {
+                        /** @param T $value */
+                        abstract public static function hold($value): void;
+                    }
+
+                    final class IntHolder
+                    {
+                        /** @use Holder<int> */
+                        use Holder;
+
+                        /** @param int $value */
+                        public static function hold($value): void {}
+                    }
+
+                    Ints::plain(1);
+                    IntHolder::hold(1);',
+            ],
+            'classTemplateOfStaticMethodStaysTheTemplateInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @var T */
+                        public $value;
+
+                        /**
+                         * @param T $value
+                         * @return T
+                         */
+                        public static function id($value) { return $value; }
+
+                        /** @return T */
+                        abstract public static function make();
+
+                        /** @return T */
+                        public function fromInstance() { return self::id($this->value); }
+
+                        /** @return T */
+                        public static function fromSelf() { return self::id(self::make()); }
+
+                        /** @return T */
+                        public static function fromStatic() { return static::id(static::make()); }
+                    }',
+            ],
+            'staticCallNamingTheClassInsideItInfersItsTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(public $v) {}
+
+                        /**
+                         * @param T $v
+                         * @return self<T>
+                         */
+                        public static function of($v): self { return new self($v); }
+
+                        /**
+                         * @template U
+                         * @param callable(T): U $f
+                         * @return self<U>
+                         */
+                        public function map(callable $f): self {
+                            return Box::of($f($this->v));
+                        }
+
+                        /** @return self<string> */
+                        public function label(): self {
+                            return Box::of("label");
+                        }
+
+                        /** @return self<int> */
+                        public function five(): self {
+                            return box::of(5);
+                        }
+                    }
+
+                    $labelled = (new Box(1))->label();
+                    $mapped = (new Box(rand(1, 9)))->map(fn(int $i): string => str_repeat("a", $i));',
+                'assertions' => [
+                    '$labelled===' => 'Box<string>',
+                    '$mapped===' => 'Box<non-empty-string>',
+                ],
+                'ignored_issues' => ['InvalidClass'],
+                'php_version' => '8.0',
+            ],
+            'staticPropertyNamingAClassTemplateTakesTheBoundOfTheTemplate' => [
+                'code' => '<?php
+                    class Model {}
+
+                    /** @template TModel of Model */
+                    abstract class Factory
+                    {
+                        /** @var array<class-string, callable(self): class-string<TModel>> */
+                        protected static $resolvers = [];
+
+                        /** @var TModel|null */
+                        public static $last = null;
+
+                        /** @param callable(self): class-string<TModel> $callback */
+                        public static function guessUsing(callable $callback): void
+                        {
+                            static::$resolvers[static::class] = $callback;
+                        }
+                    }
+
+                    $last = Factory::$last;',
+                'assertions' => [
+                    '$last===' => 'Model|null',
+                ],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'classTemplateOfStaticMethodIsInferredFromTheArgumentsOfACallNamingTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box
+                    {
+                        /** @param T $value */
+                        public function __construct(public $value) {}
+
+                        /**
+                         * @param T $value
+                         * @return self<T>
+                         */
+                        public static function of($value): self { return new self($value); }
+
+                        /** @return T */
+                        public static function none() { throw new Exception(); }
+                    }
+
+                    $a = Box::of(5);
+                    $b = Box::none();',
+                'assertions' => [
+                    '$a===' => 'Box<5>',
+                    '$b===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'templateOfAStaticMethodNamedAsATemplateOfTheClassIsBoundByTheArgument' => [
+                'code' => '<?php
+                    trait Factory {
+                        /**
+                         * @template T of Type
+                         * @param T $type
+                         * @return T|Nullable<T>
+                         */
+                        public static function nullable(Type $type): Type {
+                            return $type;
+                        }
+                    }
+
+                    /** @template-covariant T */
+                    abstract class Type {
+                        use Factory;
+                    }
+
+                    /**
+                     * @template T of Type
+                     * @extends Type<T>
+                     */
+                    final class Nullable extends Type {
+                        public function inside(Str $s): Type {
+                            return Type::nullable($s);
+                        }
+                    }
+
+                    /** @extends Type<int> */
+                    final class Str extends Type {}
+
+                    $outside = Type::nullable(new Str());
+                    $inside = (new Nullable())->inside(new Str());',
+                'assertions' => [
+                    '$outside===' => 'Nullable<Str>|Str',
+                ],
+            ],
+            'classTemplateInAssertionOfStaticMethod' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Checker
+                    {
+                        /** @psalm-assert T $value */
+                        public static function check(mixed $value): void {}
+                    }
+
+                    /** @extends Checker<int> */
+                    final class IntChecker extends Checker {}
+
+                    /** @var mixed $m */
+                    $m = $GLOBALS["m"];
+                    IntChecker::check($m);',
+                'assertions' => [
+                    '$m===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'templateStaticWithParam' => [
                 'code' => '<?php
                     /**
@@ -5768,25 +6042,45 @@ final class ClassTemplateTest extends TestCase
 
                     takesInts(new SomeCollection([1, 2, 3]));',
             ],
-            'nullReturnAgainstTemplatedTypeSilent' => [
+            'nullReturnedForATemplateThatTakesNull' => [
                 'code' => '<?php
-                    /** @template T as array|object|string */
-                    class Cache9 {
-                        /** @var T|null */
-                        private $item = null;
-
+                    /**
+                     * @template T
+                     * @template TNullable of ?stdClass
+                     * @template TNested of T
+                     * @template TNestedNullable of TNullable
+                     */
+                    final class Cache {
                         /** @return T */
-                        public function getItem(bool $flag): array|object|string|null
-                        {
-                            if ($flag) {
-                                return null;
-                            }
-                            return $this->item;
+                        public function unbounded() {
+                            return null;
+                        }
+
+                        /** @return TNullable */
+                        public function nullable() {
+                            return null;
+                        }
+
+                        /** @return TNested */
+                        public function nested() {
+                            return null;
+                        }
+
+                        /** @return TNestedNullable */
+                        public function nestedNullable() {
+                            return null;
+                        }
+
+                        /** @return stdClass|T */
+                        public function inAUnion() {
+                            return null;
+                        }
+
+                        /** @return T&TNested */
+                        public function intersected() {
+                            return null;
                         }
                     }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'partialGenericTypeFillsTemplateDefaults' => [
                 'code' => '<?php
@@ -6022,6 +6316,19 @@ final class ClassTemplateTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'templateBoundedByItselfWithADefault' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> = Version */
+                    abstract class Repository {}
+
+                    function f(Repository $repository): void {}',
             ],
             'classTemplateDefaultUsingKeyOfAnEarlierTemplate' => [
                 'code' => '<?php
@@ -8302,6 +8609,42 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:34 - Argument 1 of type expects string, but callable[impure](State):(T:AlmostFooMap as mixed)&Foo provided',
             ],
+            'nullReturnedForATemplateWithANullableNativeReturnType' => [
+                'code' => '<?php
+                    /** @template T as array|object|string */
+                    class Cache9 {
+                        /** @var T|null */
+                        private $item = null;
+
+                        /** @return T */
+                        public function getItem(bool $flag): array|object|string|null
+                        {
+                            if ($flag) {
+                                return null;
+                            }
+                            return $this->item;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByObjectNotReturnedOnEveryPath' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Registry {
+                        /** @var T|null */
+                        private $service = null;
+
+                        /** @return T */
+                        public function get() {
+                            if ($this->service !== null) {
+                                return $this->service;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
             'templateWithNoReturn' => [
                 'code' => '<?php
                     /**
@@ -8605,18 +8948,70 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument',
             ],
-            'noClassTemplatesInStaticMethods' => [
+            'classTemplateInParamOfStaticMethodRejectsWhatTheImplementingClassDoesNotBindItTo' => [
                 'code' => '<?php
-                    /**
-                     * @template T
-                     */
-                    class C {
+                    /** @template T */
+                    interface Collection
+                    {
                         /**
-                         * @param T $t
+                         * @param list<T> $items
+                         * @return static
                          */
-                        public static function foo($t) : void {}
+                        public static function from(array $items): static;
+                    }
+
+                    /** @implements Collection<int> */
+                    final class Ints implements Collection
+                    {
+                        public static function from(array $items): static { return new self(); }
+                    }
+
+                    Ints::from(["a"]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32 - Argument 1 of Ints::from expects list<int>, but list',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'classTemplateInParamOfStaticMethodIsCheckedAgainstTheOverride' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @param T $value */
+                        abstract public static function plain($value): void;
+                    }
+
+                    /** @extends Base<int> */
+                    final class Strings extends Base
+                    {
+                        /** @param string $value */
+                        public static function plain($value): void {}
                     }',
-                'error_message' => 'UndefinedDocblockClass',
+                'error_message' => "ImplementedParamTypeMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:13:54 - Argument 1 of Strings::plain has wrong type 'string', expecting 'int' as defined",
+            ],
+            'classTemplateOfStaticMethodIsNotAnyValueInsideTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Box
+                    {
+                        /** @param T $value */
+                        public static function take($value): void {}
+
+                        public static function fill(): void
+                        {
+                            self::take(5);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:40 - Argument 1 of Box::take expects T:Box as mixed, but 5 provided',
+            ],
+            'classTemplateInTheTypeOfAStaticPropertyIsNotAllowed' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Registry
+                    {
+                        /** @var T|null */
+                        public static $last = null;
+                    }',
+                'error_message' => 'A class template cannot be used in the type of a static property',
             ],
             'newGenericBecomesPropertyTypeInvalidArg' => [
                 'code' => '<?php
@@ -9048,6 +9443,21 @@ final class ClassTemplateTest extends TestCase
                      */
                     abstract class Bad {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default string of template T is not within its bound int',
+            ],
+            'classTemplateDefaultOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> = Other */
+                    abstract class Repository {}',
+                'error_message' => 'The default Other of template T is not within its bound Comparable<Other',
             ],
             'classTemplateDefaultUsingLaterTemplate' => [
                 'code' => '<?php
