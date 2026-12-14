@@ -8624,6 +8624,15 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'firstClassStaticBuiltinMethodWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param callable(int):mixed $cb */
+                    function takes(callable $cb): void {}
+                    takes(DateTime::getLastErrors(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'firstClassFinalBuiltinMethodWithTooFewParameters' => [
                 'code' => '<?php
                     /** @param callable(int):mixed $cb */
