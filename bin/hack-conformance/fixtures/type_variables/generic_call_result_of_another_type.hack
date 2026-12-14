@@ -1,5 +1,5 @@
 //// expect: error
-//// psalm-error: IncompatibleTypeParameters
+//// psalm-error: InvalidReturnStatement
 //// note: the argument gives the type parameter of the call a value (string)
 ////       that the declared return type does not allow.
 

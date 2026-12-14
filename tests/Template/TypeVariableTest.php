@@ -3483,6 +3483,57 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultIsWidenedByTheNextCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /** @param Collection<int> $ids */
+                    function chained(Collection $ids): void
+                    {
+                        $ids->map(fn(int $id): string => "a" . $id)->add(5);
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int|string>
+                     */
+                    function widened(Collection $ids): Collection
+                    {
+                        $urls = $ids->map(fn(int $id): string => "a" . $id);
+                        $urls->add(5);
+
+                        return $urls;
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int>|Collection<string>
+                     */
+                    function oneOfTwo(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "a" . $id);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultWidenedToWhatTheCallbackTakes' => [
                 'code' => '<?php
                     class Animal {}
@@ -5537,8 +5588,39 @@ final class TypeVariableTest extends TestCase
                         /** @param T $item */
                         public function add(mixed $item): void { $this->items[] = $item; }
 
-                        /** @return T|null */
-                        public function first(): mixed { return $this->items[0] ?? null; }
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<int>
+                     */
+                    function ids(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $id): string => "a" . $id);
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:32 - The inferred type \'Collection<lowercase-string&non-falsy-string>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeThanTheParameter' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
 
                         /**
                          * @template R
@@ -5549,34 +5631,165 @@ final class TypeVariableTest extends TestCase
                         {
                             return new Collection(array_map($callback, $this->items));
                         }
+                    }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    /** @param Collection<int> $ids */
+                    function f(Collection $ids): void
+                    {
+                        takesInts($ids->map(fn(int $id): string => "a" . $id));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:35 - Argument 1 of takesInts expects Collection<int>, '
+                    . 'but Collection<lowercase-string&non-falsy-string> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeThanTheProperty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
 
                         /**
                          * @template R
-                         * @param R $value
-                         * @return self<R>
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
                          */
-                        public static function of(mixed $value): self { return new self([$value]); }
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
                     }
 
-                    class Animal {}
-                    final class Dog extends Animal { public function bark(): void {} }
+                    final class Ids {
+                        /** @param Collection<int> $ids */
+                        public function __construct(public Collection $ids) {}
+                    }
 
-                    /**
-                     * @template R
-                     * @param R $value
-                     * @return Collection<R>
-                     */
-                    function box(mixed $value): Collection { return new Collection([$value]); }
+                    function f(Ids $ids): void
+                    {
+                        $ids->ids = $ids->ids->map(fn(int $id): string => "a" . $id);
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:37 - $ids->ids with declared type \'Collection<int>\' cannot be '
+                    . 'assigned type \'Collection<lowercase-string&non-falsy-string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAParentTypeOfTheDeclaredOne' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
 
                     /**
                      * @param Collection<int> $ids
-                     * @return Collection<int>
+                     * @return Collection<Dog>
                      */
-                    function ids(Collection $ids): Collection
+                    function dogs(Collection $ids): Collection
                     {
-                        return $ids->map(fn(int $id): string => "/posts/" . $id);
+                        return $ids->map(fn(int $_): Animal => new Animal());
                     }',
-                'error_message' => 'IncompatibleTypeParameters',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:30:32 - The type \'Collection<Animal>\' is more general',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultOfAnotherTypeInAShape' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return array{ids: Collection<int>}
+                     */
+                    function ids(Collection $ids): array
+                    {
+                        return ["ids" => $ids->map(fn(int $id): bool => $id > 5)];
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:27:32 - The inferred type \'array{ids: Collection<bool>}\' does not match the declared return type '
+                    . '\'array{ids: Collection<int>}\' for ids' . "\n"
+                    . '  offset \'ids\' expects Collection<int>, Collection<bool> provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenAnotherTypeByALaterUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<string>
+                     */
+                    function urls(Collection $ids): Collection
+                    {
+                        $urls = $ids->map(fn(int $id): string => "a" . $id);
+                        $urls->add(5);
+
+                        return $urls;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:28:36 - Type 5 should be a subtype of string',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5834,8 +6047,8 @@ final class TypeVariableTest extends TestCase
 
                     /** @return Collection<object> */
                     function objects(): Collection { return box(new Dog()); }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:32:61 - Type object should be a subtype of Animal',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:32:61 - The inferred type \'Collection<Dog>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5878,8 +6091,8 @@ final class TypeVariableTest extends TestCase
 
                     /** @return Collection<Animal> */
                     function animals(): Collection { return tap(function (Dog $_): void {}, new Dog()); }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:38:61 - Type Animal should be a subtype of Dog',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:38:61 - The inferred type \'Collection<Dog>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -5968,8 +6181,8 @@ final class TypeVariableTest extends TestCase
 
                     /** @return Collection<object> */
                     function objects(): Collection { return tap(new Dog(), function (Animal $_): void {}); }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:38:61 - Type object should be a subtype of Animal',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:38:61 - The inferred type \'Collection<Dog>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -6014,8 +6227,8 @@ final class TypeVariableTest extends TestCase
 
                     /** @return Collection<Animal> */
                     function animals(): Collection { return (new Factory())->tap(new Dog(), function (Dog $_): void {}); }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:40:61 - Type Animal should be a subtype of Dog',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:61 - The inferred type \'Collection<Dog>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -6060,8 +6273,8 @@ final class TypeVariableTest extends TestCase
 
                     /** @return Collection<Animal> */
                     function animals(): Collection { return Factory::tap(new Dog(), function (Dog $_): void {}); }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:40:61 - Type Animal should be a subtype of Dog',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:40:61 - The inferred type \'Collection<Dog>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -6109,8 +6322,60 @@ final class TypeVariableTest extends TestCase
                     {
                         return tap(new Dog(), function (Animal $_): void {}, function (Dog $_): void {});
                     }',
-                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:42:32 - Type Animal should be a subtype of Dog',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:42:32 - The inferred type \'Collection<Dog>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultWiderThanACallbackThatTakesAUnionAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @template R
+                     * @param Collection<T> $_collection
+                     * @param R $value
+                     * @param callable(T|R): void $callback
+                     * @return Collection<R>
+                     */
+                    function tap(Collection $_collection, mixed $value, callable $callback): Collection
+                    {
+                        $callback($value);
+
+                        return new Collection([$value]);
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Animal>
+                     */
+                    function animals(Collection $ids): Collection
+                    {
+                        return tap($ids, new Dog(), function (int|Dog $_): void {});
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:45:32 - The inferred type \'Collection<Dog>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

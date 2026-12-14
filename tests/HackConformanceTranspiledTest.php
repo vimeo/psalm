@@ -1242,7 +1242,7 @@ final class HackConformanceTranspiledTest extends TestCase
                     function strings(): Coll {
                         return box("a");
                     }',
-                'error_message' => 'IncompatibleTypeParameters',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
@@ -1288,7 +1288,7 @@ final class HackConformanceTranspiledTest extends TestCase
                     function beings(): Coll {
                         return box(new Dog());
                     }',
-                'error_message' => 'IncompatibleTypeParameters',
+                'error_message' => 'InvalidReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],

@@ -65,9 +65,27 @@ function urls(Collection $ids): Collection {
  * @return Collection<int>
  */
 function wrong(Collection $ids): Collection {
-    return $ids->map(fn(int $id): string => '/posts/' . $id); // IncompatibleTypeParameters
+    return $ids->map(fn(int $id): string => '/posts/' . $id); // InvalidReturnStatement
+}
+
+/**
+ * @param Collection<int> $ids
+ * @return Collection<string>
+ */
+function wrongLater(Collection $ids): Collection {
+    $urls = $ids->map(fn(int $id): string => '/posts/' . $id);
+    $urls->add(5); // IncompatibleTypeParameters: Type 5 should be a subtype of string
+    return $urls;
+}
+
+/** @param Collection<int> $ids */
+function widened(Collection $ids): void {
+    $ids->map(fn(int $id): string => '/posts/' . $id)->add(5); // no issue
 }
 ```
+
+If what the call returned doesn't fit the type required of it, Psalm reports it there, as for any other value. The
+end of the function only checks what later uses add.
 
 An invariant argument (`@param Collection<R>`) or a `class-string<R>` pins the template instead, and so does a return
 type that only names it inside another type (`Collection<list<R>>`) or is

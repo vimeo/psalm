@@ -1,5 +1,5 @@
 //// expect: error
-//// psalm-error: IncompatibleTypeParameters
+//// psalm-error: InvalidReturnStatement
 //// note: the result can be widened, but not past the constraint of the template
 ////       of the function.
 

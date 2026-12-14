@@ -1072,6 +1072,7 @@ final class NewAnalyzer extends CallAnalyzer
      * @param non-empty-list<TemplateBound> $arg_bounds
      * @param bool $bound_through_class_string whether an argument binds the template through a
      *     `class-string<T>` position
+     * @param bool $from_call whether the template is one of a called function-like
      */
     public static function mintTypeVariable(
         StatementsAnalyzer $statements_analyzer,
@@ -1080,6 +1081,7 @@ final class NewAnalyzer extends CallAnalyzer
         ?TemplateBound $arg_upper_bound,
         Union $constraint,
         bool $bound_through_class_string,
+        bool $from_call = false,
     ): Union {
         $new_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
@@ -1112,7 +1114,7 @@ final class NewAnalyzer extends CallAnalyzer
                 null,
                 $new_location,
             );
-            $upper_bound->from_constructor_argument = !$arg_upper_bound->from_union_part;
+            $upper_bound->from_constructor_argument = $from_call || !$arg_upper_bound->from_union_part;
 
             $upper_bounds[] = $upper_bound;
         }
@@ -1137,7 +1139,7 @@ final class NewAnalyzer extends CallAnalyzer
             }
         }
 
-        $type_variable_bounds = new TypeVariableBounds($lower_bounds, $upper_bounds);
+        $type_variable_bounds = new TypeVariableBounds($lower_bounds, $upper_bounds, $from_call);
 
         $type_variable_name = $statements_analyzer->type_variable_tracker->addVariable($type_variable_bounds);
 
