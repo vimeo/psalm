@@ -34,6 +34,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\CallerStaticResolver;
+use Psalm\Internal\TypeVisitor\StaticConstantClassSetter;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
@@ -95,6 +96,35 @@ final class MethodCallReturnTypeFetcher
     {
         return $static_type instanceof TNamedObject
             && (!$static_type->is_static || self::isFinalReceiver($codebase, $static_type));
+    }
+
+    /**
+     * The return type of a method before its templates are bound: `static` stays as it is, but a `static::NAME` read in
+     * a class known exactly is its value
+     */
+    private static function expandBeforeBindingTemplates(
+        Codebase $codebase,
+        Union $return_type,
+        string $fq_class_name,
+        ?Atomic $static_type,
+        ?string $parent_class,
+        bool $final_receiver,
+    ): Union {
+        if ($static_type instanceof TNamedObject && $static_type->definite_class && !$static_type->is_static) {
+            (new StaticConstantClassSetter($static_type->value))->traverse($return_type);
+        }
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            $return_type,
+            $fq_class_name,
+            null,
+            $parent_class,
+            true,
+            false,
+            $final_receiver,
+            true,
+        );
     }
 
     /**
@@ -286,17 +316,13 @@ final class MethodCallReturnTypeFetcher
 
             if ($return_type_candidate) {
                 if ($template_result->lower_bounds) {
-                    $return_type_candidate = TypeExpander::expandUnion(
+                    $return_type_candidate = self::expandBeforeBindingTemplates(
                         $codebase,
                         $return_type_candidate,
                         $fq_class_name,
-                        // `static::NAME` is expanded here: its value is known where the class is
-                        $static_type instanceof TNamedObject && $static_type->definite_class ? $static_type : null,
+                        $static_type,
                         $class_storage->parent_class,
-                        true,
-                        false,
                         $final_receiver,
-                        true,
                     );
                 }
 

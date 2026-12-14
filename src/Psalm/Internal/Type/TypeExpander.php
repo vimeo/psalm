@@ -1866,7 +1866,8 @@ final class TypeExpander
         }
 
         $is_exact_class = $static_class_type instanceof TNamedObject
-            ? $static_class_type->definite_class
+            // `new static()` is of a definite class too, but not of a known one
+            ? $static_class_type->definite_class && !$static_class_type->is_static
             : $final && is_string($static_class_type);
 
         $static_class = match (true) {

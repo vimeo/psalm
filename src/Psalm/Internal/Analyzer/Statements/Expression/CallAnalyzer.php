@@ -2002,6 +2002,8 @@ abstract class CallAnalyzer
                         $is_static_final = $static_class_type instanceof TNamedObject && !$static_class_type->is_static;
 
                         // `static::NAME` is one unknown value of its type where a subclass may override the constant
+                        $is_unknown_value = false;
+
                         if (TypeExpander::hasLateStaticConstant(
                             $codebase,
                             $assertion_type,
@@ -2015,6 +2017,7 @@ abstract class CallAnalyzer
 
                             if ($assertion_rule instanceof IsType) {
                                 $assertion_rule = new IsIdentical($assertion_type_atomic);
+                                $is_unknown_value = isset($context->vars_in_scope[$assertion_var_id]);
                             }
                         }
 
@@ -2030,7 +2033,7 @@ abstract class CallAnalyzer
                             $is_static_final,
                         );
 
-                        if (count($assertion_type->getAtomicTypes()) === 1) {
+                        if (!$is_unknown_value && count($assertion_type->getAtomicTypes()) === 1) {
                             foreach ($assertion_type->getAtomicTypes() as $atomic_type) {
                                 if ($assertion_type_atomic instanceof TTemplateParam
                                     && $assertion_type_atomic->as->getId() === $atomic_type->getId()
