@@ -82,11 +82,19 @@ final class TypeVariableResolver extends MutableTypeVisitor
      * foreach item doesn't see what the loop body adds (the `knownLimit` cases
      * of TypeVariableTest).
      *
+     * @param ?bool $from_call resolve only the variables of the results of calls, or with false only the others
      * @psalm-external-mutation-free
      */
-    public static function resolveTopLevel(Union $type, ?Codebase $codebase): Union
+    public static function resolveTopLevel(Union $type, ?Codebase $codebase, ?bool $from_call = null): Union
     {
-        $resolved_types = self::resolveAtomics($type->getAtomicTypes(), $codebase, false, false, false);
+        $resolved_types = self::resolveAtomics(
+            $type->getAtomicTypes(),
+            $codebase,
+            false,
+            false,
+            false,
+            from_call: $from_call,
+        );
 
         if ($resolved_types === null) {
             return $type;
@@ -140,7 +148,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         foreach ($atomic_types as $atomic_type) {
             if (!$atomic_type instanceof TTypeVariable
                 || isset($unrolling[self::getUnrollingKey($atomic_type)])
-                || ($from_call !== null && $from_call !== ($atomic_type->bounds?->from_call ?? false))
+                || ($from_call !== null && $from_call !== ($atomic_type->bounds->from_call ?? false))
                 || ($only_never_bound && !$atomic_type->isNeverBound())
                 || ($keep_never_bound && $atomic_type->isNeverBound())
                 || ($resolved = $atomic_type->getResolvedType($codebase, $construction_site_only)) === null
