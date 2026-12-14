@@ -390,6 +390,46 @@ final class ArgTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'arrayKeyAndNumericForTheWholeIntAndStringTypes' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function takesIntOrString($x): void { echo $x; }
+
+                    /** @param int|float|string $x */
+                    function takesIntFloatOrString($x): void { echo $x; }
+
+                    /** @param int|float|numeric-string $x */
+                    function takesNumericParts($x): void { echo $x; }
+
+                    /**
+                     * @param array-key $k
+                     * @param numeric $n
+                     */
+                    function f($k, $n): void {
+                        takesIntOrString($k);
+                        takesIntFloatOrString($k);
+                        takesIntFloatOrString($n);
+                        takesNumericParts($n);
+                    }',
+            ],
+            'numericForAnArrayKeyOrAFloat' => [
+                'code' => '<?php
+                    /** @param array-key|float $x */
+                    function takesArrayKeyOrFloat($x): void { echo $x; }
+
+                    /** @param array-key|float|null $x */
+                    function takesArrayKeyFloatOrNull($x): void { echo (string) $x; }
+
+                    /** @param int|float|non-empty-string $x */
+                    function takesIntFloatOrNonEmptyString($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takesArrayKeyOrFloat($n);
+                        takesArrayKeyFloatOrNull($n);
+                        takesIntFloatOrNonEmptyString($n);
+                    }',
+            ],
             'unpackedShapeWithAnOptionalIntKeyPassesItsItemsByPosition' => [
                 'code' => '<?php
                     /** @return array{0: string, 1?: array<int, int>} */
@@ -1455,6 +1495,50 @@ final class ArgTest extends TestCase
                         userFunction(1, 2, ...$items);
                     }',
                 'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'arrayKeyForAnIntRangeOrAString' => [
+                'code' => '<?php
+                    /** @param positive-int|string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForAnIntOrANonEmptyString' => [
+                'code' => '<?php
+                    /** @param int|non-empty-string $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'arrayKeyForALiteralIntOrString' => [
+                'code' => '<?php
+                    /** @param 1|"a" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param array-key $k */
+                    function f($k): void {
+                        takes($k);
+                    }',
+                'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'numericForAnIntAFloatOrALiteralString' => [
+                'code' => '<?php
+                    /** @param int|float|"1" $x */
+                    function takes($x): void { echo $x; }
+
+                    /** @param numeric $n */
+                    function f($n): void {
+                        takes($n);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'unpackedShapeWithAnOptionalIntKeyIsCheckedByPosition' => [
                 'code' => '<?php

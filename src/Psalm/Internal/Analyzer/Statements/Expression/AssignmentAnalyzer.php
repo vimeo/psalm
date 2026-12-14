@@ -515,7 +515,10 @@ final class AssignmentAnalyzer
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
 
-        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign) {
+        // A foreach has already evaluated its iterable and supplied the type of the item.
+        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
+            && !$statements_analyzer->node_data->isEvaluated($base_assign_value)
+        ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
             $base_assign_value = $base_assign_value->expr;
@@ -3678,10 +3681,11 @@ final class AssignmentAnalyzer
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
 
-        // an iterable is destructured as the array and the Traversable it may be
-        if ($assign_value_type->hasIterable()) {
+        // an iterable is destructured as the array and the Traversable it may be, a callable as the string, the array
+        // and the object
+        if ($assign_value_type->hasIterable() || $assign_value_type->getCallableTypes()) {
             $assign_value_type = $assign_value_type->setTypes(
-                AtomicParts::splitIterables($assign_value_type->getAtomicTypes(), $codebase),
+                AtomicParts::splitIterablesAndCallables($assign_value_type->getAtomicTypes(), $codebase),
             );
         }
 

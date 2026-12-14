@@ -603,10 +603,10 @@ final class ArrayFunctionCallTest extends TestCase
                     array_multisort($a, SORT_DESC, $b);
                     array_multisort($c, $d);',
                 'assertions' => [
-                    '$a===' => "non-empty-list<'b'|int>",
-                    '$b===' => "non-empty-list<'x'|int>",
-                    '$c===' => "array{k: 'x', l: int}",
-                    '$d===' => "non-empty-array<'k'|int, 'x'|int>",
+                    '$a===' => "non-empty-list<'b'|int<0, max>>",
+                    '$b===' => "non-empty-list<'x'|int<0, max>>",
+                    '$c===' => "array{k: 'x', l: int<0, max>}",
+                    '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
                 ],
             ],
             'arrayMapClosureParamsOfSeveralArrays' => [
@@ -867,6 +867,17 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $values = array<string, string> */
                         /** @psalm-check-type-exact $nested = array<int, array<int, int>> */
                         /** @psalm-check-type-exact $shape = array{key: list{1, 2}} */
+                    }
+                    PHP,
+            ],
+            'arrayWalkWrittenInAnotherCaseKeepsTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $values */
+                    function visit(array $values): void {
+                        Array_Walk($values, static fn(string $value): string => trim($value));
+
+                        /** @psalm-check-type-exact $values = array<string, string> */
                     }
                     PHP,
             ],
@@ -2634,6 +2645,21 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [
                     '$a' => 'list<int>',
                 ],
+            ],
+            'arrayReverseOfAnArrayThatMayBeFalseOrNull' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_reverse($lines);
+                    /** @var array<string, int>|null $map */
+                    $b = array_reverse($map, true);
+                    /** @var list{int, string}|false $pair */
+                    $c = array_reverse($pair);',
+                'assertions' => [
+                    '$a===' => 'list<string>',
+                    '$b===' => 'array<string, int>',
+                    '$c===' => 'list{string, int}',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument', 'PossiblyNullArgument'],
             ],
             'arrayReverseDontPreserveKeyExplicitArg' => [
                 'code' => '<?php
@@ -4946,6 +4972,210 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => ['InvalidScalarArgument'],
                 'php_version' => '8.1',
             ],
+            'arraySliceOfListShape' => [
+                'code' => '<?php
+                    $l = ["a", "b", "c"];
+                    $tail = array_slice($l, 1);
+                    $head = array_slice($l, 0, 2);
+                    $null_length = array_slice($l, 1, null);
+                    $last = array_slice($l, -1);
+                    $without_last = array_slice($l, 0, -1);
+                    $before_start = array_slice($l, -5, 1);
+                    $too_long = array_slice($l, 2, 5);
+                    $past_end = array_slice($l, 3);
+                    $no_length = array_slice($l, 1, 0);',
+                'assertions' => [
+                    '$tail===' => "list{'b', 'c'}",
+                    '$head===' => "list{'a', 'b'}",
+                    '$null_length===' => "list{'b', 'c'}",
+                    '$last===' => "list{'c'}",
+                    '$without_last===' => "list{'a', 'b'}",
+                    '$before_start===' => "list{'a'}",
+                    '$too_long===' => "list{'c'}",
+                    '$past_end===' => 'array<never, never>',
+                    '$no_length===' => 'array<never, never>',
+                ],
+            ],
+            'arraySliceOfListShapePreservingKeys' => [
+                'code' => '<?php
+                    function takesBool(bool $preserve): void {
+                        $l = ["a", "b", "c"];
+                        $tail = array_slice($l, 1, null, true);
+                        /** @psalm-check-type-exact $tail = array{1: "b", 2: "c"} */;
+                        $head = array_slice($l, 0, 2, true);
+                        /** @psalm-check-type-exact $head = list{"a", "b"} */;
+                        $maybe_tail = array_slice($l, 1, null, $preserve);
+                        /** @psalm-check-type-exact $maybe_tail = array<int<0, 2>, "a"|"b"|"c"> */;
+                        $maybe_head = array_slice($l, 0, 2, $preserve);
+                        /** @psalm-check-type-exact $maybe_head = list{"a", "b"} */;
+                    }',
+            ],
+            'arraySliceOfListShapeNamedArguments' => [
+                'code' => '<?php
+                    $l = ["a", "b", "c"];
+                    $a = array_slice(length: 1, offset: 1, array: $l);
+                    $b = array_slice($l, 1, preserve_keys: true);',
+                'assertions' => [
+                    '$a===' => "list{'b'}",
+                    '$b===' => "array{1: 'b', 2: 'c'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arraySliceOfListShapeWithOptionalElements' => [
+                'code' => '<?php
+                    /** @param list{0: int, 1?: string, 2?: bool} $l */
+                    function f(array $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{0?: string, 1?: bool} */;
+                        $head = array_slice($l, 0, 2);
+                        /** @psalm-check-type-exact $head = list{0: int, 1?: string} */;
+                        $last = array_slice($l, -1);
+                        /** @psalm-check-type-exact $last = list<bool|int|string> */;
+                        $without_last = array_slice($l, 0, -1);
+                        /** @psalm-check-type-exact $without_last = list<bool|int|string> */;
+                    }',
+            ],
+            'arraySliceOfUnsealedListShape' => [
+                'code' => '<?php
+                    /** @param list{int, string, ...<bool>} $l */
+                    function f(array $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{string, ...<bool>} */;
+                        $head = array_slice($l, 0, 2);
+                        /** @psalm-check-type-exact $head = list{int, string} */;
+                        $longer = array_slice($l, 1, 2);
+                        /** @psalm-check-type-exact $longer = list{string, ...<bool>} */;
+                        $rest = array_slice($l, 2);
+                        /** @psalm-check-type-exact $rest = list<bool> */;
+                        $rest_with_keys = array_slice($l, 2, null, true);
+                        /** @psalm-check-type-exact $rest_with_keys = array<int<0, max>, bool> */;
+                        $last = array_slice($l, -1);
+                        /** @psalm-check-type-exact $last = list<bool|int|string> */;
+                    }',
+            ],
+            'arraySliceOfGenericList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param non-empty-list<int> $n
+                     */
+                    function f(array $l, array $n): void {
+                        $a = array_slice($l, 0, 2);
+                        /** @psalm-check-type-exact $a = list<int> */;
+                        $b = array_slice($n, 1);
+                        /** @psalm-check-type-exact $b = list<int> */;
+                        $c = array_slice($n, 0, 2);
+                        /** @psalm-check-type-exact $c = non-empty-list<int> */;
+                        $d = array_slice($n, 0, -1);
+                        /** @psalm-check-type-exact $d = list<int> */;
+                    }',
+            ],
+            'arraySliceOfUnionOfListShapes' => [
+                'code' => '<?php
+                    /** @param list{"a", int}|list{"b", string, bool} $l */
+                    function f(array $l): void {
+                        $last = array_slice($l, -1);
+                        /** @psalm-check-type-exact $last = list{bool|int} */;
+                    }',
+            ],
+            'arraySliceOfTemplatedListShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list{int, string}
+                     * @param T|list{bool, float} $l
+                     */
+                    function f(array $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{float|string} */;
+                    }',
+            ],
+            'arraySliceOfListShapeOrNotAnArray' => [
+                'code' => '<?php
+                    /** @param list{int, string}|false $l */
+                    function f(array|false $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{string} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+                'php_version' => '8.0',
+            ],
+            'arraySliceOfListShapeWithUnknownOffsetOrLength' => [
+                'code' => '<?php
+                    /** @param list<int> $rest */
+                    function f(int $i, ?int $length, array $rest): void {
+                        $l = ["a", "b"];
+                        $a = array_slice($l, $i);
+                        /** @psalm-check-type-exact $a = list<"a"|"b"> */;
+                        $b = array_slice($l, 1, $i);
+                        /** @psalm-check-type-exact $b = list<"a"|"b"> */;
+                        $c = array_slice($l, 1, $length);
+                        /** @psalm-check-type-exact $c = list<"a"|"b"> */;
+                        $d = array_slice($l, 1, ...$rest);
+                        /** @psalm-check-type-exact $d = list<"a"|"b"> */;
+                        $e = array_slice($l, 1, null, ...$rest);
+                        /** @psalm-check-type-exact $e = list<"a"|"b"> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+            ],
+            'arraySliceOfShapeDoesNotRelyOnTheOrderOfItsKeys' => [
+                'code' => '<?php
+                    $a = ["b" => 1, "a" => "x"];
+                    ksort($a);
+                    $b = array_slice($a, 0, 1);',
+                'assertions' => [
+                    '$b===' => "array<'a'|'b', 'x'|1>",
+                ],
+            ],
+            'arraySliceOfListShapeInLoop' => [
+                'code' => '<?php
+                    $queue = ["a", "b", "c"];
+                    $seen = [];
+                    while ($queue) {
+                        $seen[] = $queue[0];
+                        $queue = array_slice($queue, 1);
+                        if (rand(0, 1)) {
+                            $queue[] = "d";
+                        }
+                    }',
+                'assertions' => [
+                    '$seen' => 'non-empty-list<string>',
+                ],
+            ],
+            'arraySliceInConditionImpossibleInTheFirstPassOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function lastThree(array $ns): array {
+                        $k = [0];
+                        foreach ($ns as $n) {
+                            $k = [...array_slice($k, 0, 5), $n];
+                            if (count($k) > 3) {
+                                $k = array_slice($k, 1);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function lastTwo(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_slice($k, 1);
+                            }
+                        }
+                        return $k;
+                    }',
+            ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
                     /** @param string[] $arr */
@@ -5093,6 +5323,17 @@ final class ArrayFunctionCallTest extends TestCase
                     '$result' => 'array<array-key, mixed>',
                 ],
             ],
+            'arrayPadOfAnArrayThatMayBeFalse' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_pad($lines, 10, "");
+                    $b = array_pad($lines, 2, null);',
+                'assertions' => [
+                    '$a===' => 'list{string, string, string, string, string, string, string, string, string, string, ...<string>}',
+                    '$b===' => 'list{null|string, null|string, ...<string>}',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+            ],
             'arrayChunk' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int} $arr */
@@ -5132,6 +5373,18 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $e = list<non-empty-list<int>> */;
                         /** @psalm-check-type-exact $g = list<non-empty-array<string, int>> */;
                     }',
+            ],
+            'arrayChunkOfAnArrayThatMayBeFalseOrNull' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_chunk($lines, 2);
+                    /** @var non-empty-array<string, int>|null $map */
+                    $b = array_chunk($map, 2, true);',
+                'assertions' => [
+                    '$a===' => 'list<non-empty-list<string>>',
+                    '$b===' => 'non-empty-list<non-empty-array<string, int>>',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument', 'PossiblyNullArgument'],
             ],
             'arrayChunkPreservedKeys' => [
                 'code' => '<?php
