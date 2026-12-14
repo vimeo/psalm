@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -198,6 +199,22 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'php_version' => '7.0',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
+            ],
+            'dontAddMissingReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo() { }',
+                'output' => '<?php
+                    function foo() { }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'addMissingVoidReturnType71' => [
                 'input' => '<?php
@@ -810,7 +827,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      *
                      * @psalm-return list<list<Baz&Qux>>
                      */
-                    function foo(array $s) {
+                    function foo(array $s): array {
                         return $s;
                     }',
                 'php_version' => '8.1',
@@ -1904,11 +1921,11 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
             'returnIntOrFalse80' => [
                 'input' => '<?php
                     function a() {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'output' => '<?php
                     function a(): int|false {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
