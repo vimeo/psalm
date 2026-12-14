@@ -79,9 +79,13 @@ final class CaseScope
         $this->null_array_offsets_read_at_breaks = $this->null_array_offsets_read_at_breaks === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_breaks, $context->null_array_offsets_read);
-        $this->released_references_at_breaks = $this->released_references_at_breaks === null
+        // the finally may bind them back
+        $released_references = $context->finally_scope === $this->parent_context->finally_scope
             ? $context->released_references
-            : array_intersect_key($this->released_references_at_breaks, $context->released_references);
+            : [];
+        $this->released_references_at_breaks = $this->released_references_at_breaks === null
+            ? $released_references
+            : array_intersect_key($this->released_references_at_breaks, $released_references);
     }
 
     /**

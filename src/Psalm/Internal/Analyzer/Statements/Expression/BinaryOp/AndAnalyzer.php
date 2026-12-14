@@ -130,6 +130,7 @@ final class AndAnalyzer
 
         // the left side always runs, so the offsets it read are read after the expression too
         $context->null_array_offsets_read = $left_context->null_array_offsets_read;
+        $context->released_references = $left_context->released_references;
 
         $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
         $context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $left_referenced_var_ids);
@@ -321,6 +322,7 @@ final class AndAnalyzer
 
             // the body runs where both sides ran
             $if_body_context->null_array_offsets_read = $right_context->null_array_offsets_read;
+            $if_body_context->released_references = $right_context->released_references;
 
             $if_body_context->cond_referenced_var_ids = [
                 ...$if_body_context->cond_referenced_var_ids,
