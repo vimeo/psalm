@@ -359,11 +359,11 @@ final class ArrayFetchAnalyzer
             if ($stmt->dim
                 && $keyed_array_var_id !== null
                 && !$context->inside_isset
-                && $stmt_var_type->hasArray()
+                && ($stmt_var_type->hasArray() || $stmt_var_type->getCallableTypes())
             ) {
                 if ($context->inside_assignment) {
                     $can_store_result = true;
-                } else {
+                } elseif ($stmt_var_type->hasArray()) {
                     $array_type = $stmt_var_type->getArray();
 
                     if ($array_type instanceof TClassStringMap) {
@@ -377,6 +377,8 @@ final class ArrayFetchAnalyzer
                     if (!$array_value_type->isMixed()) {
                         $can_store_result = true;
                     }
+                } else {
+                    $can_store_result = true;
                 }
             }
 

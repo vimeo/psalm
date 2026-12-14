@@ -4306,6 +4306,77 @@ final class ConditionalTest extends TestCase
                         }
                     }',
             ],
+            'callableOffsetIsset' => [
+                'code' => '<?php
+                    function a(callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object|string */
+                        }
+
+                        if (isset($h[1])) {
+                            $y = $h[1];
+                            /** @psalm-check-type-exact $y = string */
+                        }
+
+                        if (!isset($h[0])) {
+                            return;
+                        }
+
+                        $z = $h[0];
+                        /** @psalm-check-type $z = non-empty-string|object */
+                    }
+
+                    function nullableCallable(?callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableOffsetCoalesce' => [
+                'code' => '<?php
+                    function b(callable $h): void {
+                        $x = $h[0] ?? null;
+                        /** @psalm-check-type-exact $x = null|object|string */
+
+                        $y = $h[1] ?? null;
+                        /** @psalm-check-type-exact $y = null|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableOffsetAssertion' => [
+                'code' => '<?php
+                    function c(callable $h): void {
+                        if (is_object($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object */
+                        } else {
+                            $y = $h[0];
+                            /** @psalm-check-type $y = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableTemplateOffsetIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $h
+                     */
+                    function d(callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type $x = non-empty-string|object */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
             'noLeakyClassType' => [
                 'code' => '<?php
                     class A {
