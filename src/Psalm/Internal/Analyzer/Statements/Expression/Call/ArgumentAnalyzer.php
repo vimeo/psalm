@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\Statements\TypeMismatch\TypeMismatchReporter;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -143,32 +144,6 @@ final class ArgumentAnalyzer
      */
     public const NON_VIRTUAL_CALL_ATTRIBUTE = 'nonVirtualCallArgument';
 
-    private const PHP_NATIVE_NON_PUBLIC_CB = [
-        ...ArgumentsAnalyzer::ARRAY_FILTERLIKE,
-        ...ArgumentsAnalyzer::ARRAY_USER_COMPARE,
-        'array_map',
-        'array_reduce',
-        'array_walk',
-        'array_walk_recursive',
-        'preg_replace_callback',
-        'preg_replace_callback_array',
-        'call_user_func',
-        'call_user_func_array',
-        'forward_static_call',
-        'forward_static_call_array',
-        'is_callable',
-        'ob_start',
-        'register_shutdown_function',
-        'register_tick_function',
-        'session_set_save_handler',
-        'set_error_handler',
-        'set_exception_handler',
-        'spl_autoload_register',
-        'spl_autoload_unregister',
-        'uasort',
-        'uksort',
-        'usort',
-    ];
     /**
      * @param  array<string, array<string, Union>> $class_generic_params
      */
@@ -1817,24 +1792,30 @@ final class ArgumentAnalyzer
 
     /**
      * Whether the function that calls the callback does not run in the scope of the class of the method
-     * (a native function outside of PHP_NATIVE_NON_PUBLIC_CB, or a function or method of another class),
-     * so only a public callback is reachable
+     * (a function or method of another user class, or a user function), so only a public callback is reachable.
+     * A native function or method calls it in the scope of its caller.
      *
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function isCalledOutsideOfTheClassScope(
+        Codebase $codebase,
         MethodIdentifier $potential_method_id,
         ?string $cased_method_id,
         ?MethodIdentifier $method_id,
         Context $context,
     ): bool {
-        return $potential_method_id->fq_class_name !== $context->self
-            || ($cased_method_id !== null
-                && !$method_id
-                && !in_array(strtolower($cased_method_id), self::PHP_NATIVE_NON_PUBLIC_CB, true))
-            || ($method_id
-                && $method_id->fq_class_name !== $context->self
-                && $method_id->fq_class_name !== 'Closure');
+        if ($potential_method_id->fq_class_name !== $context->self) {
+            return true;
+        }
+
+        if ($method_id) {
+            return $method_id->fq_class_name !== $context->self
+                && !InternalCallMapHandler::inCallMap(
+                    (string) ($codebase->methods->getDeclaringMethodId($method_id) ?? $method_id),
+                );
+        }
+
+        return $cased_method_id !== null && !InternalCallMapHandler::inCallMap($cased_method_id);
     }
 
     /**
@@ -1895,6 +1876,7 @@ final class ArgumentAnalyzer
                             && !$lhs_atomic->definite_class
                             && $lhs_atomic->value === $context->self))) {
                     if (self::isCalledOutsideOfTheClassScope(
+                        $codebase,
                         $potential_method_id,
                         $cased_method_id,
                         $method_id,
@@ -1923,6 +1905,7 @@ final class ArgumentAnalyzer
                 } elseif ($lhs->isSingleAtomic()) {
                     // a function calling the callback from the class of its method reaches the non-public ones
                     $non_public_reachable = !self::isCalledOutsideOfTheClassScope(
+                        $codebase,
                         $potential_method_id,
                         $cased_method_id,
                         $method_id,
