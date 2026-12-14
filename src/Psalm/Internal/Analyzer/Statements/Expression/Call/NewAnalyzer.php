@@ -2672,7 +2672,7 @@ final class NewAnalyzer extends CallAnalyzer
                     $generic_param_type = self::mintTypeVariable(
                         $statements_analyzer,
                         $stmt,
-                        $parent_lower_bounds,
+                        TemplateStandinTypeReplacer::getMostSpecificBounds($parent_lower_bounds, $codebase, true),
                         self::getTemplateBounds(
                             $fq_class_name,
                             $template_name,
