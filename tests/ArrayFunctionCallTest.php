@@ -609,6 +609,91 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
                 ],
             ],
+            'arrayMapOfAFirstClassCallableOfAFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+
+                    $values = array_map(array_values(...), $lists);
+                    $keys = array_map(array_keys(...), $lists);
+                    $first = array_map(array_key_first(...), $lists);
+
+                    $callable = array_values(...);
+                    $viaVariable = array_map($callable, $lists);',
+                'assertions' => [
+                    '$values===' => 'list<list<int>>',
+                    '$keys===' => 'list<list<string>>',
+                    '$first===' => 'list<null|string>',
+                    '$viaVariable===' => 'list<list<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfAUserFunctionWithAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return (T is non-empty-array ? non-empty-list<value-of<T>> : list<value-of<T>>)
+                     */
+                    function values(array $a): array {
+                        return array_values($a);
+                    }
+
+                    /** @var non-empty-list<int> $ne */
+                    $ne = $_GET["x"];
+                    /** @var list<int> $maybeEmpty */
+                    $maybeEmpty = $_GET["y"];
+
+                    $nonEmpty = array_map(values(...), [$ne]);
+                    $any = array_map(values(...), [$maybeEmpty]);',
+                'assertions' => [
+                    '$nonEmpty===' => 'list{non-empty-list<int>}',
+                    '$any===' => 'list{list<int>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAClosureLiteralReturningATypeComputedFromATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $arr
+                     * @param list<int> $ints
+                     * @return list<key-of<T>|null>
+                     */
+                    function f(array $arr, array $ints): array {
+                        return array_map(fn(int $_i) => array_key_first($arr), $ints);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfACamelCaseFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $arr
+                     * @return list<key-of<T>>
+                     */
+                    function keysWithSeparator(array $arr, string $separator = ""): array {
+                        return array_keys($arr);
+                    }
+
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+                    /** @var list<string> $separators */
+                    $separators = $_GET["y"];
+
+                    $one = array_map(keysWithSeparator(...), $lists);
+                    $two = array_map(keysWithSeparator(...), $lists, $separators);',
+                'assertions' => [
+                    '$one===' => 'list<list<string>>',
+                    '$two===' => 'list<list<string>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayMapClosureParamsOfSeveralArrays' => [
                 'code' => '<?php
                     /**
@@ -7819,6 +7904,17 @@ final class ArrayFunctionCallTest extends TestCase
                         return $r[8];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'arrayMapOfAFirstClassCallableOfAFunctionThatChangesNothingIsRedundant' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function f(array $list): array {
+                        return array_map(array_values(...), [$list]);
+                    }',
+                'error_message' => 'RedundantFunctionCall - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:42',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
