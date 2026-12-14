@@ -70,7 +70,9 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -79,6 +81,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_key_last;
 use function array_values;
 use function count;
 use function explode;
@@ -86,6 +89,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
+use function max;
 use function preg_match;
 use function preg_match_all;
 use function preg_quote;
@@ -359,6 +363,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $callmap_callable,
                     $stmt_type,
+                    $context,
                 );
 
                 // the keyed stores of a builtin without storage, like those of an extension not loaded
@@ -440,6 +445,73 @@ final class FunctionCallReturnTypeFetcher
                 $stmt_type,
             ),
         );
+    }
+
+    /**
+     * explode() returns at least two parts of a string that was found to contain the separator, unless its limit
+     * leaves some out
+     */
+    public static function getExplodedType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Union $stmt_type,
+        Context $context,
+    ): Union {
+        $args = ArgumentsAnalyzer::getCallMapArgs('explode', $stmt->getArgs());
+
+        if (!isset($args[0], $args[1]) || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return $stmt_type;
+        }
+
+        $string_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+        // an object may be cast to another string each time
+        if ($string_type === null || !$string_type->isString()) {
+            return $stmt_type;
+        }
+
+        if (isset($args[2])) {
+            $limit_type = $statements_analyzer->node_data->getType($args[2]->value);
+
+            foreach ($limit_type?->getAtomicTypes() ?? [null] as $limit) {
+                if (!($limit instanceof TLiteralInt && $limit->value >= 2)
+                    && !($limit instanceof TIntRange && $limit->min_bound >= 2)
+                ) {
+                    return $stmt_type;
+                }
+            }
+        }
+
+        $fq_class_name = $statements_analyzer->getFQCLN();
+        $string_id = ExpressionIdentifier::getExtendedVarId($args[1]->value, $fq_class_name, $statements_analyzer);
+        $comparand = ExpressionIdentifier::getContainedComparand(
+            $args[0]->value,
+            $fq_class_name,
+            $statements_analyzer,
+        );
+
+        if ($string_id === null || $comparand === null || !$context->containsNeedle($string_id, $comparand)) {
+            return $stmt_type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($stmt_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray && $atomic_type->is_list) {
+                $second_part = $atomic_type->properties[1] ?? $atomic_type->fallback_params[1] ?? null;
+
+                if ($second_part !== null && isset($atomic_type->properties[0])) {
+                    $atomic_type = $atomic_type->setProperties([
+                        0 => $atomic_type->properties[0]->setPossiblyUndefined(false),
+                        1 => $second_part->setPossiblyUndefined(false),
+                    ] + $atomic_type->properties);
+                }
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $stmt_type->setTypes($atomic_types);
     }
 
     // functions whose false return stays reported with ignoreInternalFunctionFalseReturn
@@ -891,7 +963,10 @@ final class FunctionCallReturnTypeFetcher
             }
 
             // the variable may hold what the parameter was given
-            if (!isset($var_type->parent_nodes[DataFlowNode::getForAssignment($var_id, $param->location)->id])) {
+            if (!DataFlowNode::mayHoldValueOf(
+                $var_type->parent_nodes,
+                DataFlowNode::getForAssignment($var_id, $param->location),
+            )) {
                 continue;
             }
 
@@ -1388,8 +1463,14 @@ final class FunctionCallReturnTypeFetcher
 
                 $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+                $takes_objects_and_others = ArgumentAnalyzer::mayTakeObjectsAndOthers($param);
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath($parent_node, $param_node, 'arg');
+
+                    if ($takes_objects_and_others) {
+                        $graph->addArgument($parent_node, $param_node, ArgumentAnalyzer::mayBeObject($arg_type));
+                    }
                 }
             }
         }
@@ -2082,6 +2163,7 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
         Union &$stmt_type,
+        Context $context,
     ): void {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
             return;
@@ -2122,11 +2204,27 @@ final class FunctionCallReturnTypeFetcher
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
+        $last_param = $params !== [] ? $params[array_key_last($params)] : null;
         foreach ($flows as $offset => $path_type) {
+            $param = $params[$offset] ?? ($last_param && $last_param->is_variadic ? $last_param : null);
             foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_offset]->value);
                 if ($arg_type === null) {
                     continue;
+                }
+
+                if ($args[$arg_offset]->unpack && $param !== null) {
+                    $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
+                        $statements_analyzer,
+                        $args[$arg_offset]->value,
+                        $arg_type,
+                        $param,
+                        max(0, $offset - $arg_offset),
+                        $context,
+                    );
+                    if ($arg_type === null) {
+                        continue;
+                    }
                 }
 
                 $arg_path_type = $call_path_type ?? $path_type;

@@ -1353,6 +1353,272 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableCheckOfThisInAParentConstructorOfAFinalClass' => [
+                'code' => '<?php
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            if (is_callable($this)) {
+                                $this->result = get_debug_type($this());
+                            }
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function size(): int {
+                            return $this->size;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableCheckOfThisInAParentConstructorOfAFinalClassThatReturnsEarly' => [
+                'code' => '<?php
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            if (!is_callable($this)) {
+                                return;
+                            }
+
+                            $this->result = get_debug_type($this()) . $this->result;
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function size(): int {
+                            return $this->size;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableCheckOfThisRepeatedInAParentConstructorOfAFinalClass' => [
+                'code' => '<?php
+                    class Command {
+                        public int $result = 0;
+
+                        public function __construct() {
+                            if (is_callable($this)) {
+                                $this->result = 1;
+                            }
+
+                            echo "between";
+
+                            if (is_callable($this)) {
+                                $this->result++;
+                            }
+
+                            $this->result += match (true) {
+                                is_callable($this) => 1,
+                                default => 2,
+                            };
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        public int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'switchOnACallableCheckOfThisInAParentConstructorOfAFinalClass' => [
+                'code' => '<?php
+                    class Command {
+                        public int $result = 0;
+
+                        public function __construct() {
+                            switch (true) {
+                                case is_callable($this):
+                                    $result = 1;
+                                    break;
+                                default:
+                                    $result = 3;
+                            }
+
+                            $this->result = $result;
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        public int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+                    }',
+            ],
+            'valueOfTheBranchAFinalClassNeverReachesInAParentConstructor' => [
+                'code' => '<?php
+                    class Command {
+                        public int $result = 0;
+
+                        public function __construct() {
+                            $count = is_callable($this) ? 1 : null;
+
+                            if ($count !== null) {
+                                echo $count;
+                            }
+
+                            if (is_callable($this)) {
+                                $size = 1;
+                            } else {
+                                $size = "2";
+                            }
+
+                            $this->result = strlen((string) $size);
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        public int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+                    }',
+            ],
+            'callableCheckOfThisInAMethodCalledByAParentConstructorOfAFinalClass' => [
+                'code' => '<?php
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->result = is_callable($this) ? get_debug_type($this()) : $this->result;
+                        }
+                    }
+
+                    final class Plain extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function size(): int {
+                            return $this->size;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableCheckOfThisInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if (is_callable($this)) {
+                                $this->result = get_debug_type($this());
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callableThenInstanceofCheckOfThisInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if (is_callable($this) && $this instanceof HasName) {
+                                $this->result = $this->name() . get_debug_type($this()) . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'negatedCallableCheckOfThisInATraitUsedByAnInvokableClass' => [
+                'code' => '<?php
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if (!is_callable($this)) {
+                                $this->result = "not callable" . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+
+                        public function __invoke(): void {}
+                    }',
+            ],
+            'negatedCallableCheckOfThisInAParentConstructorOfAnInvokableClass' => [
+                'code' => '<?php
+                    class Command {
+                        public string $result = "none";
+
+                        public function __construct() {
+                            if (!is_callable($this)) {
+                                $this->result = "not callable" . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Invokable extends Command {
+                        private int $size;
+
+                        public function __construct(int $size) {
+                            parent::__construct();
+                            $this->size = $size;
+                        }
+
+                        public function __invoke(): int {
+                            return $this->size;
+                        }
+                    }',
+            ],
             'callableCanBeIdenticalToAnInterfaceOrANonFinalClass' => [
                 'code' => '<?php
                     interface Handler {}
@@ -4698,6 +4964,27 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'firstClassBuiltinWithOptionalCallableParameter' => [
+                'code' => '<?php
+                    /** @param callable(string, string=):bool $cb */
+                    function takes(callable $cb): void {}
+                    takes(str_contains(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallablesAcceptingExtraArguments' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string):mixed $cb */
+                    function takes(callable $cb): void {}
+                    function positive(int $n): bool { return $n > 0; }
+                    takes(positive(...));
+                    takes(static fn(int $n): bool => $n > 0);
+                    takes(var_dump(...));',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nativeFunctionWithSeveralSignaturesNamedByAStringFitsEachTime' => [
                 'code' => '<?php
                     /** @param callable(string, array<string, string>):string $c */
@@ -4728,6 +5015,30 @@ final class CallableTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'callableShapeNamingAPureMethodGivenForANullablePureCallable' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @psalm-pure */
+                        public static function bar(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param pure-callable|null $c */
+                    function takesPureOrNull(?callable $c): void {}
+
+                    /** @param callable-list{class-string<Foo>, \'bar\'} $a */
+                    function f(array $a): void {
+                        takesPureOrNull($a);
+                    }
+
+                    $b = [Foo::class, "bar"];
+                    if (is_callable($b)) {
+                        takesPureOrNull($b);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'nativeFunctionNameGivenForAStringOrACallable' => [
                 'code' => '<?php
@@ -6512,6 +6823,27 @@ final class CallableTest extends TestCase
                         $unknown->__invoke(1);
                     }',
             ],
+            'invokeCallOnCallableReturnsWhatTheCallableReturns' => [
+                'code' => '<?php
+                    /**
+                     * @param callable(int): string $one
+                     * @param callable(): int|callable(): string $several
+                     * @return array{string, int|string}
+                     */
+                    function f($one, $several): array {
+                        return [$one->__invoke(1), $several->__invoke()];
+                    }
+
+                    /** @param callable(): int|callable(): string $several */
+                    function g($several): int {
+                        /** @psalm-check-type-exact $result = int|string */
+                        $result = $several->__invoke();
+
+                        return (int) $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidMethodCall'],
+            ],
             'callableObjectIsAcceptedForACallableOfTheSameSignature' => [
                 'code' => '<?php
                     /** @param callable(int): string $c */
@@ -6789,6 +7121,46 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'expects callable-object[pure](int):string, but parent type'
                     . ' callable-object(int):string provided',
+            ],
+            'callableStringGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-string $s */
+                    function callableString(string $s): void {
+                        takesPure($s);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableArrayGivenForAPureCallable' => [
+                'code' => '<?php
+                    /** @param pure-callable $c */
+                    function takesPure(callable $c): void {}
+
+                    /** @param callable-array $a */
+                    function callableArray(array $a): void {
+                        takesPure($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'callableShapeNamingAnImpureMethodGivenForANullablePureCallable' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function bar(): int {
+                            echo "impure";
+                            return 1;
+                        }
+                    }
+
+                    /** @param pure-callable|null $c */
+                    function takesPureOrNull(?callable $c): void {}
+
+                    /** @param callable-list{class-string<Foo>, \'bar\'} $a */
+                    function f(array $a): void {
+                        takesPureOrNull($a);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'interfaceAndImpureCallableForAPureCallable' => [
                 'code' => '<?php
@@ -7180,6 +7552,30 @@ final class CallableTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType',
+            ],
+            'callableCheckOfThisNarrowedToAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    class Command {
+                        public function run(): void {
+                            if ($this instanceof Plain && is_callable($this)) {
+                                $this();
+                            }
+                        }
+                    }
+
+                    final class Plain extends Command {}',
+                'error_message' => 'InvalidFunctionCall',
+            ],
+            'callableCheckOfThisInAFinalClassWithoutInvoke' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function run(): void {
+                            if (is_callable($this)) {
+                                $this();
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidFunctionCall',
             ],
             'callableArrayNamingAMagicMethodMismatchesATypedCallable' => [
                 'code' => '<?php
@@ -8216,6 +8612,33 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'firstClassBuiltinWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string, int):mixed $cb */
+                    function takes(callable $cb): void {}
+                    takes(is_int(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'builtinClosureWithTooFewParameters' => [
+                'code' => '<?php
+                    /** @param Closure(int, string, string, int):mixed $cb */
+                    function takes(Closure $cb): void {}
+                    takes(is_int(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'fixedBuiltinForVariadicCallable' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):bool $cb */
+                    function takes(callable $cb): void {}
+                    takes(is_int(...));',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'setErrorHandlerTakesNoNativeFunctionTakingFewerArguments' => [
                 'code' => '<?php
