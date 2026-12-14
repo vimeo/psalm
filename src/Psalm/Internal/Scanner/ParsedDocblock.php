@@ -4,8 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scanner;
 
+use function array_key_first;
 use function explode;
+use function pathinfo;
+use function preg_match;
 use function trim;
+
+use const PATHINFO_EXTENSION;
 
 /**
  * @internal
@@ -23,6 +28,30 @@ final class ParsedDocblock
      */
     public function __construct(public string $description, public array $tags, public string $first_line_padding = '')
     {
+    }
+
+    /**
+     * Parse a PHP-version `@since` tag from a stub docblock.
+     *
+     * Only major.minor is read: `@since 8.0.3` applies from PHP 8.0. Repeated declarations of one
+     * symbol must be listed in ascending `@since` order, since the last applicable one wins.
+     *
+     * @psalm-capabilities read-props
+     */
+    public function parseSincePhpVersionId(string $file_path): ?int
+    {
+        $since_tags = $this->tags['since'] ?? [];
+        if ($since_tags === [] || pathinfo($file_path, PATHINFO_EXTENSION) !== 'phpstub') {
+            return null;
+        }
+
+        $since = trim($since_tags[array_key_first($since_tags)]);
+
+        if (preg_match('/^([4578])\.(\d)(\.\d+)?(\s+PHP)?$/i', $since, $matches)) {
+            return (int) $matches[1] * 10_000 + (int) $matches[2] * 100;
+        }
+
+        return null;
     }
 
     /**

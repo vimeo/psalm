@@ -53,7 +53,7 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
     {
         $statements_source = $event->getStatementsSource();
         $call_args = $event->getCallArgs();
-        if (!$statements_source instanceof StatementsAnalyzer || count($call_args) !== 2) {
+        if (!$statements_source instanceof StatementsAnalyzer || count($call_args) < 1 || count($call_args) > 2) {
             return null;
         }
 
@@ -63,8 +63,11 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
             }
         }
 
-        $separator_type = $statements_source->node_data->getType($call_args[0]->value);
-        $array_type = $statements_source->node_data->getType($call_args[1]->value);
+        $array_arg = $call_args[count($call_args) - 1];
+        $separator_type = count($call_args) === 2
+            ? $statements_source->node_data->getType($call_args[0]->value)
+            : Type::getString('');
+        $array_type = $statements_source->node_data->getType($array_arg->value);
         if ($separator_type === null || $array_type === null) {
             return null;
         }
@@ -115,9 +118,9 @@ final class ImplodeReturnTypeProvider implements FunctionReturnTypeProviderInter
 
         if ($separator_is_literal && $pieces_are_literal) {
             // a non-falsy result of known literals is that literal: a literal string is not a non-falsy one otherwise
-            $written_in_place = $call_args[1]->value instanceof PhpParser\Node\Expr\Array_
+            $written_in_place = $array_arg->value instanceof PhpParser\Node\Expr\Array_
                 && !array_any(
-                    $call_args[1]->value->items,
+                    $array_arg->value->items,
                     static fn(PhpParser\Node\ArrayItem $item): bool => $item->unpack,
                 );
             $joined = $is_non_falsy ? self::joinLiterals($separator_type, $array_type, $written_in_place) : null;
