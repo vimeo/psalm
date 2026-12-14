@@ -1558,6 +1558,47 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'countOfAnArrayThatIsAlsoACountableObjectIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, string>|array<never, never> $errors */
+                    function negated(ArrayObject|array $errors): string
+                    {
+                        return !count($errors) ? "none" : "some";
+                    }
+
+                    /** @param ArrayObject<int, string>|array<never, never> $errors */
+                    function compared(ArrayObject|array $errors): string
+                    {
+                        return count($errors) === 0 ? "none" : "some";
+                    }
+
+                    /** @param ArrayObject<int, string>|non-empty-array<int, string> $errors */
+                    function nonEmptyArray(ArrayObject|array $errors): string
+                    {
+                        return count($errors) > 0 ? "some" : "none";
+                    }
+
+                    /** @param ArrayObject<int, string>|list{string, string} $errors */
+                    function atLeast(ArrayObject|array $errors): string
+                    {
+                        return count($errors) >= 2 ? "some" : "none";
+                    }
+
+                    /** @param ArrayObject<int, string>|list{string} $errors */
+                    function fewerThan(ArrayObject|array $errors): string
+                    {
+                        return count($errors) < 3 ? "few" : "many";
+                    }
+
+                    /** @param Countable|array<never, never> $errors */
+                    function countable(Countable|array $errors): string
+                    {
+                        return count($errors) === 0 ? "none" : "some";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'updateArrayAfterUnset' => [
                 'code' => '<?php
                     /**
@@ -3635,6 +3676,28 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'countOfANonEmptyArrayIsStillRedundantWithoutAnObject' => [
+                'code' => '<?php
+                    /** @param non-empty-array<int, string> $errors */
+                    function f(array $errors): string
+                    {
+                        return count($errors) > 0 ? "some" : "none";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'countBelowTheSizeOfAShapeIsStillRedundantWithoutAnObject' => [
+                'code' => '<?php
+                    /** @param list{string} $errors */
+                    function f(array $errors): string
+                    {
+                        return count($errors) < 3 ? "few" : "many";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'emptyOnAKeyAnUnsealedShapeLists' => [
                 'code' => '<?php
                     /** @param array{a: stdClass, ...<string, stdClass>} $a */
