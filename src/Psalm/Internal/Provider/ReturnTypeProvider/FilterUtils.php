@@ -19,6 +19,7 @@ use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFlag;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
@@ -106,6 +107,11 @@ use const FILTER_VALIDATE_IP;
 use const FILTER_VALIDATE_MAC;
 use const FILTER_VALIDATE_REGEXP;
 use const FILTER_VALIDATE_URL;
+use const INPUT_COOKIE;
+use const INPUT_ENV;
+use const INPUT_GET;
+use const INPUT_POST;
+use const INPUT_SERVER;
 
 /**
  * @internal
@@ -124,6 +130,15 @@ final class FilterUtils
      * Psalm runs on may hold the value it had up to PHP 8.4.
      */
     public const FILTER_FLAG_GLOBAL_RANGE_SINCE_PHP_85 = 0x20000000;
+
+    /** The superglobals filter_input() and filter_input_array() read, by their type argument */
+    public const INPUT_GLOBALS = [
+        INPUT_GET => '$_GET',
+        INPUT_POST => '$_POST',
+        INPUT_COOKIE => '$_COOKIE',
+        INPUT_SERVER => '$_SERVER',
+        INPUT_ENV => '$_ENV',
+    ];
 
     /**
      * @psalm-mutation-free
@@ -578,7 +593,7 @@ final class FilterUtils
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            // FILTER_REQUIRE_ARRAY will make PHP ignore FILTER_FORCE_ARRAY
+            // no value has both shapes
             return $fails_type;
         }
 
@@ -601,7 +616,6 @@ final class FilterUtils
      */
     public static function getOptions(
         int $filter_int_used,
-        int $flags_int_used,
         ?TKeyedArray $options,
         StatementsAnalyzer $statements_analyzer,
         CodeLocation $code_location,
@@ -663,16 +677,6 @@ final class FilterUtils
             if ($option === 'default') {
                 $default = $option_value;
                 $default_possibly_undefined = $option_possibly_undefined;
-
-                if (!$option_possibly_undefined && self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFlag(
-                            'Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
-                            $code_location,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
 
                 continue;
             }
@@ -848,6 +852,101 @@ final class FilterUtils
     }
 
     /**
+     * What filter_var() returns for $input_type, null if that type isn't known
+     */
+    public static function getFilterVarReturnType(
+        int $filter_int_used,
+        int $flags_int_used,
+        ?TKeyedArray $options,
+        ?Union $input_type,
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $code_location,
+        Codebase $codebase,
+        string $function_id,
+    ): ?Union {
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+            $decimal,
+        ] = self::getOptions(
+            $filter_int_used,
+            $options,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+        );
+
+        $throws_on_failure = self::throwsOnFailure($codebase, $flags_int_used);
+
+        [$fails_type] = self::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
+
+        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
+            if ($codebase->analysis_php_version_id >= 8_00_00) {
+                // throws
+                return Type::getNever();
+            }
+
+            // any "array" flags are ignored by this filter!
+            return $fails_type;
+        }
+
+        // only return now, as we still want to report errors above
+        if (!$input_type) {
+            return null;
+        }
+
+        self::reportRedundantNullOnFailure(
+            $flags_int_used,
+            $default,
+            $default_possibly_undefined,
+            $input_type,
+            $statements_analyzer,
+            $code_location,
+        );
+
+        $redundant_error_return_type = self::checkRedundantFlags(
+            $filter_int_used,
+            $flags_int_used,
+            // the "default" option isn't used for a value of the wrong shape
+            self::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+        );
+        if ($redundant_error_return_type !== null) {
+            return $redundant_error_return_type;
+        }
+
+        return self::getReturnType(
+            $filter_int_used,
+            $flags_int_used,
+            $input_type,
+            $fails_type,
+            null,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+            $has_range,
+            $min_range,
+            $max_range,
+            $regexp,
+            false,
+            $decimal,
+        );
+    }
+
+    /**
      * can't split this because the switch is complex since there are too many possibilities
      *
      * @psalm-suppress ComplexMethod
@@ -878,6 +977,7 @@ final class FilterUtils
             return $input_type;
         }
 
+        $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
         $input_type = self::getFilteredInputType($input_type, $codebase);
 
         $from_array = [];
@@ -1803,11 +1903,15 @@ final class FilterUtils
         }
 
         // if an array is required, ignore all types we created from non-array on first level
-        if (!$in_array_recursion && self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)) {
+        $array_required = !$in_array_recursion && self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY);
+        if ($array_required) {
             $filter_types = array();
         }
 
-        $return_type = $fails_type;
+        // a value of the first level that isn't an array fails by its shape, which $has_the_wrong_shape adds
+        $return_type = $array_required && $has_the_wrong_shape !== true && $from_array !== array()
+            ? Type::getNever()
+            : $fails_type;
         if ($filter_types !== array()
             && ($can_fail === true ||
                 (!$in_array_recursion && !$not_set_type && $input_type->possibly_undefined)
@@ -1842,6 +1946,18 @@ final class FilterUtils
             );
         }
 
+        if ($has_the_wrong_shape !== null) {
+            // the "default" option isn't used for a value of the wrong shape
+            $shape_fails_type = self::getFailsNotSetType(
+                $flags_int_used,
+                self::throwsOnFailure($codebase, $flags_int_used),
+            )[0];
+
+            $return_type = $has_the_wrong_shape
+                ? $shape_fails_type
+                : Type::combineUnionTypes($return_type, $shape_fails_type, $codebase);
+        }
+
         if ($in_array_recursion && $input_type->possibly_undefined) {
             $return_type = $return_type->setPossiblyUndefined(true);
         } elseif (!$in_array_recursion && $not_set_type && $input_type->possibly_undefined) {
@@ -1866,6 +1982,72 @@ final class FilterUtils
         }
 
         return $return_type;
+    }
+
+    /**
+     * FILTER_NULL_ON_FAILURE gives null instead of false for a value of the wrong shape, which the "default" option
+     * isn't used for
+     */
+    public static function reportRedundantNullOnFailure(
+        int $flags_int_used,
+        ?Union $default,
+        bool $default_possibly_undefined,
+        Union $input_type,
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $code_location,
+    ): void {
+        if ($default !== null
+            && !$default_possibly_undefined
+            && self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)
+            && self::hasTheWrongShape($flags_int_used, $input_type) === null
+        ) {
+            IssueBuffer::maybeAdd(
+                new RedundantFlag(
+                    'Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
+                    $code_location,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether the value is an array where the flags want a scalar, or a scalar where they want an array: true when
+     * it always is, false when it can be, null when it never is
+     *
+     * @psalm-pure
+     */
+    private static function hasTheWrongShape(int $flags_int_used, Union $input_type): ?bool
+    {
+        $array_required = self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY);
+
+        if (!$array_required
+            && self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY)
+            && !self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR)
+        ) {
+            return null;
+        }
+
+        $can_be_wrong = false;
+        $always_wrong = true;
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            $is_array = $atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray;
+
+            if ($atomic_type instanceof TMixed || $array_required !== $is_array) {
+                $can_be_wrong = true;
+            }
+
+            if ($array_required ? !$atomic_type instanceof Scalar && !$atomic_type instanceof TNull : !$is_array) {
+                $always_wrong = false;
+            }
+        }
+
+        if (!$can_be_wrong) {
+            return null;
+        }
+
+        return $always_wrong;
     }
 
     /**

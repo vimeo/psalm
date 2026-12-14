@@ -2699,6 +2699,111 @@ final class PluginTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testAMixinMethodTypedByTheProviderOfTheHostStillReturnsByReference(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'read'
+                ? Type::getString()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            final class M {
+                public string $value = "";
+
+                public function &read(): string {
+                    return $this->value;
+                }
+            }
+
+            /** @mixin M */
+            final class Host {
+                /** @param list<mixed> $args */
+                public function &__call(string $name, array $args): string {
+                    $m = new M();
+                    return $m->value;
+                }
+            }
+
+            function setValue(string &$value): void {
+                $value = "changed";
+            }
+
+            setValue((new Host())->read());
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testAMethodTypedByTheProviderOfItsDeclaringClassStillReturnsByReference(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getCodebase()->methods->return_type_provider->registerClosure(
+            'Base',
+            static fn(MethodReturnTypeProviderEvent $event): ?Union => $event->getMethodNameLowercase() === 'read'
+                ? Type::getString()
+                : null,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+            class Base {
+                public string $value = "";
+
+                public function &read(): string {
+                    return $this->value;
+                }
+            }
+
+            final class Child extends Base {}
+
+            function setValue(string &$value): void {
+                $value = "changed";
+            }
+
+            setValue((new Child())->read());
+            ',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testAfterMethodCallPluginsRefineTheTypeTheProviderOfTheHostGivesAStaticCall(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -3017,6 +3122,227 @@ final class PluginTest extends DeferredAnalyzerTestCase
             $issues[] = $issue->type . ' on line ' . $issue->line_from;
         }
         $this->assertSame(['InvalidArgument on line 13'], $issues);
+    }
+
+    public function testMethodAnnotationOfAProviderTypedMagicCallBindsTheTemplatesAndSelectsTheOverload(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        foreach (['Box', 'Wrapper', 'Host'] as $class) {
+            $codebase->methods->return_type_provider->registerClosure(
+                $class,
+                static fn(): Union => Type::getString(),
+            );
+        }
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /**
+             * @template T
+             * @method mixed read(T $value)
+             */
+            final class Box {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return null;
+                }
+            }
+
+            /** @mixin Box<int> */
+            final class Wrapper {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return null;
+                }
+            }
+
+            /**
+             * @method mixed pick(int $value)
+             * @method mixed pick(string $value)
+             * @method static mixed find(int $value)
+             * @method static mixed find(string $value)
+             */
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return null;
+                }
+
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public static function __callStatic(string $name, array $args) {
+                    return null;
+                }
+            }
+
+            /** @param Box<int> $box */
+            function readBox(Box $box): string {
+                $box->read("a");
+                return $box->read(1);
+            }
+
+            function readWrapped(Wrapper $wrapper): void {
+                $wrapper->read(1);
+                $wrapper->read("a");
+            }
+
+            function pick(Host $host): void {
+                $host->pick(1);
+                $host->pick("a");
+                $host->pick([]);
+                Host::find(1);
+                Host::find("a");
+                Host::find([]);
+            }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' on line ' . $issue->line_from;
+        }
+        $this->assertSame(
+            [
+                'InvalidArgument on line 53',
+                'InvalidArgument on line 59',
+                'InvalidArgument on line 65',
+                'InvalidArgument on line 68',
+            ],
+            $issues,
+        );
+    }
+
+    public function testParamsProviderOfAProviderTypedMagicCallWinsOverItsMethodAnnotation(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+        $codebase->methods->return_type_provider->registerClosure(
+            'Host',
+            static fn(): Union => Type::getString(),
+        );
+        $codebase->methods->params_provider->registerClosure(
+            'Host',
+            static fn(): array => [
+                new FunctionLikeParameter('id', false, Type::getInt(), Type::getInt()),
+            ],
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /** @method mixed read(string $id) */
+            final class Host {
+                /**
+                 * @param list<mixed> $args
+                 * @return mixed
+                 */
+                public function __call(string $name, array $args) {
+                    return "";
+                }
+            }
+
+            (new Host())->read(1);
+            (new Host())->read("a");',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' on line ' . $issue->line_from;
+        }
+        $this->assertSame(['InvalidScalarArgument on line 14'], $issues);
+    }
+
+    public function testPropertiesAProviderTypedMagicCallWritesKeepTheTemplateParamsOfTheObject(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2) . DIRECTORY_SEPARATOR,
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                ></psalm>',
+            ),
+        );
+        $codebase = $this->project_analyzer->getCodebase();
+        foreach (['Bag', 'StringBag'] as $class) {
+            $codebase->methods->return_type_provider->registerClosure(
+                $class,
+                static fn(): Union => Type::getInt(),
+            );
+        }
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+            /**
+             * @template T
+             * @method int read()
+             */
+            class Bag {
+                /** @var T|null */
+                public mixed $value = null;
+
+                /** @param list<mixed> $args */
+                public function __call(string $name, array $args): mixed {
+                    $this->value = null;
+                    return 0;
+                }
+            }
+
+            /** @extends Bag<string> */
+            final class StringBag extends Bag {}
+
+            /** @var Bag<int> $bag */
+            $bag = new Bag();
+            $bag->read();
+            $after_method = $bag->value;
+            $bag->other();
+            $after_call = $bag->value;
+
+            $string_bag = new StringBag();
+            $string_bag->read();
+            $after_subclass = $string_bag->value;',
+        );
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('int|null', $context->vars_in_scope['$after_method']->getId());
+        $this->assertSame('int|null', $context->vars_in_scope['$after_call']->getId());
+        $this->assertSame('null|string', $context->vars_in_scope['$after_subclass']->getId());
     }
 
     /**

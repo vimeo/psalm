@@ -19,6 +19,7 @@ use Psalm\Storage\Assertion\IsNotCountable;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
+use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -98,6 +99,21 @@ final class NegatedAssertionReconciler extends Reconciler
             );
         }
 
+        if ($assertion instanceof NotInArray) {
+            return self::reconcileNotInArray(
+                $statements_analyzer,
+                $assertion,
+                $existing_var_type,
+                $old_var_type_string,
+                $key,
+                $negated,
+                $code_location,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $inside_loop,
+            );
+        }
+
         // `class-string<T>` names any class of T: a value of T, or the name of one, may still not be of that class
         if ($assertion instanceof IsNotAClass && $assertion->type instanceof TTemplateParamClass) {
             return $existing_var_type;
@@ -158,6 +174,15 @@ final class NegatedAssertionReconciler extends Reconciler
         );
 
         if ($simple_negated_type) {
+            // `!is_callable($this)` for a class with `__invoke()`
+            if ($key === '$this'
+                && $simple_negated_type->isUnionEmpty()
+                && !$statements_analyzer->collects_initializations
+                && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)
+            ) {
+                return $original_var_type;
+            }
+
             return $simple_negated_type;
         }
 
@@ -191,7 +216,11 @@ final class NegatedAssertionReconciler extends Reconciler
             return $existing_var_type->freeze();
         }
 
+        // `is_subclass_of()` is false for the class itself: only its subclasses are ruled out
+        $strict_subclass = $assertion instanceof IsNotAClass && $assertion->strict_subclass;
+
         if (!$is_equality
+            && !$strict_subclass
             && $assertion_type instanceof TNamedObject
             && ($assertion_type->value === 'DateTime' || $assertion_type->value === 'DateTimeImmutable')
             && isset($existing_var_atomic_types['DateTimeInterface'])
@@ -207,7 +236,7 @@ final class NegatedAssertionReconciler extends Reconciler
             return $existing_var_type->freeze();
         }
 
-        if (!$is_equality && $assertion_type instanceof TNamedObject) {
+        if (!$is_equality && !$strict_subclass && $assertion_type instanceof TNamedObject) {
             foreach ($existing_var_type->getAtomicTypes() as $atomic_key => $type) {
                 if ($type instanceof TEnumCase && $type->value === $assertion_type->value) {
                     $existing_var_type->removeType($atomic_key);
@@ -292,7 +321,10 @@ final class NegatedAssertionReconciler extends Reconciler
             // `static` is the class called, maybe a child: only an object of that same late static class is one
             $late_static_assertion = $assertion_type instanceof TNamedObject && $assertion_type->is_static;
 
+            $subclass_of = $strict_subclass && $assertion_type instanceof TNamedObject ? $assertion_type : null;
+
             $is_direct_hit = $assertion_type
+                && $subclass_of === null
                 && (!$same_key_type
                     // the key of an array or an iterable leaves out its type params
                     || ($same_key_type::class === $assertion_type::class
@@ -318,6 +350,12 @@ final class NegatedAssertionReconciler extends Reconciler
                             $remaining_as_types = array_filter(
                                 $existing_var_type_part->as->getAtomicTypes(),
                                 static fn(Atomic $as_part): bool => !($as_part instanceof TNamedObject
+                                    && ($subclass_of === null
+                                        || !AssertionReconciler::mayBeOfTheClassItself(
+                                            $codebase,
+                                            $as_part,
+                                            $subclass_of,
+                                        ))
                                     && AtomicTypeComparator::isContainedBy(
                                         $codebase,
                                         $as_part,
@@ -352,6 +390,12 @@ final class NegatedAssertionReconciler extends Reconciler
                         // the end of the function-like), so it cannot
                         // definitively eliminate a type here
                         if (!$existing_var_type_part instanceof TTemplateParam
+                            && ($subclass_of === null
+                                || !AssertionReconciler::mayBeOfTheClassItself(
+                                    $codebase,
+                                    $existing_var_type_part,
+                                    $subclass_of,
+                                ))
                             && AtomicTypeComparator::isContainedBy(
                                 $codebase,
                                 $existing_var_type_part,
@@ -419,7 +463,13 @@ final class NegatedAssertionReconciler extends Reconciler
             // code analysed for another class than its own (a trait, a constructor inherited by the analysed class)
             // can have branches that only that class never reaches
             if ($key === '$this' && self::isAnalysedForAnotherClass($statements_analyzer, $original_var_type)) {
-                return $original_var_type;
+                // the branch initialises nothing of that class (see getThisOfAnotherClass()), unless it is the checked
+                // one: `is_subclass_of($this, self::class)` is false
+                return $statements_analyzer->collects_initializations
+                    && !($assertion instanceof IsNotAClass
+                        && isset($original_var_type->getAtomicTypes()[$assertion->type->getKey()]))
+                    ? Type::getNever()
+                    : $original_var_type;
             }
 
             if ($key && $code_location && !$is_equality) {
@@ -442,6 +492,78 @@ final class NegatedAssertionReconciler extends Reconciler
         }
 
         return $existing_var_type;
+    }
+
+    /**
+     * @param  string[]   $suppressed_issues
+     * @param  Reconciler::RECONCILIATION_*      $failed_reconciliation
+     */
+    private static function reconcileNotInArray(
+        StatementsAnalyzer $statements_analyzer,
+        NotInArray $assertion,
+        Union $existing_var_type,
+        string $old_var_type_string,
+        ?string $key,
+        bool $negated,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        int &$failed_reconciliation,
+        bool $inside_loop,
+    ): Union {
+        $is_redundant = SimpleAssertionReconciler::getTypeInArray(
+            $statements_analyzer->getCodebase(),
+            $existing_var_type,
+            $assertion->type,
+        ) === null;
+
+        $result_type = $existing_var_type;
+
+        if (!$is_redundant) {
+            foreach ($assertion->always_held?->getAtomicTypes() ?? [] as $held_type) {
+                if ($result_type->isUnionEmpty() || $result_type->isNever()) {
+                    break;
+                }
+
+                // the needle may not be this value but another one of the array: only the whole is reported
+                $ignored_failed_reconciliation = Reconciler::RECONCILIATION_OK;
+                $result_type = self::reconcile(
+                    $statements_analyzer,
+                    $held_type instanceof TNull || $held_type instanceof TTrue || $held_type instanceof TFalse
+                        ? new IsNotType($held_type)
+                        : new IsNotIdentical($held_type),
+                    $result_type,
+                    $result_type->getId(),
+                    $key,
+                    $negated,
+                    null,
+                    $suppressed_issues,
+                    $ignored_failed_reconciliation,
+                    $inside_loop,
+                );
+            }
+        }
+
+        if ($is_redundant || $result_type->isUnionEmpty() || $result_type->isNever()) {
+            if ($key !== null && $code_location !== null) {
+                self::triggerIssueForImpossible(
+                    $existing_var_type,
+                    $old_var_type_string,
+                    $key,
+                    $assertion,
+                    $is_redundant,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                );
+            }
+
+            // a needle that is never in the array leaves the type as it is: the check is only redundant
+            $failed_reconciliation = $result_type->isUnionEmpty() || $result_type->isNever()
+                ? Reconciler::RECONCILIATION_EMPTY
+                : Reconciler::RECONCILIATION_REDUNDANT;
+        }
+
+        return $result_type;
     }
 
     /**
@@ -491,6 +613,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $literal_type->min_bound,
                                     $assertion_type->value - 1,
+                                    dependent_list_key: $literal_type->dependent_list_key,
                                 ));
                             }
                             if ($assertion_type->value < PHP_INT_MAX
@@ -500,6 +623,7 @@ final class NegatedAssertionReconciler extends Reconciler
                                 $existing_var_type->addType(new Type\Atomic\TIntRange(
                                     $assertion_type->value + 1,
                                     $literal_type->max_bound,
+                                    dependent_list_key: $literal_type->dependent_list_key,
                                 ));
                             }
                         }
@@ -728,26 +852,5 @@ final class NegatedAssertionReconciler extends Reconciler
     private static function isLateStatic(?Atomic $type): bool
     {
         return $type instanceof TNamedObject && $type->is_static;
-    }
-
-    private static function isAnalysedForAnotherClass(
-        StatementsAnalyzer $statements_analyzer,
-        Union $this_type,
-    ): bool {
-        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer) {
-            return true;
-        }
-
-        $code_class = $statements_analyzer->getFQCLN();
-
-        foreach ($this_type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TNamedObject
-                && ($code_class === null || strtolower($atomic_type->value) !== strtolower($code_class))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }
