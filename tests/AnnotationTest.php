@@ -2699,7 +2699,18 @@ final class AnnotationTest extends TestCase
                         echo $options;
                     }
 
-                    takes(FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE);',
+                    takes(FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE);
+
+                    const PB_FLAG_A = 1;
+                    const PB_FLAG_B = 2;
+                    const PB_OTHER = 4;
+
+                    /** @param int-mask-of<(PB_FLAG_*)|PB_OTHER> $flags */
+                    function flags(int $flags): void
+                    {
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7 */
+                        echo $flags;
+                    }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -3751,6 +3762,28 @@ final class AnnotationTest extends TestCase
                         echo $options;
                     }',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'intMaskOfAUnionOfAGlobalConstantWildcardThatMatchesNothingIsReported' => [
+                'code' => '<?php
+                    const PB_FOUR = 4;
+
+                    /** @param int-mask-of<(NOPE_*)|PB_FOUR> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'intMaskOfAUnionOfAGlobalConstantWildcardThatMatchesOnlyStringsIsReported' => [
+                'code' => '<?php
+                    const PB_STR_ONE = "a";
+                    const PB_STR_TWO = "b";
+                    const PB_FOUR = 4;
+
+                    /** @param int-mask-of<(PB_STR_*)|PB_FOUR> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
             ],
             'intMaskOfClassWildcardMatchingAStringConstantStillChecksTheArgument' => [
                 'code' => '<?php
