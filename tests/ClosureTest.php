@@ -581,6 +581,229 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<int>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAUnionOfGenericObjectsMayBeRedundantForOneAndContradictoryForTheOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<null> $q
+                     * @return list<bool>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): bool => $i === null);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'castInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<string>|Query<int> $q
+                     * @return list<string>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(string|int $s): string => (string) $s);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'functionCallInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<string> $q
+                     * @return list<string>
+                     */
+                    function f(Query $q, string $s): array {
+                        if (strlen($s) > 3) {
+                            $q = new Query([strtolower($s)]);
+                        }
+                        return $q->map(fn(string $s): string => strtolower($s));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'valueNarrowedToNeverInAClosureGivenToAUnionOfGenericObjectsIsForOneOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<string>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(function (?int $i): string {
+                            if ($i === null) {
+                                return var_export($i, true);
+                            }
+                            return (string) $i;
+                        });
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureNestedInAClosureGivenToAUnionOfGenericObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<list<int>>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): array => $q->map(fn(?int $j): int => $j ?? $i ?? 0));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfItsBounds' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @template TQuery of Query<int>|Query<int|null>
+                     * @template TSame of TQuery
+                     * @param TQuery $q
+                     * @param TSame $same
+                     * @return list<int>
+                     */
+                    function f(Query $q, Query $same): array {
+                        $same->map(fn(?int $i): int => $i ?? 0);
+                        return $q->map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAStaticMethodOfSeveralClassesIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param class-string<Ints>|class-string<NullableInts> $class */
+                    function f(string $class): int {
+                        return $class::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToOneOfSeveralMethodsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public function map(callable $cb): int { return $cb(1); }
+                        /** @param callable(?int): int $cb */
+                        public function mapNullable(callable $cb): int { return $cb(null); }
+                    }
+
+                    function f(Ints $ints, bool $nullable): int {
+                        $method = $nullable ? "mapNullable" : "map";
+                        return $ints->$method(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'unionOfClosuresDifferingAfterTheAbbreviationOfALongLiteralKeepsBoth' => [
                 'code' => '<?php
                     /** @param (Closure(): \'' . str_repeat('a', 80) . '1\')|(Closure(): \'' . str_repeat('a', 80) . '2\') $f */
@@ -4799,6 +5022,80 @@ final class ClosureTest extends TestCase
                         $cb();
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33',
+            ],
+            'conditionInAClosureRedundantForEachOfAUnionOfGenericObjects' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<string> $q
+                     * @return list<int|string>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(int|string|null $i): int|string => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:78',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentErrorInAClosureForOneOfAUnionOfGenericObjects' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<int|null> $q
+                     * @return list<int>
+                     */
+                    function f(Query $q): array {
+                        return $q->map(fn(?int $i): int => abs($i));
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:64',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'redundantArgumentOfACallOnAUnionOfGenericObjects' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Query {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /**
+                         * @template R
+                         * @param callable(T): R $cb
+                         * @return list<R>
+                         */
+                        public function map(callable $cb): array { return array_map($cb, $this->items); }
+                    }
+
+                    /**
+                     * @param Query<int>|Query<string> $q
+                     */
+                    function f(Query $q, int $i): void {
+                        $q->map(is_int($i) ? fn(int|string $v): string => (string) $v : fn(int|string $_v): string => "");
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:33',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'arrowFunctionReadingAVariableDefinedInAnIfIsPossiblyUndefined' => [
                 'code' => '<?php
