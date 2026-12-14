@@ -5997,6 +5997,22 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
+            'offsetWrittenIntoAnArrayNextToAnArrayKeyOrAScalarKeepsThemWhole' => [
+                'code' => '<?php
+                    /** @param array-key|array<string, int> $k */
+                    function arrayKey($k): void {
+                        $k[0] = 1;
+                        /** @psalm-check-type-exact $k = array-key|array{0: 1, ...<string, int>} */;
+                    }
+
+                    /** @param scalar|array{a: int} $s */
+                    function scalar($s): void {
+                        $s[0] = 1;
+                        /** @psalm-check-type-exact $s = scalar|array{0: 1, a: int} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
             'destructuredIterableGivesItsValue' => [
                 'code' => '<?php
                     /** @var iterable<int, int> $b */
