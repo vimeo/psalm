@@ -545,6 +545,10 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        if ($case_scope->released_references_at_breaks !== null) {
+            $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
+        }
+
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
 
         unset($case_scope->parent_context);
@@ -1265,6 +1269,7 @@ final class SwitchCaseAnalyzer
             $statements_analyzer->getCodebase(),
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
+        $switch_scope->keepReleasedReferences($case_context->released_references);
 
         if (!$case->cond
             && $switch_var_id

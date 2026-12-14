@@ -136,6 +136,11 @@ final class TryAnalyzer
         // the contexts of the catches are cloned from the one before the try: the references the try body rebinds
         // stay bound there
         $try_context->detachReferencesReboundIn($context, $statements_analyzer, $stmt->stmts);
+        // an exception may be thrown while one released before the try is bound back
+        $try_context->released_references = Context::withoutReferencesReboundIn(
+            $try_context->released_references,
+            $stmt->stmts,
+        );
 
         $try_block_control_actions = ScopeAnalyzer::getControlActions(
             $stmt->stmts,
@@ -552,6 +557,7 @@ final class TryAnalyzer
 
             if ($catch_doesnt_leave_parent_scope) {
                 $context->intersectNullArrayOffsets($catch_context);
+                $context->intersectReleasedReferences($catch_context);
 
                 $mixed_assignment_offsets = array_merge_recursive(
                     $mixed_assignment_offsets,
@@ -719,6 +725,7 @@ final class TryAnalyzer
 
                 // the code after the try runs after the finally
                 $context->intersectNullArrayOffsets($finally_context);
+                $context->intersectReleasedReferences($finally_context);
                 $context->removeClausesOfVarsChangedIn($finally_context);
 
                 $context->constructor_exits?->applyFinally(

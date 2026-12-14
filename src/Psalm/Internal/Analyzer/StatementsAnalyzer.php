@@ -731,6 +731,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private static function analyzeNestedClassLike(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\ClassLike $stmt,
+        Context $context,
         ?Context $global_context,
     ): void {
         // the storage is keyed by the name in the namespace the class is declared in
@@ -748,7 +749,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $fq_class_name,
                 );
 
-                $class_analyzer->analyze(null, $global_context);
+                $class_analyzer->analyze(
+                    null,
+                    $global_context,
+                    // the class is analysed without the context of the code declaring it, which is only known here
+                    $stmt->name === null && CliOutput::isInCliOnlyCode($statements_analyzer, $context),
+                );
             }
         } catch (InvalidArgumentException) {
             // disregard this exception, we'll likely see it elsewhere in the form
@@ -770,7 +776,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
             TraitAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-            self::analyzeNestedClassLike($statements_analyzer, $stmt, $global_context);
+            self::analyzeNestedClassLike($statements_analyzer, $stmt, $context, $global_context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop
             || $stmt instanceof PhpParser\Node\Stmt\Goto_
             || $stmt instanceof PhpParser\Node\Stmt\Label
