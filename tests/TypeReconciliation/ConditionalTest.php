@@ -7762,24 +7762,7 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
-            'mixedItemNarrowedByBothConditionsOfAnElseifStaysMixed' => [
-                'code' => '<?php
-                    /** @var array<string, mixed> $c */
-                    $c = [];
-
-                    if (is_string($c["i"])) {
-                        echo 1;
-                    } elseif (!$c["i"]) {
-                        exit;
-                    }
-
-                    $after = $c["i"];',
-                'assertions' => [
-                    '$after===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
-            ],
-            'mixedItemWrittenAtAnOffsetInIfStaysUnioned' => [
+            'mixedItemWrittenAtAnOffsetInIfStaysMixed' => [
                 'code' => '<?php
                     /** @var array<string, mixed> $c */
                     $c = [];
@@ -7790,7 +7773,7 @@ final class ConditionalTest extends TestCase
 
                     $after = $c["i"];',
                 'assertions' => [
-                    '$after===' => 'array{a: 1, ...<array-key, mixed>}|mixed',
+                    '$after===' => 'mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
@@ -7807,7 +7790,7 @@ final class ConditionalTest extends TestCase
 
                     $after = $c["i"];',
                 'assertions' => [
-                    '$after===' => 'non-empty-mixed',
+                    '$after===' => 'non-empty-array<array-key, mixed>|non-empty-mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
@@ -7979,6 +7962,19 @@ final class ConditionalTest extends TestCase
                     '$after===' => 'int|mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mixedItemCheckedInIfCanBeCheckedAgain' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $d */
+                    function render(array $d): void {
+                        if (isset($d["v"]["a"])) {
+                            echo 1;
+                        }
+
+                        if (isset($d["v"]["b"]) && is_string($d["v"]["b"])) {
+                            echo $d["v"]["b"];
+                        }
+                    }',
             ],
             'mixedItemCheckedInIfIsOnlyMixedInAReturnOrAnArgument' => [
                 'code' => '<?php

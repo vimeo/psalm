@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scope;
 
-use PhpParser;
 use Psalm\Context;
 use Psalm\Type\Union;
 
@@ -78,7 +77,7 @@ final class CaseScope
     /**
      * @psalm-mutation-free
      */
-    public function __construct(public Context $parent_context, public readonly PhpParser\Node\Stmt\Switch_ $switch)
+    public function __construct(public Context $parent_context)
     {
     }
 }

@@ -26,9 +26,6 @@ use Psalm\Node\Expr\VirtualFuncCall;
 use Psalm\Node\Name\VirtualFullyQualified;
 use Psalm\Node\VirtualArg;
 use Psalm\Type;
-use Psalm\Type\Atomic\TEmptyMixed;
-use Psalm\Type\Atomic\TMixed;
-use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
@@ -620,12 +617,10 @@ final class IfAnalyzer
                     unset($if_scope->new_vars[$new_var]);
                     $if_scope->unknown_offsets[$new_var] = true;
                 } else {
-                    $if_scope->new_vars[$new_var] = self::combineTypesOfNewVar(
-                        $statements_analyzer,
+                    $if_scope->new_vars[$new_var] = Type::combineUnionTypes(
                         $type,
                         $if_context->vars_in_scope[$new_var],
-                        $new_var,
-                        $if_scope->stmt,
+                        $codebase,
                     );
                 }
             }
@@ -720,60 +715,38 @@ final class IfAnalyzer
     }
 
     /**
-     * The type after the statement of a variable its branches type and that was not in scope before. A mixed item only
-     * read by the conditions (`if (is_string($a['k']))`) is as mixed as before, so it doesn't become `mixed|string`
+     * Whether an item first read in the statement, whose branches leave it with the type, is a mixed one they only
+     * narrowed (`if (is_string($a['k']))`): its array still tells its type, without the `mixed|string` union
      */
-    public static function combineTypesOfNewVar(
+    public static function isNarrowedMixedItem(
         StatementsAnalyzer $statements_analyzer,
-        Union $type_1,
-        Union $type_2,
+        PhpParser\Node\Stmt $stmt,
         string $var_id,
-        ?PhpParser\Node\Stmt $stmt,
-    ): Union {
-        $combined_type = Type::combineUnionTypes($type_1, $type_2, $statements_analyzer->getCodebase());
-
-        if ($stmt === null
-            || !str_contains($var_id, '[')
-            || !$combined_type->hasMixed()
-            || $combined_type->isMixed()
-            || self::mayAssignAsAWhole([$stmt], $var_id, $statements_analyzer, true)
-        ) {
-            return $combined_type;
-        }
-
-        [$mixed_type, $narrowed_type] = $type_1->hasMixed() && !$type_2->isMixed()
-            ? [$type_1, $type_2]
-            : [$type_2, $type_1];
-
-        $atomic_types = $mixed_type->getAtomicTypes();
-        $mixed = $atomic_types['mixed'] ?? null;
-
-        if ($mixed instanceof TEmptyMixed
-            || ($mixed instanceof TNonEmptyMixed && !$narrowed_type->isAlwaysTruthy())
-        ) {
-            $atomic_types['mixed'] = new TMixed();
-        }
-
-        return $combined_type->setTypes($atomic_types);
+        Union $type,
+    ): bool {
+        return str_contains($var_id, '[')
+            && $type->hasMixed()
+            && !$type->isMixed()
+            && !self::mayAssignAsAWhole([$stmt], $var_id, $statements_analyzer, true);
     }
 
     /**
      * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
      * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
      * it, `unset($a)`, or passing it by reference to a call or a closure. The condition of the branch itself is
-     * left out, as the assignments the condition records are
+     * left out when only the statements of the branch are given, as the assignments the condition records are
      *
      * @param array<PhpParser\Node> $nodes
-     * @param bool $or_in_part whether assigning what holds the variable (`$a` for `$a['k']`) or a part of it counts too
+     * @param bool $or_holder whether assigning what holds the variable (`$a` for `$a['k']`) counts too
      */
     public static function mayAssignAsAWhole(
         array $nodes,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
-        bool $or_in_part = false,
+        bool $or_holder = false,
     ): bool {
         $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer, $or_in_part);
+            => self::isTarget($expr, $var_id, $statements_analyzer, $or_holder);
 
         return (new PhpParser\NodeFinder())->findFirst(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
@@ -816,11 +789,11 @@ final class IfAnalyzer
         ?PhpParser\Node\Expr $expr,
         string $var_id,
         StatementsAnalyzer $statements_analyzer,
-        bool $or_in_part,
+        bool $or_holder,
     ): bool {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_in_part)) {
+                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer, $or_holder)) {
                     return true;
                 }
             }
@@ -837,16 +810,8 @@ final class IfAnalyzer
             : null;
 
         return $target_id === $var_id
-            || ($or_in_part
+            || ($or_holder
                 && $target_id !== null
-                && (self::isPartOf($target_id, $var_id) || self::isPartOf($var_id, $target_id)));
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function isPartOf(string $var_id, string $holder_id): bool
-    {
-        return str_starts_with($var_id, $holder_id . '[') || str_starts_with($var_id, $holder_id . '->');
+                && (str_starts_with($var_id, $target_id . '[') || str_starts_with($var_id, $target_id . '->')));
     }
 }

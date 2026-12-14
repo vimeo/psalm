@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Scope;
 
-use PhpParser;
 use Psalm\Context;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Clause;
@@ -19,11 +18,6 @@ use function array_intersect_key;
  */
 final class IfScope
 {
-    /**
-     * The if statement, null for the condition of a ternary or the left operand of an `||`
-     */
-    public ?PhpParser\Node\Stmt\If_ $stmt = null;
-
     /**
      * @var array<string, Union>|null
      */

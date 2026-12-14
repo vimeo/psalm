@@ -86,7 +86,6 @@ final class IfElseAnalyzer
         $codebase = $statements_analyzer->getCodebase();
 
         $if_scope = new IfScope();
-        $if_scope->stmt = $stmt;
 
         $parent_remove_vars_before_if = $context->parent_remove_vars;
         $pre_if_vars = $context->vars_in_scope;
@@ -362,6 +361,11 @@ final class IfElseAnalyzer
 
         if ($if_scope->new_vars) {
             foreach ($if_scope->new_vars as $var_id => &$type) {
+                if (IfAnalyzer::isNarrowedMixedItem($statements_analyzer, $stmt, $var_id, $type)) {
+                    unset($context->vars_possibly_in_scope[$var_id]);
+                    continue;
+                }
+
                 // a variable every branch assigns no longer holds what it held before: only the use of variables
                 // is tracked through the assignments made before then (a branch defining it by narrowing, like
                 // the implicit else of `if (empty($a)) { $a = 1; }`, keeps it, and its taints). What a branch
