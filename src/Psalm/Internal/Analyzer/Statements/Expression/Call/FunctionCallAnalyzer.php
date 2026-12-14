@@ -2046,7 +2046,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    private static function getFuncNumArgs(array $args, array $params): ?int
+    public static function getFuncNumArgs(array $args, array $params): ?int
     {
         $count = 0;
 
