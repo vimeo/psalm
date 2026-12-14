@@ -259,6 +259,12 @@ final class Context
     public bool $inside_isset = false;
 
     /**
+     * Whether this is the code of an anonymous class declared in code that only runs from the command line, or of a
+     * closure in it: its methods run in the process of that code (see CliOutput::isInCliOnlyCode())
+     */
+    public bool $in_cli_only_anonymous_class = false;
+
+    /**
      * The object id of the expression a plain `isset()` is checking (0 outside one): unlike
      * `??`, `isset($object[$key])` calls only `offsetExists`.
      */
