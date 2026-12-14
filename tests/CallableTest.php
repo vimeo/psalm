@@ -3397,6 +3397,43 @@ final class CallableTest extends TestCase
 
                     find(["cb" => function (array $_): void {}, "found" => preg_match("/a/", "a", $matches)], $matches);',
             ],
+            'closureInAnArrayWhoseShapeDependsOnALaterItemTakesTheParamsOfEachShape' => [
+                'code' => '<?php
+                    /** @param array{type: "a", cb: callable(int): void}|array{type: "b", cb: callable(string): void} $options */
+                    function configure(array $options): void {}
+
+                    /** @param array{type: "b"} $overrides */
+                    function override(array $overrides): void {
+                        configure(["type" => "a", ...$overrides, "cb" => function (int|string $value): void {
+                            if (is_string($value)) {
+                                echo strlen($value);
+                            }
+                        }]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureInAnArrayOfAShapeWithAValueOfProperty' => [
+                'code' => '<?php
+                    enum Mode: string
+                    {
+                        case Read = "r";
+                        case Write = "w";
+                    }
+
+                    /** @param array{mode: value-of<Mode>, cb: callable(int): void}|array{mode: string, n: int, cb: callable(string): void} $options */
+                    function configure(array $options): void {}
+
+                    configure(["mode" => "r", "cb" => function (int|string $value): void {
+                        if (is_int($value)) {
+                            echo $value + 1;
+                        }
+                    }]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'closureInAnArrayBesideAValueALaterArgumentChangesKeepsItsPlace' => [
                 'code' => '<?php
                     final class Holder
