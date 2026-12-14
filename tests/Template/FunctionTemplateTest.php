@@ -2927,6 +2927,51 @@ final class FunctionTemplateTest extends TestCase
                     '$one' => 'int',
                 ],
             ],
+            'unionOfGenericObjectsForGenericObjectOrIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Bag implements IteratorAggregate
+                    {
+                        /** @var list<T> */
+                        private array $items;
+
+                        /** @param list<T> $items */
+                        public function __construct(array $items)
+                        {
+                            $this->items = $items;
+                        }
+
+                        /** @return Iterator<int, T> */
+                        public function getIterator(): Iterator
+                        {
+                            return new ArrayIterator($this->items);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Bag<T>|iterable<T> $values
+                     * @return list<T>
+                     */
+                    function fromBagOrIterable(iterable $values): array
+                    {
+                        return is_array($values) ? array_values($values) : iterator_to_array($values, false);
+                    }
+
+                    /**
+                     * @param Bag<int|string> $mixed
+                     * @param Bag<string> $strings
+                     * @return list<int|string>
+                     */
+                    function choose(Bag $mixed, Bag $strings, bool $all): array
+                    {
+                        $bag = $all ? $mixed : $strings;
+                        return fromBagOrIterable($bag);
+                    }',
+            ],
             'templateIntersectionLeft' => [
                 'code' => '<?php
                     interface I1 {}
@@ -8497,6 +8542,52 @@ final class FunctionTemplateTest extends TestCase
 
                     latest(new Version(), new Build());',
                 'error_message' => 'Incompatible types found for T (must have only one of Version, Build',
+            ],
+            'unionOfGenericObjectsForGenericObjectOrArrayStillInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @implements IteratorAggregate<int, T>
+                     */
+                    final class Bag implements IteratorAggregate
+                    {
+                        /** @var list<T> */
+                        private array $items;
+
+                        /** @param list<T> $items */
+                        public function __construct(array $items)
+                        {
+                            $this->items = $items;
+                        }
+
+                        /** @return Iterator<int, T> */
+                        public function getIterator(): Iterator
+                        {
+                            return new ArrayIterator($this->items);
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param Bag<T>|array<T> $values
+                     * @return list<T>
+                     */
+                    function fromBagOrArray($values): array
+                    {
+                        return is_array($values) ? array_values($values) : iterator_to_array($values, false);
+                    }
+
+                    /**
+                     * @param Bag<int|string> $mixed
+                     * @param Bag<string> $strings
+                     * @return list<int|string>
+                     */
+                    function choose(Bag $mixed, Bag $strings, bool $all): array
+                    {
+                        $bag = $all ? $mixed : $strings;
+                        return fromBagOrArray($bag);
+                    }',
+                'error_message' => 'InvalidArgument',
             ],
             'templateBoundedByItselfRejectsACallableOfAnotherType' => [
                 'code' => '<?php
