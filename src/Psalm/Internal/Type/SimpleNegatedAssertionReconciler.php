@@ -71,6 +71,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_push;
 use function assert;
 use function count;
@@ -1033,6 +1034,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         foreach ($existing_var_type->getAtomicTypes() as $type_key => $existing_var_atomic_type) {
             if ($existing_var_atomic_type instanceof TTemplateParam) {
+                // Narrowing the bound alone would discard objects made falsy by the intersection.
+                if (array_any(
+                    $existing_var_atomic_type->extra_types,
+                    static fn(Atomic $extra): bool => $extra->isObjectThatMayBeFalsy(),
+                )) {
+                    continue;
+                }
+
                 if (!$existing_var_atomic_type->as->isMixed()) {
                     $template_did_fail = 0;
 
