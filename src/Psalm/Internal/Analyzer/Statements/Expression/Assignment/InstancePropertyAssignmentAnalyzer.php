@@ -1865,9 +1865,10 @@ final class InstancePropertyAssignmentAnalyzer
                     $stmt,
                     $lhs_type_part,
                     $possible_name_arg ?? new VirtualString($prop_name, $stmt->name->getAttributes()),
-                    // a foreach assigns an item of the expression, not its value, and the value of a write under
-                    // several names is analysed once
-                    $possible_name_arg === null
+                    // the value is already analysed: passing the expression would analyse it, and apply its
+                    // side effects, a second time. Only a literal, which has none, keeps its own checks
+                    // (ArgumentAnalyzer verifies a string, an array or a concatenation as a callable, for instance)
+                    self::isSideEffectFreeLiteral($assignment_value)
                         && $statements_analyzer->node_data->getType($assignment_value) === $assignment_value_type
                         ? $assignment_value
                         : new VirtualPipeValue($assignment_value_type, $assignment_value->getAttributes()),
@@ -2426,6 +2427,36 @@ final class InstancePropertyAssignmentAnalyzer
         return isset($class_storage->pseudo_property_set_types['$' . $prop_name])
             && ($codebase->config->use_phpdoc_property_without_magic_or_parent
                 || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase));
+    }
+
+    /**
+     * Whether analysing the expression again cannot change anything: a string, a number, a constant, or an array
+     * or a concatenation made of those only
+     */
+    private static function isSideEffectFreeLiteral(Expr $expr): bool
+    {
+        if ($expr instanceof Expr\BinaryOp\Concat) {
+            return self::isSideEffectFreeLiteral($expr->left) && self::isSideEffectFreeLiteral($expr->right);
+        }
+
+        if ($expr instanceof Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if ($item->unpack
+                    || $item->byRef
+                    || ($item->key !== null && !self::isSideEffectFreeLiteral($item->key))
+                    || !self::isSideEffectFreeLiteral($item->value)
+                ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $expr instanceof PhpParser\Node\Scalar\String_
+            || $expr instanceof PhpParser\Node\Scalar\Int_
+            || $expr instanceof PhpParser\Node\Scalar\Float_
+            || $expr instanceof Expr\ConstFetch;
     }
 
     private static function analyzeSetCall(
