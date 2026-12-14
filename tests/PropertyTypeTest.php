@@ -2132,7 +2132,102 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfAUnionWithFalse' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWritesInitializeAnUninitializedPropertyOfAUnionWithInt' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                            $this->values["other"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'appendAndNestedOffsetWriteInitializeAnUninitializedNullableArrayProperty' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var list<string>|null */
+                        public ?array $items;
+
+                        /** @var array<string, array<string, string>>|false */
+                        public array|false $nested;
+
+                        public function __construct(string $x)
+                        {
+                            $this->items[] = $x;
+                            $this->nested["a"]["b"] = $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfATrait' => [
+                'code' => '<?php
+                    trait HasValues
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+                    }
+
+                    final class Bag
+                    {
+                        use HasValues;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInATryInitializesAnUninitializedPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+
+                        public function __construct(string $name)
+                        {
+                            try {
+                                $this->values["name"] = $name;
+                            } catch (Exception $e) {
+                                $this->values = false;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
@@ -9347,6 +9442,78 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAPropertyOfAUnionAssignedItsOtherTypeInABranch' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name, bool $count)
+                        {
+                            if ($count) {
+                                $this->values = 0;
+                            }
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAPropertyOfAUnionAssignedItsOtherType' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values = 0;
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'InvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInAClosureOfTheConstructorToAPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values = 0;
+                            $add = function () use ($name): void {
+                                $this->values["name"] = $name;
+                            };
+                            $add();
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteOutsideTheConstructorToAPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values = 0;
+
+                        public function add(string $name): void
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
