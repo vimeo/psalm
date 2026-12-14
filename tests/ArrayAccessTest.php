@@ -5881,6 +5881,26 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'offsetOfATemplateOfArrayKeyNextToAnArrayIsOneOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param T|array{foo?: int} $v
+                     */
+                    function inIsset($v): bool {
+                        return isset($v["foo"]);
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T|array{foo: int} $v
+                     */
+                    function read($v): void {
+                        echo $v["foo"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyInvalidArrayOffset'],
+            ],
             'offsetOfANumericOrAScalarIsACharacterOfItsString' => [
                 'code' => '<?php
                     /** @param numeric $n */
@@ -5990,9 +6010,28 @@ final class ArrayAccessTest extends TestCase
             'characterWrittenIntoAnArrayKeyKeepsItAnArrayKey' => [
                 'code' => '<?php
                     /** @param array-key $k */
-                    function f($k): void {
+                    function f($k, int $i): void {
                         $k[0] = "a";
                         /** @psalm-check-type-exact $k = array-key */;
+                        $k[$i] = "a";
+                        /** @psalm-check-type-exact $k = array-key */;
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $k
+                     */
+                    function template($k, int $i): void {
+                        $k[0] = "a";
+                        /** @psalm-check-type-exact $k = T */;
+                        $k[$i] = "a";
+                        /** @psalm-check-type-exact $k = T */;
+                    }
+
+                    /** @param array-key|null $k */
+                    function nullable($k, int $i): void {
+                        $k[$i] = "a";
+                        /** @psalm-check-type-exact $k = array-key|non-empty-array<int, "a"> */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
