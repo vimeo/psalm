@@ -723,6 +723,7 @@ final class ConstantTest extends TestCase
             ],
             'staticConstantOfADocblockIsTheDeclaredTypeWhereASubclassMayOverrideIt' => [
                 'code' => '<?php
+                    /** @psalm-consistent-constructor */
                     class Plugin {
                         const string NAME = "default";
                         /** @var positive-int */
@@ -741,6 +742,11 @@ final class ConstantTest extends TestCase
                         /** @return list<static::NAME> */
                         public function names(): array {
                             return [static::NAME];
+                        }
+
+                        public static function create(): void {
+                            $created = (new static())->name();
+                            /** @psalm-check-type-exact $created = string */
                         }
 
                         /** @param static::NAME $name */
@@ -856,7 +862,10 @@ final class ConstantTest extends TestCase
             ],
             'staticConstantAsTheConditionOfAMethodASubclassInherits' => [
                 'code' => '<?php
-                    /** @psalm-type Name = static::NAME */
+                    /**
+                     * @psalm-type Name = static::NAME
+                     * @method ($name is static::NAME ? int : string) magic(string $name)
+                     */
                     class Plugin {
                         const string NAME = "default";
 
@@ -877,13 +886,28 @@ final class ConstantTest extends TestCase
                         public function alias(string $name): int|string {
                             return $name === static::NAME ? 1 : "";
                         }
+
+                        public function __call(string $method, array $args): mixed {
+                            return $method === "magic" && $args === [static::NAME] ? 1 : "";
+                        }
+                    }
+
+                    /** @mixin Plugin */
+                    final class Host {
+                        public function __call(string $method, array $args): mixed {
+                            return (new Plugin())->__call($method, $args);
+                        }
                     }
 
                     final class Seo extends Plugin {
                         const string NAME = "seo";
                     }
 
-                    function check(Plugin $plugin, Seo $seo): void {
+                    function check(Plugin $plugin, Seo $seo, Host $host): void {
+                        $magic = $plugin->magic("other");
+                        /** @psalm-check-type-exact $magic = int|string */
+                        $mixed_in = $host->magic("other");
+                        /** @psalm-check-type-exact $mixed_in = int|string */
                         $late = $plugin->get("other");
                         /** @psalm-check-type-exact $late = int|string */
                         $never_the_constant = $plugin->get(1);
@@ -5768,6 +5792,22 @@ final class ConstantTest extends TestCase
                         const FOO = A::FOO;
                     }',
                 'error_message' => 'CircularReference',
+            ],
+            'staticConstantAssertedOfAValueOfAnotherType' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /** @psalm-assert static::NAME $name */
+                        public function accept(mixed $name): void {}
+                    }
+
+                    function accept(Plugin $plugin, int $number): void {
+                        $plugin->accept($number);
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'circularConstantNamedByStaticInADocblock' => [
                 'code' => '<?php
