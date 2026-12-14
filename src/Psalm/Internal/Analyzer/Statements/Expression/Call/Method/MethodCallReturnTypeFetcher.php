@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
@@ -232,17 +233,14 @@ final class MethodCallReturnTypeFetcher
                 && $codebase->classlike_storage_provider->get($fq_class_name)->is_enum)
         ) {
             if (($template_result->lower_bounds || $class_storage->stubbed)
-                && ($method_storage = ($class_storage->methods[$method_id->method_name] ?? null))
-                && $method_storage->return_type
+                && $method_storage?->return_type
             ) {
-                $return_type_candidate = $method_storage->return_type;
-
-                $return_type_candidate = self::replaceTemplateTypes(
-                    $return_type_candidate,
+                $return_type_candidate = self::getCallReturnType(
+                    $statements_analyzer,
+                    $stmt,
+                    $method_storage->return_type,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
-                    $codebase,
                 );
             } else {
                 $callmap_callables = InternalCallMapHandler::getCallablesFromCallMap((string) $call_map_id);
@@ -300,12 +298,13 @@ final class MethodCallReturnTypeFetcher
                     );
                 }
 
-                $return_type_candidate = self::replaceTemplateTypes(
+                $return_type_candidate = self::getCallReturnType(
+                    $statements_analyzer,
+                    $stmt,
                     $return_type_candidate,
                     $template_result,
                     $method_id,
-                    count($stmt->getArgs()),
-                    $codebase,
+                    $overload,
                 );
 
                 $return_type_candidate = TypeExpander::expandUnion(
@@ -1574,6 +1573,34 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * The return type of a called method with its templates replaced by what the call binds them to
+     */
+    public static function getCallReturnType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\CallLike $stmt,
+        Union $return_type_candidate,
+        TemplateResult $template_result,
+        MethodIdentifier $method_id,
+        ?FunctionLikeStorage $overload = null,
+        ?ClassLikeStorage $static_call_class_storage = null,
+    ): Union {
+        return self::replaceTemplateTypes(
+            ReturnTypeVariables::open(
+                $statements_analyzer,
+                $stmt,
+                $overload ?? $method_id,
+                $return_type_candidate,
+                $template_result,
+            ),
+            $template_result,
+            $method_id,
+            count($stmt->getArgs()),
+            $statements_analyzer->getCodebase(),
+            $static_call_class_storage,
+        );
+    }
+
+    /**
      * @param ?ClassLikeStorage $static_call_class_storage the class a static call is made on: the templates of the
      *                                                     called method's class are bound too, to what the class
      *                                                     extends them with
@@ -1634,7 +1661,7 @@ final class MethodCallReturnTypeFetcher
      * The bounds the arguments give, with the caller's `static` resolved: expanding the return type with the class
      * the call is made on leaves it alone
      */
-    private static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
+    public static function withCallerStaticResolved(TemplateResult $template_result): TemplateResult
     {
         $resolved_template_result = null;
 
