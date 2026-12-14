@@ -119,7 +119,7 @@ final class ExtensionRequirementAnalyzer
             return [];
         }
 
-        $asserted_extensions = null;
+        $extensions_by_alternative = [];
         foreach ($assertions as $assertion) {
             $type = $assertion->isNegation() ? null : $assertion->getAtomicType();
             $class = match (true) {
@@ -135,13 +135,10 @@ final class ExtensionRequirementAnalyzer
                 return [];
             }
 
-            $extensions = self::getUndeclaredExtensions($codebase, $class, true, $file_path, null);
-            $asserted_extensions = $asserted_extensions === null
-                ? $extensions
-                : array_intersect($asserted_extensions, $extensions);
+            $extensions_by_alternative[] = self::getUndeclaredExtensions($codebase, $class, true, $file_path, null);
         }
 
-        return $asserted_extensions ?? [];
+        return $extensions_by_alternative === [] ? [] : array_intersect(...$extensions_by_alternative);
     }
 
     /**
@@ -200,8 +197,18 @@ final class ExtensionRequirementAnalyzer
         array $declared_extensions,
         ?Context $context,
     ): bool {
-        return isset($declared_extensions[str_replace(' ', '-', $extension)])
+        if (isset($declared_extensions[str_replace(' ', '-', $extension)])
             || ($extension === 'zend opcache' && isset($declared_extensions['opcache']))
-            || ($context->vars_in_scope[Context::getExtensionVarId($extension)] ?? null)?->isTrue() === true;
+        ) {
+            return true;
+        }
+
+        $check = $context->vars_in_scope[Context::getExtensionVarId($extension)] ?? null;
+
+        // an exception may have left a try before the check
+        return $check !== null
+            && $check->isTrue()
+            && !$check->possibly_undefined
+            && !$check->possibly_undefined_from_try;
     }
 }
