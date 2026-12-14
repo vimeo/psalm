@@ -6454,6 +6454,15 @@ final class PropertyTypeTest extends TestCase
 
                             $this->input = new Input();
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyReadAfterAReturnWhereIssetIsFalseIsInitialized' => [
+                'code' => '<?php
+                    final class Input {
+                        public string $name = "a";
                     }
 
                     final class AfterAReturn {
@@ -6461,6 +6470,8 @@ final class PropertyTypeTest extends TestCase
 
                         public function __construct(bool $debug) {
                             if (!isset($this->input) || $debug) {
+                                $this->input = new Input();
+
                                 return;
                             }
 
@@ -6468,7 +6479,27 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PropertyNotSetInConstructor'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyThatIsNotEmptyIsInitialized' => [
+                'code' => '<?php
+                    final class A {
+                        public string $p;
+
+                        /** @param array<string, mixed> $args */
+                        public function __construct(array $args) {
+                            if (isset($args["p"]) && is_string($args["p"])) {
+                                $this->p = $args["p"];
+                            }
+
+                            if (empty($this->p)) {
+                                $this->p = "default";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
             'propertyInitializedInEveryBranchOfAMethodTheConstructorCalls' => [

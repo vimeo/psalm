@@ -640,6 +640,8 @@ final class InstancePropertyFetchAnalyzer
                         && $context->vars_in_scope[$var_id]->isNullable()
                     )
                 ) {
+                    // only the type of the expression: the context keeps the property uninitialized where isset() is
+                    // false, the branch where it holds is narrowed by SimpleAssertionReconciler
                     $stmt_type = $stmt_type->setProperties(['initialized' => true, 'ignore_isset' => true]);
                     $statements_analyzer->node_data->setType($stmt, $stmt_type);
                 } else {
