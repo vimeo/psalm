@@ -112,7 +112,6 @@ final class MethodCallReturnTypeFetcher
         Atomic $lhs_type_part,
         ?Atomic $static_type,
         array $args,
-        AtomicMethodCallAnalysisResult $result,
         TemplateResult $template_result,
         ?FunctionLikeStorage $overload = null,
         ?array $premixin_type_params = null,
@@ -328,10 +327,6 @@ final class MethodCallReturnTypeFetcher
                     $method_id,
                     $return_type_candidate,
                 );
-            } else {
-                $result->returns_by_ref =
-                    $result->returns_by_ref
-                    || $codebase->methods->getMethodReturnsByRef($method_id);
             }
         }
 

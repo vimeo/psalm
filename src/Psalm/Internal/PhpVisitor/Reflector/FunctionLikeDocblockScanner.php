@@ -871,7 +871,7 @@ final class FunctionLikeDocblockScanner
      * @param  array<string, TypeAlias>|null   $type_aliases
      * @param  array<string, non-empty-array<string, Union>> $function_template_types
      * @return array{
-     *     array<int, array{0: string, 1: int, 2?: string}>,
+     *     array<int, array{0: string, 1: int, 2?: string, 3?: string}>,
      *     array<string, non-empty-array<string, Union>>
      * }
      */
