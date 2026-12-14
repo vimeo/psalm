@@ -121,7 +121,7 @@ final class GuardedClasses
             if ($arg instanceof PhpParser\Node\Expr\ClassConstFetch
                 && $arg->class instanceof PhpParser\Node\Name
                 && $arg->name instanceof PhpParser\Node\Identifier
-                && $arg->name->name === 'class'
+                && $arg->name->toLowerString() === 'class'
             ) {
                 return [strtolower((string) $arg->class->getAttribute('resolvedName')) => true];
             }

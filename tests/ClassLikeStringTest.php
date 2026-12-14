@@ -2381,6 +2381,62 @@ final class ClassLikeStringTest extends TestCase
                     $foo->baz = TypeTwo::class;
                     $foo->baz = TypeTwo::class;',
             ],
+            'classNameFetchIsCaseInsensitive' => [
+                'code' => '<?php
+                    interface Fieldable {}
+
+                    final class Node implements Fieldable {
+                        public const KIND = Fieldable::CLASS;
+                        public string $name = Node::Class;
+
+                        public function self(): string {
+                            return self::cLASS;
+                        }
+                    }
+
+                    $a = Node::CLASS;
+                    $b = Node::Class;
+                    $c = Node::KIND;
+                    $d = is_a(Node::CLASS, Fieldable::CLASS, true);',
+                'assertions' => [
+                    '$a===' => 'Node::class',
+                    '$b===' => 'Node::class',
+                    '$c===' => 'Fieldable::class',
+                    '$d' => 'bool',
+                ],
+            ],
+            'classNameFetchOfAClassGuardedByClassExistsIsCaseInsensitive' => [
+                'code' => '<?php
+                    if (class_exists(Missing::CLASS)) {
+                        $missing = new Missing();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'classNameFetchAsAnArrayKeyIsCaseInsensitive' => [
+                'code' => '<?php
+                    final class Node {}
+
+                    $map = [Node::CLASS => 1];
+                    $value = $map[Node::CLASS];',
+                'assertions' => [
+                    '$value===' => '1',
+                ],
+            ],
+            'classNameFetchInAMatchIsCaseInsensitive' => [
+                'code' => '<?php
+                    final class Node {}
+
+                    function kind(object $o): string {
+                        return match ($o::CLASS) {
+                            Node::CLASS => "node",
+                            default => "other",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOfUnionTypeParameter' => [
                 'code' => '<?php
 
