@@ -761,9 +761,10 @@ final class ArgumentsAnalyzer
 
     /**
      * What a sealed unpacked shape can pass: the parameters named by its string keys, or as many parameters as a list
-     * has elements. Null for what is not known.
+     * has elements. Null for what is not known. The last part tells whether the list has no element that may be
+     * missing, so that what follows it starts at the parameter after its last element.
      *
-     * @return array{list<int|string>|null, int|null}
+     * @return array{list<int|string>|null, int|null, bool}
      * @psalm-capabilities read-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
@@ -775,11 +776,18 @@ final class ArgumentsAnalyzer
             || !($unpacked_atomic = $unpacked_type->getSingleAtomic()) instanceof TKeyedArray
             || $unpacked_atomic->fallback_params !== null
         ) {
-            return [null, null];
+            return [null, null, false];
         }
 
         if ($unpacked_atomic->is_list) {
-            return [null, count($unpacked_atomic->properties)];
+            return [
+                null,
+                count($unpacked_atomic->properties),
+                array_all(
+                    $unpacked_atomic->properties,
+                    static fn(Union $property): bool => !$property->possibly_undefined,
+                ),
+            ];
         }
 
         $keys = array_keys($unpacked_atomic->properties);
@@ -791,12 +799,13 @@ final class ArgumentsAnalyzer
                 static fn(Union $property): bool => !$property->possibly_undefined,
             )
         ) {
-            return [null, count($keys)];
+            return [null, count($keys), true];
         }
 
         return [
             array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null,
             null,
+            false,
         ];
     }
 
@@ -2244,8 +2253,8 @@ final class ArgumentsAnalyzer
             $param_offsets_known[$argument_offset] = $offsets_known;
 
             if ($arg->unpack) {
-                $unpacked_count = self::getUnpackedShape($statements_analyzer, $arg)[1];
-                $offsets_known = $offsets_known && $unpacked_count !== null;
+                [, $unpacked_count, $count_is_exact] = self::getUnpackedShape($statements_analyzer, $arg);
+                $offsets_known = $offsets_known && $unpacked_count !== null && $count_is_exact;
                 $next_param_offset += $unpacked_count ?? 0;
             } elseif (!$arg->name) {
                 $next_param_offset++;
