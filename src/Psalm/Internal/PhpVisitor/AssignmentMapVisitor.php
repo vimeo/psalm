@@ -44,8 +44,9 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     private array $defined_var_ids = [];
 
     /**
-     * The variables whose value goes into another one (by an assignment, a foreach or a reference) where they may
-     * still hold what the previous iteration left in them: read before the loop assigns them, or through a reference
+     * The variables whose value goes into another one (by an assignment, a foreach or a reference) or that a
+     * condition reads, where they may still hold what the previous iteration left in them: read before the loop
+     * assigns them, or through a reference
      *
      * @var array<string, true>
      */
@@ -285,6 +286,15 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
                     $this->assignment_map[$var_id][$var_id] = true;
                 }
             }
+        }
+
+        // a condition is checked with what the variables it reads hold: when the last pass changes one the previous
+        // iteration left in it (`if ($previous === 'body')`), the condition is checked again with it
+        if ($node instanceof PhpParser\Node\Stmt\If_
+            || $node instanceof PhpParser\Node\Stmt\ElseIf_
+            || $node instanceof PhpParser\Node\Stmt\Switch_
+        ) {
+            $this->addFeedingVarIds($this->getReadVarIds([$node->cond]));
         }
 
         if ($node instanceof PhpParser\Node\Expr\MethodCall) {

@@ -852,6 +852,29 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            if ($c === true) {
+                                echo "seen";
+                            }
+                            switch ($c) {
+                                case true:
+                                    echo "seen";
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'whileChainThroughArrayLiteralsIsAnalysedUntilItReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php

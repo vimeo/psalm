@@ -857,6 +857,24 @@ final class ForeachTest extends TestCase
                         echo count($first), count($second);
                     }',
             ],
+            'foreachConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $lines */
+                    function parse(array $lines): void {
+                        $state = "header";
+                        $previous = null;
+                        foreach ($lines as $line) {
+                            if ($previous === "body") {
+                                echo $line;
+                            }
+                            if ($state === "header") {
+                                $state = "body";
+                            } else {
+                                $previous = $state;
+                            }
+                        }
+                    }',
+            ],
             'foreachOverAnIteratorAggregateGivenByACoalesceAssignment' => [
                 'code' => '<?php
                     /** @implements IteratorAggregate<int, string> */

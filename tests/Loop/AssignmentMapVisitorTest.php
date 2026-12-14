@@ -55,5 +55,8 @@ final class AssignmentMapVisitorTest extends TestCase
             => ['$p->b = 1; foreach (f() as $p) { $p->a = $p->b; }', ['$p', '$p->b']];
         yield 'propertyOfAnObjectPassedToACallFeeds' => ['$p->b = 1; f($p); $p->a = $p->b;', ['$p', '$p->b']];
         yield 'propertyWrittenThroughAnOffsetFeeds' => ['$p[0]->b = 1; $p->a = $p[1]->b;', ['$p->b']];
+        yield 'variableReadByAConditionBeforeItsWriteFeeds'
+            => ['if ($a === 1) {} elseif ($b === 1) {} switch ($c) {} $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableReadByAConditionAfterItsWriteDoesNotFeed' => ['$a = 1; if ($a === 1) {}', []];
     }
 }
