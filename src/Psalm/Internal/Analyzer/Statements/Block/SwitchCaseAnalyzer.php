@@ -464,6 +464,11 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
+        if ($case_context->isUnreachableForThis()) {
+            $case_exit_type = 'return_throw';
+            $case_context->has_returned = true;
+        }
+
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
             $context->detachReferencesReboundWhere($references_in_scope_at_break, $statements_analyzer, $case->stmts);
         }
@@ -478,6 +483,16 @@ final class SwitchCaseAnalyzer
                         [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
                         $case_actions,
                     ))));
+
+        if ($case_exit_type !== 'return_throw') {
+            $paths = $ends_unless_breaking ? [] : [[$case_context->parent_remove_vars, $case_context->vars_in_scope]];
+
+            if ($case_scope->break_vars !== null) {
+                $paths[] = [$case_scope->parent_remove_vars_at_breaks, $case_scope->break_vars];
+            }
+
+            $context->releaseKeysReleasedOn($case_context->list_key_bound_lists, $paths);
+        }
 
         // a case left only through its breaks forgets what they changed, not what its unreachable end did
         if ($ends_unless_breaking) {
@@ -525,6 +540,10 @@ final class SwitchCaseAnalyzer
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
             $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+        }
+
+        if ($case_scope->released_references_at_breaks !== null) {
+            $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
@@ -1247,6 +1266,7 @@ final class SwitchCaseAnalyzer
             $statements_analyzer->getCodebase(),
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
+        $switch_scope->keepReleasedReferences($case_context->released_references);
 
         if (!$case->cond
             && $switch_var_id

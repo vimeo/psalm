@@ -106,6 +106,11 @@ use const FILTER_VALIDATE_IP;
 use const FILTER_VALIDATE_MAC;
 use const FILTER_VALIDATE_REGEXP;
 use const FILTER_VALIDATE_URL;
+use const INPUT_COOKIE;
+use const INPUT_ENV;
+use const INPUT_GET;
+use const INPUT_POST;
+use const INPUT_SERVER;
 
 /**
  * @internal
@@ -124,6 +129,15 @@ final class FilterUtils
      * Psalm runs on may hold the value it had up to PHP 8.4.
      */
     public const FILTER_FLAG_GLOBAL_RANGE_SINCE_PHP_85 = 0x20000000;
+
+    /** The superglobals filter_input() and filter_input_array() read, by their type argument */
+    public const INPUT_GLOBALS = [
+        INPUT_GET => '$_GET',
+        INPUT_POST => '$_POST',
+        INPUT_COOKIE => '$_COOKIE',
+        INPUT_SERVER => '$_SERVER',
+        INPUT_ENV => '$_ENV',
+    ];
 
     /**
      * @psalm-mutation-free
@@ -834,6 +848,101 @@ final class FilterUtils
         }
 
         return $may_be_stringable ? null : false;
+    }
+
+    /**
+     * What filter_var() returns for $input_type, null if that type isn't known
+     */
+    public static function getFilterVarReturnType(
+        int $filter_int_used,
+        int $flags_int_used,
+        ?TKeyedArray $options,
+        ?Union $input_type,
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $code_location,
+        Codebase $codebase,
+        string $function_id,
+    ): ?Union {
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+            $decimal,
+        ] = self::getOptions(
+            $filter_int_used,
+            $options,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+        );
+
+        $throws_on_failure = self::throwsOnFailure($codebase, $flags_int_used);
+
+        [$fails_type] = self::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
+
+        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
+            if ($codebase->analysis_php_version_id >= 8_00_00) {
+                // throws
+                return Type::getNever();
+            }
+
+            // any "array" flags are ignored by this filter!
+            return $fails_type;
+        }
+
+        // only return now, as we still want to report errors above
+        if (!$input_type) {
+            return null;
+        }
+
+        self::reportRedundantNullOnFailure(
+            $flags_int_used,
+            $default,
+            $default_possibly_undefined,
+            $input_type,
+            $statements_analyzer,
+            $code_location,
+        );
+
+        $redundant_error_return_type = self::checkRedundantFlags(
+            $filter_int_used,
+            $flags_int_used,
+            // the "default" option isn't used for a value of the wrong shape
+            self::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+        );
+        if ($redundant_error_return_type !== null) {
+            return $redundant_error_return_type;
+        }
+
+        return self::getReturnType(
+            $filter_int_used,
+            $flags_int_used,
+            $input_type,
+            $fails_type,
+            null,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+            $has_range,
+            $min_range,
+            $max_range,
+            $regexp,
+            false,
+            $decimal,
+        );
     }
 
     /**
