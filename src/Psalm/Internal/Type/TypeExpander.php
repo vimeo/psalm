@@ -777,31 +777,15 @@ final class TypeExpander
                     && str_contains($value_type->const_name, '*');
 
                 if ($is_wildcard) {
-                    $wildcard_ints = [];
+                    $wildcard_ints = self::getIntsOfWildcardMatches($new_value_type);
 
-                    foreach ($new_value_type as $matched_type) {
-                        // it may also match constants that are not flags
-                        if ($matched_type instanceof TString
-                            || $matched_type instanceof TFloat
-                            || $matched_type instanceof TBool
-                            || $matched_type instanceof TNull
-                            || $matched_type instanceof TArray
-                            || $matched_type instanceof TKeyedArray
-                            || $matched_type instanceof TNamedObject
-                            || $matched_type instanceof TObject
-                        ) {
-                            continue;
-                        }
-
-                        if (!$matched_type instanceof TLiteralInt) {
-                            return [new TInt()];
-                        }
-
-                        $wildcard_ints[] = $matched_type->value;
-                    }
-
-                    if ($wildcard_ints === []) {
-                        return [new TInt()];
+                    if ($wildcard_ints === null || $wildcard_ints === []) {
+                        // a global constant wildcard that matches no int stays in the type, for the checker to
+                        // report it
+                        return $value_type instanceof TGlobalConstant
+                            && !array_any($new_value_type, static fn(Atomic $type): bool => $type instanceof TInt)
+                            ? [$return_type]
+                            : [new TInt()];
                     }
 
                     $potential_ints = [...$potential_ints, ...$wildcard_ints];
@@ -846,30 +830,9 @@ final class TypeExpander
                 $throw_on_unresolvable_constant,
             );
 
-            $potential_ints = [];
+            $potential_ints = self::getIntsOfWildcardMatches($new_value_types);
 
-            foreach ($new_value_types as $new_value_type) {
-                // a wildcard like `self::FLAG_*` may also match constants that are not flags
-                if ($new_value_type instanceof TString
-                    || $new_value_type instanceof TFloat
-                    || $new_value_type instanceof TBool
-                    || $new_value_type instanceof TNull
-                    || $new_value_type instanceof TArray
-                    || $new_value_type instanceof TKeyedArray
-                    || $new_value_type instanceof TNamedObject
-                    || $new_value_type instanceof TObject
-                ) {
-                    continue;
-                }
-
-                if (!$new_value_type instanceof TLiteralInt) {
-                    return [new TInt()];
-                }
-
-                $potential_ints[] = $new_value_type->value;
-            }
-
-            if ($potential_ints === []) {
+            if ($potential_ints === null || $potential_ints === []) {
                 return [new TInt()];
             }
 
@@ -1559,6 +1522,41 @@ final class TypeExpander
         $bound = reset($bound_types);
 
         return count($bound_types) === 1 && $bound instanceof TGenericObject ? $bound : null;
+    }
+
+    /**
+     * The ints that the constants matched by a wildcard like `self::FLAG_*` have, ignoring the constants
+     * that are not flags. Null if a matched constant isn't known to be an int.
+     *
+     * @psalm-pure
+     * @param array<Atomic> $matched_types
+     * @return list<int>|null
+     */
+    private static function getIntsOfWildcardMatches(array $matched_types): ?array
+    {
+        $ints = [];
+
+        foreach ($matched_types as $matched_type) {
+            if ($matched_type instanceof TString
+                || $matched_type instanceof TFloat
+                || $matched_type instanceof TBool
+                || $matched_type instanceof TNull
+                || $matched_type instanceof TArray
+                || $matched_type instanceof TKeyedArray
+                || $matched_type instanceof TNamedObject
+                || $matched_type instanceof TObject
+            ) {
+                continue;
+            }
+
+            if (!$matched_type instanceof TLiteralInt) {
+                return null;
+            }
+
+            $ints[] = $matched_type->value;
+        }
+
+        return $ints;
     }
 
     /**
