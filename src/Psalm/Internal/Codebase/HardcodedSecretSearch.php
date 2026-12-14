@@ -956,8 +956,11 @@ final class HardcodedSecretSearch
         $key = array_pop($keys);
 
         if ($key === null) {
-            foreach ($array->items as $item) {
-                $this->read($state, $value->with($item->value), []);
+            // openssl takes a private key and its passphrase in an array, and no other sink takes one
+            foreach (count($array->items) === 2 ? $array->items : [] as $item) {
+                if ($item->key === null && !$item->unpack) {
+                    $this->read($state, $value->with($item->value), []);
+                }
             }
 
             return;

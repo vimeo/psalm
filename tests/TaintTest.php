@@ -5129,7 +5129,6 @@ final class TaintTest extends TestCase
                     }
                 }
                 hash_hmac("sha256", "data", Key::Current->value); // TaintedHardcodedSecret
-                $key = Key::Current;
                 hash_hmac("sha256", "data", hash("sha256", Key::Current->value)); // TaintedHardcodedSecret',
             'mergedOptions' => '
                 /** @param array{key?: string, cipher?: string} $options */
