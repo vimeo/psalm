@@ -610,13 +610,13 @@ final class IntMaskComparisonTest extends TestCase
             ],
             'importedTypeAliasOfLiterals' => [
                 'code' => '<?php
-                    /** @psalm-type Flags = int-mask<1, 2, 4> */
+                    /** @psalm-type Flags = int-mask<1, 2, 4>|null */
                     final class Foo {}
 
                     /** @psalm-import-type Flags from Foo */
                     final class UsesImport {
                         /** @param Flags $f */
-                        public static function isTwo(int $f): bool {
+                        public static function isTwo(?int $f): bool {
                             return $f === 2;
                         }
                     }',
