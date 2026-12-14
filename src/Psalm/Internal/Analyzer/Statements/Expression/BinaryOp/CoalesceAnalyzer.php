@@ -207,6 +207,7 @@ final class CoalesceAnalyzer
             && $left_operand_type
             && !$left_operand_type->possibly_undefined
             && !$left_operand_type->possibly_undefined_from_try
+            && !$left_operand_type->possibly_missing_offset
             && !Reconciler::mayHoldNull($left_operand_type)
         ) {
             $ternary_type = $left_type;

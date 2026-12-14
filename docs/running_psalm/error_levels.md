@@ -390,6 +390,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedShell](issues/TaintedShell.md)
  - [TaintedSleep](issues/TaintedSleep.md)
  - [TaintedSql](issues/TaintedSql.md)
+ - [TaintedStackTrace](issues/TaintedStackTrace.md)
  - [TaintedSystemSecret](issues/TaintedSystemSecret.md)
  - [TaintedTextWithQuotes](issues/TaintedTextWithQuotes.md)
  - [TaintedTimingComparison](issues/TaintedTimingComparison.md)

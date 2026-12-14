@@ -278,6 +278,7 @@
  - [TaintedSleep](issues/TaintedSleep.md)
  - [TaintedSql](issues/TaintedSql.md)
  - [TaintedSSRF](issues/TaintedSSRF.md)
+ - [TaintedStackTrace](issues/TaintedStackTrace.md)
  - [TaintedSystemSecret](issues/TaintedSystemSecret.md)
  - [TaintedTextWithQuotes](issues/TaintedTextWithQuotes.md)
  - [TaintedTimingComparison](issues/TaintedTimingComparison.md)

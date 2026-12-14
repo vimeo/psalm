@@ -10,6 +10,7 @@ use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Json\Json;
 use Psalm\Report;
 
+use function array_key_exists;
 use function file_exists;
 use function file_get_contents;
 use function max;
@@ -44,6 +45,7 @@ final class SarifReport extends Report
         'TaintedLlmPrompt' => '7.5',
         'TaintedUserSecret' => '7.5',
         'TaintedSystemSecret' => '7.5',
+        'TaintedStackTrace' => '7.5',
         'TaintedHtml' => '6.1',
         'TaintedHtmlAttribute' => '6.1',
         'TaintedUrlScheme' => '6.1',
@@ -88,6 +90,8 @@ final class SarifReport extends Report
         ];
 
         $rules = [];
+        // read once per issue type
+        $documentation = [];
 
         foreach ($this->issues_data as $issue_data) {
             $tags = $issue_data->is_security ? ['security'] : ['maintainability'];
@@ -112,9 +116,16 @@ final class SarifReport extends Report
                 'helpUri' => $issue_data->link,
             ];
 
-            $markdown_documentation_path = __DIR__ . '/../../../docs/running_psalm/issues/' . $issue_data->type . '.md';
-            if (file_exists($markdown_documentation_path)) {
-                $markdown_documentation = file_get_contents($markdown_documentation_path);
+            if (!array_key_exists($issue_data->type, $documentation)) {
+                $markdown_documentation_path = __DIR__ . '/../../../docs/running_psalm/issues/'
+                    . $issue_data->type . '.md';
+                $documentation[$issue_data->type] = file_exists($markdown_documentation_path)
+                    ? file_get_contents($markdown_documentation_path)
+                    : null;
+            }
+
+            $markdown_documentation = $documentation[$issue_data->type];
+            if ($markdown_documentation !== null) {
                 $rules[$issue_data->type]['help']['markdown'] = $markdown_documentation;
                 $rules[$issue_data->type]['help']['text'] = $markdown_documentation;
             }
