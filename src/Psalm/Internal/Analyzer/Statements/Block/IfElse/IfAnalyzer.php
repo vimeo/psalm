@@ -353,6 +353,7 @@ final class IfAnalyzer
             $old_if_context,
             $if_context,
             $has_ending_statements,
+            $if_scope,
         );
 
         return null;
@@ -411,6 +412,7 @@ final class IfAnalyzer
      * or a finally can reuse those of its body
      *
      * @param Context $old_branch_context the branch after its condition, before its body
+     * @param IfScope|null $if_scope null for an implicit else
      * @psalm-capabilities read-props|write-props
      */
     public static function trackReferencesOfBranch(
@@ -419,13 +421,18 @@ final class IfAnalyzer
         Context $old_branch_context,
         Context $branch_context,
         bool $has_ending_statements,
+        ?IfScope $if_scope,
     ): void {
+        $leaves_for_good = $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope;
+
         $outer_context->updateReferencesPossiblyFromConfusingScope(
-            $has_ending_statements && !$outer_context->inside_try && !$outer_context->finally_scope
-                ? $old_branch_context
-                : $branch_context,
+            $leaves_for_good ? $old_branch_context : $branch_context,
             $statements_analyzer,
         );
+
+        if (!$leaves_for_good) {
+            $if_scope?->keepReferencesReleasedIn($branch_context);
+        }
     }
 
     /**
