@@ -82,7 +82,6 @@ use function preg_match;
 use function reset;
 use function sort;
 use function spl_object_id;
-use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -634,7 +633,10 @@ final class ArrayAssignmentAnalyzer
             $context,
             $fills_items ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase) : $current_type,
             $array_type,
-            $offset_already_existed,
+            $offset_already_existed || self::isKeyOfList(
+                $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
+                $parent_var_id,
+            ),
             $parent_var_id,
             $fills_items,
         );
@@ -2174,12 +2176,6 @@ final class ArrayAssignmentAnalyzer
                 if ($key_type->isSingleAtomic()) {
                     $key_type_type = $key_type->getSingleAtomic();
 
-                    if (($key_type_type instanceof TIntRange
-                        && $key_type_type->dependent_list_key === $parent_var_id
-                    )) {
-                        $offset_already_existed = true;
-                    }
-
                     if ($key_type_type instanceof TTemplateParam
                         && $key_type_type->as->isSingleAtomic()
                         && $root_type->isSingleAtomic()
@@ -2216,7 +2212,7 @@ final class ArrayAssignmentAnalyzer
             }
 
             if ($parent_var_id && ($parent_type = $context->vars_in_scope[$parent_var_id] ?? null)) {
-                if ($offset_already_existed && $parent_type->hasList() && !str_contains($parent_var_id, '[')) {
+                if ($offset_already_existed && $parent_type->hasList()) {
                     $array_atomic_type_list = $value_type;
                 } elseif ($parent_type->hasClassStringMap()
                     && $key_type
@@ -2682,10 +2678,8 @@ final class ArrayAssignmentAnalyzer
             $context->possibly_assigned_var_ids[$extended_var_id] = true;
         }
 
-        $outermost_child_stmt = array_shift($child_stmts);
-
-        if ($child_stmts
-            && (($existing_offsets[spl_object_id($outermost_child_stmt)] ?? false)
+        if (count($child_stmts) > 1
+            && (($existing_offsets[spl_object_id($child_stmts[0])] ?? false)
                 || ($existing_offsets[spl_object_id(end($child_stmts))] ?? false))
         ) {
             // the root array is what the outermost key is eventually written to
@@ -2709,7 +2703,7 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * @param list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
      * @param array<int, bool> $existing_offsets
      * @param list<string> $var_id_additions
      */
@@ -2726,6 +2720,7 @@ final class ArrayAssignmentAnalyzer
         ?PhpParser\Node\Expr &$current_dim,
         array &$var_id_additions,
     ): void {
+        $written_child_stmt = array_shift($child_stmts);
         $previous_child_stmt = null;
 
         // only update as many child stmts are we were able to process above
@@ -2760,15 +2755,17 @@ final class ArrayAssignmentAnalyzer
                     ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase)
                     : $current_type;
 
-                if (!$current_dim
-                    || self::isExistingOffsetOfList(
-                        $statements_analyzer,
-                        $child_stmt_type,
-                        $current_dim,
-                        $previous_child_stmt !== null
-                            && ($existing_offsets[spl_object_id($previous_child_stmt)] ?? false),
-                    )
-                ) {
+                $is_existing_offset_of_list = $current_dim && self::isExistingOffsetOfList(
+                    $statements_analyzer,
+                    $child_stmt_type,
+                    $current_dim,
+                    $root_var_id !== null
+                        ? $root_var_id . implode('', array_slice($var_id_additions, 0, -1))
+                        : null,
+                    $existing_offsets[spl_object_id($previous_child_stmt ?? $written_child_stmt)] ?? false,
+                );
+
+                if (!$current_dim || $is_existing_offset_of_list) {
                     $array_assignment_type = Type::getNonEmptyList($item_type);
                 } else {
                     $key_type = $statements_analyzer->node_data->getType($current_dim);
@@ -2796,7 +2793,7 @@ final class ArrayAssignmentAnalyzer
                                 ))
                             : null,
                         $current_type,
-                        false,
+                        $is_existing_offset_of_list,
                     );
 
                 $new_child_type = $child_shape
@@ -2822,11 +2819,13 @@ final class ArrayAssignmentAnalyzer
             }
             if ($new_child_type->hasNull()
                 || $new_child_type->possibly_undefined
+                || $new_child_type->possibly_undefined_from_try
                 || $new_child_type->possibly_missing_offset
             ) {
                 $new_child_type = $new_child_type->getBuilder();
                 $new_child_type->removeType('null');
                 $new_child_type->possibly_undefined = false;
+                $new_child_type->possibly_undefined_from_try = false;
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
@@ -2922,7 +2921,8 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
-     * Writing to an offset that is known to exist, with an int key, leaves a list a list.
+     * Writing to an offset that is known to exist, with an int key, or under a key taken from the list, leaves a list
+     * a list.
      *
      * @psalm-capabilities read-props
      */
@@ -2930,11 +2930,29 @@ final class ArrayAssignmentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         Union $array_type,
         PhpParser\Node\Expr $dim,
+        ?string $array_var_id,
         bool $offset_existed,
     ): bool {
-        return $offset_existed
-            && $array_type->hasList()
-            && $statements_analyzer->node_data->getType($dim)?->isInt() === true;
+        $key_type = $statements_analyzer->node_data->getType($dim);
+
+        return $array_type->hasList()
+            && (($offset_existed && $key_type?->isInt() === true) || self::isKeyOfList($key_type, $array_var_id));
+    }
+
+    /**
+     * Whether the key was taken from the list (by a foreach over it, array_key_last()...), which has not lost it since
+     *
+     * @psalm-pure
+     */
+    private static function isKeyOfList(?Union $key_type, ?string $list_var_id): bool
+    {
+        if ($key_type === null || $list_var_id === null || !$key_type->isSingleAtomic()) {
+            return false;
+        }
+
+        $key_atomic_type = $key_type->getSingleAtomic();
+
+        return $key_atomic_type instanceof TIntRange && $key_atomic_type->dependent_list_key === $list_var_id;
     }
 
     /**
@@ -2959,7 +2977,7 @@ final class ArrayAssignmentAnalyzer
         $written_literal_keys = [];
         $literal_keys = [];
 
-        foreach ($vars_in_scope as $var_id => $_) {
+        foreach ($vars_in_scope + $context->list_key_bound_lists as $var_id => $_) {
             if (!str_starts_with($var_id, $offset_prefix)) {
                 $offset_position = strpos($var_id, '[' . $offset_prefix);
 
@@ -2972,6 +2990,7 @@ final class ArrayAssignmentAnalyzer
                         $offset_position + strlen($offset_prefix),
                         $written_offsets,
                     )) {
+                        $context->releaseKeysBoundToList($var_id);
                         $context->remove($var_id, false);
                         $context->removeVarFromConflictingClauses($var_id);
 
@@ -3058,6 +3077,7 @@ final class ArrayAssignmentAnalyzer
             }
 
             if (!$is_written_path || ($is_under_written_offset && $position < strlen($var_id))) {
+                $context->releaseKeysBoundToList($var_id);
                 $context->remove($var_id, false);
                 $context->removeVarFromConflictingClauses($var_id);
             }

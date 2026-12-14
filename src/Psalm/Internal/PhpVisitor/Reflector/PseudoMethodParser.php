@@ -143,9 +143,7 @@ final class PseudoMethodParser
 
                 // Optionally consume return type annotation after the closing paren, which
                 // is a whole type (`: Closure[pure](): int`), and may be followed by a description
-                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)
-                    && isset($return_matches[1])
-                ) {
+                if (preg_match('/^ ?: ?(\S.*)$/s', $after_paren, $return_matches)) {
                     $return_type = rtrim(CommentAnalyzer::splitDocLine($return_matches[1])[0], ';');
                     if ($return_type !== '') {
                         $method_entry .= ':' . CommentAnalyzer::sanitizeDocblockType($return_type);
@@ -172,9 +170,7 @@ final class PseudoMethodParser
         $method_name = null;
         $tokenized_entry = $method_entry;
 
-        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)
-            && isset($name_matches[1])
-        ) {
+        if (preg_match('/^([a-zA-Z_]\w*)(?= ?\()/', $method_entry, $name_matches)) {
             $method_name = $name_matches[1];
             $tokenized_entry = 'psalm_method_name' . substr($method_entry, strlen($method_name));
         }
@@ -344,12 +340,12 @@ final class PseudoMethodParser
      * there would be read as a same-named import alias. A name in the return type that is not imported is read as the
      * template it names, as the return type is parsed with them and prints a template by its name.
      *
-     * @param list<array{0: string, 1: int, 2?: string}> $tokens
-     * @param list<array{0: string, 1: int, 2?: string}> $template_tokens the same entry, tokenized with the
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $tokens
+     * @param list<array{0: string, 1: int, 2?: string, 3?: string}> $template_tokens the same entry, tokenized with the
      *                                                                   class's templates in scope
      * @param array<string, mixed> $template_map the templates of the class
      * @param array<lowercase-string, string> $imports the classes the docblock imports, by their aliases
-     * @return list<array{0: string, 1: int, 2?: string}>
+     * @return list<array{0: string, 1: int, 2?: string, 3?: string}>
      * @psalm-pure
      */
     private static function keepTemplatesInParamTypes(
