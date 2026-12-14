@@ -1018,7 +1018,8 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TTemplateParam && $this->as->isAlwaysTruthy()) {
-            return !$this->isObjectThatMayBeFalsy();
+            // An always-truthy mixed bound is non-empty-mixed, which explicitly excludes falsy objects.
+            return $this->as->isMixed() || !$this->isObjectThatMayBeFalsy();
         }
 
         // `T&Foo` and `iterable&Countable` are objects

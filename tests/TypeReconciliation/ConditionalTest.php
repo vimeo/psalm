@@ -6843,6 +6843,15 @@ final class ConditionalTest extends TestCase
                      */
                     function emptyIterator($value): bool {
                         return empty($value);
+                    }
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T&SimpleXMLElement $value
+                     * @return true
+                     */
+                    function truthyXml($value): bool {
+                        return (bool) $value;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
