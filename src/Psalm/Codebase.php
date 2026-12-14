@@ -72,7 +72,6 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidDocblock;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
-use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FileStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -91,7 +90,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
-use ReflectionProperty;
 use ReflectionType;
 use RuntimeException;
 use UnexpectedValueException;
@@ -229,6 +227,20 @@ final class Codebase
     public bool $record_string_starts = false;
 
     /**
+     * Whether a taint analysis may run on what this codebase scans: by the config, on the graph it tracks, or on
+     * the graph a server creates for a later request
+     *
+     * @internal
+     * @psalm-mutation-free
+     */
+    public function mayRunTaintAnalysis(): bool
+    {
+        return $this->config->run_taint_analysis
+            || $this->taint_flow_graph !== null
+            || $this->record_string_starts;
+    }
+
+    /**
      * The `new` of each class (lowercase) in the classes scanned: the class making it and the starts of its arguments,
      * built once they all are (see StringStartScanner)
      *
@@ -245,6 +257,15 @@ final class Codebase
      * @var array<string, array<string, Union>>
      */
     public array $global_constant_types_by_wildcard = [];
+
+    /**
+     * The names of the global constants, null until one is looked up since the files were last scanned
+     * (see ConstFetchAnalyzer::getDocblockConstant())
+     *
+     * @internal
+     * @var array<string, true>|null
+     */
+    public ?array $global_constant_names = null;
 
     public bool $server_mode = false;
 
@@ -1076,6 +1097,7 @@ final class Codebase
         $this->populator->populateCodebase();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     /**
@@ -1129,6 +1151,21 @@ final class Codebase
             && isset($this->issues_to_fix[$issue_type])
             && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
             && $this->config->getReportingLevelForIssue($issue) !== Config::REPORT_SUPPRESS;
+    }
+
+    /**
+     * Whether Psalter was asked to fix the issue type, and neither $suppressed_issues nor an issue handler of the
+     * config suppresses it in the file
+     *
+     * @internal
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function shouldFixIssueType(string $issue_type, string $file_path, array $suppressed_issues): bool
+    {
+        return $this->alter_code
+            && isset($this->issues_to_fix[$issue_type])
+            && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
+            && $this->config->getReportingLevelForFile($issue_type, $file_path) !== Config::REPORT_SUPPRESS;
     }
 
     /**
@@ -1200,9 +1237,10 @@ final class Codebase
         if ($has_changes) {
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
-            $this->populator->populateCodebase();
+            $this->populator->populateCodebase(share_equal_values: $threads === 1);
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
+            $this->global_constant_names = null;
         }
 
         Perf\Collector::stage($previous_stage);
@@ -1872,6 +1910,7 @@ final class Codebase
 
         $this->file_storage_provider->remove($file_path);
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     public function getFunctionStorageForSymbol(string $file_path, string $symbol): ?FunctionLikeStorage
@@ -1947,7 +1986,6 @@ final class Codebase
                 );
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [, $symbol_name] = explode('::', $reference->symbol);
 
             //Class Property
@@ -1993,16 +2031,12 @@ final class Codebase
                 return null;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [$fq_classlike_name, $const_name] = explode(
                 '::',
                 $reference->symbol,
             );
 
-            $class_constants = $this->classlikes->getConstantsForClass(
-                $fq_classlike_name,
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
 
             if (!isset($class_constants[$const_name])) {
                 return null;
@@ -2077,10 +2111,7 @@ final class Codebase
             $const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
 
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
-                $namespace_name,
-                ReflectionProperty::IS_PUBLIC,
-            );
+            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
             //Namespace Constant
             if (isset($namespace_constants[$const_name])) {
                 $type = $namespace_constants[$const_name];
@@ -2173,16 +2204,12 @@ final class Codebase
                     return $storage->location;
                 }
 
-                /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                 [$fq_classlike_name, $const_name] = explode(
                     '::',
                     $reference->symbol,
                 );
 
-                $class_constants = $this->classlikes->getConstantsForClass(
-                    $fq_classlike_name,
-                    ReflectionProperty::IS_PRIVATE,
-                );
+                $class_constants = $this->classlikes->getConstantsForClass($fq_classlike_name);
 
                 if (!isset($class_constants[$const_name])) {
                     return null;
@@ -2456,7 +2483,6 @@ final class Codebase
                 continue;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             $num_whitespace_bytes = preg_match('/\G\s+/', $file_contents, $matches, 0, $end_pos_excluding_whitespace)
                 ? strlen($matches[0])
                 : 0;

@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
@@ -34,6 +35,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -45,6 +47,8 @@ use function end;
 use function in_array;
 use function is_numeric;
 use function ltrim;
+use function max;
+use function range;
 use function str_contains;
 use function str_starts_with;
 use function strpos;
@@ -66,6 +70,9 @@ final class CallableTypeComparator
         Atomic $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // the params and the return type are compared into this result, which is not one created for them
+        $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
+
         if ($container_type_part instanceof TClosure) {
             if ($input_type_part->isCallableType()
                 && !$input_type_part instanceof TCallable // it has stricter checks below
@@ -80,13 +87,48 @@ final class CallableTypeComparator
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
-        } elseif ($input_type_part->isCallableType()
-            && !$input_type_part instanceof TCallable // it has stricter checks below
-            && !$input_type_part instanceof TClosure // it has stricter checks below
+        } elseif ($input_type_part instanceof TKeyedArray
+            && $input_type_part->is_callable
+            && ($resolved_callable = self::getCallableFromAtomic(
+                $codebase,
+                $input_type_part,
+                $container_type_part instanceof TCallable ? $container_type_part : null,
+            )) instanceof TCallable
         ) {
+            // a callable shape whose method is known, e.g. `callable-list{Foo::class, 'bar'}`, is checked like that
+            // method
+            $input_type_part = $resolved_callable;
+        } elseif ($input_type_part instanceof TCallableObject
+            || ($input_type_part->isCallableType()
+                && !$input_type_part instanceof TCallable
+                && !$input_type_part instanceof TClosure)
+        ) {
+            // its __invoke(), or the function or method a callable-string or callable-array names, is unknown, so it
+            // may be impure
+            if (!UnionTypeComparator::isContainedBy(
+                $codebase,
+                (new TCallable())->purity,
+                $container_type_part->purity,
+            )) {
+                if ($atomic_comparison_result) {
+                    $atomic_comparison_result->type_coerced = true;
+                }
+
+                return false;
+            }
+
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
+
+        if ($input_type_part->templates !== null || $container_type_part->templates !== null) {
+            return self::isGenericCallableContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $atomic_comparison_result,
+            );
+        }
 
         // a callable needing fewer capabilities fits where more are allowed, never the reverse
         if (!UnionTypeComparator::isContainedBy(
@@ -111,6 +153,20 @@ final class CallableTypeComparator
         }
 
         $input_variadic_param_idx = null;
+
+        // Unlike user-defined closures, first-class builtins reject excess arguments.
+        if ($input_type_part instanceof TClosure
+            && $input_type_part->callable_id !== null
+            && $input_type_part->params !== null
+            && $container_type_part->params !== null
+            && $container_type_part->params !== []
+            && (count($container_type_part->params) > count($input_type_part->params)
+                || end($container_type_part->params)->is_variadic)
+            && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
+            && self::shouldCheckBuiltinArity($codebase, $input_type_part->callable_id)
+        ) {
+            return false;
+        }
 
         if ($input_type_part->params !== null && $container_type_part->params !== null) {
             foreach ($input_type_part->params as $i => $input_param) {
@@ -171,7 +227,7 @@ final class CallableTypeComparator
             }
         }
 
-        if ($input_variadic_param_idx && isset($input_type_part->params[$input_variadic_param_idx])) {
+        if ($input_variadic_param_idx !== null && isset($input_type_part->params[$input_variadic_param_idx])) {
             $input_param = $input_type_part->params[$input_variadic_param_idx];
 
             foreach (array_slice($container_type_part->params ?? [], $input_variadic_param_idx) as $container_param) {
@@ -215,6 +271,114 @@ final class CallableTypeComparator
                     $atomic_comparison_result,
                 )
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function shouldCheckBuiltinArity(Codebase $codebase, string $callable_id): bool
+    {
+        if (!InternalCallMapHandler::inCallMap($callable_id)) {
+            return false;
+        }
+
+        if (!str_contains($callable_id, '::')) {
+            return true;
+        }
+
+        // An instance method may dispatch to a user implementation of the declared method.
+        $method = MethodIdentifier::fromMethodIdReference($callable_id);
+        if (!$codebase->classlike_storage_provider->has($method->fq_class_name)) {
+            return false;
+        }
+
+        $class = $codebase->classlike_storage_provider->get($method->fq_class_name);
+        $storage = $class->methods[$method->method_name] ?? null;
+        return $class->final || ($storage !== null && ($storage->final || $storage->is_static));
+    }
+
+    /**
+     * Whether a callable fits where another is expected, when either declares templates: it has to fit each call
+     * the expected callable allows, with each number of arguments from the required ones to all. The templates of the
+     * expected callable are rigid, as the callable given must work for any type they allow; if the callable given is
+     * generic, those the arguments of the call don't choose stand for their defaults or bounds. The templates of the
+     * callable given are inferred from what the expected one passes it, as in a call.
+     */
+    private static function isGenericCallableContainedBy(
+        Codebase $codebase,
+        TClosure|TCallable $input_type_part,
+        TClosure|TCallable $container_type_part,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        $required_count = 0;
+
+        foreach ($container_type_part->params ?? [] as $offset => $container_param) {
+            $input_param = $input_type_part->params[$offset] ?? null;
+
+            // a call may leave out an optional or variadic parameter, which the callable given must allow
+            if (($container_param->is_optional || $container_param->is_variadic)
+                && $input_param !== null
+                && !$input_param->is_optional
+                && !$input_param->is_variadic
+            ) {
+                return false;
+            }
+
+            if ($offset === $required_count && !$container_param->is_optional && !$container_param->is_variadic) {
+                $required_count++;
+            }
+        }
+
+        $container_params = $container_type_part->params ?? [];
+        $max_count = count($container_params);
+
+        // a variadic parameter takes as many arguments as the callable given has parameters
+        if ($max_count > 0 && $container_params[$max_count - 1]->is_variadic) {
+            $max_count = max($max_count, count($input_type_part->params ?? []));
+        }
+
+        $compared = [];
+
+        // each number of arguments may infer the templates differently; a call with fewer arguments of the same
+        // instance passes fewer of the same parameters, so the comparison of more decides it
+        for ($count = $max_count; $count >= $required_count; $count--) {
+            $offsets = $count === 0 ? [] : range(0, $count - 1);
+            $expected = CallableTemplates::rigid($codebase, $container_type_part, $input_type_part, $offsets);
+            $expected_params = [];
+
+            foreach ($offsets as $offset) {
+                $expected_param = CallableTemplates::getParamAt($expected->params ?? [], $offset);
+                assert($expected_param !== null);
+                $expected_params[] = $expected_param;
+            }
+
+            $given = $input_type_part->templates === null
+                ? $input_type_part
+                : CallableTemplates::instantiateFor($codebase, $input_type_part, $expected_params);
+
+            if ($given === null) {
+                return false;
+            }
+
+            $key = $given->getId() . ' ' . $expected->getId();
+
+            // an id abbreviates a long literal (`'aaa...'`): callables of such ids are compared each time
+            if (isset($compared[$key]) && !str_contains($key, "...'")) {
+                continue;
+            }
+
+            $compared[$key] = true;
+
+            if ($expected->params !== null) {
+                $expected = $expected->replace($expected_params, $expected->return_type);
+            }
+
+            if (!self::isContainedBy($codebase, $given, $expected, $atomic_comparison_result)) {
                 return false;
             }
         }
@@ -739,6 +903,11 @@ final class CallableTypeComparator
             return $input_type_part;
         }
 
+        // `object&callable(int): string`
+        if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
+            return $input_type_part->callable;
+        }
+
         if ($input_type_part instanceof TLiteralString && $input_type_part->value) {
             $method_separator = strpos($input_type_part->value, '::');
 
@@ -761,11 +930,24 @@ final class CallableTypeComparator
                 }
             }
 
+            $function_id = strtolower(ltrim($input_type_part->value, '\\'));
+
+            if ($function_id === '') {
+                return null;
+            }
+
             try {
-                $function_storage = $codebase->functions->getStorage(
-                    $statements_analyzer,
-                    strtolower($input_type_part->value),
-                );
+                $function_storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
+
+                if ($codebase->functions->hasSeveralSignatures($function_id, $function_storage)) {
+                    return self::getCallableFromCallMap(
+                        $codebase,
+                        $function_id,
+                        $container_type_part,
+                        $statements_analyzer,
+                        $context,
+                    );
+                }
 
                 if ($expand_callable) {
                     $params = [];
@@ -812,16 +994,14 @@ final class CallableTypeComparator
                     $params = $function_storage->params;
                 }
 
-                $function_id = strtolower(ltrim($input_type_part->value, '\\'));
-
                 // builtin functions are pure unless listed as impure, whatever their reflected or
                 // stubbed storage says: the same rule direct calls follow
-                $purity = InternalCallMapHandler::inCallMap($input_type_part->value)
+                $purity = InternalCallMapHandler::inCallMap($function_id)
                     ? $codebase->functions->getCallMapFunctionCapabilities(
                         $statements_analyzer,
                         $context,
                         $codebase,
-                        $input_type_part->value,
+                        $function_id,
                         null,
                     )
                     : self::getCallableCapabilities($function_storage);
@@ -831,54 +1011,19 @@ final class CallableTypeComparator
                         $params,
                         $return_type,
                         $purity,
-                        callable_id: $function_id === '' ? null : $function_id,
+                        callable_id: $function_id,
                     ),
                     $function_storage->template_types ?? [],
                     $codebase,
                 );
             } catch (UnexpectedValueException) {
-                if (InternalCallMapHandler::inCallMap($input_type_part->value)) {
-                    $args = [];
-
-                    $nodes = new NodeDataProvider();
-
-                    if ($container_type_part && $container_type_part->params) {
-                        foreach ($container_type_part->params as $i => $param) {
-                            $arg = new Arg(
-                                new Variable('_' . $i),
-                            );
-
-                            if ($param->type) {
-                                $nodes->setType($arg->value, $param->type);
-                            }
-
-                            $args[] = $arg;
-                        }
-                    }
-
-                    $matching_callable = InternalCallMapHandler::getCallableFromCallMapById(
+                if (InternalCallMapHandler::inCallMap($function_id)) {
+                    return self::getCallableFromCallMap(
                         $codebase,
-                        $input_type_part->value,
-                        $args,
-                        $nodes,
-                    );
-
-                    $must_use = false;
-
-                    $function_id = strtolower(ltrim($input_type_part->value, '\\'));
-
-                    return new TCallable(
-                        $matching_callable->params,
-                        $matching_callable->return_type,
-                        $codebase->functions->getCallMapFunctionCapabilities(
-                            $statements_analyzer,
-                            $context,
-                            $codebase,
-                            $input_type_part->value,
-                            null,
-                            $must_use,
-                        ),
-                        callable_id: $function_id === '' ? null : $function_id,
+                        $function_id,
+                        $container_type_part,
+                        $statements_analyzer,
+                        $context,
                     );
                 }
             }
@@ -1312,7 +1457,16 @@ final class CallableTypeComparator
                         foreach (self::getIntersectionClassNames([$lhs_atomic_type]) as $intersection_class) {
                             if (self::classHasMethod($codebase, $intersection_class, $method_name)) {
                                 $class_name = $intersection_class;
-                                break;
+                                continue 2;
+                            }
+                        }
+
+                        // a method method_exists() asserts is of an unknown signature
+                        foreach ($lhs_atomic_type->extra_types as $extra_type) {
+                            if ($extra_type instanceof TObjectWithProperties
+                                && isset($extra_type->methods[strtolower($method_name)])
+                            ) {
+                                return null;
                             }
                         }
                     }
@@ -1366,6 +1520,58 @@ final class CallableTypeComparator
         return new MethodIdentifier(
             $class_name,
             strtolower($method_name),
+        );
+    }
+
+    /**
+     * The signature of a native function that fits the callable expected best
+     *
+     * @param non-empty-lowercase-string $function_id
+     */
+    private static function getCallableFromCallMap(
+        Codebase $codebase,
+        string $function_id,
+        ?TCallable $container_type_part,
+        ?StatementsAnalyzer $statements_analyzer,
+        ?Context $context,
+    ): TCallable {
+        $args = [];
+
+        $nodes = new NodeDataProvider();
+
+        foreach ($container_type_part->params ?? [] as $i => $param) {
+            $arg = new Arg(
+                new Variable('_' . $i),
+            );
+
+            if ($param->type) {
+                $nodes->setType($arg->value, $param->type);
+            }
+
+            $args[] = $arg;
+        }
+
+        $matching_callable = InternalCallMapHandler::getCallableFromCallMapById(
+            $codebase,
+            $function_id,
+            $args,
+            $nodes,
+        );
+
+        $must_use = false;
+
+        return new TCallable(
+            $matching_callable->params,
+            $matching_callable->return_type,
+            $codebase->functions->getCallMapFunctionCapabilities(
+                $statements_analyzer,
+                $context,
+                $codebase,
+                $function_id,
+                null,
+                $must_use,
+            ),
+            callable_id: $function_id,
         );
     }
 }

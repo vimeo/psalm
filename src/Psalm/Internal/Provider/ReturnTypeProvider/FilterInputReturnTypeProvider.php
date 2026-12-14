@@ -16,7 +16,6 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_flip;
-use function array_search;
 use function in_array;
 use function is_array;
 use function is_int;
@@ -26,10 +25,7 @@ use const FILTER_DEFAULT;
 use const FILTER_FLAG_NONE;
 use const FILTER_REQUIRE_ARRAY;
 use const FILTER_VALIDATE_REGEXP;
-use const INPUT_COOKIE;
 use const INPUT_ENV;
-use const INPUT_GET;
-use const INPUT_POST;
 use const INPUT_SERVER;
 
 /**
@@ -133,7 +129,15 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             );
         }
 
-        [$default, $min_range, $max_range, $has_range, $regexp] = FilterUtils::getOptions(
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+            $decimal,
+        ] = FilterUtils::getOptions(
             $filter_int_used,
             $flags_int_used,
             $options,
@@ -155,16 +159,12 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
 
         $throws_on_failure = FilterUtils::throwsOnFailure($codebase, $flags_int_used);
 
-        if (!$default || $throws_on_failure) {
-            [$fails_type, $not_set_type, $fails_or_not_set_type] = FilterUtils::getFailsNotSetType(
-                $flags_int_used,
-                $throws_on_failure,
-            );
-        } else {
-            $fails_type = $default;
-            $not_set_type = $default;
-            $fails_or_not_set_type = $default;
-        }
+        [$fails_type, $not_set_type, $fails_or_not_set_type] = FilterUtils::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
 
         if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
             if ($codebase->analysis_php_version_id >= 8_00_00) {
@@ -176,17 +176,9 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             return $fails_or_not_set_type;
         }
 
-        $possible_types = [
-            '$_GET' => INPUT_GET,
-            '$_POST' => INPUT_POST,
-            '$_COOKIE' => INPUT_COOKIE,
-            '$_SERVER' => INPUT_SERVER,
-            '$_ENV' => INPUT_ENV,
-        ];
-
         $first_arg_type_type = $first_arg_type->getSingleIntLiteral();
-        $global_name = array_search($first_arg_type_type->value, $possible_types);
-        if (!$global_name) {
+        $global_name = FilterUtils::INPUT_GLOBALS[$first_arg_type_type->value] ?? null;
+        if ($global_name === null) {
             // invalid
             if ($codebase->analysis_php_version_id >= 8_00_00) {
                 // throws
@@ -226,7 +218,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         if (FilterUtils::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-            && in_array($first_arg_type_type->value, [INPUT_COOKIE, INPUT_SERVER, INPUT_ENV], true)) {
+            && in_array($first_arg_type_type->value, [INPUT_SERVER, INPUT_ENV], true)) {
             // these globals can never be an array
             return $fails_or_not_set_type;
         }
@@ -271,6 +263,8 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $min_range,
             $max_range,
             $regexp,
+            false,
+            $decimal,
         );
     }
 }

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Exception\CodeException;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
@@ -14,12 +16,27 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function implode;
+
 use const DIRECTORY_SEPARATOR;
 
 final class DisjointArrayShapesTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    private const TEN_TAGGED_SHAPES = '<?php
+        /**
+         * @param array{type: 1, a: int}|array{type: 2, b: int}|array{type: 3, c: int}|array{type: 4, d: int}
+         *     |array{type: 5, e: int}|array{type: 6, f: int}|array{type: 7, g: int}|array{type: 8, h: int}
+         *     |array{type: 9, i: int}|array{type: 10, j: int} $x
+         */
+        function f(array $x): int {
+            if ($x["type"] === 1) {
+                return $x["a"];
+            }
+            return 0;
+        }';
 
     /**
      * Shapes nested in shapes share their types: rebuilding them for each shape would be exponential in the depth
@@ -50,6 +67,106 @@ final class DisjointArrayShapesTest extends TestCase
     }
 
     /**
+     * A union of 10 shapes narrows by its tag only when maxDisjointShapes keeps 10 apart
+     */
+    public function testMaxDisjointShapesKeepsThatManyShapesApart(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 10;
+        $this->addFile('somefile.php', self::TEN_TAGGED_SHAPES);
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testMoreShapesThanMaxDisjointShapesCombine(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 9;
+        $this->addFile('somefile.php', self::TEN_TAGGED_SHAPES);
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('PossiblyUndefinedArrayOffset');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testShapesOfAFunctionTemplateAreKeptApartUpToMaxDisjointShapes(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 9;
+        $this->addFile('somefile.php', '<?php
+            /**
+             * @template T
+             * @param T $v
+             * @return array{a: T}|array{b: T}|array{c: T}|array{d: T}|array{e: T}|array{f: T}|array{g: T}
+             *     |array{h: T}|array{i: T}
+             */
+            function wrap($v): array {
+                return ["a" => $v];
+            }
+
+            $r = wrap(5);');
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            'array{a: 5}|array{b: 5}|array{c: 5}|array{d: 5}|array{e: 5}|array{f: 5}|array{g: 5}|array{h: 5}'
+                . '|array{i: 5}',
+            $context->vars_in_scope['$r']->getId(),
+        );
+    }
+
+    public function testExactCountKeepsTheKeySetsApartUpToMaxDisjointShapes(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 10;
+        $this->addFile('somefile.php', '<?php
+            /** @return array{a?: int, b?: int, c?: int, d?: int, e?: int} */
+            function f(): array {
+                return [];
+            }
+
+            $x = f();
+            $y = null;
+            if (count($x) === 2) {
+                $y = $x;
+            }');
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $this->assertSame(
+            'array{a: int, b: int}|array{a: int, c: int}|array{a: int, d: int}|array{a: int, e: int}'
+                . '|array{b: int, c: int}|array{b: int, d: int}|array{b: int, e: int}|array{c: int, d: int}'
+                . '|array{c: int, e: int}|array{d: int, e: int}|null',
+            $context->vars_in_scope['$y']->getId(),
+        );
+    }
+
+    public function testTruthyShapeKeepsTheShapesOfOneKeyApartUpToMaxDisjointShapes(): void
+    {
+        $this->testConfig->max_disjoint_shapes = 9;
+        $this->addFile('somefile.php', '<?php
+            /** @return array{a?: int, b?: int, c?: int, d?: int, e?: int, f?: int, g?: int, h?: int, i?: int} */
+            function f(): array {
+                return [];
+            }
+
+            $x = f();
+            $y = null;
+            if ($x) {
+                $y = $x;
+            }');
+        $context = new Context();
+        $this->analyzeFile('somefile.php', $context);
+
+        $keys = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i'];
+        $shapes = [];
+        foreach ($keys as $set_key) {
+            $properties = [];
+            foreach ($keys as $key) {
+                $properties[] = $key . ($key === $set_key ? '' : '?') . ': int';
+            }
+            $shapes[] = 'array{' . implode(', ', $properties) . '}';
+        }
+        $this->assertSame(implode('|', $shapes) . '|null', $context->vars_in_scope['$y']->getId());
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
@@ -66,6 +183,92 @@ final class DisjointArrayShapesTest extends TestCase
                     $x = f();',
                 'assertions' => [
                     '$x===' => 'array{a: int}|array{b: string}',
+                ],
+            ],
+            'unionOfShapesGivenInExtendsIsKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<array{kind: "a", a: string}|array{kind: "b", b: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'array{a: string, kind: \'a\'}|array{b: int, kind: \'b\'}',
+                ],
+            ],
+            'unionOfShapesHoldingStaticGivenInExtendsIsKeptApart' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {
+                        /** @return T */
+                        public function get() { throw new RuntimeException(); }
+                    }
+
+                    /** @extends Doc<array{kind: "a", a: static}|array{kind: "b", b: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { return $doc->get(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'array{a: MyDoc, kind: \'a\'}|array{b: int, kind: \'b\'}',
+                ],
+            ],
+            'nonEmptyShapeGivenInExtendsKeepsNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {}
+
+                    /** @extends Doc<non-empty-array{a?: int, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { throw new RuntimeException(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: int, b?: int}',
+                ],
+            ],
+            'nonEmptyShapeHoldingStaticGivenInExtendsStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {
+                        /** @return T */
+                        public function get() { throw new RuntimeException(); }
+                    }
+
+                    /** @extends Doc<non-empty-array{a?: static, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { return $doc->get(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: MyDoc, b?: int}',
                 ],
             ],
             'shapesBesideTheEmptyArrayAreKeptApart' => [
@@ -231,6 +434,60 @@ final class DisjointArrayShapesTest extends TestCase
                         take($y);
                         take([]);
                         take(["a" => 1, "b" => "x"]);
+                    }',
+            ],
+            'shapesOfAListBesideTheEmptyArrayFitAnArrayOfThemOneByOne' => [
+                'code' => '<?php
+                    /** @return array<int, list{array{a: string, b: string}|array{}}> */
+                    function f(): array {
+                        return [
+                            [[]],
+                            [["a" => "1", "b" => "1"]],
+                            [["a" => "2", "b" => "2"]],
+                            [["a" => "3", "b" => "3"]],
+                            [["a" => "4", "b" => "4"]],
+                            [["a" => "5", "b" => "5"]],
+                            [["a" => "6", "b" => "6"]],
+                            [["a" => "7", "b" => "7"]],
+                            [["a" => "8", "b" => "8"]],
+                            [["a" => "9", "b" => "9"]],
+                        ];
+                    }',
+            ],
+            'shapesBesideTheEmptyArrayFitAnArrayOfThemOneByOne' => [
+                'code' => '<?php
+                    /** @return array<int, array{a: string, b: string}|array{}> */
+                    function f(): array {
+                        return [
+                            [],
+                            ["a" => "1", "b" => "1"],
+                            ["a" => "2", "b" => "2"],
+                            ["a" => "3", "b" => "3"],
+                            ["a" => "4", "b" => "4"],
+                            ["a" => "5", "b" => "5"],
+                            ["a" => "6", "b" => "6"],
+                            ["a" => "7", "b" => "7"],
+                            ["a" => "8", "b" => "8"],
+                            ["a" => "9", "b" => "9"],
+                        ];
+                    }',
+            ],
+            'shapesBeforeTheEmptyArrayFitAnArrayOfThem' => [
+                'code' => '<?php
+                    /** @return array<int, list{array{a: string, b: string}|array{}}> */
+                    function f(): array {
+                        return [
+                            [["a" => "1", "b" => "1"]],
+                            [["a" => "2", "b" => "2"]],
+                            [["a" => "3", "b" => "3"]],
+                            [["a" => "4", "b" => "4"]],
+                            [["a" => "5", "b" => "5"]],
+                            [["a" => "6", "b" => "6"]],
+                            [["a" => "7", "b" => "7"]],
+                            [["a" => "8", "b" => "8"]],
+                            [["a" => "9", "b" => "9"]],
+                            [[]],
+                        ];
                     }',
             ],
             'shapeOfOptionalKeysIsSplitAgainstTheEmptyArray' => [
@@ -2238,7 +2495,7 @@ final class DisjointArrayShapesTest extends TestCase
                     $ary[$k][$m]["b"] = 2;
                     $ary[$k][$m]["c"] = 3;',
                 'assertions' => [
-                    '$ary===' => 'non-empty-array<string, non-empty-array<string, array{a: 1, b: 2, c?: 3}>>',
+                    '$ary===' => 'non-empty-array<string, non-empty-array<string, array{a: 1, b: 2, c: 3}>>',
                 ],
             ],
             'unionOfShapesOfAnArrayIsKeptWhenAnotherKeyIsWritten' => [
@@ -2250,6 +2507,40 @@ final class DisjointArrayShapesTest extends TestCase
                     $ary[$k] = ["a" => 1];',
                 'assertions' => [
                     '$ary===' => 'non-empty-array<string, array{a: int}|array{b: string}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfAnArrayAreKeptWhenAnotherKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list<array{a: int, b: string}|array{}> $ary */
+                    $ary = [];
+                    /** @var string $k */
+                    $k = "x";
+                    $ary[$k] = ["c" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int<0, max>|string, array<never, never>|array{a: int, b: string}|array{c: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfTheItemsOfAListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var list{array{a: int, b: string}|array{}, array{c: int, d: string}|array{}} $ary */
+                    $ary = [[], []];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary[$k] = ["e" => true];',
+                'assertions' => [
+                    '$ary===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: int, d: string}|array{e: true}>',
+                ],
+            ],
+            'shapesBesideTheEmptyArrayOfANestedListAreKeptWhenAnIntKeyIsWritten' => [
+                'code' => '<?php
+                    /** @var array<string, list<array{a: int, b: string}|array{}>> $ary */
+                    $ary = [];
+                    /** @var int $k */
+                    $k = 5;
+                    $ary["x"][$k] = ["c" => true];
+                    $x = $ary["x"];',
+                'assertions' => [
+                    '$x===' => 'non-empty-array<int, array<never, never>|array{a: int, b: string}|array{c: true}>',
                 ],
             ],
             'countIsNotRedundantWhenOneShapeMayHaveFewerItems' => [
@@ -2349,7 +2640,20 @@ final class DisjointArrayShapesTest extends TestCase
                     function takes(array $x): void {}
 
                     takes(["type" => "a", "a" => 1, "c" => true]);',
-                'error_message' => 'with additional array shape fields (c) was provided',
+                'error_message' => 'c: true, type: \'a\'} provided' . "\n" . '  extra key \'c',
+            ],
+            'argumentWithAValueEveryShapeRejectsIsBlamedOnIt' => [
+                'code' => '<?php
+                    /** @param array{kind: "a", a: int, n: int}|array{kind: "b", n: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{kind: "b", a?: int, n: string, extra: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'provided' . "\n"
+                    . '  offset \'n\' expects int, string provided' . "\n"
+                    . '  extra key \'extra',
             ],
             'shapeFittingTheShapesItsOptionalKeyPicksByACastStillNeedsTheCast' => [
                 'code' => '<?php
@@ -2378,6 +2682,17 @@ final class DisjointArrayShapesTest extends TestCase
                         takes(["url" => $url, "label" => $label, "page" => $page, "active" => false]);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'argumentWithANestedKeyNamedLikeAKeyOfTheShapeIsACoercion' => [
+                'code' => '<?php
+                    /** @param array{a: array{x: int}, y: int}|array{b: int} $x */
+                    function takes(array $x): void {}
+
+                    /** @param array{a: array{x: int, y?: int}, y: int} $y */
+                    function f(array $y): void {
+                        takes($y);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'returnMixingTheKeysOfTwoShapesIsNotAccepted' => [
                 'code' => '<?php
@@ -2466,6 +2781,25 @@ final class DisjointArrayShapesTest extends TestCase
 
                     take(["a" => 1]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'partOfAShapeIsNotAcceptedInAnArrayOfShapesBesideTheEmptyArray' => [
+                'code' => '<?php
+                    /** @return array<int, array{a: string, b: string}|array{}> */
+                    function f(): array {
+                        return [
+                            [],
+                            ["a" => "1", "b" => "1"],
+                            ["a" => "2", "b" => "2"],
+                            ["a" => "3", "b" => "3"],
+                            ["a" => "4", "b" => "4"],
+                            ["a" => "5", "b" => "5"],
+                            ["a" => "6", "b" => "6"],
+                            ["a" => "7", "b" => "7"],
+                            ["a" => "8", "b" => "8"],
+                            ["a" => "9"],
+                        ];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'partOfATemplatedShapeIsNotAcceptedBesideTheEmptyArray' => [
                 'code' => '<?php

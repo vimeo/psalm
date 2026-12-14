@@ -39,6 +39,7 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
@@ -955,8 +956,8 @@ final class TaintStore
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->value, $atomic->definite_class);
             } elseif ($atomic instanceof TClassString && $atomic->as_type instanceof TNamedObject) {
                 $atomic_names = self::getClassAndDescendants($codebase, $atomic->as_type->value, false);
-            } elseif ($atomic instanceof TLiteralString) {
-                $atomic_names = [$atomic->value];
+            } elseif ($atomic instanceof TLiteralString || $atomic instanceof TLiteralInt) {
+                $atomic_names = [(string) $atomic->value];
             } else {
                 return null;
             }

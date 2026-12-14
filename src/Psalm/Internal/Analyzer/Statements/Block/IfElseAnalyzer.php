@@ -16,12 +16,15 @@ use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\ElseIfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\GuardedClasses;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Clause;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Issue\ConflictingReferenceConstraint;
+use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -42,8 +45,6 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
-use function preg_match;
-use function preg_quote;
 use function str_contains;
 use function str_starts_with;
 use function strpbrk;
@@ -108,8 +109,6 @@ final class IfElseAnalyzer
             }
         }
 
-        $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
-
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_clauses = $context->clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -121,6 +120,8 @@ final class IfElseAnalyzer
                 : null;
 
         try {
+            $branch_point = $context->branch_point ?: (int) $stmt->getAttribute('startFilePos');
+
             $if_conditional_scope = self::analyzeCondition(
                 $statements_analyzer,
                 $stmt,
@@ -165,7 +166,7 @@ final class IfElseAnalyzer
             $pre_cond_clauses,
             $pre_cond_reconciled_clauses,
             $pre_cond_remove_vars,
-            $assigned_in_conditional_var_ids,
+            $if_conditional_scope,
         );
 
         $if_scope->reasonable_clauses = $if_context->clauses;
@@ -214,10 +215,12 @@ final class IfElseAnalyzer
 
         // we calculate the vars redefined in a hypothetical else statement to determine
         // which vars of the if we can safely change
-        $pre_assignment_else_redefined_vars = array_intersect_key(
-            $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
-            $changed_var_ids,
-        );
+        $pre_assignment_else_redefined_vars = $changed_var_ids
+            ? array_intersect_key(
+                $temp_else_context->getRedefinedVars($context->vars_in_scope, true),
+                $changed_var_ids,
+            )
+            : [];
 
         // check the if
         if (IfAnalyzer::analyze(
@@ -344,6 +347,10 @@ final class IfElseAnalyzer
         // every way to the end of the if goes through a branch, the implicit else included
         if ($if_scope->null_array_offsets_read !== null) {
             $context->null_array_offsets_read = $if_scope->null_array_offsets_read;
+        }
+
+        if ($if_scope->released_references !== null) {
+            $context->keepReferencesReleasedOnEveryPath($if_scope->released_references);
         }
 
         // vars can only be defined/redefined if there was an else (defined in every block)
@@ -484,38 +491,14 @@ final class IfElseAnalyzer
             }
         }
 
-        // an offset or a property is known after the if as the branches reaching its end leave it: not at all once
-        // one of them forgot it or the type Context::update() left, and as they all leave it when the redefinition of
-        // a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which forgets it)
-        foreach ($vars_before_redefinitions + $context->vars_in_scope as $var_id => $_) {
-            if (!str_contains($var_id, '[') && !str_contains($var_id, '->')) {
-                continue;
-            }
-
-            $end_types = [];
-
-            foreach ($if_scope->end_contexts as $end_context) {
-                if (!isset($end_context->vars_in_scope[$var_id])) {
-                    if (self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
-                        || (isset($if_scope->updated_vars[$var_id]) && isset($if_context->vars_in_scope[$var_id]))
-                    ) {
-                        // what was bound to it by reference stays bound together
-                        $context->removePossibleReference($var_id);
-                    }
-
-                    continue 2;
-                }
-
-                $end_types[] = $end_context->vars_in_scope[$var_id];
-            }
-
-            if ($end_types
-                && !isset($context->vars_in_scope[$var_id])
-                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
-            ) {
-                $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
-            }
-        }
+        self::keepWhatTheBranchesLeave(
+            $context,
+            $vars_before_redefinitions,
+            $if_scope,
+            $if_context,
+            $parent_remove_vars_before_if,
+            $codebase,
+        );
 
         self::addBranchAssignmentOffsets($context, $if_scope);
 
@@ -583,6 +566,129 @@ final class IfElseAnalyzer
     }
 
     /**
+     * An offset, a property or a remembered call is known after the if as the branches reaching its end leave it: not
+     * at all once one of them forgot it or the type Context::update() left, and as they all leave it when the
+     * redefinition of a variable a branch wrote to dropped it (a variable only narrowed is narrowed again, which
+     * forgets it)
+     *
+     * @param array<string, Union> $vars_before_redefinitions
+     * @param array<string, int> $parent_remove_vars_before_if
+     */
+    private static function keepWhatTheBranchesLeave(
+        Context $context,
+        array $vars_before_redefinitions,
+        IfScope $if_scope,
+        Context $if_context,
+        array $parent_remove_vars_before_if,
+        Codebase $codebase,
+    ): void {
+        foreach ($vars_before_redefinitions + $context->vars_in_scope as $var_id => $_) {
+            if (!str_contains($var_id, '[')
+                && !str_contains($var_id, '->')
+                && !ExpressionIdentifier::isFunctionCallId($var_id)
+            ) {
+                continue;
+            }
+
+            $end_types = [];
+
+            foreach ($if_scope->end_contexts as $end_context) {
+                if (!isset($end_context->vars_in_scope[$var_id])) {
+                    // a call made in the condition is missing from a branch that started before it: only a change of
+                    // one of its arguments forgets it
+                    if (self::isForgottenIn($end_context, $var_id, $parent_remove_vars_before_if)
+                        || (isset($if_scope->updated_vars[$var_id])
+                            && isset($if_context->vars_in_scope[$var_id])
+                            && !ExpressionIdentifier::isFunctionCallId($var_id))
+                    ) {
+                        // what was bound to it by reference stays bound together
+                        $context->removePossibleReference($var_id);
+                    }
+
+                    continue 2;
+                }
+
+                $end_types[] = $end_context->vars_in_scope[$var_id];
+            }
+
+            if ($end_types
+                && !isset($context->vars_in_scope[$var_id])
+                && self::isUnderAssignedVar($var_id, $if_scope->possibly_assigned_var_ids)
+            ) {
+                $context->vars_in_scope[$var_id] = Type::combineUnionTypeArray($end_types, $codebase);
+            }
+        }
+
+        self::mergeArraysBeforeItemWrites(
+            $context,
+            $if_scope->end_contexts,
+            $vars_before_redefinitions,
+            $codebase,
+        );
+    }
+
+    /**
+     * After `if (!isset($a[$k])) { $a[$k] = []; }`, the items of the array but `$a[$k]` are those it had before the
+     * write in the branches that write to the item, and those it has in the other branches. An item known before that a
+     * branch forgot is not known after the `if` either.
+     *
+     * @param list<Context> $end_contexts
+     * @param array<string, Union> $vars_before
+     */
+    private static function mergeArraysBeforeItemWrites(
+        Context $context,
+        array $end_contexts,
+        array $vars_before,
+        Codebase $codebase,
+    ): void {
+        $array_var_ids = [];
+        $arrays_before = [];
+
+        foreach ($end_contexts as $i => $end_context) {
+            $arrays_before[$i] = [];
+
+            foreach ($end_context->arrays_before_item_writes as $item_var_id => $item_write) {
+                [$array_before, $array_type_id, $array_var_id] = $item_write;
+
+                if (isset($end_context->vars_in_scope[$array_var_id])
+                    && $end_context->vars_in_scope[$array_var_id]->getId() === $array_type_id
+                    && $end_context->isItemOfItsLastWrite($item_var_id)
+                ) {
+                    $array_var_ids[$item_var_id] = $array_var_id;
+                    $arrays_before[$i][$item_var_id] = $array_before;
+                }
+            }
+        }
+
+        $context->arrays_before_item_writes = [];
+
+        foreach ($array_var_ids as $item_var_id => $array_var_id) {
+            $merged_array_before = null;
+
+            foreach ($end_contexts as $i => $end_context) {
+                $array_before = $arrays_before[$i][$item_var_id] ?? $end_context->vars_in_scope[$array_var_id] ?? null;
+
+                if ($array_before === null
+                    || (isset($vars_before[$item_var_id]) && !isset($end_context->vars_in_scope[$item_var_id]))
+                ) {
+                    continue 2;
+                }
+
+                $merged_array_before = Type::combineUnionTypes($merged_array_before, $array_before, $codebase);
+            }
+
+            if ($merged_array_before !== null && isset($context->vars_in_scope[$array_var_id])) {
+                $context->arrays_before_item_writes[$item_var_id] = [
+                    $merged_array_before,
+                    $context->vars_in_scope[$array_var_id]->getId(),
+                    $array_var_id,
+                    $context->parent_remove_vars,
+                ];
+            }
+        }
+    }
+
+    /**
      * Whether a branch that no longer has the variable forgot it since the stamps $parent_remove_vars were taken: it
      * changed something the variable depends on (its variable, a key), or forgot it after a call. A variable it unset
      * is not forgotten, nor one it only narrowed the variable of
@@ -617,7 +723,7 @@ final class IfElseAnalyzer
             if ($stamp !== ($parent_remove_vars[$changed_var_id] ?? null)
                 && ($changed_var_id === $var_id
                     ? $is_possibly_in_scope
-                    : preg_match('/' . preg_quote($changed_var_id, '/') . '[\]\[\-}]/', $var_id) === 1)
+                    : ExpressionIdentifier::dependsOnVar($var_id, $changed_var_id))
             ) {
                 return true;
             }
@@ -687,9 +793,9 @@ final class IfElseAnalyzer
 
     /**
      * The context the code after a leaving if starts from is taken before its condition, so it misses what the calls of
-     * the condition did: the properties and memoized calls an impure call forgets, and the properties a callee sets
-     * (recorded as assigned at offset 0). The variables the condition assigns itself are derived again from it
-     * (IfAnalyzer::addConditionallyAssignedVarsToContext()).
+     * the condition did: the properties and memoized calls an impure call forgets, the properties a callee sets
+     * (recorded as assigned at offset 0), and the calls the condition memoizes. The variables the condition assigns
+     * itself are derived again from it (IfAnalyzer::addConditionallyAssignedVarsToContext()).
      *
      * @param array<string, int> $assigned_in_conditional_var_ids
      */
@@ -719,6 +825,14 @@ final class IfElseAnalyzer
                 $post_cond_type,
                 $statements_analyzer,
             );
+        }
+
+        foreach ($post_if_context->vars_in_scope as $var_id => $post_cond_type) {
+            if (!isset($post_leaving_if_context->vars_in_scope[$var_id])
+                && ExpressionIdentifier::isFunctionCallId($var_id)
+            ) {
+                $post_leaving_if_context->vars_in_scope[$var_id] = $post_cond_type;
+            }
         }
     }
 
@@ -928,6 +1042,57 @@ final class IfElseAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Applies to what follows the if the constraints one of its blocks leaves on the variables it passes by reference.
+     *
+     * Of two constraints one of which contains the other, the narrowest is kept. A type wider than the one declared for
+     * what the variable is a reference to still conflicts with it: the call may leave in it a value it can't hold.
+     */
+    public static function mergeByRefConstraints(
+        StatementsAnalyzer $statements_analyzer,
+        Context $outer_context,
+        Context $block_context,
+        IfScope $if_scope,
+        PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $block,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $if_scope->references_rebound_in_blocks
+            += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);
+
+        foreach ($block_context->byref_constraints as $var_id => $constraint) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
+                continue;
+            }
+
+            $outer_constraint = $outer_context->byref_constraints[$var_id] ?? null;
+
+            if (!$constraint->type
+                || !$outer_constraint?->type
+                || UnionTypeComparator::isContainedBy($codebase, $constraint->type, $outer_constraint->type)
+            ) {
+                $outer_context->byref_constraints[$var_id] = $constraint;
+            } elseif (!UnionTypeComparator::isContainedBy($codebase, $outer_constraint->type, $constraint->type)
+                || ($outer_constraint->declared_type
+                    && !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $constraint->type,
+                        $outer_constraint->declared_type,
+                    ))
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ConflictingReferenceConstraint(
+                        'There is more than one pass-by-reference constraint on ' . $var_id
+                            . ' between ' . $constraint->type->getId()
+                            . ' and ' . $outer_constraint->type->getId(),
+                        new CodeLocation($statements_analyzer, $block, $outer_context->include_location, true),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
     }
 
     /**

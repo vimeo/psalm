@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
@@ -63,8 +64,8 @@ final class TemplateResult
     public array $receiver_bound_template_types = [];
 
     /**
-     * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
-     * code of that class, where they are otherwise the types of the object the code runs for
+     * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
+     * of that call, even in code of that class, where they are otherwise the types of the object the code runs for
      */
     public ?string $constructed_class = null;
 
@@ -97,6 +98,17 @@ final class TemplateResult
      * be of the unknown type. It is flipped inside the parameters of a callable.
      */
     public bool $star_input = false;
+
+    /**
+     * Whether only the templates bound to a `*` are replaced, the others being bound after it (see getStarInputs())
+     */
+    public bool $star_marks_only = false;
+
+    /**
+     * Whether the types are replaced for a receiver (a bound mixin) rather than for what is read from one: a covariant
+     * argument filled by a template bound to a `*` stays a `*`, as the methods of the receiver take arguments too
+     */
+    public bool $star_receiver = false;
 
     /**
      * `static` of the call when it is known before the arguments are analyzed (a template receiver or a forwarding call
@@ -208,6 +220,23 @@ final class TemplateResult
     }
 
     /**
+     * Whether the receiver bound a template to a type argument that is not known
+     *
+     * @param bool $with_contravariant whether a `contravariant` argument counts
+     * @psalm-mutation-free
+     */
+    public function isBoundToUnknownType(TTemplateParam $template, bool $with_contravariant): bool
+    {
+        $binding = $this->star_bindings[$template->param_name][$template->defining_class] ?? null;
+
+        // a template standing for a type that wraps one has input bounds too
+        return $binding !== null
+            && ($with_contravariant
+                || $binding !== true
+                || !isset($this->star_input_bounds[$template->param_name][$template->defining_class]));
+    }
+
+    /**
      * What a template bound to a `*` is where the types are replaced as inputs
      *
      * @psalm-mutation-free
@@ -227,6 +256,7 @@ final class TemplateResult
         $instance = new self([], []);
         $instance->markStarBindings($this->star_bindings, $this->star_input_bounds);
         $instance->star_input = true;
+        $instance->star_marks_only = true;
 
         return $instance;
     }
