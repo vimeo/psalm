@@ -42,6 +42,13 @@ final class CaseScope
     public ?array $null_array_offsets_read_at_breaks = null;
 
     /**
+     * The references released on every `break` out of the switch in the case, null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references_at_breaks = null;
+
+    /**
      * @var array<string, bool>
      */
     public array $vars_possibly_in_scope_at_breaks = [];
@@ -80,6 +87,13 @@ final class CaseScope
         $this->null_array_offsets_read_at_breaks = $this->null_array_offsets_read_at_breaks === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_breaks, $context->null_array_offsets_read);
+        // the finally may bind them back
+        $released_references = $context->finally_scope === $this->parent_context->finally_scope
+            ? $context->released_references
+            : [];
+        $this->released_references_at_breaks = $this->released_references_at_breaks === null
+            ? $released_references
+            : array_intersect_key($this->released_references_at_breaks, $released_references);
     }
 
     /**

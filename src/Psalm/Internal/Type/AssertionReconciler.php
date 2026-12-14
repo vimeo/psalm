@@ -38,6 +38,7 @@ use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsLooselyEqual;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
+use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
@@ -432,6 +433,10 @@ final class AssertionReconciler extends Reconciler
 
         // `$a !== $b` narrows only where it is false: where it is true, the operands may hold what they share
         if ($assertion instanceof IsNotIdentical && $assertion->of_operands) {
+            return $existing_var_type;
+        }
+
+        if ($assertion instanceof IsNotType && $assertion->comparand !== null) {
             return $existing_var_type;
         }
 
@@ -2567,6 +2572,36 @@ final class AssertionReconciler extends Reconciler
         );
     }
 
+    /**
+     * A value of two templates fits both bounds: `T of int|string` and `S of string|bool` share strings
+     */
+    private static function intersectTemplates(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        Codebase $codebase,
+    ): ?TTemplateParam {
+        if (!$type_1_atomic instanceof TTemplateParam || !$type_2_atomic instanceof TTemplateParam) {
+            return null;
+        }
+
+        if ($type_2_atomic->param_name !== $type_1_atomic->param_name
+            && $type_2_atomic->as->hasObject()
+            && $type_1_atomic->as->hasObject()
+        ) {
+            return $type_2_atomic->addIntersectionType($type_1_atomic);
+        }
+
+        if (!AtomicTypeComparator::canBeIdentical($codebase, $type_1_atomic, $type_2_atomic)) {
+            return null;
+        }
+
+        $overlap = Type::intersectUnionTypes($type_1_atomic->as, $type_2_atomic->as, $codebase, false, false);
+
+        return $overlap === null || $overlap->isNever()
+            ? null
+            : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
+    }
+
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2719,13 +2754,9 @@ final class AssertionReconciler extends Reconciler
             }
         }*/
 
-        if ($type_2_atomic instanceof TTemplateParam
-            && $type_1_atomic instanceof TTemplateParam
-            && $type_2_atomic->param_name !== $type_1_atomic->param_name
-            && $type_2_atomic->as->hasObject()
-            && $type_1_atomic->as->hasObject()
-        ) {
-            return $type_2_atomic->addIntersectionType($type_1_atomic);
+        $template_intersection = self::intersectTemplates($type_1_atomic, $type_2_atomic, $codebase);
+        if ($template_intersection !== null) {
+            return $template_intersection;
         }
 
         //we filter both types of standard iterables

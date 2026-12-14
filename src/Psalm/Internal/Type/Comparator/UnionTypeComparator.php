@@ -254,6 +254,7 @@ final class UnionTypeComparator
             // than all being imposed at once.
             $alternative_bounds = [];
             $unconditional_match = false;
+            $matching_alternatives = [];
             $part_by_reference_mismatch = null;
 
             $container_parts_to_compare = $input_type_part::class === TLiteralInt::class
@@ -400,6 +401,8 @@ final class UnionTypeComparator
                         }
 
                         if ($union_comparison_result) {
+                            $matching_alternatives[] = $atomic_comparison_result;
+
                             if ($atomic_comparison_result->type_variable_lower_bounds
                                 || $atomic_comparison_result->type_variable_upper_bounds
                             ) {
@@ -418,6 +421,8 @@ final class UnionTypeComparator
                     $part_reasons = $part_reasons === [] ? $atomic_comparison_result->mismatch_reasons : null;
                 }
             }
+
+            $union_comparison_result?->addCommonEmptyConstructionTypes($matching_alternatives);
 
             if ($union_comparison_result && $part_by_reference_mismatch) {
                 $union_comparison_result->callable_by_reference_mismatch = true;
@@ -1219,6 +1224,7 @@ final class UnionTypeComparator
             return false;
         }
 
+        $container_type_parts = self::getTypeParts($codebase, $container_type);
         $input_type_parts = [];
 
         foreach (self::withDependentGetClassesOfUnionsSplit(
@@ -1258,30 +1264,31 @@ final class UnionTypeComparator
                 continue;
             }
 
-            // an iterable fits a container as its array and Traversable forms do, each maybe in another part
             if ($coerced_parts_match && $input_type_part instanceof TIterable) {
-                $iterable_comparison_result = new TypeComparisonResult();
-
-                self::isIterableContainedBy(
-                    $codebase,
-                    $input_type_part,
-                    $container_type,
-                    $ignore_null,
-                    $ignore_false,
-                    $iterable_comparison_result,
-                    false,
-                    true,
+                // Compare iterable targets directly to preserve their purity requirements.
+                // For other targets, either the array or the Traversable form can match.
+                $other_parts = array_filter(
+                    $container_type_parts,
+                    static fn(Atomic $part): bool => !$part instanceof TIterable,
                 );
 
-                if ($iterable_comparison_result->type_coerced) {
+                if ($other_parts && self::canBeContainedBy(
+                    $codebase,
+                    new Union(AtomicParts::splitIterable($input_type_part, $codebase)),
+                    new Union($other_parts),
+                    $ignore_null,
+                    $ignore_false,
+                    coerced_parts_match: true,
+                )) {
                     $matching_input_keys[$input_type_part->getKey()] = true;
+                    continue;
                 }
             }
 
             $input_type_parts[] = $input_type_part;
         }
 
-        foreach (self::getTypeParts($codebase, $container_type) as $container_type_part) {
+        foreach ($container_type_parts as $container_type_part) {
             if ($container_type_part instanceof TNull && $ignore_null) {
                 continue;
             }

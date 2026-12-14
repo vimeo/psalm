@@ -350,6 +350,10 @@ final class IfElseAnalyzer
             $context->null_array_offsets_read = $if_scope->null_array_offsets_read;
         }
 
+        if ($if_scope->released_references !== null) {
+            $context->keepReferencesReleasedOnEveryPath($if_scope->released_references);
+        }
+
         // vars can only be defined/redefined if there was an else (defined in every block)
         $context->assigned_var_ids = array_merge(
             $context->assigned_var_ids,

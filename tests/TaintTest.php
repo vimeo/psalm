@@ -5061,6 +5061,8 @@ final class TaintTest extends TestCase
                 echo (string) filter_var($given, 513, FILTER_FLAG_NO_ENCODE_QUOTES); // TaintedTextWithQuotes',
             // the variables the server sets don't take from the arrays whose keys are followed
             'serverFilterKeys' => '<?php
+                /** @var int $flags */
+                $flags = FILTER_REQUIRE_ARRAY;
                 $values = (array) filter_input_array(INPUT_SERVER, [
                     "DOCUMENT_ROOT" => FILTER_DEFAULT,
                     "SERVER_NAME" => FILTER_DEFAULT,
@@ -5074,7 +5076,7 @@ final class TaintTest extends TestCase
                     "REQUEST_TIME" => FILTER_DEFAULT,
                     "HTTPS" => FILTER_DEFAULT,
                     "GATEWAY_INTERFACE" => FILTER_DEFAULT,
-                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => $flags],
                 ]);
                 shell_exec((string) $values["DOCUMENT_ROOT"]);
                 foreach ((array) $values["argv"] as $name => $inner) {
@@ -5083,6 +5085,13 @@ final class TaintTest extends TestCase
                         shell_exec((string) $inner_name); // TaintedShell
                         shell_exec((string) $value);
                     }
+                }
+                // argv is a list
+                $known = (array) filter_input_array(INPUT_SERVER, [
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                foreach ((array) $known["argv"] as $name => $_) {
+                    shell_exec((string) $name);
                 }',
             'filterVarArrayDefaults' => '<?php
                 $values = (array) filter_var_array(["a" => "x", "b" => "y"], [
