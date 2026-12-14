@@ -3094,6 +3094,43 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * What offsetGet() of the object is declared to return, with the type arguments of the object
+     */
+    public static function getDeclaredOffsetGetType(Codebase $codebase, TNamedObject $type): ?Union
+    {
+        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+
+        if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
+            return null;
+        }
+
+        $self_class = $type->value;
+        $return_type = $codebase->methods->getMethodReturnType($codebase, $get_method_id, $self_class);
+
+        if ($return_type === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
+            $codebase->classlike_storage_provider->get($type->value),
+            'offsetget',
+            $type,
+        );
+
+        if ($class_template_params === null) {
+            return $return_type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $return_type,
+            new TemplateResult([], $class_template_params),
+            $codebase,
+        );
+    }
+
+    /**
      * Unknown classlikes (traits included) are left to the method calls, which report them. The DOM collections are
      * indexable for reads only: PHP throws for a write or an unset of an offset.
      */
@@ -3377,34 +3414,7 @@ final class ArrayFetchAnalyzer
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest
-                        $call_array_access_type = Type::getMixed();
-                        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
-
-                        if ($codebase->methods->methodExists($codebase, $get_method_id)) {
-                            $self_class = $type->value;
-                            $call_array_access_type = $codebase->methods->getMethodReturnType(
-                                $codebase,
-                                $get_method_id,
-                                $self_class,
-                            ) ?? Type::getMixed();
-
-                            // with the type arguments of the object, as a call would have
-                            $class_template_params = ClassTemplateParamCollector::collect(
-                                $codebase,
-                                $codebase->methods->getClassLikeStorageForMethod($get_method_id),
-                                $codebase->classlike_storage_provider->get($type->value),
-                                'offsetget',
-                                $type,
-                            );
-
-                            if ($class_template_params !== null) {
-                                $call_array_access_type = TemplateInferredTypeReplacer::replace(
-                                    $call_array_access_type,
-                                    new TemplateResult([], $class_template_params),
-                                    $codebase,
-                                );
-                            }
-                        }
+                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type) ?? Type::getMixed();
                     } else {
                         $fake_get_method_call = new VirtualMethodCall(
                             $stmt->var,
