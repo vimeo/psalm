@@ -337,24 +337,9 @@ final class NewAnalyzer extends CallAnalyzer
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
             if (!in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)) {
-                $aliases = $statements_analyzer->getAliases();
-
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                    $stmt->class,
-                    $aliases,
+                $fq_class_name = $codebase->classlikes->getUnAliasedName(
+                    ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $stmt->class, $context),
                 );
-
-                $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->addReferenceToUseAlias(
-                        $stmt->class->getFirst(),
-                        $statements_analyzer->getFilePath(),
-                        $context,
-                    );
-                }
             } elseif ($context->self !== null) {
                 switch ($stmt->class->getFirst()) {
                     case 'self':
@@ -776,6 +761,7 @@ final class NewAnalyzer extends CallAnalyzer
             $context,
             $storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
@@ -1118,13 +1104,16 @@ final class NewAnalyzer extends CallAnalyzer
 
         // `Holder<T>` built from a `Sink<int>` (`@param Sink<T>`) may only ever take ints
         if ($arg_upper_bound !== null) {
-            $upper_bounds[] = new TemplateBound(
+            $upper_bound = new TemplateBound(
                 $arg_upper_bound->type,
                 0,
                 $arg_upper_bound->arg_offset,
                 null,
                 $new_location,
             );
+            $upper_bound->from_constructor_argument = !$arg_upper_bound->from_union_part;
+
+            $upper_bounds[] = $upper_bound;
         }
 
         // A constructor argument that binds this template through a
@@ -1134,13 +1123,16 @@ final class NewAnalyzer extends CallAnalyzer
         // too, so a later conflicting use fails reconciliation.
         if ($bound_through_class_string) {
             foreach ($lower_bounds as $lower_bound) {
-                $upper_bounds[] = new TemplateBound(
+                $upper_bound = new TemplateBound(
                     $lower_bound->type,
                     0,
                     $lower_bound->arg_offset,
                     null,
                     $new_location,
                 );
+                $upper_bound->from_constructor_argument = true;
+
+                $upper_bounds[] = $upper_bound;
             }
         }
 
@@ -1201,7 +1193,6 @@ final class NewAnalyzer extends CallAnalyzer
 
         if (!$method_storage) {
             $method_source = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $fq_class_name . '::__construct',
                 $storage->isExternalMutationFree() ? $code_location : null,
             );
@@ -1704,8 +1695,8 @@ final class NewAnalyzer extends CallAnalyzer
                 $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
                 $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
 
-                $taints = $added_taints & ~$removed_taints;
                 if ($added_taints !== 0) {
+                    $taints = $added_taints & ~$removed_taints;
                     $taint_source = $custom_call_sink->setTaints($taints);
                     $statements_analyzer->taint_flow_graph->addSource($taint_source);
                 }
@@ -2570,15 +2561,6 @@ final class NewAnalyzer extends CallAnalyzer
                     $codebase,
                 );
 
-                // PHP has no constructor type arguments, so later code may still widen this template within its
-                // constraint (as Hack's `new Foo<_>()`): mint a type variable with the argument bounds below and the
-                // constraint above, the other templates it names (`TIterator as Traversable<TKey, TValue>`) resolved
-                $constraint = TemplateInferredTypeReplacer::replace(
-                    array_values($base_type)[0],
-                    $template_result,
-                    $codebase,
-                );
-
                 // a `mixed` argument binds the template to `mixed`, which no later bound can narrow, while a type
                 // variable would hide the template from reads (`class-string<T>` returns, `self<T&X>` assertions, the
                 // constraint clamp on later calls): keep the plain parameter, as for an explicit `Foo<mixed>`
@@ -2589,10 +2571,25 @@ final class NewAnalyzer extends CallAnalyzer
                     && (!isset($unconstrainable_templates[$template_name])
                         || self::isIntRange($generic_param_type))
                 ) {
+                    // PHP has no constructor type arguments, so later code may still widen this template within its
+                    // constraint (as Hack's `new Foo<_>()`): mint a type variable with the argument bounds and the
+                    // constraint, the other templates it names (`TIterator as Traversable<TKey, TValue>`) resolved
+                    $constraint = TemplateInferredTypeReplacer::replace(
+                        array_values($base_type)[0],
+                        $template_result,
+                        $codebase,
+                    );
+
+                    // later bounds widen the type variable, so an argument binds it to its deepest bounds, even
+                    // never ones: `[]` for `array<K, V>|V` leaves V open, as for `array<K, V>`
                     $generic_param_type = self::mintTypeVariable(
                         $statements_analyzer,
                         $stmt,
-                        $lower_bounds[$template_name][$fq_class_name],
+                        TemplateStandinTypeReplacer::getMostSpecificBounds(
+                            $lower_bounds[$template_name][$fq_class_name],
+                            $codebase,
+                            true,
+                        ),
                         $template_result->upper_bounds[$template_name][$fq_class_name] ?? null,
                         $constraint,
                         $method_storage

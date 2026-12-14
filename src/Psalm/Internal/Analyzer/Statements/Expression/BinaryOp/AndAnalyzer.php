@@ -69,6 +69,8 @@ final class AndAnalyzer
 
         $pre_assigned_var_ids = $context->assigned_var_ids;
 
+        $context->calculateClauseNegations();
+
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
 
@@ -81,6 +83,11 @@ final class AndAnalyzer
         if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $left_context) === false) {
             return false;
         }
+
+        $left_context->clauses = $left_context->getClausesForNextOperand(
+            $context->clauses,
+            $context->parent_remove_vars,
+        );
 
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
         $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
@@ -236,15 +243,6 @@ final class AndAnalyzer
             return false;
         }
 
-        $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
-
-        // offset 0 records what no assignment of the condition writes (an argument a call coerces to its parameter
-        // type, a property the callee writes): the condition has no clause about its new value
-        $right_assigned_var_ids = array_filter(
-            array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
-            static fn(int $offset): bool => $offset !== 0,
-        );
-
         IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
 
         $context->intersectNullArrayOffsets($right_context);
@@ -292,6 +290,13 @@ final class AndAnalyzer
         }
 
         if ($context->if_body_context && !$context->inside_negation) {
+            // offset 0 records what no assignment of the condition writes (an argument a call coerces to its
+            // parameter type, a property the callee writes): the condition has no clause about its new value
+            $right_assigned_var_ids = array_filter(
+                array_diff_key($right_context->assigned_var_ids, $pre_right_assigned_var_ids),
+                static fn(int $offset): bool => $offset !== 0,
+            );
+
             // the body context gets them instead
             $context->vars_assigned_in_and = [];
             $context->vars_assigned_always_in_and = [];
@@ -387,6 +392,8 @@ final class AndAnalyzer
                 ...array_diff_key($context->phantom_files, $context->negated_phantom_files),
             ];
         } else {
+            $vars_assigned_in_right = self::getVarsAssignedInAnd($stmt->right, $right_context);
+
             $context->vars_in_scope = $left_context->vars_in_scope;
 
             // the right operand is skipped when the left one is false

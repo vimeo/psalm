@@ -8,6 +8,23 @@ callable(Type1, OptionalType2=, SpreadType3...):ReturnType
 
 Adding `=` after the type implies it is optional, and suffixing with `...` implies the use of the spread operator.
 
+A parameter may have a name, `&` passes it by reference, and a parameter without a type is `mixed`:
+
+```php
+<?php
+/**
+ * @param callable(int&): void $inc        same as callable(int &$n): void
+ * @param callable($key, &$value): void $f same as callable(mixed, mixed &$value): void
+ */
+function run(callable $inc, callable $f): void {
+    $n = 1;
+    $inc($n); // no issue
+    $inc(1);  // InvalidPassByReference
+}
+```
+
+`|` ends the return type: `callable(): ?A|B` is `(callable(): ?A)|B`, and `callable(): (?A|B)` returns `?A|B`.
+
 Using this annotation you can specify that a given function return a `Closure` e.g.
 
 ```php
@@ -67,7 +84,7 @@ function demo(Closure $id, callable $count): void {
 
 `callable` takes the same forms as `Closure`, and `pure-Closure<T>(T): T` is `Closure[pure]<T>(T): T`.
 `T as int` and `T super int` mean `T of int`, as for `@template`. A template has no variance:
-`callable<covariant T>(T): T` is `InvalidDocblock`.
+`callable<covariant T>(T): T` and `callable<invariant T>(T): T` are `InvalidDocblock`.
 
 A union of callables calls a generic one with its templates at their bounds. So do `array_filter()`,
 `array_reduce()`, and `array_map()` unless it gets a single generic callback and one array:
