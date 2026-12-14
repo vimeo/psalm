@@ -411,16 +411,25 @@ final class CloneAnalyzer
             foreach ($type_params as $i => $type_param) {
                 $variable = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
 
-                if ($variable instanceof TTypeVariable && $variable->bounds && $variable->isNeverBound()) {
-                    $bounds = new TypeVariableBounds($variable->bounds->lower_bounds, $variable->bounds->upper_bounds);
+                if ($variable instanceof TTypeVariable
+                    && $variable->bounds
+                    && ($variable->bounds->lower_bounds === [] || $variable->isNeverBound())
+                ) {
+                    $bounds = new TypeVariableBounds(
+                        $variable->bounds->lower_bounds,
+                        $variable->bounds->upper_bounds,
+                        $variable->bounds->from_call,
+                    );
                     $name = $statements_analyzer->type_variable_tracker->addVariable($bounds);
                     $type_params[$i] = new Union([new TTypeVariable($name, $bounds)]);
                 }
             }
 
-            unset($atomic_types[$key]);
-            $atomic_type = $atomic_type->setTypeParams($type_params);
-            $atomic_types[$atomic_type->getKey()] = $atomic_type;
+            if ($type_params !== $atomic_type->type_params) {
+                unset($atomic_types[$key]);
+                $atomic_type = $atomic_type->setTypeParams($type_params);
+                $atomic_types[$atomic_type->getKey()] = $atomic_type;
+            }
         }
 
         return $clone_type->setTypes($atomic_types);

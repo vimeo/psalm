@@ -1445,7 +1445,18 @@ final class TypeVariableTest extends TestCase
                     $filled = new Bag();
                     $copy_of_filled = clone $filled;
                     $filled->push("a");
-                    $first_of_copy_of_filled = $copy_of_filled->first();',
+                    $first_of_copy_of_filled = $copy_of_filled->first();
+
+                    /** @param SplObjectStorage<stdClass, string> $storage */
+                    function takesStrings(SplObjectStorage $storage): void {}
+
+                    /** @param SplObjectStorage<stdClass, int> $storage */
+                    function takesInts(SplObjectStorage $storage): void {}
+
+                    $storage = new SplObjectStorage();
+                    $copy_of_storage = clone $storage;
+                    takesStrings($storage);
+                    takesInts($copy_of_storage);',
                 'assertions' => [
                     '$first_of_copy' => 'null',
                     '$first' => 'null|string',
