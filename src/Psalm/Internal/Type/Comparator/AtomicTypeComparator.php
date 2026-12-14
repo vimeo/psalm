@@ -1398,6 +1398,19 @@ final class AtomicTypeComparator
             );
         }
 
+        // two templates can stand for the same type, unless their bounds have nothing in common
+        if ($type1_part instanceof TTemplateParam
+            && $type2_part instanceof TTemplateParam
+            && UnionTypeComparator::canExpressionTypesBeIdentical(
+                $codebase,
+                $type1_part->as,
+                $type2_part->as,
+                $allow_interface_equality,
+            )
+        ) {
+            return true;
+        }
+
         // a value of a template is a value of its bound: `T of numeric` can be a numeric string
         foreach ([[$type1_part, $type2_part], [$type2_part, $type1_part]] as [$template_part, $other_part]) {
             // null is not contained by a template without a bound, but can be its value
