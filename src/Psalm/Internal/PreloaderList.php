@@ -864,6 +864,7 @@ final class PreloaderList {
         \Psalm\Internal\Crash\CrashContextException::class,
         \Psalm\Internal\Crash\CrashReport::class,
         \Psalm\Internal\DataFlow\DataFlowNode::class,
+        \Psalm\Internal\DataFlow\LiteralPaths::class,
         \Psalm\Internal\DataFlow\NodeTable::class,
         \Psalm\Internal\DataFlow\Path::class,
         \Psalm\Internal\Diff\AstDiffer::class,

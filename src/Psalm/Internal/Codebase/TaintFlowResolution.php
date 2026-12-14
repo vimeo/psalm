@@ -2902,6 +2902,8 @@ final class TaintFlowResolution
                 && ($this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
                     || count($this->call_entries_reaching[$id] ?? []) > 1
                     || !$this->hasLocation($id))
+                // the literals of an array only meet there: they converge where what it flows into does
+                && !str_starts_with($id, HardcodedSecrets::ARRAY_LABEL)
             ) {
                 if (!$this->revealHiddenTaints($state)) {
                     $this->enterConvergence($state, $id);

@@ -4155,6 +4155,20 @@ final class TaintTest extends TestCase
                 function verify(string $msgKey): bool {
                     return $msgKey != Hasher::sha256(authKey()); // TaintedTimingComparison
                 }',
+            // a constant declared as a secret is one written in the code too
+            'secretsInConstants' => '
+                final class Keys {
+                    /** @psalm-taint-source secret_key */
+                    public const SECRET = "0123456789abcdef";
+                    public const NAME = "0123456789abcdef";
+                }
+                function verify(string $key): bool {
+                    if ($key === Keys::NAME) {
+                        return true;
+                    }
+                    return $key === Keys::SECRET; // TaintedTimingComparison
+                }
+                verify((string) $_GET["key"]);',
             // a secret is followed into two calls in one another at most (see TaintFlowGraph::MAX_FOLLOWED_CALLS)
             'secretsReturnedPastTheCallsFollowed' => '
                 final class Hasher {
@@ -4584,6 +4598,70 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The literals of an array go through one node: only the one under the key fetched is in the trace
+     */
+    #[DataProvider('providerHardcodedSecretsOfArrays')]
+    public function testHardcodedSecretsOfArrays(string $code, string $source): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $sources = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedHardcodedSecret') {
+                $sources[] = $issue->taint_trace[0]->label ?? null;
+            }
+        }
+
+        self::assertSame([$source], $sources);
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerHardcodedSecretsOfArrays(): array
+    {
+        return [
+            'lastKey' => [
+                '<?php
+                    $row = ["a" => "literal key", "b" => "x"];
+                    hash_hmac("sha256", "data", $row["b"]);',
+                "'x'",
+            ],
+            'firstKey' => [
+                '<?php
+                    $row = ["a" => "literal key", "b" => "x"];
+                    hash_hmac("sha256", "data", $row["a"]);',
+                "'literal key'",
+            ],
+            'listItem' => [
+                '<?php
+                    $row = ["first", "second", "third"];
+                    hash_hmac("sha256", "data", $row[1]);',
+                "'second'",
+            ],
+            'nestedArray' => [
+                '<?php
+                    $rows = ["a" => ["k" => "first", "l" => "second"], "b" => ["k" => "third", "l" => "fourth"]];
+                    hash_hmac("sha256", "data", $rows["b"]["k"]);',
+                "'third'",
+            ],
+            'spreadArray' => [
+                '<?php
+                    $row = ["a" => "first", "b" => "second"];
+                    $all = [...$row, "c" => "third", "d" => "fourth"];
+                    hash_hmac("sha256", "data", $all["b"]);',
+                "'second'",
+            ],
+        ];
+    }
+
+    /**
      * @return array<string, array{string, bool}>
      * @psalm-pure
      */
@@ -4875,6 +4953,39 @@ final class TaintTest extends TestCase
                 $vault = new Vault();
                 $vault->setValues(["status" => "unconfirmed", "key" => "0123456789abcdef"]);
                 hash_hmac("sha256", "data", $vault->getKey()); // TaintedHardcodedSecret',
+            // what is derived from a key isn't written in the code, though the parameter taking the key only takes
+            // values that are
+            'keysDerivedFromOtherKeys' => '
+                $env = (string) getenv("KEY");
+                $derived = hash_hmac("sha256", "client", $env, true);
+                hash_hmac("sha256", "data", $derived);
+                hash_hmac("sha256", "data", hash_hmac("sha256", "data", hash_hkdf("sha256", $env)));
+                /** @psalm-taint-sink hardcoded_secret $key */
+                function derive(string $key): string { return strrev($key); }
+                hash_hmac("sha256", "data", derive($env));
+                $options = ["key" => derive($env), "mode" => "strict"];
+                hash_hmac("sha256", "data", $options["key"]);
+                hash_hmac("sha256", "data", $options["mode"]); // TaintedHardcodedSecret',
+            // the literals of an array go through one node, each under its key
+            'literalsUnderOtherKeys' => '
+                $env = (string) getenv("KEY");
+                $row = ["status" => "unconfirmed", "mode" => "strict", "key" => $env];
+                hash_hmac("sha256", "data", $row["key"]);
+                hash_hmac("sha256", "data", $row["status"]); // TaintedHardcodedSecret
+                $rows = [["status" => "a", "mode" => "b", "key" => $env], ["status" => "c", "mode" => "d", "key" => $env]];
+                foreach ($rows as $row) {
+                    hash_hmac("sha256", "data", $row["key"]);
+                    hash_hmac("sha256", "data", $row["mode"]); // TaintedHardcodedSecret
+                }
+                $config = ["app" => ["name" => "shop", "env" => "prod"], "hash" => ["driver" => "x", "key" => $env]];
+                hash_hmac("sha256", "data", $config["hash"]["key"]);
+                hash_hmac("sha256", "data", $config["app"]["env"]); // TaintedHardcodedSecret
+                $list = ["first", "second", $env];
+                hash_hmac("sha256", "data", $list[2]);
+                hash_hmac("sha256", "data", $list[1]); // TaintedHardcodedSecret
+                [$first, , $third] = ["first", "second", $env];
+                hash_hmac("sha256", "data", $third);
+                hash_hmac("sha256", "data", $first); // TaintedHardcodedSecret',
             // the IV or nonce of a decryption comes with the message: one written in the code is reported where the
             // message is encrypted
             'decryptionNonces' => '
