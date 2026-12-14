@@ -123,10 +123,65 @@ $key = hash_pbkdf2('sha256', $password, random_bytes(16), 600000); // no issue
 Use `password_hash()` without a salt for passwords, and a salt from `random_bytes()`, stored with the hash, for the
 others.
 
+## Default values
+
+The default value of a parameter, of a property or of an option is a key written in the code too, used whenever no other
+is given:
+
+```php
+<?php // --taint-analysis
+
+final class Signer
+{
+    private string $key = 'change me';
+
+    /** @param array{key?: string} $options */
+    public function __construct(array $options = [])
+    {
+        $options = array_merge(['key' => 'change me too'], $options);
+        $this->key = $options['key'];
+    }
+
+    public function sign(string $data): string
+    {
+        return hash_hmac('sha256', $data, $this->key); // TaintedHardcodedSecret, for each of the two
+    }
+}
+```
+
+## Accepting a string written in the code
+
+Some keys aren't secrets: one that only tells the entries of a cache apart, or the one a specification gives. Return it
+from a function escaping `hardcoded_secret`, which accepts this string and no other:
+
+```php
+<?php // --taint-analysis
+
+final class CacheKeys
+{
+    public static function get(string $name): string
+    {
+        return hash_hmac('sha256', $name, self::getNamespace()); // no issue
+    }
+
+    /** @psalm-taint-escape hardcoded_secret */
+    private static function getNamespace(): string
+    {
+        return 'cache entries';
+    }
+}
+```
+
+## Your own functions
+
+Declare the parameters of your functions that take keys with `@psalm-taint-sink hardcoded_secret $key`. It is only needed
+where Psalm can't see what the function does with them, such as in a library that isn't analyzed.
+
 ## What isn't reported
 
 A value is written in the code only if all of it is. A string joined with a value that may not be, by a concatenation,
-an interpolation or a call such as `sprintf()` or `implode()`, isn't reported:
+an interpolation or a call such as `sprintf()` or `implode()`, isn't reported, nor is a key derived from one that isn't
+written in the code:
 
 ```php
 <?php // --taint-analysis
@@ -142,9 +197,18 @@ openssl_encrypt('data', 'aes-256-cbc', implode(':', ['app', $env_key]), 0, $iv);
 openssl_encrypt('data', 'aes-256-cbc', hash_hkdf('sha256', $env_key, 32, 'encryption'), 0, $iv);
 ```
 
-Psalm doesn't report the default value of a property, strings written in the code that an interpolation of several
-values (`"{$a}{$b}"`) joins, or a constant holding a string longer than `maxStringLength` (a string literal that long is
-reported).
+Psalm follows the items of an array by their keys. If it doesn't know the key fetched, it only reports an array all
+written in the code: in `['locale' => 'en', 'key' => getenv('KEY')][$name]`, `'en'` may well not be the key.
+
+Psalm also misses:
+
+- a string joined from several variables, each holding a string written in the code (`"{$a}{$b}"`)
+- a string stored under a key Psalm doesn't know, or pushed (`$keys[] = 'my secret key'`)
+- a string in more than 8 arrays or objects, one inside another
+- a string given to a closure or a first-class callable kept in a variable (`$sign('my secret key')`)
+- what `json_decode()`, `explode()` and other functions returning arrays parse out of a string, unless the item is fetched
+  from the call itself
+- a constant declared in several files, with a value in each
 
 ## Further resources
 

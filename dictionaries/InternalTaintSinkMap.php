@@ -147,7 +147,7 @@ return [
 'SoapClient::__construct' => [TaintKind::INPUT_FILE|TaintKind::INPUT_SSRF|TaintKind::INPUT_URL_COMPONENT|TaintKind::INPUT_URL_PATH],
 // keys, private keys and their passphrases, IVs, nonces, the passwords keys are derived from and the salts of password
 // hashes: written in the code, anyone who has the code has them, and a salt is the same for every password (see
-// HardcodedSecrets). Public keys and certificates aren't secrets. A private key given to openssl as `file://` and a path
+// HardcodedSecretSearch). Public keys and certificates aren't secrets. A private key given to openssl as `file://` and a path
 // isn't written in the code.
 'openssl_encrypt' => [0, 0, TaintKind::HARDCODED_SECRET, 0, TaintKind::HARDCODED_SECRET],
 'openssl_decrypt' => [0, 0, TaintKind::HARDCODED_SECRET],
@@ -167,6 +167,8 @@ return [
 'openssl_cms_decrypt' => [0, 0, 0, TaintKind::HARDCODED_SECRET],
 'openssl_pkcs12_export' => [0, 0, TaintKind::HARDCODED_SECRET, TaintKind::HARDCODED_SECRET],
 'openssl_pkcs12_export_to_file' => [0, 0, TaintKind::HARDCODED_SECRET, TaintKind::HARDCODED_SECRET],
+'openssl_pkcs12_read' => [0, 0, TaintKind::HARDCODED_SECRET],
+'openssl_csr_new' => [0, TaintKind::HARDCODED_SECRET],
 'openssl_csr_sign' => [0, 0, TaintKind::HARDCODED_SECRET],
 'openssl_x509_check_private_key' => [0, TaintKind::HARDCODED_SECRET],
 'hash_hmac' => [0, 0, TaintKind::HARDCODED_SECRET],

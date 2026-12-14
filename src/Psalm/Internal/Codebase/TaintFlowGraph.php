@@ -2425,17 +2425,20 @@ final class TaintFlowGraph extends DataFlowGraph
             return;
         }
 
+        // the graphs of the forked workers are merged in any order
+        ksort($this->literal_generator_sends);
+
         $search = new HardcodedSecretSearch(
             $codebase,
             $this->table,
             $this->forward_edges,
             $this->nodes,
+            $this->sources,
             $this->specializations,
             $this->shared_state,
             $this->literal_generator_sends,
         );
 
-        ksort($this->literal_generator_sends);
         foreach ($sinks as $sink_id => $sink) {
             $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
 

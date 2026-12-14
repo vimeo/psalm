@@ -906,8 +906,8 @@ issue:
 | `hardcoded_secret` | [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md) | A string written in the code used as a key, a private key or its passphrase, an IV, a nonce or a salt (`openssl_encrypt()`, `openssl_sign()`, `sodium_crypto_secretbox()`, `hash_hmac()`, `crypt()`, ...) |
 
 `user_secret`, `system_secret`, `secret_key` and `hardcoded_secret` aren't user input. All other kinds are, and built-in
-sources carry all of them. Every string literal, and every constant holding one, is a source of `hardcoded_secret`. In
-annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
+sources carry all of them. `hardcoded_secret` needs no source: Psalm looks for the string literals that may reach its
+sinks. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
 matches all of them except `sleep`.
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the
