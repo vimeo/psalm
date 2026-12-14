@@ -498,7 +498,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         $statements_analyzer,
                     );
 
-                    $context->vars_in_scope[$var_id] = $new_type;
+                    $context->releaseKeysBoundToList($var_id);
+                    $context->vars_in_scope[$var_id] = $context->assignKeyOfList($var_id, $new_type);
                 }
             }
         }
@@ -894,6 +895,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         // a closure runs on the PHP version and in the SAPI of the code creating it
+        $use_context->in_cli_only_anonymous_class = $context->in_cli_only_anonymous_class;
+
         foreach ([
             Context::PHP_VERSION_ID_VAR_ID,
             Context::PHP_SYMBOL_GUARD_VAR_ID,

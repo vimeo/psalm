@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -26,6 +27,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -57,8 +59,10 @@ use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassString;
@@ -70,7 +74,9 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
@@ -139,18 +145,9 @@ final class ArgumentAnalyzer
 
     private const PHP_NATIVE_NON_PUBLIC_CB = [
         ...ArgumentsAnalyzer::ARRAY_FILTERLIKE,
-        'array_diff_uassoc',
-        'array_diff_ukey',
-        'array_intersect_uassoc',
-        'array_intersect_ukey',
+        ...ArgumentsAnalyzer::ARRAY_USER_COMPARE,
         'array_map',
         'array_reduce',
-        'array_udiff',
-        'array_udiff_assoc',
-        'array_udiff_uassoc',
-        'array_uintersect',
-        'array_uintersect_assoc',
-        'array_uintersect_uassoc',
         'array_walk',
         'array_walk_recursive',
         'preg_replace_callback',
@@ -367,7 +364,11 @@ final class ArgumentAnalyzer
             return $arg->name === null;
         }
 
-        foreach ($arg_value_type?->getAtomicTypes() ?? [] as $atomic_type) {
+        if (!$arg_value_type) {
+            return false;
+        }
+
+        foreach (ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type)->getAtomicTypes() as $atomic_type) {
             if ($atomic_type instanceof TKeyedArray
                 && ($atomic_type->is_list || !$atomic_type->fallback_params)
             ) {
@@ -495,6 +496,10 @@ final class ArgumentAnalyzer
             $class_generic_params,
             $template_result,
         );
+
+        if ($arg->unpack) {
+            $arg_value_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type);
+        }
 
         if ($template_result && $template_result->template_types) {
             $arg_type_param = $arg_value_type;
@@ -794,19 +799,7 @@ final class ArgumentAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
-        // a template param is as iterable as its bound
-        $unpacked_atomic_types = $arg_value_type->getAtomicTypes();
-
-        while ($unpacked_atomic_type = array_shift($unpacked_atomic_types)) {
-            if ($unpacked_atomic_type instanceof TTemplateParam) {
-                $unpacked_atomic_types = [
-                    ...$unpacked_atomic_types,
-                    ...$unpacked_atomic_type->as->getAtomicTypes(),
-                ];
-
-                continue;
-            }
-
+        foreach ($arg_value_type->getAtomicTypes() as $unpacked_atomic_type) {
             if (!$unpacked_atomic_type instanceof TClassStringMap
                 && !$unpacked_atomic_type instanceof TMixed
                 && !$unpacked_atomic_type->isIterable($codebase)
@@ -1167,9 +1160,10 @@ final class ArgumentAnalyzer
 
     /**
      * A sealed shape with integer keys that is not a list passes its values in the order of the shape, whatever the
-     * keys are, as the list of them. A shape with an optional item is left as it is.
+     * keys are, as the list of them. Optional items after the required ones are taken to be left out from the end, as
+     * those of a list are; one before a required item leaves its position to the items after it.
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getPositionalShape(
         TKeyedArray|TArray|TClassStringMap $array,
@@ -1178,12 +1172,47 @@ final class ArgumentAnalyzer
             || $array->is_list
             || $array->fallback_params
             || !array_all(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
-            || !array_all($array->properties, static fn(Union $property): bool => !$property->possibly_undefined)
         ) {
             return $array;
         }
 
-        return TKeyedArray::make(array_values($array->properties), null, null, true);
+        $properties = array_values($array->properties);
+        $required_count = 0;
+        $optional_before_required = false;
+
+        foreach ($properties as $offset => $property) {
+            if (!$property->possibly_undefined) {
+                $optional_before_required = $optional_before_required || $offset > $required_count;
+                $required_count++;
+            }
+        }
+
+        if (!$optional_before_required) {
+            return TKeyedArray::make($properties, null, null, true);
+        }
+
+        $positional_properties = $properties;
+
+        foreach ($properties as $position => $positional_property) {
+            $required_before = 0;
+
+            // an item after the position is at it when enough of the optional items before the item are left out
+            foreach ($properties as $offset => $property) {
+                if ($offset > $position && $required_before <= $position) {
+                    $positional_property = Type::combineUnionTypes($positional_property, $property);
+                }
+
+                if (!$property->possibly_undefined) {
+                    $required_before++;
+                }
+            }
+
+            $positional_properties[$position] = $positional_property->setPossiblyUndefined(
+                $position >= $required_count,
+            );
+        }
+
+        return TKeyedArray::make($positional_properties, null, null, true);
     }
 
     /**
@@ -1650,7 +1679,6 @@ final class ArgumentAnalyzer
                     }
 
                     $parts = explode('::', $input_type_part->value);
-                    /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                     $potential_method_id = new MethodIdentifier(
                         $parts[0],
                         strtolower($parts[1]),
@@ -2443,6 +2471,51 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * The type and taint flow of the element of an unpacked argument that a parameter takes, null if another unpacked
+     * argument can give the parameter its value
+     */
+    public static function getUnpackedArgumentElement(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $unpacked_expr,
+        Union $unpacked_type,
+        FunctionLikeParameter $function_param,
+        int $unpacked_argument_offset,
+        Context $context,
+    ): ?Union {
+        if ($unpacked_type->hasMixed()) {
+            $element_type = $unpacked_type;
+        } elseif ($unpacked_type->hasArray()) {
+            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray());
+            if ($unpacked_atomic_array instanceof TKeyedArray) {
+                $element_type = self::getUnpackedElementType(
+                    $statements_analyzer,
+                    $unpacked_atomic_array,
+                    $function_param,
+                    $unpacked_argument_offset,
+                );
+                if ($element_type === null) {
+                    return null;
+                }
+            } elseif ($unpacked_atomic_array instanceof TClassStringMap) {
+                $element_type = Type::getMixed();
+            } else {
+                $element_type = $unpacked_atomic_array->type_params[1];
+            }
+        } else {
+            $element_type = self::getIterableValueType($statements_analyzer->getCodebase(), $unpacked_type);
+        }
+
+        return self::addUnpackedElementFlow(
+            $statements_analyzer,
+            $unpacked_expr,
+            $element_type,
+            $function_param,
+            $unpacked_argument_offset,
+            $context,
+        );
+    }
+
+    /**
      * The type of the element of an unpacked argument a parameter takes, with a fetch of it from the argument unless it
      * has a flow of its own: an element of an array may be known only from what was given to the whole array, and one
      * of an object comes from iterating it
@@ -2834,7 +2907,23 @@ final class ArgumentAnalyzer
             $removed_taints,
         );
 
+        $may_be_object = $unpacked_argument_offset !== null || self::mayBeObject($input_type);
+
+        if ($taint_flow_graph && !$in_call_map && self::mayTakeObjectsAndOthers($function_param)) {
+            $taint_flow_graph->addArgument($argument_value_node, $method_node, $may_be_object);
+        }
+
         if ($taint_flow_graph) {
+            ShellCommandTaints::addArgumentSink(
+                $taint_flow_graph,
+                $cased_method_id,
+                $function_param,
+                $input_type,
+                $argument_value_node,
+                $arg_location,
+                $unpacked_argument_offset !== null,
+            );
+
             self::addArgumentArraySinks(
                 $codebase,
                 $taint_flow_graph,
@@ -2872,6 +2961,8 @@ final class ArgumentAnalyzer
                         $added_taints,
                         $removed_taints,
                     );
+                    // the parameter of an override may take more types
+                    $taint_flow_graph->addArgument($argument_value_node, $dispatch_node, $may_be_object);
 
                     continue;
                 }
@@ -3151,6 +3242,39 @@ final class ArgumentAnalyzer
     }
 
     /**
+     * Whether a parameter may be given both objects and other values that can be tainted
+     *
+     * @psalm-mutation-free
+     */
+    public static function mayTakeObjectsAndOthers(FunctionLikeParameter $param): bool
+    {
+        return $param->type === null
+            || (!$param->type->holdsNoObject() && array_any(
+                $param->type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
+                    && !$atomic instanceof TObject
+                    && !$atomic instanceof TNull
+                    && !$atomic instanceof TBool,
+            ));
+    }
+
+    /**
+     * Whether an argument of type $type may be an object: an array isn't, whatever it holds
+     *
+     * @psalm-pure
+     */
+    public static function mayBeObject(Union $type): bool
+    {
+        return $type->isFromTypeVariable() || array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof Scalar
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TArray
+                && !$atomic instanceof TKeyedArray,
+        );
+    }
+
+    /**
      * The nodes that the argument of a virtual call goes through to the overrides of the method, each with the
      * type it takes: null for the argument itself, else an element of an unpacked array, which has the position
      * or the name of its own. An argument unpacked into a variadic parameter takes the elements it is known to
@@ -3291,7 +3415,8 @@ final class ArgumentAnalyzer
         }
 
         $call_specialized_overrides = $taint_flow_graph->getCallSpecializedDispatch($dispatch_node)
-            ?? self::addDispatch(
+            // all the virtual calls go through what the first one adds
+            ?? InheritedMethodTaints::outsideOfBodies(static fn(): ?array => self::addDispatch(
                 $codebase,
                 $taint_flow_graph,
                 $dispatch_node,
@@ -3303,7 +3428,7 @@ final class ArgumentAnalyzer
                 $specialize_taint,
                 $variadic_argument_name,
                 $any_following,
-            );
+            ));
 
         if ($call_specialized_overrides === null) {
             return [];
@@ -3611,8 +3736,14 @@ final class ArgumentAnalyzer
                     }
                 }
 
+                // the result of a call the callable returns can still be widened, with the result of this call
                 $new_return_type = $atomic_type->return_type
-                    ? self::resolveTypeVariablesInUnion($atomic_type->return_type, $codebase, $changed)
+                    ? self::resolveTypeVariablesInUnion(
+                        $atomic_type->return_type,
+                        $codebase,
+                        $changed,
+                        from_call: false,
+                    )
                     : null;
 
                 $resolved_atomic_types[] = $atomic_type->replace($new_params, $new_return_type);
@@ -3665,8 +3796,13 @@ final class ArgumentAnalyzer
         Codebase $codebase,
         bool &$changed,
         bool $construction_site_only = true,
+        ?bool $from_call = null,
     ): Union {
-        $resolver = new TypeVariableResolver($codebase, construction_site_only: $construction_site_only);
+        $resolver = new TypeVariableResolver(
+            $codebase,
+            construction_site_only: $construction_site_only,
+            from_call: $from_call,
+        );
         $resolver->traverse($type);
 
         if ($resolver->resolved_a_variable) {
