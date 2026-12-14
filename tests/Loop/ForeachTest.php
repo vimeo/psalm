@@ -1385,10 +1385,45 @@ final class ForeachTest extends TestCase
 
                     $after = $m;',
                 'assertions' => [
-                    '$in_body===' => 'non-empty-mixed',
+                    '$in_body===' => 'non-empty-mixed|null',
                     '$after===' => 'mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment', 'MixedArgument', 'PossiblyNullIterator', 'PossiblyInvalidIterator', 'MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'narrowedMixedAssignedInALoopKeepsTheTypeBeforeTheLoop' => [
+                'code' => '<?php
+                    function label(array $items): string {
+                        $label = null;
+                        foreach ($items as $item) {
+                            $label = $item ?: "untitled";
+                        }
+                        /** @psalm-check-type-exact $label = "untitled"|non-empty-mixed|null */;
+
+                        if (!$label) {
+                            return "no items";
+                        }
+
+                        return "found";
+                    }
+
+                    function forLoop(mixed $value, int $count): void {
+                        $label = null;
+                        for ($i = 0; $i < $count; ++$i) {
+                            $label = $value ?: "untitled";
+                        }
+                        /** @psalm-check-type-exact $label = "untitled"|non-empty-mixed|null */;
+                    }
+
+                    function whileLoop(mixed $value, int $count): void {
+                        $label = null;
+                        while ($count-- > 0) {
+                            $label = $value ?: "untitled";
+                        }
+                        /** @psalm-check-type-exact $label = "untitled"|non-empty-mixed|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
             'propertyOfMixedTypeIteratedByForeachIsMixedAfterIt' => [
