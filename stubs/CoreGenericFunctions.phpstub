@@ -1202,7 +1202,7 @@ function strlen(string $string) : int {}
  *
  * @psalm-flow ($replace, $subject) -> return
  */
-function str_replace($search, $replace, $subject, &$count = null) {}
+function str_replace(array|string $search, array|string $replace, array|string $subject, &$count = null) {}
 
 /**
  * @psalm-capabilities write-refs
@@ -1218,7 +1218,7 @@ function str_replace($search, $replace, $subject, &$count = null) {}
  *
  * @psalm-flow ($replace, $subject) -> return
  */
-function str_ireplace($search, $replace, $subject, &$count = null) {}
+function str_ireplace(array|string $search, array|string $replace, array|string $subject, &$count = null) {}
 
 /**
  * @psalm-pure
@@ -1378,7 +1378,7 @@ function str_word_count(string $string, int $format = 0, string|null $characters
  *
  * @psalm-flow ($replacement, $subject) -> return
  */
-function preg_filter($pattern, $replacement, $subject, int $limit = -1, &$count = null) {}
+function preg_filter(array|string $pattern, array|string $replacement, array|string $subject, int $limit = -1, &$count = null) {}
 
 /**
  * @psalm-capabilities write-refs
@@ -1396,7 +1396,7 @@ function preg_filter($pattern, $replacement, $subject, int $limit = -1, &$count 
  *
  * @psalm-flow ($replacement, $subject) -> return
  */
-function preg_replace($pattern, $replacement, $subject, int $limit = -1, &$count = null) {}
+function preg_replace(array|string $pattern, array|string $replacement, array|string $subject, int $limit = -1, &$count = null) {}
 
 /**
  * @template TKey of array-key
@@ -1418,7 +1418,7 @@ function preg_replace($pattern, $replacement, $subject, int $limit = -1, &$count
  * @psalm-flow ($subject, $callback()) -> return
  * @psalm-flow ($subject) -> $callback()
  */
-function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &$count = null, int $flags = 0) {}
+function preg_replace_callback(array|string $pattern, $callback, array|string $subject, int $limit = -1, &$count = null, int $flags = 0) {}
 
 /**
  * @template TKey of array-key
@@ -1439,7 +1439,7 @@ function preg_replace_callback($pattern, $callback, $subject, int $limit = -1, &
  * @psalm-flow ($subject, $pattern()) -> return
  * @psalm-flow ($subject) -> $pattern()
  */
-function preg_replace_callback_array(array $pattern, $subject, int $limit = -1, &$count = null, int $flags = 0) {}
+function preg_replace_callback_array(array $pattern, array|string $subject, int $limit = -1, &$count = null, int $flags = 0) {}
 
 /**
  * Iterating over $iterator does what its purity says.

@@ -243,10 +243,10 @@ final class ForeachTest extends TestCase
 
                 /** @param list<int> $list */
                 function possiblyDefinedBeforeTheLoopWithNoType(array $list, int $n): void {
-                    switch ($n) {
-                        case 1:
-                            $x = "s";
-                            break;
+                    try {
+                        echo $n;
+                    } catch (Exception $e) {
+                        $x = "s";
                     }
                     foreach ($list as $_) {
                         $x = 1;
@@ -1218,6 +1218,95 @@ final class ForeachTest extends TestCase
                         }
                         /** @psalm-check-type-exact $counts = array<string, int<1, max>> */;
                         return $counts;
+                    }',
+            ],
+            'foreachListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [1, 2];
+                        foreach ($xs as $_) {
+                            $l = array_merge($l, [3, 4]);
+                        }
+                        /** @psalm-check-type-exact $l = list{1, 2, ...<3|4>} */;
+                        if (count($l) > 8) {
+                            return $l[8];
+                        }
+                        return 0;
+                    }',
+            ],
+            'foreachEmptyListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [];
+                        foreach ($xs as $_) {
+                            $l = array_merge($l, [3, 4]);
+                        }
+                        /** @psalm-check-type-exact $l = list<3|4> */;
+                        return count($l);
+                    }',
+            ],
+            'foreachListPrependedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [1];
+                        foreach ($xs as $_) {
+                            $l = array_merge([0], $l);
+                        }
+                        /** @psalm-check-type-exact $l = list{0: 0|1, 1?: 0|1, ...<0|1>} */;
+                        return count($l);
+                    }',
+            ],
+            'foreachListStartingAsNullExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = null;
+                        foreach ($xs as $_) {
+                            $l = array_merge($l ?? [], [1, 2]);
+                        }
+                        /** @psalm-check-type-exact $l = non-empty-list<1|2>|null */;
+                        return $l === null ? 0 : count($l);
+                    }',
+            ],
+            'foreachListExtendedByAnInnerLoopKeepsItsFirstItem' => [
+                'code' => '<?php
+                    /** @param list<list<float>> $xss */
+                    function f(array $xss): int {
+                        $l = [1];
+                        foreach ($xss as $xs) {
+                            foreach ($xs as $_) {
+                                $l = array_merge($l, [2]);
+                            }
+                            /** @psalm-check-type-exact $l = list{1, ...<2>} */;
+                        }
+                        return $l[0];
+                    }',
+            ],
+            'foreachListExtendedByNonLiteralItemsIsAListOfThem' => [
+                'code' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs, int $x): int {
+                        $l = [$x];
+                        foreach ($xs as $y) {
+                            $l = array_merge($l, [$y]);
+                        }
+                        /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        return $l[0];
+                    }',
+            ],
+            'foreachListReplacedByALongerOneIsNotWidened' => [
+                'code' => '<?php
+                    /** @param list<float> $xs */
+                    function f(array $xs): int {
+                        $l = [1];
+                        foreach ($xs as $_) {
+                            $l = [1, 2, 3];
+                        }
+                        /** @psalm-check-type-exact $l = list{1, 2, 3}|list{1} */;
+                        return count($l);
                     }',
             ],
             'foreachCounterIncrementedFromACoalesceIsNotAUnionOfLiterals' => [
