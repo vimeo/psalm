@@ -32,11 +32,13 @@ use Symfony\Component\Filesystem\Path;
 
 use function array_any;
 use function array_filter;
+use function array_unshift;
 use function array_values;
 use function assert;
 use function defined;
 use function dirname;
 use function explode;
+use function implode;
 use function in_array;
 use function is_string;
 use function str_contains;
@@ -353,18 +355,26 @@ final class ExpressionScanner
             }
 
             $var = $arg->value;
-            $property = null;
+            $path = [];
+            $passes_property = true;
 
-            // the property of the variable, if a by-reference parameter would write one or something it holds
+            // the property a by-reference parameter would write, or the first one whose items it would
             while ($var instanceof PhpParser\Node\Expr\ArrayDimFetch
                 || $var instanceof PhpParser\Node\Expr\PropertyFetch
             ) {
-                $property = $var instanceof PhpParser\Node\Expr\PropertyFetch
+                if ($var instanceof PhpParser\Node\Expr\PropertyFetch
                     && $var->name instanceof PhpParser\Node\Identifier
-                        ? [$var->name->name, $var === $arg->value]
-                        : null;
+                ) {
+                    array_unshift($path, $var->name->name);
+                } else {
+                    $path = [];
+                    $passes_property = false;
+                }
+
                 $var = $var->var;
             }
+
+            $property = $path ? [implode('->', $path), $passes_property] : null;
 
             if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
                 $static_property_id = self::getWrittenStaticPropertyId($var);
@@ -403,8 +413,6 @@ final class ExpressionScanner
 
     /**
      * The id of a static property in MethodStorage::$static_property_mutations
-     *
-     * @psalm-capabilities read-props
      */
     public static function getWrittenStaticPropertyId(PhpParser\Node\Expr\StaticPropertyFetch $node): ?string
     {

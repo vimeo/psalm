@@ -263,9 +263,9 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
      * `$this` passed by a method), the id of the function-like called (as in $called_function_like_ids, or
      * `$param::method` for a method of a parameter) and the offset or name of the argument the parameter is, null when
      * the method is called on the parameter itself. When the argument is a property of the parameter, which the call
-     * writes if it takes it by reference: the name of the property, and false if only an item or a property of what
-     * it holds is passed. The name of the parameter is `::` for a static property passed by a method, and that of the
-     * property is the one it has in MethodStorage::$static_property_mutations.
+     * writes if it takes it by reference: the path of the property (`a`, or `a->b` for one of the object `a` holds),
+     * and false if only an item of it is passed. The name of the parameter is `::` for a static property passed by a
+     * method, and that of the property is the one it has in MethodStorage::$static_property_mutations.
      *
      * @var list<array{string, lowercase-string, int|string|null, array{string, bool}|null}>
      */
