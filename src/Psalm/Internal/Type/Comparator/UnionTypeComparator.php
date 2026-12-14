@@ -519,7 +519,7 @@ final class UnionTypeComparator
      *
      * @param array<int, FunctionLikeParameter>|null $input_params
      * @param array<int, FunctionLikeParameter> $container_params
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function acceptsParamCount(?array $input_params, array $container_params): bool
     {

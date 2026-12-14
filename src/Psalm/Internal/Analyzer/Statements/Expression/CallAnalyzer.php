@@ -85,6 +85,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -2418,11 +2419,28 @@ abstract class CallAnalyzer
                         foreach ($lower_bounds as $lower_bound) {
                             if ($lower_bound->equality_bound_classlike === null) {
                                 foreach ($bounds_with_equality as $bound_with_equality) {
+                                    $comparison_result = new TypeComparisonResult();
+
                                     if (UnionTypeComparator::isContainedBy(
                                         $statements_analyzer->getCodebase(),
                                         $lower_bound->type,
                                         $bound_with_equality->type,
+                                        union_comparison_result: $comparison_result,
                                     )) {
+                                        // the function may add the value to the `Coll<`_0>` a call returned
+                                        if ($bound_with_equality->type->isSingleAtomic()
+                                            && ($variable = $bound_with_equality->type->getSingleAtomic())
+                                                instanceof TTypeVariable
+                                            && $variable->bounds?->from_call
+                                        ) {
+                                            $statements_analyzer->type_variable_tracker->addBounds(
+                                                $comparison_result->type_variable_lower_bounds,
+                                                [],
+                                                $code_location,
+                                                $statements_analyzer->getSuppressedIssues(),
+                                            );
+                                        }
+
                                         continue 2;
                                     }
                                 }
