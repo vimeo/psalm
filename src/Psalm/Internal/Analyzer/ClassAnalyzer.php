@@ -2615,8 +2615,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
             && !$class_context->collect_initializations
+            && !IssueBuffer::isRecording()
         ) {
             $codebase->analyzer->setAnalyzedMethod($included_file_path, $trait_safe_method_id);
         }
