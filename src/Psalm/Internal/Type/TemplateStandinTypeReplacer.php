@@ -2187,7 +2187,8 @@ final class TemplateStandinTypeReplacer
 
             // a type variable standing in for the template itself keeps
             // recording bounds, but one nested inside the replacement is
-            // structural: it resolves to its construction-site inference
+            // structural: it resolves to its construction-site inference,
+            // unless a call returned it (`Coll<Coll<`_0>>`): it can be widened
             $resolved_atomic_types = [];
 
             foreach ($atomic_types as $candidate_atomic_type) {
@@ -2197,7 +2198,7 @@ final class TemplateStandinTypeReplacer
                 }
 
                 $candidate_union = new Union([$candidate_atomic_type]);
-                $candidate_resolver = new TypeVariableResolver($codebase);
+                $candidate_resolver = new TypeVariableResolver($codebase, from_call: false);
                 $candidate_resolver->traverse($candidate_union);
 
                 foreach ($candidate_union->getAtomicTypes() as $resolved_atomic_type) {

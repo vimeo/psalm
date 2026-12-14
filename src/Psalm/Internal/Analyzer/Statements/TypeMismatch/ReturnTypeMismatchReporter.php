@@ -99,9 +99,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function possiblyNullIssue(): ?CodeIssue
     {
@@ -112,9 +109,6 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function possiblyFalseIssue(): ?CodeIssue
     {

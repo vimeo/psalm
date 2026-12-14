@@ -10,7 +10,6 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
-use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -172,45 +171,20 @@ final class UnionTypeComparator
             }
 
             if ($input_type_part instanceof TTypeVariable) {
-                // A type variable in input position is constrained from above
-                // by the container: record `name <: container` and treat it
-                // as contained.
-                //
-                // A container that already holds the variable itself (`T <: T|X`)
-                // constrains nothing, and recording it would make the variable's
-                // bounds refer back to the variable, which can never be rendered
-                // or resolved to a finite type.
-                if (isset($container_type->getAtomicTypes()[$input_type_part->name])) {
-                    continue;
-                }
-
-                $failed_call_bounds = $input_type_part->bounds?->from_call
-                    ? self::getFailedCallBounds(
-                        $codebase,
-                        $input_type_part->bounds,
-                        $container_type,
-                        $ignore_null,
-                        $ignore_false,
-                        $allow_interface_equality,
-                        $allow_float_int_equality,
-                    )
-                    : [];
-
-                if ($failed_call_bounds) {
-                    array_push($failed_parts, ...$failed_call_bounds);
-                    continue;
-                }
-
-                if ($union_comparison_result) {
-                    $upper_bound = new TemplateBound($container_type);
-                    $upper_bound->from_union_part = !$input_type->isSingleAtomic();
-
-                    $union_comparison_result->type_variable_upper_bounds[] = [$input_type_part->name, $upper_bound];
-                }
+                array_push($failed_parts, ...self::compareTypeVariablePart(
+                    $codebase,
+                    $input_type_part,
+                    !$input_type->isSingleAtomic(),
+                    $container_type,
+                    $ignore_null,
+                    $ignore_false,
+                    $union_comparison_result,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                ));
 
                 continue;
             }
-
 
             if ($input_type_part instanceof TIterable) {
                 $iterable_part_result = self::compareIterablePart(
@@ -573,8 +547,9 @@ final class UnionTypeComparator
     }
 
     /**
-     * What the arguments of a call gave the type variable of its result that the container doesn't accept: later uses
-     * can only widen it, so the result doesn't fit
+     * A type variable in input position is constrained from above by the container: `name <: container` is recorded
+     * and it is treated as contained. But later uses can only widen what the arguments of a call gave the variable of
+     * its result: if the container doesn't accept that, the result doesn't fit.
      *
      * @return list<array{
      *     coerced: bool,
@@ -584,20 +559,33 @@ final class UnionTypeComparator
      *     coerced_from_as_mixed: bool,
      *     scalar_match: bool,
      *     reasons: ?list<MismatchReason>,
-     * }>
+     * }> the parts of it that don't fit
      */
-    private static function getFailedCallBounds(
+    private static function compareTypeVariablePart(
         Codebase $codebase,
-        TypeVariableBounds $bounds,
+        TTypeVariable $variable,
+        bool $is_union_part,
         Union $container_type,
         bool $ignore_null,
         bool $ignore_false,
+        ?TypeComparisonResult $union_comparison_result,
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): array {
+        // A container that already holds the variable itself (`T <: T|X`) constrains nothing, and recording it would
+        // make the variable's bounds refer back to the variable, which can never be rendered or resolved to a finite
+        // type.
+        if (isset($container_type->getAtomicTypes()[$variable->name])) {
+            return [];
+        }
+
+        $bounds = $variable->bounds;
+        $call_bounds = $bounds?->from_call
+            ? array_slice($bounds->lower_bounds, 0, $bounds->initial_lower_bound_count)
+            : [];
         $failed_parts = [];
 
-        foreach (array_slice($bounds->lower_bounds, 0, $bounds->initial_lower_bound_count) as $call_bound) {
+        foreach ($call_bounds as $call_bound) {
             $comparison_result = new TypeComparisonResult();
 
             if (!self::isContainedBy(
@@ -620,6 +608,13 @@ final class UnionTypeComparator
                     'reasons' => null,
                 ];
             }
+        }
+
+        if (!$failed_parts && $union_comparison_result) {
+            $upper_bound = new TemplateBound($container_type);
+            $upper_bound->from_union_part = $is_union_part;
+
+            $union_comparison_result->type_variable_upper_bounds[] = [$variable->name, $upper_bound];
         }
 
         return $failed_parts;

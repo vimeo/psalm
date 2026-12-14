@@ -3534,6 +3534,64 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultOfAClosureThatReturnsAnotherCallResult' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param callable(int): R $callback
+                         * @return Collection<R>
+                         */
+                        public static function make(callable $callback): Collection
+                        {
+                            return new Collection([$callback(1)]);
+                        }
+                    }
+
+                    /**
+                     * @param Collection<int> $ids
+                     * @return Collection<Collection<int>>
+                     */
+                    function viaMethod(Collection $ids): Collection
+                    {
+                        return $ids->map(fn(int $_): Collection => box(1));
+                    }
+
+                    /** @return Collection<Collection<int|string>> */
+                    function viaStaticMethod(): Collection
+                    {
+                        return Factory::make(fn(int $_): Collection => box(1));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultWidenedToWhatTheCallbackTakes' => [
                 'code' => '<?php
                     class Animal {}
@@ -5790,6 +5848,110 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:28:36 - Type 5 should be a subtype of string',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInsideAnotherGivenAnotherTypeByALaterUse' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param callable(int): R $callback
+                         * @return Collection<R>
+                         */
+                        public static function make(callable $callback): Collection
+                        {
+                            return new Collection([$callback(1)]);
+                        }
+                    }
+
+                    /** @return Collection<Collection<int>> */
+                    function boxes(): Collection
+                    {
+                        $box = box(1);
+                        $boxes = Factory::make(fn(int $_): Collection => $box);
+                        $box->add("a");
+
+                        return $boxes;
+                    }',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:45:35 - Type \'a\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultInsideAnotherOfAnotherTypeThanTheDeclaredOne' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class Factory {
+                        /**
+                         * @template R
+                         * @param callable(int): R $callback
+                         * @return Collection<R>
+                         */
+                        public static function make(callable $callback): Collection
+                        {
+                            return new Collection([$callback(1)]);
+                        }
+                    }
+
+                    /** @return Collection<Collection<int>> */
+                    function boxes(): Collection
+                    {
+                        return Factory::make(fn(int $_): Collection => box("a"));
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:43:32 - The inferred type \'Collection<Collection<\'a\'>>\' does not match',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

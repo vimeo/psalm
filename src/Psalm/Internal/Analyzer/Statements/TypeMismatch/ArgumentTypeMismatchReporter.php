@@ -104,9 +104,6 @@ final class ArgumentTypeMismatchReporter extends TypeMismatchReporter
         return self::explained($issue, $explanation, $before, ' provided');
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function toStringCast(): ?CodeIssue
     {
