@@ -4375,6 +4375,45 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'functionGivingBackWhatItsClosureEndingWithABranchReturnsReturnsThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(): R $callback
+                     * @return R
+                     */
+                    function run(callable $callback): mixed {
+                        return $callback();
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function ifElse(bool $b): static {
+                            return run(function () use ($b) {
+                                if ($b) {
+                                    return $this;
+                                } else {
+                                    return $this;
+                                }
+                            });
+                        }
+
+                        /** @return $this */
+                        public function switchOrThrow(int $i): static {
+                            return run(function () use ($i) {
+                                switch ($i) {
+                                    case 0:
+                                        return $this;
+                                    default:
+                                        throw new RuntimeException();
+                                }
+                            });
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodGivingBackWhatAFirstClassCallableOfAFluentMethodReturnsReturnsThis' => [
                 'code' => '<?php
                     final class Route {
