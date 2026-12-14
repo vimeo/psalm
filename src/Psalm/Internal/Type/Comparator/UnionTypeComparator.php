@@ -6,6 +6,8 @@ namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
@@ -53,6 +55,7 @@ use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\RecursiveUnion;
 use Psalm\Type\Union;
+use UnexpectedValueException;
 
 use function array_any;
 use function array_diff_key;
@@ -466,7 +469,7 @@ final class UnionTypeComparator
                 if ($container_type_part instanceof TCallable
                     && $container_type_part->params !== null
                     && $input_type_part instanceof TCallable
-                    && !self::acceptsParamCount($input_type_part->params, $container_type_part->params)
+                    && !self::acceptsParamCount($codebase, $input_type_part, $container_type_part->params)
                 ) {
                     continue;
                 }
@@ -711,14 +714,19 @@ final class UnionTypeComparator
     }
 
     /**
-     * Whether a callable can be called with the arguments the expected one is called with
+     * Whether a callable can be called with the arguments the expected one is called with. A user function ignores the
+     * extra arguments it is given, so it may declare fewer params than the expected one; a builtin that is not variadic
+     * throws an ArgumentCountError instead.
      *
-     * @param array<int, FunctionLikeParameter>|null $input_params
      * @param array<int, FunctionLikeParameter> $container_params
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function acceptsParamCount(?array $input_params, array $container_params): bool
-    {
+    private static function acceptsParamCount(
+        Codebase $codebase,
+        TCallable $input_type_part,
+        array $container_params,
+    ): bool {
+        $input_params = $input_type_part->params;
         $container_fixed_param_count = count($container_params);
         $container_required_param_count = 0;
         foreach ($container_params as $index => $container_param) {
@@ -745,9 +753,39 @@ final class UnionTypeComparator
             }
         }
 
-        return $container_fixed_param_count <= $input_all_param_count
-            && $container_required_param_count <= $input_all_param_count
+        // too few or too many non-optional params provided in callback, unless the callback is a user function
+        $strict_arity = $input_type_part->callable_id === null
+            || InternalCallMapHandler::inCallMap($input_type_part->callable_id)
+            || self::isBuiltinCallable($codebase, $input_type_part->callable_id);
+
+        return (!$strict_arity
+                || ($container_fixed_param_count <= $input_all_param_count
+                    && $container_required_param_count <= $input_all_param_count))
             && $input_required_param_count <= $container_required_param_count;
+    }
+
+    /**
+     * Whether the storage of a function or a method (`class::method`) is a builtin, declared by a stub or the call map,
+     * including the ones only a stub declares: a closure or a user function has no builtin storage.
+     *
+     * @param non-empty-lowercase-string $callable_id
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function isBuiltinCallable(Codebase $codebase, string $callable_id): bool
+    {
+        if (str_contains($callable_id, '::')) {
+            $method_id = MethodIdentifier::wrap($callable_id);
+
+            return $codebase->methods->hasStorage($method_id)
+                && $codebase->methods->getStorage($method_id)->builtin;
+        }
+
+        try {
+            return $codebase->functions->getStorage(null, $callable_id)->builtin;
+        } catch (UnexpectedValueException) {
+            // not declared in the codebase, so not a builtin function either
+            return false;
+        }
     }
 
     /**

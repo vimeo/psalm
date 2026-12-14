@@ -835,6 +835,31 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'userFunctionAndInvokableWithFewerParamsThanTheCallableAreAccepted' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string, int):mixed $cb */
+                    function takesMixedCb(callable $cb): void {
+                        $cb(1, "a", "b", 2);
+                    }
+
+                    function voidHandler2(int $type, string $message): void {
+                        echo $type, $message;
+                    }
+
+                    final class Inv {
+                        public function __invoke(int $t, string $m): bool {
+                            echo $t, $m;
+                            return true;
+                        }
+                    }
+
+                    takesMixedCb(static function (int $t, string $m): void { echo $t, $m; });
+                    takesMixedCb("voidHandler2");
+                    takesMixedCb(new Inv());
+                    set_error_handler(new Inv());',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
             'callableNarrowedByInstanceofOfANonFinalClassIsAnObjectOfIt' => [
                 'code' => '<?php
                     class Open {}
@@ -10661,6 +10686,21 @@ final class CallableTest extends TestCase
                         takesStringToString($c);
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'builtinWithFewerParamsThanTheCallableIsStillRejected' => [
+                'code' => '<?php
+                    /** @param callable(int, string, string, int):mixed $cb */
+                    function takesMixedCb(callable $cb): void {
+                        $cb(1, "a", "b", 2);
+                    }
+
+                    takesMixedCb("is_int");',
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'builtinErrorHandlerWithFewerParamsIsStillRejected' => [
+                'code' => '<?php
+                    set_error_handler("is_int");',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'callableNarrowedByInstanceofOfAFinalClassWithoutInvoke' => [
                 'code' => '<?php
