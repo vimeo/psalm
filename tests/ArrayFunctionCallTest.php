@@ -3357,22 +3357,47 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var array{price: int, tax: float, shipping?: int} $shape */
                     $shape = ["price" => 1, "tax" => 1.5];
                     $shape_sum = array_sum($shape);
-                    $shape_product = array_product($shape);
-                    /**
-                     * @template T of float
-                     * @param non-empty-list<T> $values
-                     */
-                    function sum(array $values): string {
-                        $sum = array_sum($values);
-                        /** @psalm-check-type-exact $sum = float */
-                        return (string) $sum;
-                    }',
+                    $shape_product = array_product($shape);',
                 'assertions' => [
                     '$array_sum===' => 'float',
                     '$list_product===' => 'float',
                     '$shape_sum===' => 'float',
                     '$shape_product===' => 'float',
                 ],
+            ],
+            'arraySumAndProductOfInferredTemplateOfCollection' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array { return $this->values; }
+                        /** @return array{first: T, count: int} */
+                        public function summary(): array {
+                            return ["first" => $this->values[0], "count" => count($this->values)];
+                        }
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+                    }
+                    function sum(): int {
+                        return array_sum((new Collection([1]))->toArray());
+                    }
+                    function sumOfVariable(): int {
+                        $collection = new Collection([1]);
+                        return array_sum($collection->toArray());
+                    }
+                    function product(): int {
+                        $collection = new Collection([1, 2]);
+                        return array_product($collection->toArray());
+                    }
+                    function sumOfShape(): int {
+                        $collection = new Collection([1]);
+                        return array_sum($collection->summary());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'arraySumAndProductWithAnObjectAndAFloat' => [
                 'code' => '<?php
@@ -8801,6 +8826,28 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_sum($a);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arraySumOfDocblockFloatsIsADocblockFloat' => [
+                'code' => '<?php
+                    /** @param non-empty-list<float> $prices */
+                    function total(array $prices): string {
+                        $total = array_sum($prices);
+                        return is_int($total) ? "integer" : "decimal";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'arrayProductOfATemplateOfFloatsIsAFloat' => [
+                'code' => '<?php
+                    /**
+                     * @template TFactor of float
+                     * @template TFactors of non-empty-list<TFactor>
+                     * @param TFactors $factors
+                     */
+                    function product(array $factors): string {
+                        $product = array_product($factors);
+                        return is_int($product) ? "integer" : "decimal";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'arrayCombineNotMatching' => [
                 'code' => '<?php
