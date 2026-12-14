@@ -1228,14 +1228,22 @@ final class TypeCombiner
             }
 
             foreach ($type->type_params as $i => $type_param) {
+                $combined_param = $combination->array_type_params[$i] ?? null;
+
                 // See https://github.com/vimeo/psalm/pull/9439#issuecomment-1464563015
                 /** @psalm-suppress PropertyTypeCoercion */
-                $combination->array_type_params[$i] = Type::combineUnionTypes(
-                    $combination->array_type_params[$i] ?? null,
-                    $type_param,
-                    $codebase,
-                    $overwrite_empty_array && $overwrite_array_values,
-                );
+                $combination->array_type_params[$i] = $combined_param !== null
+                    && $codebase !== null
+                    && $overwrite_empty_array
+                    && $overwrite_array_values
+                    // an empty array that is a value is overwritten, but not the empty arrays in that value
+                    ? Type::combineArrayWithWrite($combined_param, $type_param, $codebase, false)
+                    : Type::combineUnionTypes(
+                        $combined_param,
+                        $type_param,
+                        $codebase,
+                        $overwrite_empty_array && $overwrite_array_values,
+                    );
             }
 
             if ($type instanceof TNonEmptyArray) {
