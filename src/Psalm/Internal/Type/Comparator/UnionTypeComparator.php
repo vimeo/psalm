@@ -1496,7 +1496,8 @@ final class UnionTypeComparator
 
     /**
      * Whether a value of the atomic type is of the type a conditional checks, as the conditional resolves it: an object
-     * only castable to a string is not of a string condition, and an int is never of a float one
+     * only castable to a string is not of a string condition, an int is never of a float one, and a type that may be
+     * falsy is not of a `non-empty-mixed` one
      */
     public static function isOfConditionalType(
         Codebase $codebase,
@@ -1505,6 +1506,19 @@ final class UnionTypeComparator
         ?TypeComparisonResult $comparison_result = null,
     ): bool {
         $comparison_result ??= new TypeComparisonResult();
+
+        if (!$candidate->isTruthy()
+            && ($conditional_type->getAtomicTypes()['mixed'] ?? null) instanceof TNonEmptyMixed
+        ) {
+            $other_types = $conditional_type->getBuilder();
+            $other_types->removeType('mixed');
+
+            if ($other_types->isUnionEmpty()) {
+                return false;
+            }
+
+            $conditional_type = $other_types->freeze();
+        }
 
         return self::isContainedBy(
             $codebase,
