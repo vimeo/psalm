@@ -19,9 +19,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
+use Psalm\Internal\Codebase\ConditionalTaintSources;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowGraph;
@@ -116,7 +118,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // collected by the atomic analyzers; a call nothing describes may do anything
         $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, null);
-        $source = $statements_analyzer->getSource();
 
         $config = $codebase->config;
 
@@ -172,22 +173,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     return true;
                 }
             } else {
-                $aliases = $statements_analyzer->getAliases();
-
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference(
+                    $statements_analyzer,
                     $stmt->class,
-                    $aliases,
+                    $context,
                 );
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->addReferenceToUseAlias(
-                        $stmt->class->getFirst(),
-                        $statements_analyzer->getFilePath(),
-                        $context,
-                    );
-                }
 
                 if ($context->isPhantomClass($fq_class_name)) {
                     self::analyzeMethodName($statements_analyzer, $stmt, $context);
@@ -228,7 +218,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
-                        new CodeLocation($source, $stmt->class),
+                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
                         !$context->collect_initializations
                             ? $context
                             : null,
@@ -281,28 +271,6 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     }
 
                     return $does_class_exist !== false;
-                }
-            }
-
-            // `parent::__construct()`, or the constructor of an ancestor called by its name
-            if ($context->collect_initializations
-                && $context->self !== null
-                && !$stmt->isFirstClassCallable()
-                && isset($stmt->name->name)
-                && $stmt->name->name === '__construct'
-                && $codebase->classlike_storage_provider->has($fq_class_name)
-                && $codebase->classExtends($context->self, $fq_class_name)
-            ) {
-                $called_class_storage = $codebase->classlike_storage_provider->get($fq_class_name);
-
-                if (isset($called_class_storage->declaring_method_ids['__construct'])) {
-                    self::markInitializedByAncestorConstructor(
-                        $codebase,
-                        $context,
-                        $codebase->classlike_storage_provider->get(
-                            $called_class_storage->declaring_method_ids['__construct']->fq_class_name,
-                        ),
-                    );
                 }
             }
 
@@ -406,6 +374,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
+        if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
+            ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
+            ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
+        }
+
         return true;
     }
 
@@ -429,6 +402,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // `A::$name()` with `$name` one of known strings calls each of those methods
         $name = $stmt->name;
         $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
+
+        // the return type of each class and method is combined into the type of the call: a call analysed again, as
+        // in a finally block, starts without the type of the previous analysis
+        $statements_analyzer->node_data->clearNodeOfTypeAndAssertions($stmt);
 
         // a call to one of several methods asserts only what each method it can run asserts
         $targets_if_true_assertions = [];
@@ -525,8 +502,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
     /**
      * Marks the properties of the class of a constructor that `parent::__construct()` or `Ancestor::__construct()`
      * runs as initialized, where the analysis of its body doesn't
+     *
+     * @internal
      */
-    private static function markInitializedByAncestorConstructor(
+    public static function markInitializedByAncestorConstructor(
         Codebase $codebase,
         Context $context,
         ClassLikeStorage $construct_class_storage,
@@ -741,10 +720,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $get_return_node = null;
 
         if (!$method_storage) {
-            $method_source = DataFlowNode::getForCallableReturn(
-                'builtin',
-                $cased_method_id,
-            );
+            $method_source = DataFlowNode::getForCallableReturn($cased_method_id);
         } else {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
             $cased_body_method_id = $declaring_method_id && $codebase->methods->hasStorage($declaring_method_id)
@@ -856,13 +832,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($method_storage
-            && $get_return_node
-            && $method_storage->taint_source_types
-        ) {
+        // as for the methods of objects (see MethodCallReturnTypeFetcher)
+        $taint_source_types = 0;
+        if ($method_storage && $get_return_node) {
+            $taint_source_types = $method_storage->taint_source_types
+                ?: MethodCallReturnTypeFetcher::getSourceTaintsOfOverride($codebase, $method_id, $method_storage);
+        }
+
+        if ($method_storage && $get_return_node && $taint_source_types !== 0) {
             $method_node = $get_return_node(
                 null,
-                $method_storage->taint_source_types
+                $taint_source_types
                     & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0),
             );
 
@@ -933,6 +913,17 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 $stmt->getArgs(),
                 $cased_method_id,
                 $node_location,
+            );
+
+            $return_type_candidate = ConditionalTaintSources::taintCall(
+                $statements_analyzer,
+                $taint_flow_graph,
+                $method_storage,
+                $stmt->getArgs(),
+                $cased_method_id,
+                $node_location,
+                $return_type_candidate,
+                $method_id,
             );
 
             // a method of `$this` called through its class or a parent class (`parent::set()`): the receiver is

@@ -535,6 +535,16 @@ echo $b->s;
 $b->s = "boo"; // disallowed
 ```
 
+A static property has no constructor, so the annotation is reported there:
+
+```php
+<?php
+class C {
+  /** @readonly */
+  public static int $n = 0; // InvalidDocblock
+}
+```
+
 ### Purity and capabilities
 
 Psalm tracks the side effects a function, method or closure may have as a set of capabilities:
@@ -627,6 +637,13 @@ declares an unnamed one. See [Purity templates](purity_model.md#purity-templates
 capabilities plus whatever `P`, a purity template or a type template bound to a closure type, is
 bound to at that call. See
 [`@psalm-purity-from-template`](purity_model.md#psalm-purity-from-template).
+
+### `@psalm-return-fresh`
+
+`@psalm-return-fresh` on a function or method: it returns an object nothing else holds, so its
+callers may mutate the result as freely as an object they create with `new`. Each `return`
+statement is checked, and overrides must declare it too. See
+[Fresh return values](purity_model.md#fresh-return-values).
 
 ### `@psalm-allow-private-mutation`
 

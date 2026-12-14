@@ -5,23 +5,71 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
+use Psalm\Internal\TypeVisitor\ClassStringMapTemplateRenamer;
+use Psalm\Internal\TypeVisitor\ContainsDisjointShapesVisitor;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Union;
 
 use function assert;
+use function count;
+use function is_int;
 
 /**
  * @internal
  */
 final class ArrayTypeComparator
 {
+    /**
+     * Whether an array that is not a list could be the list: it may have int keys, and its values are those of the
+     * list or coerce to them
+     *
+     * @internal
+     */
+    public static function canBeList(
+        Codebase $codebase,
+        TArray|TKeyedArray $input_type_part,
+        TKeyedArray $list,
+        bool $allow_interface_equality,
+    ): bool {
+        if ($input_type_part instanceof TKeyedArray) {
+            foreach ($input_type_part->properties as $key => $_) {
+                if (!is_int($key)) {
+                    return false;
+                }
+            }
+
+            $key_type = $input_type_part->fallback_params[0] ?? null;
+            $value_type = $input_type_part->getGenericValueType();
+        } else {
+            [$key_type, $value_type] = $input_type_part->type_params;
+        }
+
+        if ($key_type !== null
+            && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, Type::getInt())
+        ) {
+            return false;
+        }
+
+        $comparison_result = new TypeComparisonResult();
+
+        return UnionTypeComparator::isContainedBy(
+            $codebase,
+            $value_type,
+            $list->getGenericValueType(),
+            false,
+            false,
+            $comparison_result,
+            $allow_interface_equality,
+        ) || $comparison_result->type_coerced === true;
+    }
+
     /**
      * @param TArray|TKeyedArray|TClassStringMap $input_type_part
      * @param TArray|TKeyedArray|TClassStringMap $container_type_part
@@ -33,15 +81,25 @@ final class ArrayTypeComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        if ($input_type_part instanceof TClassStringMap
+            && $container_type_part instanceof TClassStringMap
+            && $input_type_part->param_name !== $container_type_part->param_name
+        ) {
+            return self::isMapWithOtherNameContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part,
+                $allow_interface_equality,
+                $atomic_comparison_result,
+            );
+        }
+
         $all_types_contain = true;
 
-        $is_empty_array = $input_type_part->equals(
-            new TArray([
-                new Union([new TNever()]),
-                new Union([new TNever()]),
-            ]),
-            false,
-        );
+        // an array whose values can't exist is empty, whatever its keys
+        $is_empty_array = $input_type_part instanceof TArray
+            && !$input_type_part instanceof TNonEmptyArray
+            && $input_type_part->type_params[1]->isNever();
 
         if ($is_empty_array
             && (($container_type_part instanceof TArray
@@ -55,6 +113,7 @@ final class ArrayTypeComparator
 
         if ($container_type_part instanceof TKeyedArray
             && $input_type_part instanceof TArray
+            && !$input_type_part->type_params[1]->isNever()
         ) {
             $all_string_int_literals = true;
 
@@ -71,12 +130,12 @@ final class ArrayTypeComparator
             }
 
             if ($all_string_int_literals && $properties) {
-                $input_type_part = TKeyedArray::make($properties);
-                assert($input_type_part instanceof TKeyedArray);
+                $shape = TKeyedArray::make($properties);
+                assert($shape instanceof TKeyedArray);
 
                 return KeyedArrayComparator::isContainedBy(
                     $codebase,
-                    $input_type_part,
+                    $input_type_part instanceof TNonEmptyArray ? $shape->setNonEmpty() : $shape,
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,
@@ -93,7 +152,9 @@ final class ArrayTypeComparator
                 || $input_type_part instanceof TArray
             )
         ) {
-            if ($atomic_comparison_result) {
+            if ($atomic_comparison_result
+                && self::canBeList($codebase, $input_type_part, $container_type_part, $allow_interface_equality)
+            ) {
                 $atomic_comparison_result->type_coerced = true;
             }
             return false;
@@ -110,7 +171,10 @@ final class ArrayTypeComparator
             $container_type_part = $container_type_part->getGenericArrayType();
         }
 
+        $keyed_input = null;
+
         if ($input_type_part instanceof TKeyedArray) {
+            $keyed_input = $input_type_part;
             $input_type_part = $input_type_part->getGenericArrayType();
         }
 
@@ -128,6 +192,22 @@ final class ArrayTypeComparator
             ]);
         }
 
+        $input_values = null;
+
+        // each value fits on its own: combined, the values may merge shapes the container keeps apart
+        if ($keyed_input !== null
+            && count($keyed_input->properties) + ($keyed_input->fallback_params === null ? 0 : 1) > 1
+            && self::containsDisjointShapes($container_type_part->type_params[1])
+        ) {
+            $input_values = [];
+            foreach ($keyed_input->properties as $property) {
+                $input_values[] = $property->setPossiblyUndefined(false);
+            }
+            if ($keyed_input->fallback_params !== null) {
+                $input_values[] = $keyed_input->fallback_params[1];
+            }
+        }
+
         foreach ($input_type_part->type_params as $i => $input_param) {
             $container_param = $container_type_part->type_params[$i];
 
@@ -139,21 +219,23 @@ final class ArrayTypeComparator
                 continue;
             }
 
-            if ($input_param->isNever()
-                && $container_type_part instanceof TNonEmptyArray
-            ) {
-                return false;
+            if ($input_param->isNever()) {
+                if ($container_type_part instanceof TNonEmptyArray) {
+                    return false;
+                }
+
+                continue;
             }
 
-            $param_comparison_result = new TypeComparisonResult();
+            foreach ($i === 1 && $input_values !== null ? $input_values : [$input_param] as $input_part) {
+                $param_comparison_result = new TypeComparisonResult();
 
-            if (!$input_param->isNever()) {
                 if (!UnionTypeComparator::isContainedBy(
                     $codebase,
-                    $input_param,
+                    $input_part,
                     $container_param,
-                    $input_param->ignore_nullable_issues,
-                    $input_param->ignore_falsable_issues,
+                    $input_part->ignore_nullable_issues,
+                    $input_part->ignore_falsable_issues,
                     $param_comparison_result,
                     $allow_interface_equality,
                 )) {
@@ -185,5 +267,49 @@ final class ArrayTypeComparator
         }
 
         return $all_types_contain;
+    }
+
+    /**
+     * Compares two class-string-maps whose templates have different names
+     */
+    private static function isMapWithOtherNameContainedBy(
+        Codebase $codebase,
+        TClassStringMap $input,
+        TClassStringMap $container,
+        bool $allow_interface_equality,
+        ?TypeComparisonResult $atomic_comparison_result,
+    ): bool {
+        // a name no map inside these can declare: it would otherwise hide the template, or be taken for it
+        $shared_name = $input->param_name . '=' . $container->param_name;
+
+        $is_contained = self::isContainedBy(
+            $codebase,
+            ClassStringMapTemplateRenamer::rename($input, $shared_name),
+            ClassStringMapTemplateRenamer::rename($container, $shared_name),
+            $allow_interface_equality,
+            $atomic_comparison_result,
+        );
+
+        // the bounds outlive the comparison, and issues print them
+        foreach ($atomic_comparison_result->type_variable_lower_bounds ?? [] as [$_, $bound]) {
+            $bound->type = ClassStringMapTemplateRenamer::renameIn($bound->type, $shared_name, $input->param_name);
+        }
+
+        foreach ($atomic_comparison_result->type_variable_upper_bounds ?? [] as [$_, $bound]) {
+            $bound->type = ClassStringMapTemplateRenamer::renameIn($bound->type, $shared_name, $container->param_name);
+        }
+
+        return $is_contained;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    public static function containsDisjointShapes(Union $type): bool
+    {
+        $visitor = new ContainsDisjointShapesVisitor();
+        $visitor->traverseArray($type->getAtomicTypes());
+
+        return $visitor->matches();
     }
 }

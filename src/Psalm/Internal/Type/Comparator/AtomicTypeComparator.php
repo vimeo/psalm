@@ -8,9 +8,11 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\StringRefinement;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -47,6 +49,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Atomic\TValueOf;
@@ -82,7 +85,61 @@ final class AtomicTypeComparator
         bool $allow_float_int_equality = true,
         ?TypeComparisonResult $atomic_comparison_result = null,
     ): bool {
+        // an object of the same class without intersections is contained, unless only the container is static
+        if ($input_type_part::class === TNamedObject::class
+            && $container_type_part::class === TNamedObject::class
+            && $input_type_part->value === $container_type_part->value
+            && !$input_type_part->extra_types
+            && !$container_type_part->extra_types
+            && ($input_type_part->is_static || !$container_type_part->is_static)
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->to_string_cast = false;
+            }
 
+            return true;
+        }
+
+        // a rigid template of a callable type stands for any type its bound allows: it is contained by what contains
+        // its whole bound or a type it is intersected with, and contains only itself (see ObjectComparator) and what
+        // any type contains
+        if ($input_type_part instanceof TTemplateParam
+            && $input_type_part->defining_class === CallableTemplates::RIGID_OWNER
+            && !$container_type_part instanceof TTemplateParam
+        ) {
+            foreach ($input_type_part->extra_types as $extra_type) {
+                if (self::isContainedBy($codebase, $extra_type, $container_type_part)) {
+                    return true;
+                }
+            }
+
+            return UnionTypeComparator::isContainedBy(
+                $codebase,
+                $input_type_part->as,
+                new Union([$container_type_part]),
+            );
+        }
+
+        if ((($container_type_part instanceof TTemplateParam
+                    && !$input_type_part instanceof TTemplateParam)
+                || ($container_type_part instanceof TTemplateParamClass
+                    && !$input_type_part instanceof TTemplateParamClass))
+            && $container_type_part->defining_class === CallableTemplates::RIGID_OWNER
+            && !$input_type_part instanceof TMixed
+            && !$input_type_part instanceof TNever
+        ) {
+            return false;
+        }
+
+        // a rigid template is itself only: the class-string of another template of the same bound is another type
+        if ($container_type_part instanceof TTemplateParamClass
+            && $input_type_part instanceof TTemplateParamClass
+            && ($container_type_part->defining_class === CallableTemplates::RIGID_OWNER
+                || $input_type_part->defining_class === CallableTemplates::RIGID_OWNER)
+        ) {
+            return $container_type_part->param_name === $input_type_part->param_name
+                && $container_type_part->defining_class === $input_type_part->defining_class;
+        }
 
         if (($container_type_part instanceof TTemplateParam
                 || ($container_type_part instanceof TNamedObject
@@ -136,7 +193,7 @@ final class AtomicTypeComparator
                     $extra_type,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return false;
                 }
@@ -148,7 +205,7 @@ final class AtomicTypeComparator
                 $container_type_part->setIntersectionTypes([]),
                 $allow_interface_equality,
                 $allow_float_int_equality,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->stopRecordingReasons(),
             );
         }
 
@@ -627,7 +684,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return false;
                 }
@@ -661,7 +718,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return false;
                 }
@@ -677,7 +734,7 @@ final class AtomicTypeComparator
                 $container_type_part->as,
                 false,
                 false,
-                $atomic_comparison_result,
+                $atomic_comparison_result?->stopRecordingReasons(),
                 $allow_interface_equality,
             );
         }
@@ -690,7 +747,7 @@ final class AtomicTypeComparator
                     $container_as_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     if ($allow_interface_equality) {
                         return true;
@@ -722,7 +779,7 @@ final class AtomicTypeComparator
                     $container_as_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     if (!$atomic_comparison_result?->to_string_cast) {
                         return true;
@@ -750,7 +807,7 @@ final class AtomicTypeComparator
                         $container_type_part,
                         $allow_interface_equality,
                         $allow_float_int_equality,
-                        $atomic_comparison_result,
+                        $atomic_comparison_result?->stopRecordingReasons(),
                     )) {
                         return true;
                     }
@@ -764,7 +821,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return true;
                 }
@@ -786,7 +843,7 @@ final class AtomicTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $allow_float_int_equality,
-                    $atomic_comparison_result,
+                    $atomic_comparison_result?->stopRecordingReasons(),
                 )) {
                     return true;
                 }
@@ -813,6 +870,7 @@ final class AtomicTypeComparator
 
                 $all_types_contain = true;
                 $all_failures_coercible = true;
+                $all_failures_from_scalar = true;
                 $some_failure_from_mixed = false;
 
                 foreach ($input_type_part->type_params as $i => $input_param) {
@@ -828,9 +886,9 @@ final class AtomicTypeComparator
                         continue;
                     }
 
-                    $array_comparison_result = new TypeComparisonResult();
-
                     if (!$input_param->isNever()) {
+                        $array_comparison_result = new TypeComparisonResult();
+
                         if (!UnionTypeComparator::isContainedBy(
                             $codebase,
                             $input_param,
@@ -839,11 +897,11 @@ final class AtomicTypeComparator
                             $input_param->ignore_falsable_issues,
                             $array_comparison_result,
                             $allow_interface_equality,
-                        )
-                            && !$array_comparison_result->type_coerced_from_scalar
-                        ) {
+                        )) {
                             $all_failures_coercible = $all_failures_coercible
                                 && $array_comparison_result->type_coerced === true;
+                            $all_failures_from_scalar = $all_failures_from_scalar
+                                && $array_comparison_result->type_coerced_from_scalar === true;
                             $some_failure_from_mixed = $some_failure_from_mixed
                                 || $array_comparison_result->type_coerced_from_mixed === true;
                             $all_types_contain = false;
@@ -857,11 +915,13 @@ final class AtomicTypeComparator
                     }
                 }
                 if ($atomic_comparison_result && !$all_types_contain) {
-                    // A mixed parameter must not hide a hard mismatch in another parameter.
-                    $mixed_coercion = $all_failures_coercible && $some_failure_from_mixed;
-                    $atomic_comparison_result->type_coerced = $mixed_coercion;
+                    // A coercible parameter must not hide a hard mismatch in another parameter.
+                    $atomic_comparison_result->type_coerced = $all_failures_coercible;
+                    $atomic_comparison_result->type_coerced_from_scalar = $all_failures_from_scalar;
                     // Keep the mixed-parameter detail even when another parameter rules out coercion.
                     $atomic_comparison_result->type_coerced_from_mixed = $some_failure_from_mixed;
+                    // the array may be meant for this iterable, whose failing params are not named
+                    $atomic_comparison_result->mismatch_reasons = null;
                 }
                 return $all_types_contain;
             }
@@ -971,16 +1031,19 @@ final class AtomicTypeComparator
         // an object `is_callable()` found callable, of a class or interface not declaring __invoke() itself
         if ($container_type_part instanceof TCallable
             && $input_type_part instanceof TNamedObject
-            && isset($input_type_part->extra_types['callable-object'])
+            && $input_type_part->extra_types
+            && CallableTypeComparator::getInvokeMember($codebase, $input_type_part) === null
         ) {
-            return self::isContainedBy(
-                $codebase,
-                $input_type_part->extra_types['callable-object'],
-                $container_type_part,
-                $allow_interface_equality,
-                $allow_float_int_equality,
-                $atomic_comparison_result,
-            );
+            foreach ($input_type_part->extra_types as $extra_type) {
+                if ($extra_type instanceof TCallableObject) {
+                    return CallableTypeComparator::isContainedBy(
+                        $codebase,
+                        $extra_type,
+                        $container_type_part,
+                        $atomic_comparison_result,
+                    );
+                }
+            }
         }
 
         if ($container_type_part instanceof TCallable &&
@@ -995,10 +1058,25 @@ final class AtomicTypeComparator
                 )
             )
         ) {
+            // an array may be meant for the callable, whose mismatch is not named
             return CallableTypeComparator::isNotExplicitlyCallableTypeCallable(
                 $codebase,
                 $input_type_part,
                 $container_type_part,
+                $atomic_comparison_result?->stopRecordingReasons(),
+            );
+        }
+
+        // an object of a class is a callable object only through its __invoke(), like for a callable
+        if ($container_type_part instanceof TCallableObject
+            && $input_type_part instanceof TNamedObject
+        ) {
+            return self::isContainedBy(
+                $codebase,
+                $input_type_part,
+                $container_type_part->callable ?? new TCallable(),
+                $allow_interface_equality,
+                $allow_float_int_equality,
                 $atomic_comparison_result,
             );
         }
@@ -1342,6 +1420,17 @@ final class AtomicTypeComparator
             }
         }
 
+        // an array whose keys could be 0 and 1 and whose values could be strings can be a callable array
+        foreach ([[$type1_part, $type2_part], [$type2_part, $type1_part]] as [$array_part, $callable_part]) {
+            if ($array_part instanceof TArray
+                && $callable_part instanceof TCallable
+                && ($array_part->type_params[1]->hasString() || $array_part->type_params[1]->hasMixed())
+                && CallableTypeComparator::canKeysBeCallableArrayKeys($array_part)
+            ) {
+                return true;
+            }
+        }
+
         $first_comparison_result = new TypeComparisonResult();
         $second_comparison_result = new TypeComparisonResult();
 
@@ -1372,12 +1461,28 @@ final class AtomicTypeComparator
             return true;
         }
 
+        return self::canPartsBeIdentical($codebase, $type1_part, $type2_part, $allow_interface_equality);
+    }
+
+    /**
+     * Whether two types neither of which contains the other can be identical through their parts, or as a subclass
+     * and its generic parent
+     */
+    private static function canPartsBeIdentical(
+        Codebase $codebase,
+        Atomic $type1_part,
+        Atomic $type2_part,
+        bool $allow_interface_equality,
+    ): bool {
         // e.g. callable and string can both be a callable-string
         $type1_parts = AtomicParts::split($type1_part, $type2_part, $codebase);
         $type2_parts = $type1_parts === null ? AtomicParts::split($type2_part, $type1_part, $codebase) : null;
 
         if ($type1_parts === null && $type2_parts === null) {
-            return false;
+            // an object of a subclass can be an object of its generic parent when the type arguments it gives the
+            // parent may be the parent's (`Kid&static` for `Par<'b'>`, where `Kid` gives its own template to `Par`)
+            return self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
+                || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part);
         }
 
         foreach ($type1_parts ?? [$type1_part] as $type1_part_part) {
@@ -1389,6 +1494,43 @@ final class AtomicTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether an object of the class of $subclass can be the generic $parent: the type arguments it gives the parent
+     * can each be those of $parent
+     */
+    private static function canSubclassBeOfGenericParent(Codebase $codebase, Atomic $subclass, Atomic $parent): bool
+    {
+        if (!$subclass instanceof TNamedObject
+            || !$parent instanceof TGenericObject
+            || strtolower($subclass->value) === strtolower($parent->value)
+            || !$codebase->classOrInterfaceExists($subclass->value)
+            || !$codebase->classOrInterfaceExists($parent->value)
+            || !$codebase->classExtendsOrImplements($subclass->value, $parent->value)
+        ) {
+            return false;
+        }
+
+        $mapped_type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $subclass,
+            $parent,
+        );
+
+        foreach ($parent->type_params as $offset => $parent_type_param) {
+            if (isset($mapped_type_params[$offset])
+                && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    $mapped_type_params[$offset],
+                    $parent_type_param,
+                )
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1420,7 +1562,7 @@ final class AtomicTypeComparator
     /**
      * @psalm-mutation-free
      */
-    private static function canBeTheEmptyArray(Atomic $type): bool
+    public static function canBeTheEmptyArray(Atomic $type): bool
     {
         return $type::class === TArray::class
             || ($type instanceof TKeyedArray && !$type->isNonEmpty());
@@ -1582,10 +1724,10 @@ final class AtomicTypeComparator
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
-        $container_is_generic = $container_type_part instanceof TGenericObject
-            || $container_type_part instanceof TIterable;
-
         if (!$container_type_part->extra_types) {
+            $container_is_generic = $container_type_part instanceof TGenericObject
+                || $container_type_part instanceof TIterable;
+
             if (!$container_is_generic) {
                 return true;
             }

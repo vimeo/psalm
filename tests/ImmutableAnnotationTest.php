@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ImmutableAnnotationTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
@@ -71,7 +73,7 @@ final class ImmutableAnnotationTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['MissingPureAnnotation'],
+                'ignored_issues' => ['MissingPureAnnotation', 'LessSpecificReturnType'],
                 'php_version' => '8.0',
             ],
             'memoizedImmutableCallSurvivesAConstructorCalledMethod' => [
@@ -102,6 +104,222 @@ final class ImmutableAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MissingPureAnnotation'],
+            ],
+            'memoizedImmutableCallSurvivesInAParentMethodOnlyAConstructorAnalysedSoFar' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class User {
+                        public function __construct(private ?string $name) {}
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user): void {
+                            if ($user->getName() !== null) {
+                                echo strlen($user->getName());
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'memoizedImmutableCallSurvivesInATraitMethodOnlyAConstructorAnalysedSoFar' => [
+                'code' => '<?php
+                    /** @psalm-immutable */
+                    final class User {
+                        public function __construct(private ?string $name) {}
+
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        use Greets;
+                    }
+
+                    trait Greets {
+                        public function greet(User $user): void {
+                            if ($user->getName() !== null) {
+                                echo strlen($user->getName());
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallAfterAWriteToItsReceiver' => [
+                'code' => '<?php
+                    final class User {
+                        private ?string $name = null;
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user): void {
+                            if ($user->getName() === null) {
+                                $user->setName("a");
+
+                                if ($user->getName() !== null) {
+                                    echo $user->getName();
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallAfterAWriteToItsReceiverInAMethodAnalysedBefore' => [
+                'code' => '<?php
+                    final class User {
+                        private ?string $name = null;
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+
+                        public function setName(string $name): void {
+                            $this->name = $name;
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user): void {
+                            if ($user->getName() === null) {
+                                $user->setName("a");
+
+                                if ($user->getName() !== null) {
+                                    echo $user->getName();
+                                }
+                            }
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user) {
+                            $this->greet($user);
+                            $this->greeting = "hi";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallAfterAnotherObjectWritesItsReceiver' => [
+                'code' => '<?php
+                    final class User {
+                        public ?string $name = null;
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+                    }
+
+                    final class Namer {
+                        public function name(User $user): void {
+                            $user->name = "a";
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public string $greeting;
+
+                        public function __construct(User $user, Namer $namer) {
+                            $this->greet($user, $namer);
+                            $this->greeting = "hi";
+                        }
+                    }
+
+                    class Base {
+                        public function greet(User $user, Namer $namer): void {
+                            if ($user->getName() === null) {
+                                $namer->name($user);
+
+                                if ($user->getName() !== null) {
+                                    echo $user->getName();
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
+            ],
+            'constructorForgetsAMemoizedCallOnThisAfterAMethodItCallsWritesThis' => [
+                'code' => '<?php
+                    final class Greeter {
+                        public string $greeting;
+                        private ?string $name = null;
+
+                        public function __construct() {
+                            if ($this->getName() === null) {
+                                $this->rename();
+
+                                if ($this->getName() !== null) {
+                                    echo $this->getName();
+                                }
+                            }
+
+                            $this->greeting = "hi";
+                        }
+
+                        /** @psalm-mutation-free */
+                        public function getName(): ?string {
+                            return $this->name;
+                        }
+
+                        private function rename(): void {
+                            $this->name = "a";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPureAnnotation'],
+                'php_version' => '8.1',
             ],
             'memoizedCallStaysNullableAfterAnAssigningCondition' => [
                 'code' => '<?php
@@ -174,11 +392,19 @@ final class ImmutableAnnotationTest extends TestCase
                 ],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison', 'MissingPureAnnotation'],
             ],
-            'SKIPPED-noMissing' => [ // #13925
+            'noMissing' => [
                 'code' => '<?php
                     /** @psalm-immutable */
                     abstract class test {
                         abstract public function somePure(int $a) : int;
+                    }',
+            ],
+            'noMissingWithClassCapabilities' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-props|write-this-props */
+                    abstract class test {
+                        abstract public function some(int $a) : int;
+                        abstract protected static function someStatic(int $a) : int;
                     }',
             ],
             'immutableClassGenerating' => [
@@ -949,11 +1175,38 @@ final class ImmutableAnnotationTest extends TestCase
                     }',
                 'error_message' => 'MissingAbstractPureAnnotation',
             ],
+            'mustBePureWhenOnlyTheImplementerIsAnnotated' => [
+                'code' => '<?php
+                    interface test {
+                        public function somePure(int $a) : int;
+                    }
+
+                    /** @psalm-immutable */
+                    abstract class impl implements test {}',
+                'error_message' => 'MissingAbstractPureAnnotation',
+            ],
+            'mustBePureWhenOnlyTheTraitUserIsAnnotated' => [
+                'code' => '<?php
+                    /** @psalm-mutable */
+                    trait T {
+                        abstract public function ok(int $a) : int;
+                    }
+
+                    trait U {
+                        abstract public function somePure(int $a) : int;
+                    }
+
+                    /** @psalm-mutable */
+                    abstract class test {
+                        use T;
+                        use U;
+                    }',
+                'error_message' => 'MissingAbstractPureAnnotation - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:50',
+            ],
             'mustBeImmutableLikeInterfaces' => [
                 'code' => '<?php
                     /** @psalm-immutable */
                     interface SomethingImmutable {
-                        /** @psalm-suppress MissingAbstractPureAnnotation */
                         public function someInteger() : int;
                     }
 

@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
+use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\TemplateBoundNarrower;
 use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Capabilities;
@@ -47,8 +48,10 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TPropertiesOf;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TTypeVariable;
@@ -57,11 +60,13 @@ use Psalm\Type\Atomic\TValueOf;
 use Psalm\Type\Atomic\TVoid;
 use Psalm\Type\Union;
 use ReflectionProperty;
+use WeakMap;
 
 use function array_all;
 use function array_any;
 use function array_fill;
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -79,6 +84,21 @@ use const ARRAY_FILTER_USE_BOTH;
  */
 final class TypeExpander
 {
+    /**
+     * The unions whose types combining leaves as they are
+     *
+     * @var ?WeakMap<Union, true>
+     */
+    private static ?WeakMap $combined = null;
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$combined = null;
+    }
+
     /**
      * @param bool $final whether `static` is the class of $static_class_type, not late static: the class is final, or
      *                    the object a method is called on isn't late static itself
@@ -102,7 +122,16 @@ final class TypeExpander
         $changed = $int_mask_bits !== null;
 
         foreach ($return_type->getAtomicTypes() as $return_type_part) {
-            $is_int_mask = self::isIntMask($codebase, $return_type_part, $self_class);
+            if (isset(LeafTypes::LEAF_CLASSES[$return_type_part::class])) {
+                $new_return_type_parts[] = $return_type_part;
+
+                continue;
+            }
+
+            $is_int_mask = $return_type_part instanceof TIntMask
+                || $return_type_part instanceof TIntMaskOf
+                || ($return_type_part instanceof TTypeAlias
+                    && self::isIntMaskAlias($codebase, $return_type_part, $self_class));
             $original_part = $return_type_part;
 
             $parts = self::expandAtomic(
@@ -138,12 +167,37 @@ final class TypeExpander
 
         // combining can still simplify the parts, e.g. drop a subclass of another class of the union
         if (!$changed && count($new_return_type_parts) > 1) {
-            $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
-            $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
+            self::$combined ??= new WeakMap();
+
+            if (!isset(self::$combined[$return_type])) {
+                $fleshed_out_type = TypeCombiner::combineKeepingNeverBoundVariables($new_return_type_parts, $codebase);
+                $changed = $fleshed_out_type->getAtomicTypes() !== $return_type->getAtomicTypes();
+
+                if (!$changed) {
+                    self::$combined[$return_type] = true;
+                }
+            }
         }
 
         // keeps the type, its cached ids and the types that hold it, with what a rebuilt type would reset
         if (!$changed) {
+            // the usual case, where the type already has the values set below, without the dynamic reads of
+            // setProperties(): keep both lists in sync
+            if (!$return_type->from_calculation
+                && $return_type->initialized_class === null
+                && !$return_type->failed_reconciliation
+                && !$return_type->ignore_isset
+                && !$return_type->from_template_default
+                && !$return_type->reference_free
+                && !$return_type->closure_state
+                && $return_type->allow_mutations
+                && $return_type->has_mutations
+                && !$return_type->propagate_parent_nodes
+                && !$return_type->different
+            ) {
+                return $return_type;
+            }
+
             return $return_type->setProperties([
                 'from_calculation' => false,
                 'initialized_class' => null,
@@ -246,21 +300,12 @@ final class TypeExpander
     }
 
     /**
-     * Whether an atomic type is an int-mask type, or an alias of one, before it is expanded to the
-     * literals of its bits.
+     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
      *
      * @psalm-mutation-free
      */
-    private static function isIntMask(Codebase $codebase, Atomic $atomic, ?string $self_class): bool
+    private static function isIntMaskAlias(Codebase $codebase, TTypeAlias $atomic, ?string $self_class): bool
     {
-        if ($atomic instanceof TIntMask || $atomic instanceof TIntMaskOf) {
-            return true;
-        }
-
-        if (!$atomic instanceof TTypeAlias) {
-            return false;
-        }
-
         $declaring_fq_classlike_name = $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
             ? $self_class
             : $atomic->declaring_fq_classlike_name;
@@ -288,8 +333,6 @@ final class TypeExpander
     /**
      * @param-out Atomic $return_type
      * @return non-empty-list<Atomic>
-     * @psalm-suppress ConflictingReferenceConstraint, ReferenceConstraintViolation The output type is always Atomic
-     * @psalm-suppress ComplexMethod
      */
     public static function expandAtomic(
         Codebase $codebase,
@@ -304,6 +347,54 @@ final class TypeExpander
         bool $expand_templates = false,
         bool $throw_on_unresolvable_constant = false,
     ): array {
+        $from_docblock = $return_type->from_docblock;
+
+        $expanded = self::expandAtomicOfAnyOrigin(
+            $codebase,
+            $return_type,
+            $self_class,
+            $static_class_type,
+            $parent_class,
+            $evaluate_class_constants,
+            $evaluate_conditional_types,
+            $final,
+            $expand_generic,
+            $expand_templates,
+            $throw_on_unresolvable_constant,
+        );
+
+        // what a docblock type expands to (constants, masks, key-of...) is declared by the docblock too
+        if ($from_docblock) {
+            foreach ($expanded as $part) {
+                if (!$part->from_docblock) {
+                    (new FromDocblockSetter(true))->traverseArray($expanded);
+
+                    break;
+                }
+            }
+        }
+
+        return $expanded;
+    }
+
+    /**
+     * @param-out Atomic $return_type
+     * @return non-empty-list<Atomic>
+     * @psalm-suppress ComplexMethod
+     */
+    private static function expandAtomicOfAnyOrigin(
+        Codebase $codebase,
+        Atomic &$return_type,
+        ?string $self_class,
+        string|TNamedObject|TTemplateParam|null $static_class_type,
+        ?string $parent_class,
+        bool $evaluate_class_constants,
+        bool $evaluate_conditional_types,
+        bool $final,
+        bool $expand_generic,
+        bool $expand_templates,
+        bool $throw_on_unresolvable_constant,
+    ): array {
         if ($return_type instanceof TEnumCase) {
             return [$return_type];
         }
@@ -311,6 +402,15 @@ final class TypeExpander
         // its id follows bounds that keep growing, so the types holding it are rebuilt to drop their cached ids
         if ($return_type instanceof TTypeVariable) {
             return [new TTypeVariable($return_type->name, $return_type->bounds, $return_type->from_docblock)];
+        }
+
+        if ($evaluate_class_constants && $return_type instanceof TNamedObject) {
+            $constant = ConstFetchAnalyzer::getDocblockConstant($codebase, $return_type);
+
+            // $return_type stays the class where only a class can be, e.g. in `class-string<Foo>`
+            if ($constant !== null) {
+                return self::expandGlobalConstant($codebase, $constant);
+            }
         }
 
         if ($return_type instanceof TNamedObject
@@ -392,6 +492,22 @@ final class TypeExpander
                     $new_as_type->value,
                     $new_as_type,
                 );
+            } elseif ($new_as_type instanceof TTemplateParam
+                && !$return_type instanceof TTemplateParamClass
+                && $new_as_type->as->isSingleAtomic()
+            ) {
+                // `static` of a receiver typed by a template is the template: the class-string is of the template
+                $bound = $new_as_type->as->getSingleAtomic();
+
+                if ($bound instanceof TNamedObject) {
+                    $return_type = new TTemplateParamClass(
+                        $new_as_type->param_name,
+                        $bound->value,
+                        $bound,
+                        $new_as_type->defining_class,
+                        $return_type->from_docblock,
+                    );
+                }
             }
         } elseif ($return_type instanceof TUnknownClassString
             && $return_type->as_unknown_type
@@ -419,7 +535,10 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
             }
-        } elseif ($return_type instanceof TTemplateParam) {
+        } elseif ($return_type instanceof TTemplateParam
+            // a template a callable type declares is no type of its own until the callable is called
+            && $return_type->defining_class !== CallableTemplates::OWNER
+        ) {
             $new_as_type = self::expandUnion(
                 $codebase,
                 $return_type->as,
@@ -500,30 +619,9 @@ final class TypeExpander
         }
 
         if ($return_type instanceof TGlobalConstant) {
-            if ($evaluate_class_constants) {
-                $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard($codebase, $return_type->const_name);
-
-                if ($const_types === [] && $return_type->fallback_const_name !== null) {
-                    $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard(
-                        $codebase,
-                        $return_type->fallback_const_name,
-                    );
-                }
-
-                $const_atomic_types = [];
-
-                foreach ($const_types as $const_type) {
-                    foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
-                        $const_atomic_types[] = $const_atomic_type;
-                    }
-                }
-
-                if ($const_atomic_types !== []) {
-                    return $const_atomic_types;
-                }
-            }
-
-            return [$return_type];
+            return $evaluate_class_constants
+                ? self::expandGlobalConstant($codebase, $return_type)
+                : [$return_type];
         }
 
         if ($return_type instanceof TPropertiesOf) {
@@ -617,8 +715,6 @@ final class TypeExpander
             $potential_ints = [];
 
             foreach ($return_type->values as $value_type) {
-                $is_global_constant = $value_type instanceof TGlobalConstant;
-
                 $new_value_type = self::expandAtomic(
                     $codebase,
                     $value_type,
@@ -638,13 +734,15 @@ final class TypeExpander
                 if (!$new_value_type instanceof TLiteralInt) {
                     // a global constant that is not defined or not an int stays in the type, for the checker to
                     // report it
-                    return $is_global_constant && !$new_value_type instanceof TInt ? [$return_type] : [new TInt()];
+                    return $value_type instanceof TGlobalConstant && !$new_value_type instanceof TInt
+                        ? [$return_type]
+                        : [new TInt()];
                 }
 
                 $potential_ints[] = $new_value_type->value;
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints);
+            return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntMaskOf) {
@@ -695,7 +793,7 @@ final class TypeExpander
                 return [new TInt()];
             }
 
-            return TypeParser::getComputedIntsFromMask($potential_ints);
+            return IntMask::getSets($potential_ints, $return_type->from_docblock);
         }
 
         if ($return_type instanceof TIntersection) {
@@ -712,6 +810,27 @@ final class TypeExpander
                 $expand_templates,
                 $throw_on_unresolvable_constant,
             );
+        }
+
+        if ($return_type instanceof TTemplateIndexedAccess) {
+            return [new TTemplateIndexedAccess(
+                $return_type->array_param_name,
+                self::expandUnion(
+                    $codebase,
+                    $return_type->offset,
+                    $self_class,
+                    $static_class_type,
+                    $parent_class,
+                    $evaluate_class_constants,
+                    $evaluate_conditional_types,
+                    $final,
+                    $expand_generic,
+                    false,
+                    $throw_on_unresolvable_constant,
+                ),
+                $return_type->defining_class,
+                $return_type->from_docblock,
+            )];
         }
 
         if ($return_type instanceof TConditional) {
@@ -822,9 +941,10 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 ));
             }
-        } elseif ($return_type instanceof TKeyedArray && $return_type->disjoint_shapes !== null) {
+        } elseif ($return_type instanceof TKeyedArray && $return_type->hasDisjointMembers()) {
+            $members = $return_type->getDisjointMembers();
             $shapes = [];
-            foreach ($return_type->disjoint_shapes as $shape) {
+            foreach ($members as $shape) {
                 $shapes = [...$shapes, ...self::expandAtomic(
                     $codebase,
                     $shape,
@@ -839,7 +959,7 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 )];
             }
-            if ($shapes !== $return_type->disjoint_shapes) {
+            if ($shapes !== $members) {
                 return array_values(TypeCombiner::combine($shapes, $codebase)->getAtomicTypes());
             }
         } elseif ($return_type instanceof TKeyedArray) {
@@ -900,7 +1020,7 @@ final class TypeExpander
                     $return_type->from_docblock,
                 );
                 $return_type = $expanded instanceof TKeyedArray
-                    ? $expanded->setIsCallable($return_type->is_callable)
+                    ? $expanded->keepFlagsOf($return_type)
                     : $expanded;
             }
         }
@@ -1026,6 +1146,34 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 ));
             }
+
+            if ($return_type->templates !== null) {
+                $templates = [];
+
+                foreach ($return_type->templates as $template) {
+                    $expanded = ['as' => $template->as, 'default' => $template->default];
+
+                    foreach ($expanded as $key => $type) {
+                        $expanded[$key] = $type === null ? null : self::expandUnion(
+                            $codebase,
+                            $type,
+                            $self_class,
+                            $static_class_type,
+                            $parent_class,
+                            $evaluate_class_constants,
+                            $evaluate_conditional_types,
+                            $final,
+                            $expand_generic,
+                            $expand_templates,
+                            $throw_on_unresolvable_constant,
+                        );
+                    }
+
+                    $templates[] = $template->replace($expanded['as'] ?? $template->as, $expanded['default']);
+                }
+
+                $return_type = $return_type->setTemplates($templates);
+            }
         }
 
         return [$return_type];
@@ -1102,14 +1250,31 @@ final class TypeExpander
                     static fn($type_map): bool => !reset($type_map)->hasMixed(),
                 )
             ) {
+                $omitted_arguments = [];
+
+                foreach ($container_class_storage->template_types as $template_name => $type_map) {
+                    $omitted_arguments[$template_name][array_key_first($type_map)]
+                        = PurityArguments::getOmittedArgument(reset($type_map));
+                }
+
+                $type_params = [];
+
+                // a bound naming the other templates of the class (`TIterator as Iterator[TPurity]<TKey, TValue>`)
+                // holds what they are left to
+                foreach ($omitted_arguments as $template_name => $omitted_argument) {
+                    $other_arguments = $omitted_arguments;
+                    unset($other_arguments[$template_name]);
+
+                    $type_params[] = TemplateDefaults::resolve(
+                        reset($omitted_argument),
+                        new TemplateResult([], $other_arguments),
+                        null,
+                    );
+                }
+
                 $return_type = (new TGenericObject(
                     $return_type->value,
-                    array_values(
-                        array_map(
-                            static fn($type_map) => PurityArguments::getOmittedArgument(reset($type_map)),
-                            $container_class_storage->template_types,
-                        ),
-                    ),
+                    $type_params,
                 ))->setProjections(array_fill(
                     0,
                     PurityArguments::countTypeTemplates($container_class_storage),
@@ -1202,6 +1367,17 @@ final class TypeExpander
                 array_merge($return_type->extra_types, $static_class_type->extra_types),
             )->setIsStatic(!$final, true);
             $is_receiver = true;
+        } elseif ($return_type->is_static
+            && !$return_type->is_static_resolved
+            && $return_type::class === TNamedObject::class
+            && $static_class_type instanceof TTemplateParam
+            && self::templateExtends($codebase, $static_class_type, $return_type->value)
+        ) {
+            // the template is the called class, which already includes the declaring class's constraints
+            $return_type = $static_class_type->setIntersectionTypes(
+                array_merge($return_type->extra_types, $static_class_type->extra_types),
+            );
+            $is_receiver = true;
         } elseif ($return_type->is_static && !$return_type->is_static_resolved
             && ($static_class_type instanceof TNamedObject
                 || $static_class_type instanceof TTemplateParam)
@@ -1233,6 +1409,9 @@ final class TypeExpander
         ) {
             $return_type = $return_type->setValueIsStatic($static_class_type, true, true);
         } elseif ($return_type->is_static
+            // a `static` resolved to another class, as the caller's, is not the called class's
+            && (!$return_type->is_static_resolved
+                || strtolower($return_type->value) === strtolower((string) $static_class_type))
             && is_string($static_class_type)
             && $final
             && (
@@ -1249,6 +1428,8 @@ final class TypeExpander
                 false,
             );
         } elseif ($return_type->is_static
+            && (!$return_type->is_static_resolved
+                || strtolower($return_type->value) === strtolower((string) $static_class_type))
             && is_string($static_class_type)
             && $final
             && $self_class !== null
@@ -1263,11 +1444,36 @@ final class TypeExpander
         } elseif ($parent_class && $return_type_lc === 'parent') {
             $return_type = $return_type->setValue($parent_class);
         } else {
-            $new_value = $codebase->classlikes->getUnAliasedName($return_type->value);
+            $written_value = $return_type->value;
+            $new_value = $codebase->classlikes->getUnAliasedName($written_value);
             $return_type = $return_type->setValue($new_value);
+
+            if ($new_value !== $written_value && $return_type->text === null) {
+                /** @psalm-suppress InaccessibleProperty setValue() just cloned the type */
+                $return_type->text = '\\' . $written_value;
+            }
         }
 
         return $return_type;
+    }
+
+    /**
+     * Whether every class the template may be is $class_name or extends or implements it
+     */
+    private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
+    {
+        foreach ($template->as->getAtomicTypes() as $bound) {
+            if (!$bound instanceof TNamedObject
+                || ($bound::class !== TNamedObject::class && !$bound instanceof TGenericObject)
+                || (strtolower($bound->value) !== strtolower($class_name)
+                    && (!$codebase->classOrInterfaceExists($bound->value)
+                        || !$codebase->classExtendsOrImplements($bound->value, $class_name)))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -1349,7 +1555,7 @@ final class TypeExpander
 
             // Psalm has no type for the intersection: as a docblock type it can't parse, it's ignored (and reported
             // by TypeChecker)
-            return [new TMixed($return_type->from_docblock)];
+            return [new TMixed(false, $return_type->from_docblock)];
         }
 
         // an intersection no value has all the types of, reported by TypeChecker when the declared type is one
@@ -1616,6 +1822,7 @@ final class TypeExpander
     }
 
     /**
+     * @param array<lowercase-string, true> $expanding the classes whose properties are being listed around this one
      * @return non-empty-list<Atomic>
      */
     private static function expandPropertiesOf(
@@ -1623,6 +1830,7 @@ final class TypeExpander
         TPropertiesOf &$return_type,
         ?string $self_class,
         string|TNamedObject|TTemplateParam|null $static_class_type,
+        array $expanding = [],
     ): array {
         if ($self_class) {
             $return_type = $return_type->replaceClassLike(
@@ -1648,9 +1856,11 @@ final class TypeExpander
         }
 
         // a class that exists but is not scanned (or populated) yet
-        if (!$class_storage?->populated) {
+        if (!$class_storage?->populated || isset($expanding[strtolower($class_storage->name)])) {
             return [$return_type];
         }
+
+        $expanding[strtolower($class_storage->name)] = true;
 
         $all_sealed = true;
         $properties = [];
@@ -1709,6 +1919,32 @@ final class TypeExpander
                     )
                     : $property_type
                 ;
+
+                // a property that is itself a `properties-of<...>` holds the shape of that class
+                $type_parts = [];
+                $has_properties_of = false;
+                foreach ($type->getAtomicTypes() as $type_part) {
+                    if ($type_part instanceof TPropertiesOf) {
+                        $has_properties_of = true;
+                        $type_parts = [
+                            ...$type_parts,
+                            ...self::expandPropertiesOf(
+                                $codebase,
+                                $type_part,
+                                $storage->name,
+                                $storage->name,
+                                $expanding,
+                            ),
+                        ];
+                    } else {
+                        $type_parts[] = $type_part;
+                    }
+                }
+
+                if ($has_properties_of) {
+                    $type = TypeCombiner::combine($type_parts, $codebase);
+                }
+
                 $properties[$key] = $type;
             }
         }
@@ -1726,6 +1962,31 @@ final class TypeExpander
             null,
             $all_sealed ? null : [Type::getString(), Type::getMixed()],
         )];
+    }
+
+    /**
+     * @return non-empty-list<Atomic>
+     */
+    private static function expandGlobalConstant(Codebase $codebase, TGlobalConstant $constant): array
+    {
+        $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard($codebase, $constant->const_name);
+
+        if ($const_types === [] && $constant->fallback_const_name !== null) {
+            $const_types = ConstFetchAnalyzer::getGlobalConstTypesByWildcard(
+                $codebase,
+                $constant->fallback_const_name,
+            );
+        }
+
+        $const_atomic_types = [];
+
+        foreach ($const_types as $const_type) {
+            foreach ($const_type->getAtomicTypes() as $const_atomic_type) {
+                $const_atomic_types[] = $const_atomic_type;
+            }
+        }
+
+        return $const_atomic_types !== [] ? $const_atomic_types : [$constant];
     }
 
     /**

@@ -263,6 +263,28 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testOverridePdoExceptionMethodReturn(): void
+    {
+        Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @method int getCode()
+                 */
+                class MyException extends PDOException {}
+
+                function foo(MyException $e): int {
+                    return $e->getCode();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
     public function testPseudoMethodOfAStubbedParentOverridesItsInheritedMethod(): void
     {
         $this->addFile(
@@ -450,6 +472,213 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'callKeepsTheByRefParamOfAMethodItsMethodTagDeclaresByValue' => [
+                'code' => '<?php
+                    class Base {
+                        public function fill(?int &$a): object {
+                            $a = 1;
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @method stdClass fill(?int $a)
+                     */
+                    final class Child extends Base {}
+
+                    (new Child)->fill($r);',
+                'assertions' => ['$r===' => 'int|null'],
+                'ignored_issues' => ['MethodSignatureMismatch'],
+            ],
+            'callTakesTheParamsOfTheMethodAfterThoseOfAShorterMethodTag' => [
+                'code' => '<?php
+                    interface Meta {}
+                    interface OrmMeta extends Meta {}
+
+                    interface Manager {
+                        /** @param class-string $className */
+                        public function get(string $className, int $depth = 0): Meta;
+                    }
+
+                    /**
+                     * @method OrmMeta get(string $className)
+                     */
+                    interface OrmManager extends Manager {}
+
+                    function f(OrmManager $m): void {
+                        $m->get("hello", 1);
+                        $m->get(className: "hello", depth: 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MethodSignatureMismatch'],
+                'php_version' => '8.0',
+            ],
+            'callTakesTheParamsOfAMethodTagThatWidensAParentMethod' => [
+                'code' => '<?php
+                    interface ClassMetadata {}
+
+                    interface ORMClassMetadata extends ClassMetadata {
+                        public function foo(): void;
+                    }
+
+                    interface ObjectManager {
+                        /** @param class-string $className */
+                        public function getClassMetadata(string $className): ClassMetadata;
+                    }
+
+                    /**
+                     * @method ORMClassMetadata getClassMetadata(string $className)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(stdClass::class)->foo();
+                        $em->getClassMetadata("hello");
+                    }',
+            ],
+            'callTakesTheParamsOfAMethodTagOfTheClassUsingTheTraitOfTheMethod' => [
+                'code' => '<?php
+                    trait FindsByClass {
+                        /** @param class-string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @method string find(string $name)
+                     */
+                    final class Finder {
+                        use FindsByClass;
+                    }
+
+                    (new Finder)->find("hello");',
+            ],
+            'callTakesTheWiderParamsOfAMethodImplementingAnInterfaceWithAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(non-empty-string $name)
+                     */
+                    interface Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    final class Finder implements Finds {
+                        /** @param string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    (new Finder)->find("");',
+            ],
+            'callToAMethodDeclaredInAParentKeepsItsParamWhenTheMethodTagUsesATemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param mixed $v */
+                        public function set($v): object {
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     * @method stdClass set(T $v)
+                     */
+                    final class TBox extends Box {}
+
+                    /** @param TBox<int> $b */
+                    function a(TBox $b): void {
+                        $b->set(1);
+                        $b->set("a");
+                    }',
+            ],
+            'namedArgumentTakesTheParamTypeOfAMethodTagThatRenamesTheParam' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        /** @param class-string $className */
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(string $name)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(className: "hello");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOverridingAParentPseudoMethodCompatiblyOrNotPublicly' => [
+                'code' => '<?php
+                    /**
+                     * @method static int fine(string $s)
+                     * @method string wider(int $i)
+                     * @method void hidden(int $i)
+                     * @method void viaTrait(int $i)
+                     */
+                    class Base {
+                        public static function __callStatic(string $m, array $a) {}
+                        public function __call(string $m, array $a) {}
+                    }
+
+                    trait T {
+                        public function viaTrait(object $x): void {}
+                    }
+
+                    final class Child extends Base {
+                        use T { viaTrait as protected; }
+
+                        public static function fine(string $s): int {
+                            return 1;
+                        }
+
+                        /** @param int|string $i */
+                        public function wider($i): string {
+                            return "";
+                        }
+
+                        protected function hidden(array $x): void {}
+                    }',
+            ],
+            'abstractMethodRedeclaringAParentPseudoMethod' => [
+                'code' => '<?php
+                    /**
+                     * @method void create(array $a)
+                     * @method static void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $m, array $a): mixed { return null; }
+                        public static function __callStatic(string $m, array $a): mixed { return null; }
+                    }
+
+                    abstract class AbstractModel extends Model {
+                        abstract public function create(array $a): void;
+                        abstract public static function make(array $a): void;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(ExactI $o)
+                     */
+                    interface ExactI {}
+
+                    function f(ExactI $i): void {
+                        $p = $i->pick($i);
+                        /** @psalm-check-type-exact $p = string */;
+                    }',
+            ],
             'staticReturnOfAStaticMethodTagForwardedBySelfStaysLate' => [
                 'code' => '<?php
                     /**
@@ -502,6 +731,71 @@ final class MagicMethodAnnotationTest extends TestCase
                 'assertions' => [
                     '$r===' => 'M',
                 ],
+            ],
+            'methodParamsWithAClosedGenericShapeOrParenthesisBeforeTheMarker' => [
+                'code' => '<?php
+                    /**
+                     * @method void generic(array<int> &$x)
+                     * @method void shape(array{a: int} &$x)
+                     * @method void parenthesized((int|string) &$x)
+                     * @method void genericVariadic(array<int>...$x)
+                     * @method void shapeVariadic(array{a: int}...$x)
+                     * @method void callableParam(callable(array<int> &$y): void $x)
+                     * @method void unsealedShape(array{a: int, ...} $x)
+                     * @method void unsealedList(list{int, ...<string>} $x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    function f(C $c): void {
+                        $a = [1];
+                        $c->generic($a);
+                        $s = ["a" => 1];
+                        $c->shape($s);
+                        $i = 1;
+                        $c->parenthesized($i);
+                        $c->genericVariadic([1], [2]);
+                        $c->shapeVariadic(["a" => 1], ["a" => 2]);
+                        $c->callableParam(function (array &$y): void {});
+                        $c->unsealedShape(["a" => 1, "b" => 2]);
+                        $c->unsealedList([1, "a"]);
+                    }',
+            ],
+            'methodParamsWithNoSpaceBeforeTheEllipsis' => [
+                'code' => '<?php
+                    interface I1 {}
+
+                    /**
+                     * @method void byRef(I1 &$x)
+                     * @method void variadic(I1...$x)
+                     * @method void spacedVariadic(I1 ...$x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    function f(C $c, I1 $i): void {
+                        $c->byRef($i);
+                        $c->variadic($i, $i, $i);
+                        $c->spacedVariadic($i, $i);
+                    }',
+            ],
+            'methodParamWithAUnionType' => [
+                'code' => '<?php
+                    /** @method void handle(int|string $value) */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'staticInTheParamsOfAStaticMethodTagOrOfAMixinMethodTag' => [
                 'code' => '<?php
@@ -673,6 +967,37 @@ final class MagicMethodAnnotationTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamIsChosenForAnObjectOfANonFinalReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    class PickC {
+                        public function __call(string $name, array $args): mixed { throw new RuntimeException(); }
+                    }
+
+                    /** @var PickI $i */
+                    $i = null;
+                    /** @var PickC $c */
+                    $c = null;
+                    $fromInterface = $i->pick($i);
+                    $fromClass = $c->pick($c);
+                    $other = $c->pick(5);',
+                'assertions' => [
+                    '$fromInterface===' => 'int',
+                    '$fromClass===' => 'int',
+                    '$other===' => 'string',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
                 'php_version' => '8.0',
             ],
             'staticInTheParamsOfAMethodTagIsTheClassItIsCalledOn' => [
@@ -2752,6 +3077,262 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callChecksAnArgumentAfterTheParamsOfAShorterMethodTagAgainstTheMethod' => [
+                'code' => '<?php
+                    interface Meta {}
+                    interface OrmMeta extends Meta {}
+
+                    interface Manager {
+                        /** @param class-string $className */
+                        public function get(string $className, int $depth = 0): Meta;
+                    }
+
+                    /**
+                     * @method OrmMeta get(string $className)
+                     */
+                    interface OrmManager extends Manager {}
+
+                    function f(OrmManager $m): void {
+                        $m->get("hello", "deep");
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:42',
+                'error_levels' => ['MethodSignatureMismatch'],
+            ],
+            'callKeepsTheParamTypeOfAMethodWhoseMethodTagLeavesItUntyped' => [
+                'code' => '<?php
+                    class Base {
+                        public function get(int $a): object {
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @method stdClass get($a)
+                     */
+                    final class Child extends Base {}
+
+                    (new Child)->get("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodTagOverridingAParentMethod' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(non-empty-string $className)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata("");
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    (new ForeignKey)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:48',
+            ],
+            'callIsCheckedAgainstTheParamsOfAParentMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    final class ForeignId extends ForeignKey {}
+
+                    (new ForeignId)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:47',
+            ],
+            'callIsCheckedAgainstTheParamsOfAnInterfaceMethodDeclaredBelowItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(string $name)
+                     */
+                    interface Finds {
+                        public function find(string $name): string;
+                    }
+
+                    interface FindsByClass extends Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    function f(FindsByClass $finder): void {
+                        $finder->find("");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:39',
+                'error_levels' => ['MoreSpecificImplementedParamType'],
+            ],
+            'namedArgumentOfAMethodTagThatRenamesTheParamIsNotAParamOfTheMethod' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(string $name)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(name: "hello");
+                    }',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodTagThatSwapsThem' => [
+                'code' => '<?php
+                    interface Pair {
+                        public function set(string $key, int $value): void;
+                    }
+
+                    /**
+                     * @method void set(int $value, string $key)
+                     */
+                    interface SwappedPair extends Pair {}
+
+                    function f(SwappedPair $p): void {
+                        $p->set("key", 1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33 - Argument 1 of SwappedPair::set expects int',
+                'error_levels' => ['ImplementedParamTypeMismatch'],
+            ],
+            'staticMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static void create(array $a)
+                     */
+                    class Model {
+                        public static function __callStatic(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public static function create(object $x): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:62',
+            ],
+            'methodOverridingAParentPseudoMethodWithAnotherReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @method int count()
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public function count(): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50',
+            ],
+            'traitMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    trait T {
+                        public function make(object $x): void {}
+                    }
+
+                    final class FooModel extends Model {
+                        use T;
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
+            'methodOverridingAParentPseudoMethodWithFewerParameters' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int $days = 0, ?int $anchor_day = null)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Method MyDate::plus has fewer parameters than parent method Date::plus',
+            ],
+            'methodOverridingAGrandparentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void send(string $s)
+                     */
+                    class Base {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle {
+                        public function send(int $s): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:50',
+            ],
+            'methodOverridingAParentPseudoMethodWithANarrowerParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int|float $days = 0)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50 - Argument 1 of MyDate::plus has the more specific type \'int\', expecting \'float|int\' as defined by Date::plus',
+            ],
+            'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
+                'code' => '<?php
+                    interface I1 {}
+
+                    /**
+                     * @method void byRef(I1 &$x)
+                     */
+                    final class C {
+                        public function __call(string $name, array $args) {
+                            return null;
+                        }
+                    }
+
+                    function f(C $c): void {
+                        $c->byRef(new class implements I1 {});
+                    }',
+                'error_message' => 'InvalidPassByReference',
+            ],
             'staticInTheParamsOfAMethodTagRejectsAnotherClass' => [
                 'code' => '<?php
                     /**
@@ -2914,6 +3495,56 @@ final class MagicMethodAnnotationTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamOfACallableWithASpreadFirstKeepsTheSpreadInTheCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @method void register(callable(...$args) $callback)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): void {}
+                    }
+
+                    function f(A $o): void {
+                        $o->register(1);
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:18 - Argument 1 of register expects callable[impure](mixed...), but 1 provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamReportsTheCoercionForAnObjectOfANonFinalReceiver' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    function f(PickI $i): void {
+                        $i->pick($i);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - '
+                    . 'Argument 1 of pick expects PickI&static, but parent type PickI provided',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overloadWithAStaticParamIsNotChosenForAnUnrelatedObject' => [
+                'code' => '<?php
+                    /**
+                     * @method int pick(static $o)
+                     * @method string pick(int $o)
+                     */
+                    interface PickI {}
+
+                    function f(PickI $i): void {
+                        $i->pick(new stdClass());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34 - '
+                    . 'Argument 1 of pick expects int, but stdClass provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -3408,6 +4039,66 @@ final class MagicMethodAnnotationTest extends TestCase
                 'code' => '<?php
                     /**
                      * @method void alloc(string & $result)
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamFollowedByAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @method void handle(int $value|string)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamOfTypeThis' => [
+                'code' => '<?php
+                    /**
+                     * @method void accept($this $value)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): mixed {
+                            return null;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamWithAnEllipsisInAnUnclosedGeneric' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array<int...$x>)
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamWithAnEllipsisInAnUnclosedShape' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array{a: int...$x})
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamWithAByReferenceMarkerInAnUnclosedGeneric' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array<int &$x>)
+                     */
+                    class Foo {}',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'methodParamWithAByReferenceMarkerInAnUnclosedShape' => [
+                'code' => '<?php
+                    /**
+                     * @method void m(array{a: int &$x})
                      */
                     class Foo {}',
                 'error_message' => 'InvalidDocblock',

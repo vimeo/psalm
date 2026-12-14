@@ -6,11 +6,9 @@ namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
 use PhpParser\Node\Arg;
-use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
-use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\TypeCombiner;
@@ -143,22 +141,11 @@ final class ArrayMultisortParamsProvider implements FunctionParamsProviderInterf
                 return null;
             }
 
-            $param_type = SimpleTypeInferer::infer(
-                $statements_source->getCodebase(),
-                $statements_source->node_data,
-                $call_arg->value,
-                $statements_source->getAliases(),
+            $param_type = SimpleTypeInferer::inferWithConstFallback(
                 $statements_source,
+                $call_arg->value,
+                $event->getContext(),
             );
-
-            if (!$param_type && $call_arg->value instanceof ConstFetch) {
-                $param_type = ConstFetchAnalyzer::getConstType(
-                    $statements_source,
-                    $call_arg->value->name->toString(),
-                    true,
-                    $event->getContext(),
-                );
-            }
 
             // @todo currently assumes any function calls are for array types not for sort order/flags
             // actually need to check the return type

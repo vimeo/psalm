@@ -163,9 +163,17 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                         $result_element_type = $property;
                     }
 
+                    // array_column() skips a missing row, and a row without the value column
+                    $possibly_undefined = $property->possibly_undefined || $result_element_type->possibly_undefined;
+
                     if ($key_column_name !== null) {
                         if (isset($row_shape->properties[$key_column_name])) {
                             $result_key_type = $row_shape->properties[$key_column_name];
+                            // a row without the index column is appended under the next int key
+                            if ($result_key_type->possibly_undefined) {
+                                $ok = false;
+                                break;
+                            }
                             if ($result_key_type->isSingleIntLiteral()) {
                                 $key = $result_key_type->getSingleIntLiteral()->value;
                                 if ($is_list && $last_custom_key != $key-1) {
@@ -184,21 +192,28 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                             break;
                         }
                     } else {
+                        // after a skipped row, the following values may move to a lower offset
+                        if ($had_possibly_undefined) {
+                            $ok = false;
+                            break;
+                        }
                         /** @psalm-suppress StringIncrement Actually always an int in this branch */
                         ++$key;
                     }
 
-                    $properties[$key] = $result_element_type->setPossiblyUndefined(
-                        $property->possibly_undefined,
-                    );
+                    if ($possibly_undefined && isset($properties[$key])) {
+                        // an earlier row's value stays under this key when this row is skipped
+                        $result_element_type = Type::combineUnionTypes($properties[$key], $result_element_type);
+                        $possibly_undefined = $properties[$key]->possibly_undefined;
+                    }
 
-                    if (!$property->possibly_undefined
-                        && $had_possibly_undefined
-                    ) {
+                    $properties[$key] = $result_element_type->setPossiblyUndefined($possibly_undefined);
+
+                    if ($had_possibly_undefined) {
                         $is_list = false;
                     }
 
-                    $had_possibly_undefined = $had_possibly_undefined || $property->possibly_undefined;
+                    $had_possibly_undefined = $had_possibly_undefined || $possibly_undefined;
                 }
                 if ($ok) {
                     if (!$properties) {
@@ -245,7 +260,10 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 //array_column skips undefined elements so resulting type is necessarily defined
                 $result_element_type = $result_element_type->setPossiblyUndefined(false);
             } elseif (!$value_column_name_is_null) {
-                $result_element_type = Type::getMixed();
+                // a column the shape doesn't list is one of the other items of an unsealed shape, if any
+                $result_element_type = null !== $value_column_name && $row_shape->fallback_params !== null
+                    ? $row_shape->fallback_params[1]
+                    : Type::getMixed();
             }
 
             if ((null !== $key_column_name) && isset($row_shape->properties[$key_column_name])) {
@@ -294,7 +312,17 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 }
 
                 $result_key_type = self::castToArrayKey($codebase, $key_column_type);
+
+                // a row without the index column is appended under the next int key
+                if ($key_column_type->possibly_undefined) {
+                    $result_key_type = Type::combineUnionTypes($result_key_type, Type::getInt());
+                }
             }
+        }
+
+        // a column of a row typed as a generic array is one of its values
+        if ($row_shape instanceof TArray && $second_arg_type && self::isNeverNull($second_arg_type)) {
+            $result_element_type = $row_shape->type_params[1];
         }
 
         if ($third_arg_type && !$key_column_name_is_null) {
@@ -308,6 +336,23 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
         }
 
         return new Union([$type]);
+    }
+
+    /**
+     * A null column returns whole rows, so a column type that may hold null (also mixed or a template) can't be read
+     * as a value column
+     *
+     * @psalm-pure
+     */
+    private static function isNeverNull(Union $column_type): bool
+    {
+        foreach ($column_type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TString && !$atomic instanceof TInt && !$atomic instanceof TArrayKey) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -147,7 +147,10 @@ final class GlobalAnalyzer
             if ($comment_type) {
                 $context->vars_in_scope[$var_id] = $comment_type;
                 $context->vars_possibly_in_scope[$var_id] = true;
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($comment_type);
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $comment_type,
+                    declared_type: $comment_type,
+                );
             } else {
                 if ($var->name === 'argv' || $var->name === 'argc') {
                     $context->vars_in_scope[$var_id] =
@@ -227,11 +230,13 @@ final class GlobalAnalyzer
                 new CodeLocation($statements_analyzer, $var),
                 $context->branch_point,
             );
-            $statements_analyzer->getCodebase()->analyzer->addNodeReference(
-                $statements_analyzer->getFilePath(),
-                $var,
-                $var_id,
-            );
+            if ($codebase->store_node_types) {
+                $codebase->analyzer->addNodeReference(
+                    $statements_analyzer->getFilePath(),
+                    $var,
+                    $var_id,
+                );
+            }
 
             if ($global_context !== null && $global_context->hasVariable($var_id)) {
                 $global_context->referenced_globals[$var_id] = true;
@@ -409,9 +414,11 @@ final class GlobalAnalyzer
     }
 
     /**
+     * The function-like of an id of FunctionLikeStorage::$called_function_like_ids
+     *
      * @param lowercase-string $function_like_id
      */
-    private static function getCalleeStorage(
+    public static function getCalleeStorage(
         Codebase $codebase,
         StatementsAnalyzer $statements_analyzer,
         string $function_like_id,
@@ -431,6 +438,9 @@ final class GlobalAnalyzer
         }
 
         [$fq_class_name, $method_name] = $parts;
+
+        // a callee named through a class_alias is a method of the aliased class
+        $fq_class_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
 
         if (!$codebase->classlike_storage_provider->has($fq_class_name)) {
             return null;

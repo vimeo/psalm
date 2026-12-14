@@ -154,6 +154,45 @@ final class ThrowsAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testClassDeclaredOnItsOwnBesideAnIntersectionOfItIsStillChecked(): void
+    {
+        $this->expectExceptionMessage('Class supplied for @throws NotAnException does not implement Throwable');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface NotAnException {}
+
+                /**
+                 * @throws NotAnException
+                 * @throws NotAnException&\\Throwable
+                 */
+                function f(): void {}',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testClassDeclaredOnItsOwnInAUnionWithAnIntersectionOfItIsStillChecked(): void
+    {
+        $this->expectExceptionMessage('Class supplied for @throws NotAnException does not implement Throwable');
+        $this->expectException(CodeException::class);
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                interface NotAnException {}
+
+                /**
+                 * @throws NotAnException|(NotAnException&\\Throwable)
+                 */
+                function f(): void {}',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testParenthesesAroundAnIntersectionAsThrows(): void
     {
         $this->addFile(

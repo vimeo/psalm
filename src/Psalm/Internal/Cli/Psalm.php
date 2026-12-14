@@ -14,6 +14,7 @@ use Psalm\Exception\ConfigCreationException;
 use Psalm\Exception\ConfigException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\BaselineMatcher;
 use Psalm\Internal\CliUtils;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\ReferenceMapGenerator;
@@ -22,7 +23,6 @@ use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Mcp\ProcessGroup;
 use Psalm\Internal\Perf;
-use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
@@ -39,6 +39,7 @@ use Psalm\Progress\VoidProgress;
 use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use ReflectionClass;
+use RuntimeException;
 use Symfony\Component\Filesystem\Path;
 use Throwable;
 
@@ -81,12 +82,12 @@ use function opcache_get_status;
 use function parse_url;
 use function preg_match;
 use function preg_replace;
+use function realpath;
 use function setlocale;
 use function sort;
 use function str_starts_with;
 use function strlen;
 use function strval;
-use function substr;
 use function trim;
 use function wordwrap;
 
@@ -239,10 +240,7 @@ final class Psalm
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo self::getHelpText();
@@ -323,7 +321,7 @@ final class Psalm
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
         Perf\Collector::step('restart.check');
-        self::restart($options, $force_jit, $threads, $scanThreads, $progress);
+        self::restart($options, $force_jit, $threads, $scanThreads, $progress, $config);
 
         // after the restart: the process that restarts would print them too
         foreach ($config->config_warnings as $warning) {
@@ -339,6 +337,15 @@ final class Psalm
         if (isset($options['set-baseline'])) {
             if (is_array($options['set-baseline'])) {
                 fwrite(STDERR, 'Only one baseline file can be created at a time' . PHP_EOL);
+                exit(1);
+            }
+
+            if (!$config->allow_add_baseline_entries) {
+                fwrite(
+                    STDERR,
+                    'Cannot create the baseline: the config sets allowAddBaselineEntries="false". Fix the issues'
+                        . ' instead; --update-baseline removes the fixed ones from the baseline' . PHP_EOL,
+                );
                 exit(1);
             }
         }
@@ -395,6 +402,12 @@ final class Psalm
             self::clearCache($config);
         }
 
+        // before the caches, which are keyed on the plugins
+        /** @var string $plugin_path */
+        foreach ($plugins as $plugin_path) {
+            $config->addPluginPath($plugin_path);
+        }
+
         if (isset($options['consolidate-cache'])) {
             self::consolidateCache($config, $current_dir);
         }
@@ -428,7 +441,6 @@ final class Psalm
             $threads,
             $scanThreads,
             $progress,
-            $plugins,
             $find_references_to,
             $run_taint_analysis,
         );
@@ -437,6 +449,11 @@ final class Psalm
 
         if ($config->run_taint_analysis || $run_taint_analysis) {
             $is_diff = false;
+        }
+
+        $taint_flow_graph = $project_analyzer->getCodebase()->taint_flow_graph;
+        if ($taint_flow_graph !== null && isset($options['dump-taint-graph'])) {
+            $taint_flow_graph->keep_edges = true;
         }
 
         // Prime cache
@@ -611,6 +628,30 @@ final class Psalm
     }
 
     /**
+     * The absolute path of the directory that keeps Psalm's compiled code, inside the cache directory
+     */
+    public static function getFileCacheDirectory(Config $config): ?string
+    {
+        try {
+            $cache_directory = $config->getCacheDirectory();
+        } catch (RuntimeException) {
+            return null;
+        }
+
+        if ($cache_directory === null) {
+            return null;
+        }
+
+        // getCacheDirectory() creates a relative directory from the base directory
+        $cache_directory = realpath(
+            $config->resolve_from_config_file
+                ? Path::makeAbsolute($cache_directory, $config->base_dir)
+                : $cache_directory,
+        );
+
+        return $cache_directory === false ? null : $cache_directory . DIRECTORY_SEPARATOR . 'opcache';
+    }
+    /**
      * @return Report::TYPE_*
      * @psalm-capabilities read-globals|io
      */
@@ -715,7 +756,7 @@ final class Psalm
             }
 
             echo 'Created psalm.xml with errorLevel ' . $init_level . ' (1 is the strictest, 8 the most lenient)'
-                . PHP_EOL . 'Run Psalm again to analyze the project' . PHP_EOL;
+                . PHP_EOL . self::getInitLevelNote($init_level) . 'Run Psalm again to analyze the project' . PHP_EOL;
             exit(0);
         }
     }
@@ -752,14 +793,13 @@ final class Psalm
     {
         $debug = array_key_exists('debug', $options) || array_key_exists('debug-by-line', $options);
 
-        $show_info = self::initShowInfo($options);
-
         if ($debug) {
             $progress = new DebugProgress();
         } elseif (CliUtils::progressIsSuppressed($options)) {
             $progress = new VoidProgress();
         } else {
             $show_errors = !$config->error_baseline || isset($options['ignore-baseline']);
+            $show_info = self::initShowInfo($options);
             // A `\r`-based progress bar on a piped stderr just floods the log
             // with every intermediate update. Fall back to the CI-style output,
             // which emits one line per phase transition.
@@ -958,8 +998,27 @@ final class Psalm
         echo 'Created psalm.xml with errorLevel ' . $init_level
             . ($issues_by_file ? ' (picked from the issues found' : ' (no issues found')
             . '; 1 is the strictest, 8 the most lenient)' . "\n"
+            . self::getInitLevelNote($init_level)
             . 'Run Psalm again to analyze the project' . "\n";
         exit(0);
+    }
+
+    /**
+     * A level above 1 is where a project starts, not where it stays: it only downgrades the issues of the stricter
+     * levels, which are bugs too
+     *
+     * @psalm-pure
+     */
+    public static function getInitLevelNote(int $level): string
+    {
+        if ($level <= 1) {
+            return '';
+        }
+
+        return 'errorLevel ' . $level . ' is where the project starts, not where it should stay: the issues of the'
+            . ' stricter levels are only reported as info (--show-info=true) or not at all, though they are bugs and'
+            . ' possible vulnerabilities too. Fix them, and lower errorLevel by one each time the project passes, until'
+            . ' it is 1.' . PHP_EOL;
     }
 
     private static function initStdoutReportOptions(
@@ -1031,10 +1090,13 @@ final class Psalm
         int $threads,
         int $scanThreads,
         Progress $progress,
+        Config $config,
     ): void {
         // grpc is only disabled below when it would break forked workers
         $ini_handler = CliUtils::createRestarter('PSALM', false);
         $ini_handler->enableJit = $force_jit;
+
+        $ini_handler->file_cache_directory = self::getFileCacheDirectory($config);
 
         if (isset($options['disable-extension'])) {
             if (is_array($options['disable-extension'])) {
@@ -1106,9 +1168,6 @@ final class Psalm
                 exit(1);
             }
         }
-
-        Perf\Collector::step('preload');
-        Preloader::preload($progress, $hasJit);
     }
 
     private static function explainIssue(mixed $query): never
@@ -1278,15 +1337,7 @@ final class Psalm
         }
 
         if ($paths_to_check !== null) {
-            $filtered_issue_baseline = [];
-            foreach ($paths_to_check as $path_to_check) {
-                // +1 to remove the initial slash from $path_to_check
-                $path_to_check = substr($path_to_check, strlen($config->base_dir) + 1);
-                if (isset($issue_baseline[$path_to_check])) {
-                    $filtered_issue_baseline[$path_to_check] = $issue_baseline[$path_to_check];
-                }
-            }
-            $issue_baseline = $filtered_issue_baseline;
+            $issue_baseline = BaselineMatcher::getEntriesOfPaths($issue_baseline, $config->base_dir, $paths_to_check);
         }
 
         return $issue_baseline;

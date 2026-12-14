@@ -27,6 +27,7 @@ final class MktimeReturnTypeProvider implements FunctionReturnTypeProviderInterf
     {
         return [
             'mktime',
+            'gmmktime',
         ];
     }
 

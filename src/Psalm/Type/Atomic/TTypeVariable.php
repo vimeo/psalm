@@ -185,9 +185,9 @@ final class TTypeVariable extends Atomic
     }
 
     /**
-     * Whether the construction site inferred `never` for this variable: it was
-     * minted for an empty construction (e.g. `new Collection([])`), so until
-     * something binds it from below it stands for no value at all.
+     * Whether this variable stands for no value at all: it was minted for an
+     * empty construction (e.g. `new Collection([])`), and nothing has bound it
+     * from below since.
      */
     public function isNeverBound(): bool
     {
@@ -213,7 +213,7 @@ final class TTypeVariable extends Atomic
         $checking[$this->name] = true;
 
         try {
-            foreach (array_slice($this->bounds->lower_bounds, 0, $this->bounds->initial_lower_bound_count) as $bound) {
+            foreach ($this->bounds->lower_bounds as $bound) {
                 foreach ($bound->type->getAtomicTypes() as $atomic_type) {
                     if (!$atomic_type instanceof TNever
                         && !($atomic_type instanceof TTypeVariable && $atomic_type->isNeverBound())
@@ -253,7 +253,8 @@ final class TTypeVariable extends Atomic
     }
 
     /**
-     * A type variable has no docblock syntax: it is written with its name
+     * A type variable has no docblock syntax: it is written as the type it stands for, and as
+     * `mixed` where that type mentions the variable again
      *
      * @param array<lowercase-string, string> $aliased_classes
      */
@@ -264,6 +265,30 @@ final class TTypeVariable extends Atomic
         ?string $this_class,
         bool $use_phpdoc_format,
     ): string {
-        return $this->name;
+        /**
+         * @var array<string, true> $rendering
+         * @psalm-suppress ImpureStaticVariable only tracks the variables being
+         *      rendered on the current call stack
+         */
+        static $rendering = [];
+
+        $resolved = isset($rendering[$this->name]) ? null : $this->getResolvedType(null, false);
+
+        if ($resolved === null) {
+            return 'mixed';
+        }
+
+        $rendering[$this->name] = true;
+
+        try {
+            return $resolved->toNamespacedString(
+                $namespace,
+                $aliased_classes,
+                $this_class,
+                $use_phpdoc_format,
+            );
+        } finally {
+            unset($rendering[$this->name]);
+        }
     }
 }

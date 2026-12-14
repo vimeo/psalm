@@ -19,6 +19,7 @@ use Psalm\Storage\Capabilities;
 use function array_column;
 use function array_map;
 use function getcwd;
+use function ksort;
 use function preg_quote;
 use function sort;
 use function strpos;
@@ -35,7 +36,7 @@ final class UnusedCodeTest extends TestCase
         parent::setUp();
 
         $this->project_analyzer->getCodebase()->reportUnusedCode();
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
@@ -344,6 +345,134 @@ final class UnusedCodeTest extends TestCase
         $this->assertTrue($issue->is_fixable);
     }
 
+    public function testFiberSuspendIsUsed(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class AliasCache
+                {
+                    /** @var array<string, string> */
+                    private array $aliases = [];
+
+                    public function load(string $path): string
+                    {
+                        if (isset($this->aliases[$path])) {
+                            return $this->aliases[$path];
+                        }
+
+                        Fiber::suspend("waiting");
+
+                        if (isset($this->aliases[$path])) {
+                            return $this->aliases[$path];
+                        }
+
+                        return $path;
+                    }
+
+                    public function set(string $path, string $alias): void
+                    {
+                        $this->aliases[$path] = $alias;
+                    }
+                }
+
+                $cache = new AliasCache();
+                $fiber = new Fiber(static function () use ($cache): void {
+                    echo $cache->load("/node/1");
+                });
+                $fiber->start();
+                $cache->set("/node/1", "/about");
+                $fiber->resume();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([], array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public int $public_property = 0;
+                    private int $private_property = 0;
+
+                    public function publicMethod(): void {}
+                    private function privateMethod(): void {}
+                }
+
+                final class C {
+                    public int $used = 0; public int $same_line = 0;
+
+                    public function __construct(public int $promoted = 0) {}
+
+                    public function getUsed(): int { return $this->used; } private function sameLineMethod(): void {}
+                }
+
+                final class D { public int $one_line = 0; }
+
+                final class B {
+                    public int $fetched_property = 0;
+                }
+
+                /** @return mixed */
+                function f(B $b, string $name) {
+                    return $b->$name;
+                }
+
+                final class E {
+                    private function __construct(int $x) { echo $x; }
+
+                    public static function make(): void {}
+                }
+
+                new A();
+                echo (new C())->used, (new C())->getUsed();
+                new D();
+                E::make();
+            ',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $fixable = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $fixable[$issue->type . ' ' . $issue->selected_text] = $issue->is_fixable;
+        }
+        ksort($fixable);
+
+        $this->assertSame(
+            [
+                'PossiblyUnusedMethod publicMethod' => true,
+                'PossiblyUnusedProperty $fetched_property' => false,
+                'PossiblyUnusedProperty $one_line' => false,
+                'PossiblyUnusedProperty $promoted' => false,
+                'PossiblyUnusedProperty $public_property' => true,
+                'PossiblyUnusedProperty $same_line' => false,
+                'UnusedConstructor __construct' => false,
+                'UnusedMethod privateMethod' => true,
+                'UnusedMethod sameLineMethod' => false,
+                'UnusedProperty $private_property' => true,
+            ],
+            $fixable,
+        );
+    }
+
     public function testAFixableIssueOfTheBodyOfALoopOverNeverStaysFixable(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -397,6 +526,67 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testParamsOfAFunctionWhoseAnalysisStoppedAtAMissingClassAreNotReportedUnused(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function pm_form_page(bool $replyto, string $userid): void {
+                    if ($replyto) {
+                        $userid = "a";
+                        User::lookup_id($userid);
+                    } elseif ($userid) {
+                        User::lookup_id($userid);
+                    }
+                }
+
+                function unused(int $unused): void {
+                    echo 1;
+                }
+
+                final class C {
+                    private function stops(int $first, int $second): void {
+                        if ($first) {
+                            Missing::call();
+                        }
+
+                        echo $second;
+                    }
+
+                    public function run(): void {
+                        $this->stops(1, 2);
+
+                        $closure = function (int $first, int $second): void {
+                            if ($first) {
+                                Missing::call();
+                            }
+
+                            echo $second;
+                        };
+                        $closure(1, 2);
+                    }
+                }
+
+                (new C())->run();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ' ' . $issue->line_from;
+        }
+
+        $this->assertSame(
+            ['UndefinedClass 5', 'UnusedParam 11', 'UndefinedClass 18', 'UndefinedClass 29'],
+            $issues,
+        );
+    }
+
     public function testTheArgumentsOfACallOfAMissingClassAreNotAnalysedWhenItsIssueIsSuppressed(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -415,6 +605,43 @@ final class UnusedCodeTest extends TestCase
             [],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
         );
+    }
+
+    public function testACallThroughACircularInheritanceReferencesTheMethodOfEveryParent(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface K { public function k(): int; }
+                interface J2 extends I2 {}
+                interface I2 extends J2, K {}
+
+                final class Caller {
+                    public function f(J2 $j): int {
+                        return $j->k();
+                    }
+                }
+
+                /** @var J2 $j */
+                $j = null;
+                echo (new Caller())->f($j);',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $this->assertSame(
+            ['CircularReference'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+
+        $references = $this->project_analyzer->getCodebase()->code_use_graph->getAllReferences();
+
+        foreach (['j2', 'i2', 'k'] as $interface) {
+            $this->assertSame(['func caller::f' => true], $references['return ' . $interface . '::k'] ?? null);
+        }
     }
 
     public function testDeadDirectCallDoesNotTriggerUnusedReturnOnLiveOverride(): void
@@ -1018,6 +1245,38 @@ final class UnusedCodeTest extends TestCase
         );
     }
 
+    public function testReadInAClosureMakesConstructorReadPropertyUsed(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    private int $value = 1;
+
+                    public function __construct() {
+                        echo $this->value;
+                    }
+
+                    /** @return Closure(): int */
+                    public function reader(): Closure {
+                        return function (): int {
+                            return $this->value;
+                        };
+                    }
+                }
+
+                $reader = (new A())->reader();
+                echo $reader();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
     public function testParamsOfMethodWithUnanalysedBodyAreNotReportedUnused(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -1172,6 +1431,48 @@ final class UnusedCodeTest extends TestCase
         $this->project_analyzer->consolidateAnalyzedData();
     }
 
+    public function testMethodOfAGenericMixinAnExistenceProviderConfirmsIsUsedByAStaticCall(): void
+    {
+        $this->project_analyzer->getCodebase()->methods->existence_provider->registerClosure(
+            'Box',
+            static fn(MethodExistenceProviderEvent $event): ?bool => $event->getMethodNameLowercase() === 'read'
+                ? true
+                : null,
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Box {
+                    public function read(): int {
+                        return 42;
+                    }
+                }
+
+                /** @mixin Box<int> */
+                final class Host {
+                    /** @param list<mixed> $args */
+                    public static function __callStatic(string $name, array $args): mixed {
+                        $callable = [new Box(), $name];
+                        if (is_callable($callable)) {
+                            return call_user_func_array($callable, $args);
+                        }
+                        throw new LogicException();
+                    }
+                }
+
+                Host::__callStatic("read", []);
+                echo Host::read();',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+    }
+
     /**
      * @return array<string, array{code:string, ignored_issues?: list<string>}>
      * @psalm-pure
@@ -1179,6 +1480,97 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'resultOfARecursiveCallUsedOutsideOfTheReturnValue' => [
+                'code' => '<?php
+                    final class Factorials {
+                        /** @var array<int, int> */
+                        private array $cache = [];
+
+                        private static int $calls = 0;
+
+                        public function run(): void {
+                            $this->fill(3);
+                            $this->show(3);
+                            self::count(3);
+                            echo count($this->cache), self::$calls;
+                        }
+
+                        private function fill(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            $this->cache[$id] = $id * $this->fill($id - 1);
+
+                            return $this->cache[$id];
+                        }
+
+                        private function show(int $id): int {
+                            if ($id > 1) {
+                                echo $this->show($id - 1);
+                            }
+
+                            return $id;
+                        }
+
+                        private static function count(int $id): int {
+                            if ($id > 1 && self::count($id - 1) > 0) {
+                                self::$calls++;
+                            }
+
+                            return $id;
+                        }
+                    }
+
+                    (new Factorials)->run();',
+            ],
+            'resultOfARecursiveCallStoredInTheReturnValue' => [
+                'code' => '<?php
+                    final class Factorials {
+                        /** @var array<int, int> */
+                        private array $cache = [];
+
+                        public function run(): void {
+                            $this->fill(3);
+                            echo count($this->cache);
+                        }
+
+                        private function fill(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return $this->cache[$id] = $id * $this->fill($id - 1);
+                        }
+                    }
+
+                    (new Factorials)->run();',
+            ],
+            'emptyPrivateConstructorThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct()
+                        {
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+            ],
+            'privateConstructorWithOnlyACommentThatForbidsInstantiation' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const A = "a";
+
+                        private function __construct()
+                        {
+                            // static class, prevents instantiation
+                        }
+                    }
+
+                    echo Events::A;',
+            ],
             'protectedPropertyOfAChildReadAsAColumnFromAParentScopeIsUsed' => [
                 'code' => '<?php
                     class Row {
@@ -2151,6 +2543,7 @@ final class UnusedCodeTest extends TestCase
 
                         return $foo;
                     }',
+                'ignored_issues' => ['LessSpecificReturnType'],
             ],
             'suppressUnusedMethod' => [
                 'code' => '<?php
@@ -2274,6 +2667,68 @@ final class UnusedCodeTest extends TestCase
                     $a = [1, 2, 3];
 
                     array_map(function($i) { echo $i;}, $a);',
+            ],
+            'builtinFunctionsWithSideEffectsAreNotUnused' => [
+                'code' => '<?php
+                    function nextDay(DateTime $date, DateInterval $interval): void {
+                        date_modify($date, "+1 day");
+                        date_add($date, $interval);
+                        date_timestamp_set($date, 0);
+                    }
+
+                    function save(mysqli $connection, mysqli_stmt $statement, int $id): void {
+                        mysqli_stmt_bind_param($statement, "i", $id);
+                        mysqli_stmt_execute($statement);
+                        mysqli_commit($connection);
+                    }
+
+                    function secondRow(mysqli_result $result): ?array {
+                        mysqli_fetch_row($result);
+                        return mysqli_fetch_row($result);
+                    }
+
+                    function format(NumberFormatter $formatter): void {
+                        numfmt_set_pattern($formatter, "#");
+                        locale_set_default("fr");
+                    }
+
+                    function secondWord(string $text): string {
+                        strtok($text, " ");
+                        return (string) strtok(" ");
+                    }
+
+                    function write(XMLWriter $writer): void {
+                        xmlwriter_start_element($writer, "a");
+                        xmlwriter_text($writer, "b");
+                        xmlwriter_end_element($writer);
+                    }
+
+                    nextDay(new DateTime(), new DateInterval("P1D"));
+                    save(new mysqli(), new mysqli_stmt(new mysqli(), "SELECT ?"), 1);
+                    $result = mysqli_query(new mysqli(), "SELECT 1");
+                    if ($result instanceof mysqli_result) {
+                        echo count(secondRow($result) ?? []);
+                    }
+                    format(new NumberFormatter("en", 1));
+                    echo secondWord("a b");
+                    write(new XMLWriter());',
+            ],
+            'classOnlyInstantiatedInAClosureOfAnotherClass' => [
+                'code' => '<?php
+                    final class Item {
+                        public function name(): string {
+                            return "item";
+                        }
+                    }
+
+                    final class Factory {
+                        /** @return Closure(): Item */
+                        public function maker(): Closure {
+                            return fn (): Item => new Item();
+                        }
+                    }
+
+                    echo ((new Factory)->maker())()->name();',
             ],
             'usedAssertFunction' => [
                 'code' => '<?php
@@ -2413,6 +2868,78 @@ final class UnusedCodeTest extends TestCase
 
                     createFoo(Foo::class)->baz();',
             ],
+            'usedInterfaceConstructorInstantiatedFromClassString' => [
+                'code' => '<?php
+                    interface I {
+                        public function __construct(int $a);
+                    }
+
+                    abstract class AbstractImpl implements I {
+                        public function __construct(protected int $a) {}
+                    }
+
+                    interface J extends I {
+                        public function get(): int;
+                    }
+
+                    final class Impl extends AbstractImpl implements J {
+                        public function get(): int {
+                            return $this->a;
+                        }
+                    }
+
+                    /** @param class-string<J> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->get();
+                    }
+
+                    echo make(Impl::class);',
+            ],
+            'usedConstructorInstantiatedFromUnionOfClassStrings' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public int $a) {}
+                    }
+
+                    final class B {
+                        public function __construct(public int $a) {}
+                    }
+
+                    /** @param class-string<A>|class-string<B> $class */
+                    function make(string $class): int {
+                        return (new $class(1))->a;
+                    }
+
+                    echo make(A::class);',
+            ],
+            'declarationThatNeverRunsReplacedByAClassAlias' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {
+                            public function unused(): void {}
+                        }
+                    }
+                    final class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    new OldName();',
+                'ignored_issues' => ['TypeDoesNotContainType', 'UnusedConstructorCall'],
+            ],
+            'usedAbstractConstructorInstantiatedFromSelfClassString' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public function __construct(public int $a) {}
+
+                        /** @param class-string<self> $class */
+                        public static function make(string $class): int {
+                            return (new $class(1))->a;
+                        }
+                    }
+
+                    final class Child extends Base {}
+
+                    echo Child::make(Child::class);',
+            ],
             'usedMethodReferencedByString' => [
                 'code' => '<?php
                     final class A {
@@ -2428,6 +2955,67 @@ final class UnusedCodeTest extends TestCase
                     }
                     $methodRef = "\A::b";
                     $methodRef();',
+            ],
+            'privateMethodNamedByAReturnedCallableArray' => [
+                'code' => '<?php
+                    final class Command {
+                        public function handler(): callable {
+                            return [$this, "handle"];
+                        }
+
+                        private function handle(): void {}
+                    }
+
+                    $handler = (new Command)->handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableArrayStoredInAProperty' => [
+                'code' => '<?php
+                    final class Command {
+                        /** @var list<callable> */
+                        public array $handlers = [];
+
+                        public function register(): void {
+                            $this->handlers[] = [$this, "handle"];
+                        }
+
+                        private function handle(): void {}
+                    }
+
+                    $command = new Command;
+                    $command->register();
+                    foreach ($command->handlers as $handler) {
+                        $handler();
+                    }',
+            ],
+            'privateMethodNamedByAReturnedCallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        public static function handler(): string {
+                            return "Command::handle";
+                        }
+
+                        private static function handle(): void {}
+                    }
+
+                    $handler = Command::handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableStringForATemplatedCallableParam' => [
+                'code' => '<?php
+                    final class Sorter {
+                        /** @param ArrayObject<int, int> $items */
+                        public function sort(ArrayObject $items): void {
+                            $items->uasort("Sorter::compare");
+                        }
+
+                        private static function compare(int $a, int $b): int {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    (new Sorter)->sort(new ArrayObject([2, 1]));',
+                'ignored_issues' => ['UnusedReturnValue'],
             ],
             'arrayPushFunctionCall' => [
                 'code' => '<?php
@@ -3348,6 +3936,30 @@ final class UnusedCodeTest extends TestCase
                     (new Base())->run();
                     (new Child())->other();',
             ],
+            'suppressUnusedPropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
+            'suppressUnusedPrivatePropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress UnusedProperty */
+                        public function __construct(private bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
             'suppressUnusedPropertyOnAPromotedProperty' => [
                 'code' => '<?php
                     final class Test
@@ -3618,6 +4230,30 @@ final class UnusedCodeTest extends TestCase
                     }
                     echo (new Foo())->name;',
             ],
+            'returnValueOfAnInheritedMethodIsUsedThroughTheChild' => [
+                'code' => '<?php
+                    class P {
+                        public function foo(): int {
+                            return 1;
+                        }
+                    }
+                    final class C extends P {}
+
+                    echo (new C())->foo();',
+            ],
+            'traitMethodOfAParentClassCalledThroughTheChild' => [
+                'code' => '<?php
+                    trait T {
+                        public function foo(): void {}
+                    }
+                    class P {
+                        use T;
+                    }
+                    class C extends P {}
+                    final class D extends C {}
+
+                    (new D())->foo();',
+            ],
             'methodsNamedByCallablesGivenToAClosureParamAreUsed' => [
                 'code' => '<?php
                     final class Handler
@@ -3642,6 +4278,34 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'unusedPrivateConstructorWithABody' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct()
+                        {
+                            echo "created";
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+                'error_message' => 'UnusedConstructor',
+            ],
+            'unusedPrivateConstructorWithAParameter' => [ // #10075
+                'code' => '<?php
+                    final class Events {
+                        public const POST_SET_DATA = "form.post_set_data";
+
+                        private function __construct(int $id)
+                        {
+                        }
+                    }
+
+                    echo Events::POST_SET_DATA;',
+                'error_message' => 'UnusedConstructor',
+                'error_levels' => ['UnusedParam'],
+            ],
             'privateMethodNotNamedByALiteralIsUnused' => [
                 'code' => '<?php
                     final class Foo {
@@ -4205,6 +4869,98 @@ final class UnusedCodeTest extends TestCase
                     }
                     takesA(new B);',
                 'error_message' => 'PossiblyUnusedMethod',
+            ],
+            'resultOfARecursiveCallUsedOnlyForTheReturnValue' => [
+                'code' => '<?php
+                    final class Factorials {
+                        public function run(): void {
+                            $this->factorial(3);
+                        }
+
+                        private function factorial(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return $id * $this->factorial($id - 1);
+                        }
+                    }
+
+                    (new Factorials)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfARecursiveCallPassedToACallInTheReturnValueIsUnused' => [
+                'code' => '<?php
+                    final class Factorials {
+                        public function run(): void {
+                            $this->factorial(3);
+                        }
+
+                        private function factorial(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return max(1, $id * $this->factorial($id - 1));
+                        }
+                    }
+
+                    (new Factorials)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfARecursiveCallTestedInTheReturnValueIsUnused' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function run(): void {
+                            $this->count(3);
+                        }
+
+                        private function count(int $id): int {
+                            if ($id === 1) {
+                                return 1;
+                            }
+
+                            return $this->count($id - 1) > 0 ? $id : 0;
+                        }
+                    }
+
+                    (new Counter)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'resultOfACallInAClosureIsUnused' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function run(): void {
+                            $count = function (): void {
+                                $this->next();
+                            };
+                            $count();
+                        }
+
+                        private function next(): int {
+                            return 1;
+                        }
+                    }
+
+                    (new Counter)->run();',
+                'error_message' => 'UnusedReturnValue',
+            ],
+            'methodThatOnlyUsesItsOwnResultIsUnused' => [
+                'code' => '<?php
+                    final class Factorials {
+                        public function run(): void {}
+
+                        private function show(int $id): int {
+                            if ($id > 1) {
+                                echo $this->show($id - 1);
+                            }
+
+                            return $id;
+                        }
+                    }
+
+                    (new Factorials)->run();',
+                'error_message' => 'UnusedMethod',
             ],
             'unusedRecursivelyUsedMethodIndirect' => [
                 'code' => '<?php
@@ -4904,6 +5660,37 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+            ],
+            'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        public bool $result = false;
+
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(bool $result)
+                        {
+                            echo $result;
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
+                'php_version' => '8.0',
+            ],
+            'suppressOfAnotherIssueOnTheConstructorDoesNotCoverAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedMethod */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty',
+                'php_version' => '8.0',
             ],
             'suppressOnAPromotedPropertyDoesNotCoverTheNextOne' => [
                 'code' => '<?php

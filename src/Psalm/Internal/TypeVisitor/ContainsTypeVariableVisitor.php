@@ -17,12 +17,20 @@ final class ContainsTypeVariableVisitor extends TypeVisitor
     private bool $contains_type_variable = false;
 
     /**
+     * @param string|null $name the variable to look for, any variable when null
+     * @psalm-mutation-free
+     */
+    public function __construct(private readonly ?string $name = null)
+    {
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     #[Override]
     protected function enterNode(TypeNode $type): ?int
     {
-        if ($type instanceof TTypeVariable) {
+        if ($type instanceof TTypeVariable && ($this->name === null || $type->name === $this->name)) {
             $this->contains_type_variable = true;
             return self::STOP_TRAVERSAL;
         }

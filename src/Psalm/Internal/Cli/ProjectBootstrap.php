@@ -72,25 +72,30 @@ final class ProjectBootstrap
 
     public static function initProviders(array $options, Config $config, string $current_dir): Providers
     {
+        if (self::shouldRunTaintAnalysis($options)) {
+            // the storage caches are keyed on it
+            $config->run_taint_analysis = true;
+        }
+
         if ($config->cache_directory === null || isset($options['i'])) {
+            // no later run reads the references of this one
             $providers = new Providers(
                 new FileProvider,
                 new ParserCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
             );
         } else {
             $file_cache = isset($options['no-file-cache']) ? CacheMode::Memory : CacheMode::Persistent;
             $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : CacheMode::Persistent;
-            $reference_cache = isset($options['no-reference-cache']) ? CacheMode::Memory : CacheMode::Persistent;
-
             $providers = new Providers(
                 new FileProvider,
                 new ParserCacheProvider($config, Composer::getLockFile($current_dir), $file_cache),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
-                new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir), $reference_cache),
+                isset($options['no-reference-cache'])
+                    ? null
+                    : new FileReferenceCacheProvider($config, Composer::getLockFile($current_dir)),
                 new ProjectCacheProvider(),
             );
         }
@@ -101,7 +106,6 @@ final class ProjectBootstrap
      * @param list<ReportOptions> $file_report_options
      * @param int<1, max> $threads
      * @param int<1, max> $scan_threads
-     * @param array<mixed> $plugins paths to plugin files
      */
     public static function createProjectAnalyzer(
         array $options,
@@ -112,7 +116,6 @@ final class ProjectBootstrap
         int $threads,
         int $scan_threads,
         Progress $progress,
-        array $plugins,
         ?string $find_references_to,
         bool $run_taint_analysis,
     ): ProjectAnalyzer {
@@ -139,11 +142,6 @@ final class ProjectBootstrap
             isset($options['find-unused-variables']),
             $run_taint_analysis,
         );
-
-        /** @var string $plugin_path */
-        foreach ($plugins as $plugin_path) {
-            $config->addPluginPath($plugin_path);
-        }
 
         return $project_analyzer;
     }

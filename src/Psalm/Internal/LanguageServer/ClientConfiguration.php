@@ -8,7 +8,6 @@ use LanguageServerProtocol\MessageType;
 
 /**
  * @internal
- * @psalm-suppress PossiblyUnusedProperty flags read only from reflection-invoked LSP handlers
  */
 final class ClientConfiguration
 {
@@ -73,9 +72,7 @@ final class ClientConfiguration
          */
         public ?bool $provideDiagnostics = null,
         /**
-         * Provide Completion or not
-         *
-         * @psalm-suppress PossiblyUnusedProperty
+         * Report unused variables or not
          */
         public ?bool $findUnusedVariables = null,
         /**

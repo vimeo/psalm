@@ -22,6 +22,43 @@ final class IntersectionTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'intersectionNarrowedByItsOwnMainTypeIsNotRepeated' => [
+                'code' => '<?php
+                    interface A {}
+                    interface B {}
+                    interface C {}
+                    /** @template T */
+                    interface G {}
+
+                    /** @var A&B $ab */
+                    $ab = null;
+                    /** @var list<A> $a */
+                    $a = [];
+                    /** @var list<C> $c */
+                    $c = [];
+                    /** @var list<A&C> $ac */
+                    $ac = [];
+                    /** @var array<A&B> $y */
+                    $y = [];
+                    /** @var list<array<A>> $arrays */
+                    $arrays = [];
+                    /** @var G<int>&B $gi */
+                    $gi = null;
+                    /** @var list<G<int>> $listGi */
+                    $listGi = [];
+                    $sameMain = in_array($ab, $a, true) ? $ab : null;
+                    $other = in_array($ab, $c, true) ? $ab : null;
+                    $sameMainWithAnother = in_array($ab, $ac, true) ? $ab : null;
+                    $shape = in_array($y, $arrays, true) ? $y : null;
+                    $generic = in_array($gi, $listGi, true) ? $gi : null;',
+                'assertions' => [
+                    '$sameMain===' => 'A&B|null',
+                    '$other===' => 'C&A&B|null',
+                    '$sameMainWithAnother===' => 'A&C&B|null',
+                    '$shape===' => 'array<array-key, A&B>|null',
+                    '$generic===' => 'G<int>&B|null',
+                ],
+            ],
             'objectShapesOfAnIntersectionAreMerged' => [
                 'code' => '<?php
                     class Card {}
@@ -104,6 +141,7 @@ final class IntersectionTypeTest extends TestCase
                     '$last4===' => 'string',
                     '$brand===' => 'string',
                 ],
+                'ignored_issues' => ['InvalidClass'],
             ],
             'iterableIntersectionAcceptsObjectsOfEachType' => [
                 'code' => '<?php
@@ -1062,6 +1100,14 @@ final class IntersectionTypeTest extends TestCase
                     /** @param object{id: int}&object{id: string} $o */
                     function id(object $o): void {}',
                 'error_message' => 'InvalidDocblock',
+            ],
+            'objectShapeAssertedWithAClassNameInAnotherCaseIsReported' => [
+                'code' => '<?php
+                    class Card {}
+
+                    /** @psalm-assert card&object{brand: string} $c */
+                    function assertBrand(object $c): void {}',
+                'error_message' => 'InvalidClass',
             ],
             'iterableIntersectionDoesNotAcceptTraversable' => [
                 'code' => '<?php

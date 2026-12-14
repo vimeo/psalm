@@ -63,8 +63,8 @@ final class TemplateResult
     public array $receiver_bound_template_types = [];
 
     /**
-     * The class a `new` expression constructs: its templates stand for the new object's type arguments, even in
-     * code of that class, where they are otherwise the types of the object the code runs for
+     * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
+     * of that call, even in code of that class, where they are otherwise the types of the object the code runs for
      */
     public ?string $constructed_class = null;
 
@@ -97,6 +97,17 @@ final class TemplateResult
      * be of the unknown type. It is flipped inside the parameters of a callable.
      */
     public bool $star_input = false;
+
+    /**
+     * Whether only the templates bound to a `*` are replaced, the others being bound after it (see getStarInputs())
+     */
+    public bool $star_marks_only = false;
+
+    /**
+     * Whether the types are replaced for a receiver (a bound mixin) rather than for what is read from one: a covariant
+     * argument filled by a template bound to a `*` stays a `*`, as the methods of the receiver take arguments too
+     */
+    public bool $star_receiver = false;
 
     /**
      * `static` of the call when it is known before the arguments are analyzed (a template receiver or a forwarding call
@@ -149,6 +160,25 @@ final class TemplateResult
     {
         $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
         $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Puts back upper bounds saved before a replacement, unsetting those that were absent (null)
+     *
+     * @param array<string, array<string, ?TemplateBound>> $upper_bounds
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function restoreUpperBounds(array $upper_bounds): void
+    {
+        foreach ($upper_bounds as $template_name => $bounds_by_class) {
+            foreach ($bounds_by_class as $defining_class => $upper_bound) {
+                if ($upper_bound === null) {
+                    unset($this->upper_bounds[$template_name][$defining_class]);
+                } else {
+                    $this->upper_bounds[$template_name][$defining_class] = $upper_bound;
+                }
+            }
+        }
     }
 
     /**
@@ -208,6 +238,7 @@ final class TemplateResult
         $instance = new self([], []);
         $instance->markStarBindings($this->star_bindings, $this->star_input_bounds);
         $instance->star_input = true;
+        $instance->star_marks_only = true;
 
         return $instance;
     }

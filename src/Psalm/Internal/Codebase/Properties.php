@@ -9,6 +9,8 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\PropertyExistenceProvider;
 use Psalm\Internal\Provider\PropertyTypeProvider;
@@ -22,7 +24,9 @@ use UnexpectedValueException;
 use function explode;
 use function ltrim;
 use function str_starts_with;
+use function strlen;
 use function strtolower;
+use function substr;
 
 /**
  * @internal
@@ -149,19 +153,16 @@ final class Properties
     /**
      * Get the class this property appears in (vs is declared in, which could give a trait)
      */
-    public function getAppearingClassForProperty(
-        string $property_id,
-        bool $read_mode,
-        ?StatementsSource $source = null,
-    ): ?string {
+    public function getAppearingClassForProperty(string $property_id): ?string
+    {
         [$fq_class_name, $property_name] = explode('::$', $property_id);
 
         if ($this->property_existence_provider->has($fq_class_name)) {
             if ($this->property_existence_provider->doesPropertyExist(
                 $fq_class_name,
                 $property_name,
-                $read_mode,
-                $source,
+                true,
+                null,
                 null,
             )) {
                 return $fq_class_name;
@@ -403,7 +404,16 @@ final class Properties
 
                 return $declaring_class !== null
                     && strtolower($declaring_class) === strtolower($class_name)
-                    && str_starts_with(strtolower($hook_id), strtolower($hook_property_id . '::'));
+                    // property names are case-sensitive
+                    && str_starts_with(substr($hook_id, strlen($hook_class)), '::$' . $property_name . '::');
+            }
+
+            // a hook contains only closures, not other functions or classes
+            if ($source instanceof ClassLikeAnalyzer
+                || $source instanceof FileAnalyzer
+                || ($source instanceof FunctionLikeAnalyzer && !$source instanceof ClosureAnalyzer)
+            ) {
+                return false;
             }
 
             $parent_source = $source->getSource();

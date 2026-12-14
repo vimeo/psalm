@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer;
 
 use InvalidArgumentException;
 use PhpParser\Node\Stmt;
+use PhpParser\Node\Stmt\Namespace_;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
@@ -17,6 +18,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
+use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -29,6 +31,7 @@ use Psalm\Issue\CodeIssue;
 use Psalm\Issue\InvalidFalsableReturnType;
 use Psalm\Issue\InvalidNullableReturnType;
 use Psalm\Issue\InvalidReturnType;
+use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\LessSpecificReturnType;
 use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\MismatchingDocblockReturnType;
@@ -38,6 +41,7 @@ use Psalm\Issue\MissingParamType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\ParamNameMismatch;
+use Psalm\Issue\PluginIssue;
 use Psalm\Issue\PossiblyUndefinedGlobalVariable;
 use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\PossiblyUnusedMethod;
@@ -56,7 +60,6 @@ use Psalm\Report;
 use Psalm\Report\ReportOptions;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
-use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_combine;
@@ -141,8 +144,6 @@ final class ProjectAnalyzer
 
     public ?int $onchange_line_limit = null;
 
-    public bool $provide_completion = false;
-
     /**
      * @var list<string>
      */
@@ -175,6 +176,7 @@ final class ProjectAnalyzer
         InvalidFalsableReturnType::class,
         InvalidNullableReturnType::class,
         InvalidReturnType::class,
+        LegacySyntax::class,
         LessSpecificReturnType::class,
         MismatchingDocblockParamType::class,
         MismatchingDocblockReturnType::class,
@@ -263,7 +265,7 @@ final class ProjectAnalyzer
 
         $this->config->processPluginFileExtensions($this);
 
-        if ($this->config::INIT_PROJECT_FILES_NOW) {
+        if ($this->config->initProjectFilesNow()) {
             $this->initExtraFiles();
             $this->initProjectFiles();
         }
@@ -360,6 +362,18 @@ final class ProjectAnalyzer
         }
 
         return $report_options;
+    }
+
+    /**
+     * Preloads before the plugins and the autoloader of the project run: they can register another version of a
+     * package Psalm uses, which its workers must not load.
+     */
+    private function preloadForAnalysisWorkers(int $file_count): void
+    {
+        if ($this->threads > 1 && $file_count > $this->threads) {
+            Perf\Collector::step('preload');
+            Preloader::preload($this->progress);
+        }
     }
 
     private function visitAutoloadFiles(): void
@@ -491,13 +505,15 @@ final class ProjectAnalyzer
 
         $this->full_run = true;
 
-        // only `--diff`, unused code detection and reference lookups read the code use graph edges
+        // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
+        // Analyzer::analyzeFiles()) read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
             || $this->codebase->find_unused_code !== null
             || $this->codebase->collect_locations;
 
         Perf\Collector::step('reference_cache.load');
-        $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
+        // without a diff, every file is analysed again, which replaces what the cache holds about the previous run
+        $reference_cache = $is_diff && $this->file_reference_provider->loadReferenceCache(true);
 
         $this->codebase->diff_methods = $is_diff;
 
@@ -512,10 +528,16 @@ final class ProjectAnalyzer
 
         $diff_no_files = false;
 
+        if ($diff_files !== null && count($diff_files) > 200) {
+            Perf\Collector::cap('diff.too_many_files');
+        }
+
         if ($diff_files === null
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            $this->preloadForAnalysisWorkers(count($project_files));
+
             Perf\Collector::step('stubs.preloaded');
             $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
             Perf\Collector::step('plugins.init');
@@ -544,8 +566,13 @@ final class ProjectAnalyzer
                 $file_list = array_diff($file_list, $deleted_files);
 
                 if ($file_list) {
+                    $this->preloadForAnalysisWorkers(count($file_list));
+
+                    Perf\Collector::step('stubs.preloaded');
                     $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+                    Perf\Collector::step('plugins.init');
                     $this->config->initializePlugins($this);
+                    Perf\Collector::step('autoload');
                     $this->visitAutoloadFiles();
 
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
@@ -591,6 +618,13 @@ final class ProjectAnalyzer
     public function trackTaintedInputs(): void
     {
         $this->codebase->taint_flow_graph = new TaintFlowGraph();
+
+        if (!$this->config->run_taint_analysis) {
+            // keyed on the config, the storage caches hold storages scanned without the string starts of the taint
+            // analysis
+            $this->codebase->file_storage_provider->cache = null;
+            $this->codebase->classlike_storage_provider->cache = null;
+        }
     }
 
     public function trackUnusedSuppressions(): void
@@ -656,6 +690,23 @@ final class ProjectAnalyzer
 
                 $destination_parts = explode('\\', $destination, -1);
                 $destination_ns = implode('\\', $destination_parts);
+
+                if ($destination_ns === '' && $source_class_storage->namespace_name_location) {
+                    $semicolon_namespaces = array_filter(
+                        $this->codebase->getStatementsForFile(
+                            $source_class_storage->namespace_name_location->file_path,
+                        ),
+                        static fn(Stmt $stmt): bool => $stmt instanceof Namespace_
+                            && $stmt->getAttribute('kind') === Namespace_::KIND_SEMICOLON,
+                    );
+
+                    if (count($semicolon_namespaces) > 1) {
+                        throw new RefactorException(
+                            'Cannot rename ' . $source . ' into the global namespace:'
+                            . ' its file declares several namespaces',
+                        );
+                    }
+                }
 
                 $this->codebase->classes_to_move[strtolower($source)] = $destination;
 
@@ -790,10 +841,7 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            $source_class_constants = $this->codebase->classlikes->getConstantsForClass(
-                $source_parts[0],
-                ReflectionProperty::IS_PRIVATE,
-            );
+            $source_class_constants = $this->codebase->classlikes->getConstantsForClass($source_parts[0]);
 
             if (isset($source_class_constants[$source_parts[1]])) {
                 $source_storage = $this->codebase->classlike_storage_provider->get($source_parts[0]);
@@ -831,7 +879,6 @@ final class ProjectAnalyzer
 
                 $destination_class_constants = $this->codebase->classlikes->getConstantsForClass(
                     $destination_parts[0],
-                    ReflectionProperty::IS_PRIVATE,
                 );
 
                 if (isset($destination_class_constants[$destination_parts[1]])) {
@@ -1188,6 +1235,8 @@ final class ProjectAnalyzer
         }
         $this->initExtraFiles();
 
+        $this->preloadForAnalysisWorkers(count($this->project_files ?? []));
+
         Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
 
@@ -1266,9 +1315,7 @@ final class ProjectAnalyzer
      */
     public function persistCustomTaints(): void
     {
-        if ($this->project_cache_provider) {
-            $this->project_cache_provider->saveCustomTaints($this->codebase->exportCustomTaints());
-        }
+        $this->codebase->persistCustomTaints();
     }
 
     public function getConfig(): Config
@@ -1571,8 +1618,6 @@ final class ProjectAnalyzer
         string $root_file_name,
         ?FileAnalyzer $calling_file_analyzer = null,
     ): void {
-        $fq_class_name = $original_method_id->fq_class_name;
-
         $appearing_method_id = $this->codebase->methods->getAppearingMethodId($original_method_id);
 
         if (!$appearing_method_id) {
@@ -1589,6 +1634,7 @@ final class ProjectAnalyzer
         }
 
         if (!$this_context->self) {
+            $fq_class_name = $original_method_id->fq_class_name;
             $this_context->self = $fq_class_name;
             $this_context->vars_in_scope['$this'] = Type::parseString($fq_class_name);
         }
@@ -1631,6 +1677,7 @@ final class ProjectAnalyzer
         } finally {
             $file_analyzer->class_analyzers_to_analyze = [];
             $file_analyzer->interface_analyzers_to_analyze = [];
+            $file_analyzer->conditional_class_analyzers = [];
             $file_analyzer->clearSourceBeforeDestruction();
         }
     }
@@ -1655,8 +1702,25 @@ final class ProjectAnalyzer
 
         $file_analyzer->class_analyzers_to_analyze = [];
         $file_analyzer->interface_analyzers_to_analyze = [];
+        $file_analyzer->conditional_class_analyzers = [];
 
         return $function_analyzer;
+    }
+
+    /**
+     * Whether psalter can fix the issue: a plugin knows whether it fixes its own
+     *
+     * @psalm-pure
+     */
+    public static function canFixIssue(CodeIssue $issue): bool
+    {
+        return $issue instanceof PluginIssue
+            || !str_starts_with($issue::class, 'Psalm\\Issue\\')
+            || in_array(
+                $issue::getIssueType(),
+                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
+                true,
+            );
     }
 
     /**

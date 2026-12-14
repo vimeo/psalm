@@ -88,26 +88,13 @@ final class StaticPropertyFetchAnalyzer
                 return true;
             }
         } else {
-            $aliases = $statements_analyzer->getAliases();
-
-            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                $stmt->class,
-                $aliases,
-            );
-
-            if ($context->calling_method_id
-                && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-            ) {
-                $codebase->addReferenceToUseAlias(
-                    $stmt->class->getFirst(),
-                    $statements_analyzer->getFilePath(),
-                    $context,
-                );
-            }
+            $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference($statements_analyzer, $stmt->class, $context);
 
             if ($context->isPhantomClass($fq_class_name)) {
                 return true;
             }
+
+            ConstFetchAnalyzer::checkClassDeclaredLater($statements_analyzer, $context, $stmt, $fq_class_name, null);
 
             if ($context->check_classes
                 && !ClassLikeAnalyzer::checkTraitMemberAccess($statements_analyzer, $fq_class_name, $stmt->class)
@@ -123,6 +110,21 @@ final class StaticPropertyFetchAnalyzer
                     return false;
                 }
             }
+        }
+
+        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+
+        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
+            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
+
+            ClassLikeAnalyzer::checkClassReferenceProhibitions(
+                $statements_analyzer,
+                $context,
+                $referenced_class_storage,
+                $referenced_class_storage->name,
+                $stmt->class,
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            );
         }
 
         if ($fq_class_name
@@ -155,13 +157,19 @@ final class StaticPropertyFetchAnalyzer
 
             $context->inside_general_use = true;
 
+            // the name is read even in isset mode
+            $was_inside_isset = $context->inside_isset;
+            $context->inside_isset = false;
+
             if (ExpressionAnalyzer::analyze($statements_analyzer, $stmt->name, $context) === false) {
                 $context->inside_general_use = $was_inside_general_use;
+                $context->inside_isset = $was_inside_isset;
 
                 return false;
             }
 
             $context->inside_general_use = $was_inside_general_use;
+            $context->inside_isset = $was_inside_isset;
 
             if (($stmt_name_type = $statements_analyzer->node_data->getType($stmt->name))
                 && $stmt_name_type->isSingleStringLiteral()
@@ -418,7 +426,7 @@ final class StaticPropertyFetchAnalyzer
                 // `self` of a property declared in a trait is the class using it
                 $self_class_storage = $class_storage->is_trait
                     ? $codebase->classlikes->getStorageFor(
-                        $codebase->properties->getAppearingClassForProperty($property_id, true) ?? $fq_class_name,
+                        $codebase->properties->getAppearingClassForProperty($property_id) ?? $fq_class_name,
                     ) ?? $class_storage
                     : $class_storage;
 
@@ -547,15 +555,11 @@ final class StaticPropertyFetchAnalyzer
 
         $stmt_class_type = $statements_analyzer->node_data->getType($stmt_class) ?? Type::getMixed();
 
-        $old_data_provider = $statements_analyzer->node_data;
-
         $stmt_type = null;
 
         $codebase = $statements_analyzer->getCodebase();
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
-            $statements_analyzer->node_data = clone $statements_analyzer->node_data;
-
             // The literal fast-path below otherwise bypasses the strict string-class policy.
             if ($class_atomic_type::class === TLiteralString::class
                 && !$codebase->config->allow_string_standin_for_class
@@ -644,8 +648,6 @@ final class StaticPropertyFetchAnalyzer
             $stmt_type = $stmt_type
                 ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
                 : $fake_stmt_type;
-
-            $statements_analyzer->node_data = $old_data_provider;
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);

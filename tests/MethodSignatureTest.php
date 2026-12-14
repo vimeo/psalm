@@ -19,8 +19,11 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 use function dirname;
+use function str_ends_with;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -481,6 +484,108 @@ final class MethodSignatureTest extends TestCase
         );
     }
 
+    public function testParamTypeAddedToAnUntypedParamOfTheOverriddenMethodIsReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                abstract class A {
+                    /** @param mixed $arg */
+                    abstract public function run($arg, string $b): void;
+                    /** @param mixed $x */
+                    public static function s($x): void {}
+                    /** @param mixed ...$rest */
+                    public function v(...$rest): void {}
+                    /** @param string $d */
+                    public function documented($d): void {}
+                }
+
+                final class B extends A {
+                    public function run(array|false $arg, string $b): void {}
+                    public static function s(int $x): void {}
+                    public function v(int ...$rest): void {}
+                    public function documented(string $d): void {}
+                }
+
+                interface I {
+                    /** @param mixed $x */
+                    public function i($x): void;
+                }
+
+                final class J implements I {
+                    public function i(int $x): void {}
+                }
+
+                trait T {
+                    /** @param mixed $x */
+                    abstract public function t($x): void;
+                }
+
+                final class K {
+                    use T;
+                    public function t(int $x): void {}
+                }
+
+                abstract class Ctor {
+                    /** @param mixed $x */
+                    abstract public function __construct($x);
+                }
+
+                final class CtorImpl extends Ctor {
+                    public function __construct(int $x) {}
+                }
+
+                abstract class C {
+                    /** @param int $x */
+                    abstract public function f($x): void;
+                }
+
+                final class D extends C {
+                    public function f(string $x): void {}
+                }
+
+                final class E extends C {
+                    /** @psalm-suppress ImplementedParamTypeMismatch */
+                    public function f(string $x): void {}
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // PHP: "Declaration of B::run(array|false $arg, string $b) must be compatible with A::run($arg, string $b)"
+        self::assertSame(
+            [
+                "MethodSignatureMismatch: Argument 1 of B::run has wrong type 'array<array-key, mixed>|false',"
+                    . " expecting 'mixed' as defined by A::run",
+                "MethodSignatureMismatch: Argument 1 of B::s has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' A::s',
+                "MethodSignatureMismatch: Argument 1 of B::v has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' A::v',
+                "MethodSignatureMismatch: Argument 1 of B::documented has wrong type 'string', expecting 'mixed' as"
+                    . ' defined by A::documented',
+                "MethodSignatureMismatch: Argument 1 of J::i has wrong type 'int', expecting 'mixed' as defined by"
+                    . ' I::i',
+                "TraitMethodSignatureMismatch: Argument 1 of K::t has wrong type 'int', expecting 'mixed' as defined"
+                    . ' by T::t',
+                "ConstructorSignatureMismatch: Argument 1 of CtorImpl::__construct has wrong type 'int', expecting"
+                    . " 'mixed' as defined by Ctor::__construct",
+                "MethodSignatureMismatch: Argument 1 of D::f has wrong type 'string', expecting 'mixed' as defined by"
+                    . ' C::f',
+                "MethodSignatureMismatch: Argument 1 of E::f has wrong type 'string', expecting 'mixed' as defined by"
+                    . ' C::f',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_ends_with($issue->type, 'SignatureMismatch'),
+                )),
+            ),
+        );
+    }
+
     public function testOverrideOfAMethodDocumentedWithAToStringObjectIsComparedWithItsNativeStringParam(): void
     {
         $this->testConfig->throw_exception = false;
@@ -513,6 +618,7 @@ final class MethodSignatureTest extends TestCase
         self::assertSame(
             [
                 "Argument 1 of A::m has wrong type 'string', expecting 'Foo' as defined by I::m",
+                "Argument 1 of A::m has wrong type 'string', expecting 'mixed' as defined by I::m",
                 "Argument 1 of B::m has wrong type 'non-empty-string', expecting 'Foo' as defined by I::m",
                 "Argument 1 of B::m has the more specific type 'non-empty-string', expecting 'string' as defined by"
                     . ' A::m',
@@ -771,6 +877,55 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'widenedParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string|int $id): bool { return true; }
+                        public function gc(int|float $max_lifetime): int|false { return 0; }
+                        public function open(mixed $path, ?string $name): bool { return true; }
+                        public function read(Stringable|string $id): string|false { return ""; }
+                        public function write(string $id, array|string $data): bool { return true; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'paramTypeAddedWhereTheOverriddenMethodIsNotCompared' => [ // #11689
+                'code' => '<?php
+                    class A {
+                        /** @param mixed $x */
+                        public function __construct($x) {}
+                        /** @param mixed $x */
+                        private function p($x): void {}
+                        /** @param mixed $x */
+                        public function accepted($x): void {}
+                        /** @param mixed $x */
+                        public function same($x): void {}
+                    }
+
+                    final class B extends A {
+                        public function __construct(int $x) {}
+                        private function p(int $x): void {}
+                        public function accepted(mixed $x): void {}
+                        /** @param mixed $x */
+                        public function same($x): void {}
+                    }
+
+                    trait T {
+                        /** @param mixed $x */
+                        public function u($x): void {}
+                    }
+
+                    final class K {
+                        use T;
+                        public function u(int $x): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedMethod', 'UnusedParam'],
+                'php_version' => '8.0',
+            ],
             'overrideWithAConditionalReturnOnAParameterKeepsItsTemplateBoundedByTheInheritedType' => [
                 'code' => '<?php
                     interface LocatorInterface {
@@ -1234,7 +1389,8 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                // the override adds a native type, which is reported on its own
+                'ignored_issues' => ['MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeOfAnOverrideWidenedToMixedIsMixed' => [
@@ -1400,7 +1556,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType'],
+                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType', 'MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'inheritedParamTypeThatTheNativeTypeDoesNotContainIsNotInTheFirstClassCallable' => [
@@ -1419,7 +1575,7 @@ final class MethodSignatureTest extends TestCase
                     $c = (new Q)->g(...);
                     /** @psalm-check-type-exact $c = Closure(int, positive-int):void */;',
                 'assertions' => [],
-                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType'],
+                'ignored_issues' => ['ImplementedParamTypeMismatch', 'MoreSpecificImplementedParamType', 'MethodSignatureMismatch'],
                 'php_version' => '8.3',
             ],
             'unrelatedInterfacesDocumentingAParameterAlikeGiveTheOverrideTheirType' => [
@@ -2150,6 +2306,29 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.1',
             ],
+            'nativeMethodOfALaterPhpVersionImposesNoSignatureOnAnOverride' => [
+                'code' => '<?php
+                    /** @extends ReflectionClass<object> */
+                    final class Ref extends ReflectionClass {
+                        public function isEnum(): int {
+                            return 1;
+                        }
+
+                        private function isReadOnly(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class Untyped extends ReflectionClass {
+                        public function isEnum() {
+                            return 5;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'consistentConstructor' => [
                 'code' => '<?php
                     /**
@@ -2290,6 +2469,20 @@ final class MethodSignatureTest extends TestCase
                         use MyTrait;
                     }',
             ],
+            'docblockParamWidenedToMixedInDescendant' => [
+                'code' => '<?php
+                    class P {
+                        /** @param int $x */
+                        public function take($x): void {}
+                    }
+                    final class C extends P {
+                        public function take(mixed $x): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'MixedParamInImplementation' => [
                 'code' => '<?php
                     interface I
@@ -2321,6 +2514,49 @@ final class MethodSignatureTest extends TestCase
                         public function __destruct() {}
                     }
                 ',
+            ],
+            'cloneWithVoidReturnTypePhp80' => [
+                'code' => '<?php
+                    final class A {
+                        public int $x = 1;
+                        public function __clone(): void {
+                            $this->x = 2;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithVoidReturnTypeInInterfaceAndSubclassPhp80' => [
+                'code' => '<?php
+                    interface I {
+                        public function __clone(): void;
+                    }
+
+                    class Base {
+                        public function __clone() {}
+                    }
+
+                    class Child extends Base implements I {
+                        public function __clone(): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithNeverReturnTypePhp81' => [
+                'code' => '<?php
+                    final class A {
+                        public function __clone(): never {
+                            throw new RuntimeException();
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'allowByRefReturn' => [
                 'code' => '<?php
@@ -2541,6 +2777,41 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'docblockCallableForTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        /** @param callable $c */
+                        public function foo($c): void {}
+
+                        /** @return string|array|object */
+                        public function bar() { return ""; }
+                    }
+
+                    class B extends A {
+                        /** @param string|array|object $c */
+                        public function foo($c): void {}
+
+                        /** @return callable */
+                        public function bar() { return "strlen"; }
+                    }',
+            ],
+            'nativeCallableForMixedAndForAUnionWithCallable' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                        public function bar(callable $c): void {}
+                        public function baz(): mixed { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(mixed $c): void {}
+                        public function bar(callable|int $c): void {}
+                        public function baz(): callable { return "strlen"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringObjectReturnForUnionWithItsClass' => [
                 'code' => '<?php
                     final class Foo {
@@ -2618,6 +2889,177 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'coercibleIterablePartOfAParamDoesNotHideAPartTheImplementerLacks' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param string|iterable<int> $values */
+                        public function combine($values): void;
+                    }
+
+                    final class C implements I {
+                        /** @param list<int>|Traversable<int>|bool $values */
+                        public function combine($values): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
+            'floatParamForAnIntParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(float $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Other implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(int $id): bool { return true; }
+                        public function gc(int $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:53'
+                    . ' - Argument 1 of Other::destroy has wrong type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedSecondParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(int $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, array $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:65'
+                    . ' - Argument 2 of Handler::write has wrong type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'widenedParamOfAMethodOfABuiltinClassBeforePhp74' => [
+                'code' => '<?php
+                    final class IterableReflectionClass extends ReflectionClass
+                    {
+                        /** @return object */
+                        public function newInstanceArgs(iterable $args = []) { return new stdClass(); }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:66'
+                    . ' - Argument 1 of IterableReflectionClass::newInstanceArgs has wrong type',
+                'error_levels' => ['MissingTemplateParam'],
+                'php_version' => '7.3',
+            ],
+            'mismatchOfNativeParamTypesIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    abstract class X {
+                        public function run(array|string $a): void {}
+                    }
+
+                    final class Y extends X {
+                        public function run(array $a): void {}
+                    }',
+                'error_message' => "Argument 1 of Y::run has wrong type 'array', expecting 'array|string' as defined by X::run",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mismatchOfNativeReturnTypesIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    abstract class X {
+                        public function run(): array { return []; }
+                    }
+
+                    final class Y extends X {
+                        public function run(): iterable { return []; }
+                    }',
+                'error_message' => "Method Y::run with return type 'iterable' is different to return type 'array' of inherited method X::run",
+            ],
+            'mismatchOfNativeClassParamTypesIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    namespace N;
+
+                    final class Foo {}
+
+                    abstract class X {
+                        public function run(?Foo $a, iterable $b): void {}
+                    }
+
+                    final class Y extends X {
+                        public function run(Foo $a, iterable $b): void {}
+                    }',
+                'error_message' => "Argument 1 of N\\Y::run has wrong type 'N\\Foo', expecting '?N\\Foo' as defined by N\\X::run",
+            ],
+            'mismatchOfAStaticReturnTypeIsReportedWithTheTypesAsDeclared' => [
+                'code' => '<?php
+                    namespace N;
+
+                    abstract class A {
+                        abstract public function make(): static;
+                    }
+
+                    class B extends A {
+                        public function make(): self { return $this; }
+                    }',
+                'error_message' => "Method N\\B::make with return type 'N\\B' is different to return type 'static'"
+                    . ' of inherited method N\\A::make',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mismatchOfReturnTypesNamingTheClassesIsReportedWithTheClassNames' => [
+                'code' => '<?php
+                    namespace M;
+
+                    interface J {
+                        public function j(): J;
+                    }
+
+                    class K implements J {
+                        public function j(): K|string { return \'a\'; }
+                    }',
+                'error_message' => "Method M\\K::j with return type 'string|M\\K' is different to return type 'M\\J'"
+                    . ' of inherited method M\\J::j',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'mismatchOfParamTypesNamingTheClassesIsReportedWithTheClassNames' => [
+                'code' => '<?php
+                    namespace M;
+
+                    abstract class P {
+                        public function byName(P $p): void {}
+                    }
+
+                    final class Q extends P {
+                        public function byName(Q $p): void {}
+                    }',
+                'error_message' => "Argument 1 of M\\Q::byName has wrong type 'M\\Q', expecting 'M\\P' as defined by M\\P::byName",
+            ],
+            'missingReturnTypeOfAStaticReturnTypeIsReportedWithTheTypeAsDeclared' => [
+                'code' => '<?php
+                    namespace N;
+
+                    abstract class A {
+                        abstract public function make(): static;
+                    }
+
+                    class B extends A {
+                        public function make() { return $this; }
+                    }',
+                'error_message' => "Method N\\B::make has no return type, but inherited method N\\A::make declares 'static",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'overrideWithAConditionalReturnOnAParameterTakesTheInheritedTypeOnly' => [
                 'code' => '<?php
                     interface LocatorInterface {
@@ -2867,7 +3309,7 @@ final class MethodSignatureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'returnTypeMessageOfAMethodWithoutOneIsMixed' => [
+            'returnTypeMessageOfAMethodWithoutOne' => [
                 'code' => '<?php
                     abstract class A {
                         abstract public function run(): array|false;
@@ -2879,7 +3321,7 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method B::run"
-                    . " with return type 'mixed' is different to return type",
+                    . " has no return type, but inherited method A::run declares",
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -3031,7 +3473,7 @@ final class MethodSignatureTest extends TestCase
                             return $s;
                         }
                     }',
-                'error_message' => 'Argument 1 of B::foo has wrong type \'string\', expecting \'null|string\' as',
+                'error_message' => 'Argument 1 of B::foo has wrong type \'string\', expecting \'?string\' as',
             ],
             'misplacedRequiredParam' => [
                 'code' => '<?php
@@ -3175,6 +3617,56 @@ final class MethodSignatureTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMustOmitReturnType',
+            ],
+            'destructMustOmitReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __destruct(): void
+                        {
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithVoidReturnTypePhp74' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): void
+                        {
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'cloneWithNonVoidReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): int
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithNeverReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'requireParam' => [
                 'code' => '<?php
@@ -3353,6 +3845,32 @@ final class MethodSignatureTest extends TestCase
                         public function foo($s) : void {}
                     }',
                 'error_message' => 'MoreSpecificImplementedParamType',
+            ],
+            'nativeCallableParamIsNotWidenedToTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                    }
+
+                    class B extends A {
+                        public function foo(string|array|object $c): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeCallableReturnDoesNotNarrowTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(): string|array|object { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(): callable { return "strlen"; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'preventImplementingSerializableWithWrongDocblockType' => [
                 'code' => '<?php
@@ -3609,7 +4127,7 @@ final class MethodSignatureTest extends TestCase
                 ',
                 'error_message' => 'Method Baz::b should accept named arguments as Foo::b does',
             ],
-            'SKIPPED-noMixedTypehintInDescendant' => [ // #13926
+            'noMixedTypehintInDescendant' => [
                 'code' => '<?php
                     class a {
                         public function test(): mixed {
@@ -3622,8 +4140,78 @@ final class MethodSignatureTest extends TestCase
                         }
                     }
                 ',
-                'error_message' => 'MethodSignatureMismatch',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:8:25 - Method b::test"
+                    . " has no return type, but inherited method a::test declares 'mixed",
                 'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInInterfaceImplementation' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    final class ImplI implements I {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:5:33 - Method ImplI::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInAbstractTraitMethodImplementation' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function get(): mixed;
+                    }
+                    final class UsesT {
+                        use T;
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:7:25 - Method UsesT::get"
+                    . " has no return type, but inherited method T::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInTraitMethodImplementingInterface' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    trait Provides {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                    final class FromTrait implements I {
+                        use Provides;
+                    }
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:10:33 - Method Provides::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'noMixedTypehintInInheritedInterfaceImplementation' => [
+                'code' => '<?php
+                    interface I {
+                        public function get(): mixed;
+                    }
+                    class ParentNoType {
+                        public function get() {
+                            return 1;
+                        }
+                    }
+                    final class ChildOfParent extends ParentNoType implements I {}
+                ',
+                'error_message' => "MethodSignatureMismatch - src" . DIRECTORY_SEPARATOR . "somefile.php:10:33 - Method ParentNoType::get"
+                    . " has no return type, but inherited method I::get declares 'mixed",
+                'error_levels' => ['MissingReturnType'],
                 'php_version' => '8.0',
             ],
             'stringableChildInterfaceStillRequiresDeclaredReturnType' => [
@@ -3685,15 +4273,13 @@ final class MethodSignatureTest extends TestCase
             ],
             'narrowerParamOfAStubbedNativeMethodMissingFromTheCallmap' => [
                 'code' => '<?php
-                    final class Property extends ReflectionProperty {
-                        /** @psalm-capabilities read-props */
-                        public function isReadable(int $scope, ?object $object = null): bool {
-                            return true;
-                        }
+                    final class Connection extends Pdo\Sqlite {
+                        /** @psalm-capabilities read-props|io */
+                        public function loadExtension(int $name): void {}
                     }',
                 'error_message' => 'MethodSignatureMismatch',
                 'error_levels' => [],
-                'php_version' => '8.5',
+                'php_version' => '8.4',
             ],
             'floatParamOverridingIntParam' => [
                 'code' => '<?php

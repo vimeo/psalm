@@ -168,6 +168,10 @@ final class ByRefArgumentAnalyzer
             $root = $root->var;
         }
 
+        if ($root instanceof Expr\Variable) {
+            AssignmentAnalyzer::markCapturedByRefWrite($statements_analyzer, $context, $root);
+        }
+
         if ($root instanceof Expr\Variable && is_string($root->name)) {
             return AssignmentAnalyzer::getExternalWriteCapabilities($context, '$' . $root->name);
         }

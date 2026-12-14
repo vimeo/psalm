@@ -5,13 +5,81 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_filter;
+use function array_map;
+use function array_values;
+
+use const DIRECTORY_SEPARATOR;
 
 final class SuperGlobalsTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    public function testWritingGlobalsAsAWholeIsACompileError(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $i): void {
+                    $GLOBALS = [];
+                    $GLOBALS += [];
+                    $GLOBALS ??= [];
+                    $GLOBALS++;
+                    unset($GLOBALS);
+                    [$GLOBALS] = [[]];
+                    ["k" => $GLOBALS] = ["k" => []];
+                    foreach ([[]] as $GLOBALS) {}
+                    $GLOBALS = &$i;
+                    $a = [&$GLOBALS];
+                    $r = &$GLOBALS;
+                    $GLOBALS[] = 1;
+                    array_push($GLOBALS[], 1);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'ParseError',
+            )),
+        );
+
+        $modified = '$GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax';
+
+        self::assertSame(
+            [
+                '3:21 ' . $modified,
+                '4:21 ' . $modified,
+                '5:21 ' . $modified,
+                '6:21 ' . $modified,
+                '7:27 ' . $modified,
+                '8:22 ' . $modified,
+                '9:29 ' . $modified,
+                '10:38 ' . $modified,
+                '11:21 ' . $modified,
+                '12:28 ' . $modified,
+                '13:27 Cannot acquire reference to $GLOBALS',
+                '14:21 Cannot append to $GLOBALS',
+                '15:32 Cannot append to $GLOBALS',
+            ],
+            $issues,
+        );
+    }
 
     /**
      * @psalm-pure
@@ -56,7 +124,7 @@ final class SuperGlobalsTest extends TestCase
                 $cookies = $_COOKIE;
             ',
             'assertions' => [
-                '$cookies===' => 'array<int|non-empty-string, string>',
+                '$cookies===' => 'array<int|non-empty-string, non-empty-array<int|non-empty-string, array<int|non-empty-string, mixed>|string>|string>',
             ],
         ];
 
@@ -104,6 +172,39 @@ final class SuperGlobalsTest extends TestCase
                 '$script_filename===' => 'null|string',
                 '$path_translated===' => 'null|string',
                 '$env_document_root===' => 'null|string',
+            ],
+        ];
+
+        yield 'SERVER keys the client or the environment may leave empty are strings' => [
+            'code' => '<?php
+                $referer = $_SERVER["HTTP_REFERER"] ?? null;
+                $agent = $_SERVER["HTTP_USER_AGENT"] ?? null;
+                $auth_user = $_SERVER["PHP_AUTH_USER"] ?? null;
+                $home = $_SERVER["HOME"] ?? null;
+                $env_home = $_ENV["HOME"] ?? null;
+                $path = $_SERVER["PATH"] ?? null;
+                $user = $_SERVER["USER"] ?? null;
+                $referer === "";
+            ',
+            'assertions' => [
+                '$referer===' => 'null|string',
+                '$agent===' => 'null|string',
+                '$auth_user===' => 'null|string',
+                '$home===' => 'null|string',
+                '$env_home===' => 'null|string',
+                '$path===' => 'null|string',
+                '$user===' => 'null|string',
+            ],
+        ];
+
+        yield 'ENV entries are the environment, not the server' => [
+            'code' => '<?php
+                $addr = $_ENV["REMOTE_ADDR"] ?? null;
+                $time = $_ENV["REQUEST_TIME"] ?? null;
+            ',
+            'assertions' => [
+                '$addr===' => 'null|string',
+                '$time===' => 'null|string',
             ],
         ];
 
@@ -288,6 +389,49 @@ final class SuperGlobalsTest extends TestCase
                 }
             ',
         ];
+        yield 'globalsWrittenAsAWholeBeforePhp81' => [
+            'code' => '<?php
+                function f(): void {
+                    unset($GLOBALS);
+                    $GLOBALS = [];
+                    $r = &$GLOBALS;
+                    $GLOBALS[] = 1;
+                    sort($GLOBALS);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'itemsOfGlobalsAreWritable' => [
+            'code' => '<?php
+                function f(int $i): void {
+                    $GLOBALS["a"] = 1;
+                    $GLOBALS["b"]["c"] = 1;
+                    $GLOBALS["d"][] = 1;
+                    unset($GLOBALS["a"]);
+                    [$GLOBALS["e"]] = [1];
+                    $GLOBALS["f"] = &$i;
+                    $copy = $GLOBALS;
+                    foreach ($GLOBALS as $name => $_) {
+                        echo $name;
+                    }
+                    extract($GLOBALS);
+                }
+
+                function g(): void {
+                    Extract($GLOBALS);
+                }
+
+                function h(): void {
+                    Array_Multisort($GLOBALS);
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => ['MixedArrayAssignment', 'WrongCaseFunction'],
+            'php_version' => '8.1',
+        ];
     }
 
     /**
@@ -354,6 +498,49 @@ final class SuperGlobalsTest extends TestCase
                 echo $_SERVER["REQUEST_TIME"];
             ',
             'error_message' => 'REQUEST_TIME?: int<1, max',
+        ];
+
+        yield 'ENV HOME is possibly undefined' => [
+            'code' => '<?php
+                function home(): string {
+                    return $_ENV["HOME"];
+                }
+            ',
+            'error_message' => 'PossiblyUndefinedArrayOffset',
+        ];
+
+        yield 'assigningGlobalsAsAWholeIsACompileError' => [
+            'code' => '<?php
+                function reset_globals(): void {
+                    $GLOBALS = [];
+                }
+            ',
+            'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - $GLOBALS can only be modified using the $GLOBALS[$name] = $value syntax',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'bindingGlobalsByReferenceIsACompileError' => [
+            'code' => '<?php
+                function globals(): array {
+                    $globals = &$GLOBALS;
+                    return $globals;
+                }
+            ',
+            'error_message' => 'ParseError - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - Cannot acquire reference to $GLOBALS',
+            'error_levels' => [],
+            'php_version' => '8.1',
+        ];
+
+        yield 'passingGlobalsByReferenceThrows' => [
+            'code' => '<?php
+                function sorted_globals(): void {
+                    ksort($GLOBALS);
+                }
+            ',
+            'error_message' => 'InvalidPassByReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - Parameter 1 of ksort is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
+            'error_levels' => [],
+            'php_version' => '8.1',
         ];
     }
 }

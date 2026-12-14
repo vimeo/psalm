@@ -51,9 +51,35 @@ final class SwitchScope
     public ?PhpParser\Node\Expr $leftover_case_equality_expr = null;
 
     /**
+     * The literal labels of the cases that fall through to the case being analysed, by type id
+     *
+     * @var array<string, true>
+     */
+    public array $fall_through_labels = [];
+
+    /**
      * @var list<Clause>
      */
     public array $negated_clauses = [];
+
+    /**
+     * The negations of the earlier labels that only test the switch variable, one per label, by their assertion.
+     * They are kept out of $negated_clauses: a case applies each to the type of the variable once, and only adds the
+     * ones that simplify one of its clauses to them
+     *
+     * @var array<string, Clause>
+     */
+    public array $switch_var_negations = [];
+
+    /**
+     * The variables and references before the switch, narrowed by the first $narrowed_switch_var_negation_count
+     * of $switch_var_negations
+     *
+     * @var array{array<string, Union>, array<string, string>}|null
+     */
+    public ?array $narrowed_by_switch_var_negations = null;
+
+    public int $narrowed_switch_var_negation_count = 0;
 
     /**
      * The negations of the conditions of cases that fall through: they hold where a later condition is compared, but
@@ -67,6 +93,14 @@ final class SwitchScope
      * @var array<string, bool>|null
      */
     public ?array $new_assigned_var_ids = null;
+
+    /**
+     * The offsets and properties known before the switch that a way out of a case to the code after it forgot (e.g.
+     * a case assigned the variable they are keyed by)
+     *
+     * @var array<string, true>
+     */
+    public array $forgotten_vars = [];
 
     /**
      * The offsets of nullable arrays read on every way out of the cases so far, null before there is one

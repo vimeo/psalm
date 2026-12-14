@@ -14,7 +14,6 @@ use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -26,12 +25,10 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
-use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Union;
 
 use function array_key_first;
 use function array_shift;
-use function assert;
 use function count;
 use function strtolower;
 
@@ -445,12 +442,11 @@ final class AttributesAnalyzer
         }
 
         $arg_type = $statements_analyzer->getNodeTypeProvider()->getType($arg->value);
-        if ($arg_type === null || !$arg_type->isSingleAtomic() || !$arg_type->hasLiteralString()) {
+        if ($arg_type === null || !$arg_type->isSingleStringLiteral()) {
             return;
         }
 
-        $class_string = $arg_type->getSingleAtomic();
-        assert($class_string instanceof TLiteralString);
+        $class_string = $arg_type->getSingleStringLiteral();
 
         $codebase = $statements_analyzer->getCodebase();
 

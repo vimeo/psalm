@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Psalm\Internal\Analyzer\Statements\Expression\Fetch;
 
 use PhpParser;
+use PhpParser\NodeFinder;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Exception\CircularReferenceException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -26,11 +30,22 @@ use Psalm\Issue\ReservedWord;
 use Psalm\Issue\UndefinedConstant;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassConstant;
+use Psalm\Type\Atomic\TGlobalConstant;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
-use ReflectionProperty;
+use WeakMap;
 
+use function array_change_key_case;
+use function array_fill_keys;
 use function array_key_exists;
+use function array_keys;
 use function array_pop;
 use function dirname;
 use function explode;
@@ -38,6 +53,7 @@ use function implode;
 use function in_array;
 use function preg_match;
 use function preg_quote;
+use function spl_object_id;
 use function str_contains;
 use function str_replace;
 use function strtolower;
@@ -49,6 +65,9 @@ final class ConstFetchAnalyzer
 {
     /** @var ?array<string, int> */
     private static ?array $constant_introductions = null;
+
+    /** @var ?WeakMap<ClassLikeStorage, list<PhpParser\Node\Stmt>> */
+    private static ?WeakMap $initialized_members = null;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -111,20 +130,25 @@ final class ConstFetchAnalyzer
                     $is_fully_qualified,
                 );
 
-                $codebase->analyzer->addNodeReference(
-                    $statements_analyzer->getFilePath(),
-                    $stmt,
-                    $const_type
-                        ? $fq_const_name
-                        : '*'
-                            . ($is_fully_qualified
-                                ? '\\'
-                                : $statements_analyzer->getNamespace() . '-')
-                            . $const_name,
-                );
+                if ($codebase->store_node_types) {
+                    $codebase->analyzer->addNodeReference(
+                        $statements_analyzer->getFilePath(),
+                        $stmt,
+                        $const_type
+                            ? $fq_const_name
+                            : '*'
+                                . ($is_fully_qualified
+                                    ? '\\'
+                                    : $statements_analyzer->getNamespace() . '-')
+                                . $const_name,
+                    );
+                }
 
-                // an unqualified name falls back to the global constant
-                $global_const_name = $is_unqualified ? $const_name : $fq_const_name;
+                // an unqualified name falls back to the global constant when the namespace has none of that name
+                $falls_back = $is_unqualified
+                    && ($fq_const_name === $const_name
+                        || self::getConstType($statements_analyzer, $fq_const_name, true, $context) === null);
+                $global_const_name = $falls_back ? $const_name : $fq_const_name;
                 $deprecation_message = $const_type && !str_contains($global_const_name, '\\')
                     ? PhpDeprecations::getConstantMessage($global_const_name)
                     : null;
@@ -133,7 +157,7 @@ final class ConstFetchAnalyzer
                     ? self::getDeprecatedName(
                         $statements_analyzer,
                         $fq_const_name,
-                        $is_unqualified,
+                        $falls_back,
                     )
                     : null;
                 if ($deprecated_name !== null) {
@@ -159,6 +183,7 @@ final class ConstFetchAnalyzer
                 }
 
                 if ($const_type) {
+                    self::checkDeclaredLater($statements_analyzer, $context, $stmt, $stmt);
                     $statements_analyzer->node_data->setType($stmt, $const_type);
                 } elseif ($is_dated_native) {
                     $statements_analyzer->node_data->setType($stmt, Type::getMixed());
@@ -173,6 +198,284 @@ final class ConstFetchAnalyzer
                     );
                 }
         }
+    }
+
+    /**
+     * Reports a constant that top-level code uses before the flow reaches the `const` or define() of the file that
+     * declares it, which throws in PHP
+     */
+    public static function checkDeclaredLater(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\ConstFetch $fetch,
+        PhpParser\Node $location_node,
+        ?Aliases $aliases = null,
+        string $needed_by = '',
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $declared = self::getDeclaredConstants($statements_analyzer, $context);
+
+        if ($declared === []) {
+            return;
+        }
+
+        $name = $fetch->name->toString();
+        $aliases ??= $statements_analyzer->getAliases();
+        $fq_name = $aliases->constants[$name] ?? null;
+        $namespace = (string) $aliases->namespace;
+
+        if ($fq_name === null && $namespace !== '' && !$fetch->name->isFullyQualified()) {
+            $fq_name = $namespace . '\\' . $name;
+
+            // an unqualified name falls back to the global constant while the namespace has none (only one the file
+            // declares matters)
+            if ($fetch->name->isUnqualified() && !isset($declared[strtolower($fq_name)])) {
+                $fq_name = isset($declared[strtolower($name)]) && !self::isDeclaredInCode($codebase, $fq_name)
+                    ? $name
+                    : null;
+            } elseif ($fetch->name->isUnqualified() && !isset($declared[strtolower($name)])
+                && (self::getGlobalConstType($codebase, $name, $name) || self::isDeclaredInCode($codebase, $name))
+            ) {
+                $fq_name = null;
+            }
+        } else {
+            $fq_name ??= $name;
+        }
+
+        $analysed = $statements_analyzer->getFileAnalyzer()->analysed_constants;
+
+        // a declaration on some path only (a define() in a branch) counts, as it does for the rest of the analysis
+        if ($fq_name === null
+            || !isset($declared[strtolower($fq_name)])
+            || isset($analysed[strtolower($fq_name)])
+            || $context->hasVariable($fq_name)
+            || self::isDeclaredElsewhere($codebase, $statements_analyzer->getFilePath(), $fq_name)
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new UndefinedConstant(
+                'Const ' . $fq_name . ' is used before its declaration'
+                    . ($needed_by !== '' ? ', by ' . $needed_by : ''),
+                new CodeLocation($statements_analyzer->getSource(), $location_node),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
+     * Counts the constants a loop of top-level code define()s as declared in all of the loop, as an iteration may
+     * read what an earlier one declared
+     *
+     * @param array<PhpParser\Node> $loop_nodes
+     */
+    public static function declareLoopConstants(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $loop_nodes,
+    ): void {
+        if (!self::getDeclaredConstants($statements_analyzer, $context)) {
+            return;
+        }
+
+        $finder = new NodeFinder();
+        $deferred_calls = [];
+
+        // an iteration doesn't run the calls of the functions it only declares
+        foreach ($finder->findInstanceOf($loop_nodes, PhpParser\Node\FunctionLike::class) as $function) {
+            foreach ($finder->findInstanceOf([$function], PhpParser\Node\Expr\FuncCall::class) as $call) {
+                $deferred_calls[spl_object_id($call)] = true;
+            }
+        }
+
+        foreach ($finder->findInstanceOf($loop_nodes, PhpParser\Node\Expr\FuncCall::class) as $call) {
+            if (isset($deferred_calls[spl_object_id($call)])
+                || !$call->name instanceof PhpParser\Node\Name
+                || $call->name->toLowerString() !== 'define'
+                || $call->isPartialFunctionApplication()
+            ) {
+                continue;
+            }
+
+            $args = ArgumentsAnalyzer::getCallMapArgs('define', $call->getArgs());
+
+            if (!isset($args[0], $args[1])) {
+                continue;
+            }
+
+            $const_name = self::getConstName(
+                $args[0]->value,
+                $statements_analyzer->node_data,
+                $statements_analyzer->getCodebase(),
+                $statements_analyzer->getAliases(),
+            );
+
+            if ($const_name !== null) {
+                $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($const_name)] = true;
+            }
+        }
+    }
+
+    /**
+     * Reports a constant declared further down the file that top-level code needs through the initializers of a
+     * class it makes PHP evaluate (`new B`, `B::$b`: those of all its constants and property defaults, `B::C`: that
+     * of C, or of every case and constant of an enum)
+     */
+    public static function checkClassDeclaredLater(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node $stmt,
+        string $fq_class_name,
+        ?string $const_name,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (!self::getDeclaredConstants($statements_analyzer, $context)
+            || !$codebase->classlike_storage_provider->has($fq_class_name)
+            || !($location = $codebase->classlike_storage_provider->get($fq_class_name)->stmt_location)
+        ) {
+            return;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($fq_class_name);
+        $const_name = $storage->is_enum ? null : $const_name;
+        $initializers = [];
+
+        foreach (self::getInitializedMembers($codebase, $storage, $location) as $class_stmt) {
+            if ($class_stmt instanceof PhpParser\Node\Stmt\ClassConst) {
+                foreach ($class_stmt->consts as $const) {
+                    if ($const_name === null || $const->name->name === $const_name) {
+                        $initializers[] = $const->value;
+                    }
+                }
+            } elseif ($class_stmt instanceof PhpParser\Node\Stmt\EnumCase && $class_stmt->expr) {
+                $initializers[] = $class_stmt->expr;
+            } elseif ($class_stmt instanceof PhpParser\Node\Stmt\Property && $const_name === null) {
+                foreach ($class_stmt->props as $prop) {
+                    if ($prop->default) {
+                        $initializers[] = $prop->default;
+                    }
+                }
+            } elseif ($stmt instanceof PhpParser\Node\Expr\New_
+                && $class_stmt instanceof PhpParser\Node\Stmt\ClassMethod
+                && $class_stmt->name->toLowerString() === '__construct'
+            ) {
+                // the defaults of the constructor's parameters the call leaves out
+                foreach ($class_stmt->params as $offset => $param) {
+                    $passed = false;
+
+                    foreach ($stmt->args as $arg_offset => $arg) {
+                        $passed = $passed || !$arg instanceof PhpParser\Node\Arg || $arg->unpack
+                            || ($arg->name ? $param->var instanceof PhpParser\Node\Expr\Variable
+                                && $arg->name->name === $param->var->name : $arg_offset === $offset);
+                    }
+
+                    if ($param->default && !$passed) {
+                        $initializers[] = $param->default;
+                    }
+                }
+            }
+        }
+
+        // the names in the initializers are those of the class's file: its namespace and its `use const`
+        $aliases = $storage->aliases ?? new Aliases();
+        $fetches = (new NodeFinder())->findInstanceOf($initializers, PhpParser\Node\Expr\ConstFetch::class);
+
+        foreach ($fetches as $fetch) {
+            self::checkDeclaredLater($statements_analyzer, $context, $fetch, $stmt, $aliases, "class $storage->name");
+        }
+    }
+
+    /**
+     * The constants, enum cases, properties and constructor (without its body) of a class, found once per class:
+     * finding the class in the statements of its file costs much more than checking them, at each of its uses
+     *
+     * @return list<PhpParser\Node\Stmt>
+     */
+    private static function getInitializedMembers(
+        Codebase $codebase,
+        ClassLikeStorage $storage,
+        CodeLocation $location,
+    ): array {
+        self::$initialized_members ??= new WeakMap();
+        $memoized = self::$initialized_members[$storage] ?? null;
+
+        if ($memoized !== null) {
+            return $memoized;
+        }
+
+        $class = (new NodeFinder())->findFirst(
+            $codebase->getStatementsForFile($location->file_path),
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt\ClassLike
+                && $node->getStartFilePos() === $location->raw_file_start,
+        );
+        $members = [];
+
+        foreach ($class instanceof PhpParser\Node\Stmt\ClassLike ? $class->stmts : [] as $class_stmt) {
+            if ($class_stmt instanceof PhpParser\Node\Stmt\ClassMethod) {
+                if ($class_stmt->name->toLowerString() !== '__construct') {
+                    continue;
+                }
+
+                // the cache would otherwise keep the body alive
+                $class_stmt = clone $class_stmt;
+                $class_stmt->stmts = null;
+            } elseif (!$class_stmt instanceof PhpParser\Node\Stmt\ClassConst
+                && !$class_stmt instanceof PhpParser\Node\Stmt\EnumCase
+                && !$class_stmt instanceof PhpParser\Node\Stmt\Property
+            ) {
+                continue;
+            }
+
+            $members[] = $class_stmt;
+        }
+
+        return self::$initialized_members[$storage] = $members;
+    }
+
+    /**
+     * The constants the top-level code of the file declares (a define() in a function declares nothing until the
+     * function is called), when the code is top-level code whose constants are checked and not hoisted
+     *
+     * @return array<string, Union>
+     */
+    private static function getDeclaredConstants(StatementsAnalyzer $statements_analyzer, Context $context): array
+    {
+        $source = $statements_analyzer->getSource();
+        $codebase = $statements_analyzer->getCodebase();
+
+        return $context->check_consts
+            && !$codebase->config->hoist_constants
+            && ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer)
+            ? array_change_key_case(
+                $codebase->file_storage_provider->get($statements_analyzer->getFilePath())->constants,
+            )
+            : [];
+    }
+
+    /**
+     * Whether the constant also exists outside the file: a native one (the file then only polyfills it), or one a
+     * stub or another file declares
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function isDeclaredElsewhere(Codebase $codebase, string $file_path, string $const_name): bool
+    {
+        if (array_key_exists($const_name, $codebase->config->getPredefinedConstants())) {
+            return true;
+        }
+
+        // the storages are keyed by the lowercase path
+        $file_path = strtolower($file_path);
+
+        foreach (FileStorageProvider::getAll() as $other_file_path => $file_storage) {
+            if ($other_file_path !== $file_path && isset($file_storage->constants[$const_name])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -329,13 +632,44 @@ final class ConstFetchAnalyzer
                 case 'PHP_EOL':
                     return Type::getSingleLetter();
 
+                case 'DEFAULT_INCLUDE_PATH':
+                case 'GD_VERSION':
+                case 'GMP_MPIR_VERSION':
+                case 'GMP_VERSION':
+                case 'ICONV_IMPL':
+                case 'ICONV_VERSION':
+                case 'INTL_ICU_DATA_VERSION':
+                case 'INTL_ICU_VERSION':
+                case 'LIBENCHANT_VERSION':
+                case 'LIBEXSLT_DOTTED_VERSION':
+                case 'LIBXML_DOTTED_VERSION':
+                case 'LIBXML_LOADED_VERSION':
+                case 'LIBXSLT_DOTTED_VERSION':
+                case 'MB_ONIGURUMA_VERSION':
+                case 'ODBC_TYPE':
+                case 'OPENSSL_VERSION_TEXT':
+                case 'PASSWORD_ARGON2_PROVIDER':
+                case 'PCRE_VERSION':
+                case 'PGSQL_LIBPQ_VERSION':
+                case 'PGSQL_LIBPQ_VERSION_STR':
+                case 'PHP_BUILD_DATE':
+                case 'PHP_SHLIB_SUFFIX':
                 case 'PHP_VERSION':
+                case 'READLINE_LIB':
+                case 'SODIUM_LIBRARY_VERSION':
+                case 'XML_SAX_IMPL':
+                case 'ZEND_VM_KIND':
+                case 'ZLIB_VERSION':
                     return Type::getNonEmptyString();
 
+                case 'PHP_BINARY':
+                    return new Union([new TString(is_php_binary: true)]);
+
+                case 'GD_EXTRA_VERSION':
                 case 'PEAR_EXTENSION_DIR':
                 case 'PEAR_INSTALL_DIR':
-                case 'PHP_BINARY':
                 case 'PHP_BINDIR':
+                case 'PHP_BUILD_PROVIDER':
                 case 'PHP_CONFIG_FILE_PATH':
                 case 'PHP_CONFIG_FILE_SCAN_DIR':
                 case 'PHP_DATADIR':
@@ -345,11 +679,47 @@ final class ConstFetchAnalyzer
                 case 'PHP_LOCALSTATEDIR':
                 case 'PHP_MANDIR':
                 case 'PHP_OS':
-                case 'PHP_OS_FAMILY':
                 case 'PHP_PREFIX':
                 case 'PHP_SAPI':
+                case 'PHP_SBINDIR':
                 case 'PHP_SYSCONFDIR':
                     return Type::getString();
+
+                case 'PHP_OS_FAMILY':
+                    $families = [
+                        TLiteralString::make('BSD'),
+                        TLiteralString::make('Darwin'),
+                        TLiteralString::make('Linux'),
+                        TLiteralString::make('Solaris'),
+                        TLiteralString::make('Unknown'),
+                        TLiteralString::make('Windows'),
+                    ];
+
+                    if ($codebase->analysis_php_version_id >= 8_06_00) {
+                        $families[] = TLiteralString::make('AIX');
+                    }
+
+                    return new Union($families);
+
+                // ints before PHP 7.4, strings since
+                case 'PASSWORD_DEFAULT':
+                case 'PASSWORD_BCRYPT':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(1)]);
+                    }
+                    break;
+
+                case 'PASSWORD_ARGON2I':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(2)]);
+                    }
+                    break;
+
+                case 'PASSWORD_ARGON2ID':
+                    if ($codebase->analysis_php_version_id < 7_04_00) {
+                        return new Union([new TLiteralInt(3)]);
+                    }
+                    break;
 
                 case 'PHP_MAJOR_VERSION':
                 case 'PHP_MINOR_VERSION':
@@ -357,8 +727,15 @@ final class ConstFetchAnalyzer
                 case 'PHP_FLOAT_DIG':
                     return Type::getInt();
 
+                // 32 or 64 bit
                 case 'PHP_INT_MIN':
-                    return Type::getIntRange(null, -1);
+                    return Type::getIntRange(null, -2_147_483_648);
+
+                case 'PHP_INT_MAX':
+                    return Type::getIntRange(2_147_483_647, null);
+
+                case 'PHP_INT_SIZE':
+                    return new Union([new TLiteralInt(4), new TLiteralInt(8)]);
 
                 case 'PHP_DEBUG':
                 case 'PHP_ZTS':
@@ -366,10 +743,41 @@ final class ConstFetchAnalyzer
                         ? Type::getBool()
                         : Type::getIntRange(0, 1);
 
-                case 'PHP_INT_MAX':
-                case 'PHP_INT_SIZE':
+                case 'GD_BUNDLED':
+                    return Type::getIntRange(0, 1);
+
+                case 'MYSQLI_IS_MARIADB':
+                case 'PCRE_JIT_SUPPORT':
+                case 'ZEND_DEBUG_BUILD':
+                case 'ZEND_THREAD_SAFE':
+                    return Type::getBool();
+
+                case 'GD_MAJOR_VERSION':
+                case 'GD_MINOR_VERSION':
+                case 'GD_RELEASE_VERSION':
+                case 'PCRE_VERSION_MAJOR':
+                case 'PCRE_VERSION_MINOR':
+                case 'PHP_WINDOWS_VERSION_BUILD':
+                case 'PHP_WINDOWS_VERSION_MAJOR':
+                case 'PHP_WINDOWS_VERSION_MINOR':
+                case 'PHP_WINDOWS_VERSION_PLATFORM':
+                case 'PHP_WINDOWS_VERSION_PRODUCTTYPE':
+                case 'PHP_WINDOWS_VERSION_SP_MAJOR':
+                case 'PHP_WINDOWS_VERSION_SP_MINOR':
+                case 'PHP_WINDOWS_VERSION_SUITEMASK':
+                case 'SODIUM_LIBRARY_MAJOR_VERSION':
+                case 'SODIUM_LIBRARY_MINOR_VERSION':
+                    return Type::getIntRange(0, null);
+
+                case 'CURLVERSION_NOW':
+                case 'LIBEXSLT_VERSION':
+                case 'LIBXML_VERSION':
+                case 'LIBXSLT_VERSION':
+                case 'OPENSSL_VERSION_NUMBER':
+                case 'PHP_FD_SETSIZE':
                 case 'PHP_MAXPATHLEN':
                 case 'PHP_VERSION_ID':
+                case 'ZLIB_VERNUM':
                     return Type::getIntRange(1, null);
 
                 case 'PHP_FLOAT_EPSILON':
@@ -386,6 +794,70 @@ final class ConstFetchAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The global constant a name written as a docblock type is, or null if it is the name of a class or of nothing
+     */
+    public static function getDocblockConstant(Codebase $codebase, TNamedObject $type): ?TGlobalConstant
+    {
+        // only a name written in a docblock has an offset: the name of a type hint or of a `new` is a class
+        if ($type->offset_start === null) {
+            return null;
+        }
+
+        $const_names = $codebase->global_constant_names ??= self::getGlobalConstNames($codebase);
+        $const_name = $type->imported_constant ?? $type->value;
+
+        if (!isset($const_names[$const_name])) {
+            // an unqualified name of a namespace falls back to the global constant, as in PHP
+            if ($type->imported_constant !== null
+                || $type->text === null
+                || !isset($const_names[$type->text])
+                || str_contains($type->text, '\\')
+            ) {
+                return null;
+            }
+
+            $const_name = $type->text;
+        }
+
+        if ($type::class !== TNamedObject::class
+            || $type->is_static
+            || $type->extra_types
+            || $codebase->classOrInterfaceOrEnumExists($type->value)
+        ) {
+            return null;
+        }
+
+        return new TGlobalConstant($const_name, null, $type->from_docblock);
+    }
+
+    /**
+     * Whether a type is a constant, which TypeExpander replaces by the type of its value
+     */
+    public static function isConstantType(Codebase $codebase, Atomic $type): bool
+    {
+        return $type instanceof TClassConstant
+            || $type instanceof TGlobalConstant
+            || ($type instanceof TNamedObject && self::getDocblockConstant($codebase, $type) !== null);
+    }
+
+    /**
+     * @return array<string, true>
+     */
+    private static function getGlobalConstNames(Codebase $codebase): array
+    {
+        $const_names = array_fill_keys(array_keys($codebase->getAllStubbedConstants()), true)
+            + array_fill_keys(array_keys($codebase->config->getPredefinedConstants()), true);
+
+        foreach ($codebase->file_storage_provider->getAll() as $file_storage) {
+            foreach ($file_storage->constants as $const_name => $_) {
+                $const_names[$const_name] = true;
+            }
+        }
+
+        return $const_names;
     }
 
     /**
@@ -411,10 +883,7 @@ final class ConstFetchAnalyzer
             foreach ($file_storage->constants as $const_name => $const_type) {
                 if (preg_match($regex, $const_name) === 1) {
                     $types[$const_name] = isset($file_storage->unresolved_constants[$const_name])
-                        ? new Union([ConstantTypeResolver::resolve(
-                            $codebase->classlikes,
-                            $file_storage->unresolved_constants[$const_name],
-                        )])
+                        ? self::resolveConstType($codebase, $file_storage->unresolved_constants[$const_name])
                         : $const_type;
                 }
             }
@@ -425,7 +894,7 @@ final class ConstFetchAnalyzer
                 $unresolved = $codebase->getUnresolvedGlobalConstant($const_name);
 
                 $types[$const_name] = $unresolved !== null
-                    ? new Union([ConstantTypeResolver::resolve($codebase->classlikes, $unresolved)])
+                    ? self::resolveConstType($codebase, $unresolved)
                     : $const_type;
             }
         }
@@ -503,10 +972,7 @@ final class ConstFetchAnalyzer
             $const_name_parts = explode('\\', $fq_const_name);
             $short_const_name = array_pop($const_name_parts);
             $namespace_name = implode('\\', $const_name_parts);
-            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace(
-                $namespace_name,
-                ReflectionProperty::IS_PUBLIC,
-            );
+            $namespace_constants = NamespaceAnalyzer::getConstantsForNamespace($namespace_name);
 
             if (isset($namespace_constants[$short_const_name])) {
                 return $namespace_constants[$short_const_name];
@@ -544,8 +1010,9 @@ final class ConstFetchAnalyzer
 
                     if (isset($constant_storage->unresolved_constants[$name])) {
                         return self::resolveConstType(
-                            $statements_analyzer,
+                            $codebase,
                             $constant_storage->unresolved_constants[$name],
+                            $statements_analyzer,
                         );
                     }
 
@@ -558,7 +1025,7 @@ final class ConstFetchAnalyzer
             $unresolved = $codebase->getUnresolvedGlobalConstant($name);
 
             if ($unresolved !== null) {
-                return self::resolveConstType($statements_analyzer, $unresolved);
+                return self::resolveConstType($codebase, $unresolved, $statements_analyzer);
             }
         }
 
@@ -653,14 +1120,18 @@ final class ConstFetchAnalyzer
      * The type of the value of a constant depending on classes, e.g. an enum case, known once they are
      */
     private static function resolveConstType(
-        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
         UnresolvedConstantComponent $value,
+        ?StatementsAnalyzer $statements_analyzer = null,
     ): Union {
-        return new Union([ConstantTypeResolver::resolve(
-            $statements_analyzer->getCodebase()->classlikes,
-            $value,
-            $statements_analyzer,
-        )]);
+        try {
+            return new Union([
+                ConstantTypeResolver::resolve($codebase->classlikes, $value, $statements_analyzer),
+            ]);
+        } catch (CircularReferenceException) {
+            // reported where the class constant it refers to is declared
+            return Type::getMixed();
+        }
     }
 
     public static function setConstType(
@@ -673,6 +1144,11 @@ final class ConstFetchAnalyzer
         $context->constants[$const_name] = $const_type;
 
         $source = $statements_analyzer->getSource();
+
+        // as a `const` or define() of top-level code runs: one in a function runs only once it is called
+        if ($source instanceof FileAnalyzer || $source instanceof NamespaceAnalyzer) {
+            $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($const_name)] = true;
+        }
 
         if ($source instanceof NamespaceAnalyzer) {
             // define() takes the fully qualified name, the namespace of the code doesn't apply to it
@@ -751,6 +1227,7 @@ final class ConstFetchAnalyzer
 
         $context->vars_in_scope[$fq_const_name] = $const_type;
         $context->constants[$fq_const_name] = $const_type;
+        $statements_analyzer->getFileAnalyzer()->analysed_constants[strtolower($fq_const_name)] = true;
 
         $source = $statements_analyzer->getSource();
 

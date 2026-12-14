@@ -70,26 +70,36 @@ final class AtomicParts
             if ($other instanceof TNamedObject) {
                 // a Closure of the signature of the callable
                 return $other->value === 'Closure'
-                    ? [new TClosure($type->params, $type->return_type, $type->purity, [], [], $from_docblock)]
+                    ? [new TClosure(
+                        $type->params,
+                        $type->return_type,
+                        $type->purity,
+                        [],
+                        [],
+                        $from_docblock,
+                        templates: $type->templates,
+                    )]
                     : null;
             }
 
-            $string_and_array = [
-                new TCallableString($from_docblock),
-                Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
-            ];
+            $parts = self::splitCallable($type);
 
             // as with a class, whether a Traversable may be invokable is up to the comparators
-            return $other instanceof TIterable
-                ? $string_and_array
-                : [
-                    ...$string_and_array,
-                    new TCallableObject(
-                        $from_docblock,
-                        $type->params !== null || $type->return_type !== null ? $type : null,
-                    ),
-                ];
+            return $other instanceof TIterable ? [$parts[0], $parts[1]] : $parts;
         }
+
+        return self::getKindParts($type);
+    }
+
+    /**
+     * The parts of a type that stands for several kinds: numeric, array-key and the scalars
+     *
+     * @return non-empty-list<Atomic>|null
+     * @psalm-pure
+     */
+    public static function getKindParts(Atomic $type): ?array
+    {
+        $from_docblock = $type->from_docblock;
 
         return match ($type::class) {
             TNumeric::class => [
@@ -217,11 +227,63 @@ final class AtomicParts
     }
 
     /**
+     * The types of a union, with each iterable and callable replaced by the array and the other types it may be. Next
+     * to an array a callable stays whole, so that the offsets of that array are not reported as missing from the
+     * callable.
+     *
+     * @param non-empty-array<string, Atomic> $types
+     * @return non-empty-array<string, Atomic>
+     */
+    public static function splitIterablesAndCallables(array $types, Codebase $codebase): array
+    {
+        $types = self::splitIterables($types, $codebase);
+
+        if (isset($types['array'])) {
+            return $types;
+        }
+
+        $split_types = [];
+
+        foreach ($types as $key => $type) {
+            if (!$type instanceof TCallable) {
+                $split_types[$key] = $type;
+
+                continue;
+            }
+
+            foreach (self::splitCallable($type) as $part) {
+                $split_types[$part->getKey()] = $part;
+            }
+        }
+
+        return $split_types;
+    }
+
+    /**
+     * The string, the array and the object a callable may be
+     *
+     * @return array{TCallableString, Atomic, TCallableObject}
+     */
+    private static function splitCallable(TCallable $type): array
+    {
+        $from_docblock = $type->from_docblock;
+
+        return [
+            new TCallableString($from_docblock),
+            Atomic::create('callable-array', null, [], [], null, null, null, $from_docblock),
+            new TCallableObject(
+                $from_docblock,
+                $type->params !== null || $type->return_type !== null ? $type : null,
+            ),
+        ];
+    }
+
+    /**
      * The array and the Traversable an iterable may be
      *
      * @return non-empty-list<Atomic>
      */
-    private static function splitIterable(TIterable $type, Codebase $codebase): array
+    public static function splitIterable(TIterable $type, Codebase $codebase): array
     {
         $from_docblock = $type->from_docblock;
         $traversable = self::getTraversable($type);

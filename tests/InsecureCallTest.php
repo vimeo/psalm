@@ -35,7 +35,7 @@ final class InsecureCallTest extends TestCase
             'hashAlgorithmTheAnalysisCantTell' => [
                 'code' => '<?php
                     function digest(string $algorithm, string $data): string {
-                        return hash($algorithm, $data);
+                        return (string) hash($algorithm, $data);
                     }',
             ],
             'authenticatedCipher' => [
@@ -84,6 +84,7 @@ final class InsecureCallTest extends TestCase
             ],
             'xmlParsedWithoutLoadingExternalEntities' => [
                 'code' => '<?php
+                    /** @param non-empty-string $xml */
                     function parse(string $xml): void {
                         simplexml_load_string($xml, SimpleXMLElement::class, LIBXML_NONET);
                         (new DOMDocument())->loadXML($xml);

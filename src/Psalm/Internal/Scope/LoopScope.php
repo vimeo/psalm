@@ -18,7 +18,38 @@ use function str_contains;
  */
 final class LoopScope
 {
+    /**
+     * Set on the loop that the calls of a closure capturing variables by reference are analysed as, to the ids of
+     * those variables (array<string, true>): a call that returns or throws ends an iteration, and the next call
+     * starts from there
+     */
+    public const CLOSURE_CALLS_ATTRIBUTE = 'psalmClosureCalls';
+
     public int $iteration_count = 0;
+
+    /**
+     * Whether the iterations are the calls of a closure (see CLOSURE_CALLS_ATTRIBUTE)
+     */
+    public bool $iterations_are_closure_calls = false;
+
+    /**
+     * The variables the closure whose calls are the iterations captures by reference
+     *
+     * @var array<string, true>
+     */
+    public array $closure_by_ref_var_ids = [];
+
+    /**
+     * Where the code that runs before every run of the statements of the loop starts
+     */
+    public ?int $body_start = null;
+
+    /**
+     * The variables a foreach assigns before each iteration
+     *
+     * @var array<string, true>
+     */
+    public array $iteration_var_ids = [];
 
     /**
      * The latest stamps (see Context::$parent_remove_vars) of the variables changed before a `break` or `continue`
@@ -47,6 +78,13 @@ final class LoopScope
      * @var array<string, true>
      */
     public array $condition_always_written_var_ids = [];
+
+    /**
+     * The variables evaluating the condition changes or forgets
+     *
+     * @var array<string, true>
+     */
+    public array $vars_changed_by_condition = [];
 
     /**
      * The variables the loop (and the loops around it) may assign, written to, or pass to a call, as the root of
@@ -167,6 +205,14 @@ final class LoopScope
     public ?array $null_array_offsets_read_at_jumps = null;
 
     /**
+     * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
+     * node) defines held where its last pass started, and the ones only possibly defined there
+     *
+     * @var array<int, array{array<string, Union>, array<string, true>}>
+     */
+    public array $inner_loop_start_vars = [];
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addJump(Context $context): void
@@ -198,6 +244,21 @@ final class LoopScope
     }
 
     /**
+     * What a variable holds where the loop is left by a break, when every break leaves it defined and none runs
+     * a finally on its way out
+     *
+     * @psalm-mutation-free
+     */
+    public function getTypeAtBreaks(string $var_id): ?Union
+    {
+        $type = $this->vars_at_breaks[$var_id] ?? null;
+
+        return $type === null || $this->breaks_through_finally || $type->isNever() || $type->possibly_undefined
+            ? null
+            : $type;
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     public function addContinue(Context $context): void
@@ -208,6 +269,37 @@ final class LoopScope
 
         $this->addParentRemoveVarsAtJump($context);
         $this->vars_at_continues = self::addVarsAtJump($this->vars_at_continues, $context->vars_in_scope);
+    }
+
+    /**
+     * The continues that lead to the next iteration, as Context::releaseKeysReleasedOn() takes them
+     *
+     * @return list<array{array<string, int>, array<string, Union>}>
+     * @psalm-mutation-free
+     */
+    public function getPathsToNextIteration(): array
+    {
+        return $this->vars_at_continues === null
+            ? []
+            : [[$this->parent_remove_vars_at_jumps, $this->vars_at_continues]];
+    }
+
+    /**
+     * The jumps and the end of the body that lead out of the loop, as Context::releaseKeysReleasedOn() takes them
+     *
+     * @return list<array{array<string, int>, array<string, Union>}>
+     * @psalm-mutation-free
+     */
+    public function getPathsOut(Context $continue_context): array
+    {
+        $paths = $this->getPathsToNextIteration();
+        $paths[] = [$continue_context->parent_remove_vars, $continue_context->vars_in_scope];
+
+        if ($this->vars_at_breaks !== null) {
+            $paths[] = [$this->parent_remove_vars_at_jumps, $this->vars_at_breaks];
+        }
+
+        return $paths;
     }
 
     /**
@@ -256,14 +348,5 @@ final class LoopScope
      */
     public function __construct(public Context $loop_context, public Context $loop_parent_context)
     {
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    public function __destruct()
-    {
-        unset($this->loop_context);
-        unset($this->loop_parent_context);
     }
 }

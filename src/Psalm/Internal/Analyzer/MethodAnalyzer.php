@@ -62,17 +62,17 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         SourceAnalyzer $source,
         ?MethodStorage $storage = null,
     ) {
-        $codebase = $source->getCodebase();
-
-        $method_name_lc = strtolower((string) $function->name);
-
-        $source_fqcln = (string) $source->getFQCLN();
-
-        $source_fqcln_lc = strtolower($source_fqcln);
-
-        $method_id = new MethodIdentifier($source_fqcln, $method_name_lc);
-
         if (!$storage) {
+            $codebase = $source->getCodebase();
+
+            $method_name_lc = strtolower((string) $function->name);
+
+            $source_fqcln = (string) $source->getFQCLN();
+
+            $source_fqcln_lc = strtolower($source_fqcln);
+
+            $method_id = new MethodIdentifier($source_fqcln, $method_name_lc);
+
             try {
                 $storage = $codebase->methods->getStorage($method_id);
             } catch (UnexpectedValueException $e) {
@@ -178,6 +178,8 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         MethodIdentifier $method_id,
         bool $with_pseudo = false,
     ): ?int {
+        $method_id = $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo) ?? $method_id;
+
         try {
             $method_storage = $codebase->methods->getStorage($method_id, $with_pseudo);
         } catch (UnexpectedValueException) {
@@ -247,6 +249,8 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
     /**
      * @param  string[]     $suppressed_issues
      * @param  lowercase-string|null  $calling_method_id
+     * @param  CodeLocation|null  $reference_location where the reference to the method is, if not at $code_location,
+     *                                                the location of the issues
      */
     public static function checkMethodExists(
         Codebase $codebase,
@@ -256,13 +260,14 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         ?string $calling_method_id = null,
         bool $with_pseudo = false,
         ?Context $context = null,
+        ?CodeLocation $reference_location = null,
     ): ?bool {
         if ($codebase->methodExists(
             method_id: $method_id,
             calling_method_id: $calling_method_id,
             code_location: !$calling_method_id
                 || $calling_method_id !== strtolower((string) $method_id)
-                ? $code_location
+                ? $reference_location ?? $code_location
                 : null,
             source_file_path: $code_location->file_path,
             with_pseudo: $with_pseudo,
@@ -492,6 +497,7 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
     public static function checkMethodSignatureMustOmitReturnType(
         MethodStorage $method_storage,
         CodeLocation $code_location,
+        ?int $analysis_php_version_id = null,
     ): void {
         if ($method_storage->signature_return_type === null) {
             return;
@@ -502,16 +508,28 @@ final class MethodAnalyzer extends FunctionLikeAnalyzer
         }
 
         $method_name_lc = strtolower($method_storage->cased_name);
-        $methodsOfInterest = ['__clone', '__construct', '__destruct'];
 
-        if (in_array($method_name_lc, $methodsOfInterest, true)) {
-            IssueBuffer::maybeAdd(
-                new MethodSignatureMustOmitReturnType(
-                    'Method ' . $method_storage->cased_name . ' must not declare a return type',
-                    $code_location,
-                ),
-            );
+        if ($method_name_lc === '__clone') {
+            $analysis_php_version_id ??= ProjectAnalyzer::getInstance()->getCodebase()->analysis_php_version_id;
+
+            if ($analysis_php_version_id >= 8_00_00
+                && (
+                    $method_storage->signature_return_type->isVoid()
+                    || ($analysis_php_version_id >= 8_01_00 && $method_storage->signature_return_type->isNever())
+                )
+            ) {
+                return;
+            }
+        } elseif ($method_name_lc !== '__construct' && $method_name_lc !== '__destruct') {
+            return;
         }
+
+        IssueBuffer::maybeAdd(
+            new MethodSignatureMustOmitReturnType(
+                'Method ' . $method_storage->cased_name . ' must not declare a return type',
+                $code_location,
+            ),
+        );
     }
 
     /**

@@ -127,6 +127,28 @@ final class CheckReport
     }
 
     /**
+     * The INFO issues of a report, 0 if it is invalid
+     *
+     * @param string $json the issues, as `psalm --report=report.json` writes them
+     * @psalm-pure
+     */
+    public static function countInfo(string $json): int
+    {
+        /** @var mixed $report */
+        $report = json_decode($json, true);
+        $count = 0;
+
+        /** @var mixed $issue */
+        foreach (is_array($report) ? $report : [] as $issue) {
+            if (is_array($issue) && ($issue['severity'] ?? null) === 'info') {
+                $count++;
+            }
+        }
+
+        return $count;
+    }
+
+    /**
      * @return list<array{rank: int, type: string, file: string, line: int, text: string}>
      * @psalm-pure
      */

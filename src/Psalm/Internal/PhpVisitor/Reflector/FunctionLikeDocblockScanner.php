@@ -21,6 +21,7 @@ use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
 use Psalm\Internal\Codebase\TaintFlowAnnotation;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
@@ -80,6 +81,7 @@ use function explode;
 use function implode;
 use function in_array;
 use function is_string;
+use function ltrim;
 use function preg_match;
 use function preg_quote;
 use function preg_replace;
@@ -160,6 +162,10 @@ final class FunctionLikeDocblockScanner
                     $storage->throw_locations[$exception_fqcln] = $throw_location;
                 }
 
+                if (count($throw_group) === 1) {
+                    $storage->throws_alone[$throw_group[0]] = true;
+                }
+
                 if (count($throw_group) > 1) {
                     foreach ($throw_group as $exception_fqcln) {
                         $storage->throw_intersections[$exception_fqcln][] = array_values(
@@ -227,28 +233,7 @@ final class FunctionLikeDocblockScanner
         $storage->purity_from_templates = $docblock_info->purity_from_templates;
         $storage->cli_only = $docblock_info->cli_only;
 
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_nullable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_nullable_issues = true;
-        }
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_falsable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_falsable_issues = true;
-        }
+        self::addIgnoredReturnIssues($codebase, $docblock_info, $storage, $file_storage);
 
         if ($docblock_info->stub_override && !$is_functionlike_override) {
             throw new InvalidMethodOverrideException(
@@ -281,19 +266,21 @@ final class FunctionLikeDocblockScanner
             $storage->inheritdoc = true;
         }
 
-        $template_types = $classlike_storage && $classlike_storage->template_types
-            ? $classlike_storage->template_types
-            : null;
-
         $function_template_types = $existing_function_template_types;
         $class_template_types = $classlike_storage ? ($classlike_storage->template_types ?: []) : [];
 
         if ($docblock_info->templates) {
-            $function_template_types = self::handleTemplates(
+            // a closure declaring templates still sees those of the function-like it is in, and declares none of
+            // their names; a named function or a method declares its own
+            $outer_template_types = $stmt instanceof PhpParser\Node\Expr\Closure
+                || $stmt instanceof PhpParser\Node\Expr\ArrowFunction
+                ? $existing_function_template_types
+                : [];
+            $function_template_types = array_merge($outer_template_types, self::handleTemplates(
                 $storage,
                 $docblock_info,
                 $aliases,
-                $template_types,
+                $outer_template_types + $class_template_types,
                 $type_aliases,
                 $file_scanner,
                 $stmt,
@@ -301,7 +288,7 @@ final class FunctionLikeDocblockScanner
                 $codebase,
                 $file_storage,
                 $classlike_storage,
-            );
+            ));
 
             foreach ($docblock_info->purity_templates as $purity_template) {
                 foreach ($storage->template_types[$purity_template] ?? [] as $bound) {
@@ -540,7 +527,7 @@ final class FunctionLikeDocblockScanner
                 $file_storage->scan_issues,
             );
             if ($t !== null) {
-                $storage->removed_taints |= $t;
+                $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
             }
         }
         $invalid_annotations = [
@@ -584,11 +571,23 @@ final class FunctionLikeDocblockScanner
         }
 
         $has_this = $storage instanceof MethodStorage && !$storage->is_static;
+        $write_targets = [];
         foreach ($docblock_info->flows as $flow) {
             $invalid_flow = self::getInvalidFlow($flow, $param_names, $has_this);
             if ($invalid_flow !== null) {
                 $invalid_annotations[] = $invalid_flow;
+                continue;
             }
+
+            $parsed_flow = TaintFlowAnnotation::parse($flow);
+            if (!is_string($parsed_flow) && $parsed_flow->kind === TaintFlowAnnotation::PROPERTY_WRITE) {
+                $write_targets[$parsed_flow->into_return ? 'return' : 'this'] = true;
+            }
+        }
+
+        // the writes of a method set either the object or the copy of it the method returns
+        if (count($write_targets) > 1) {
+            $invalid_annotations[] = '@psalm-flow sets properties of both $this and the copy of it returned';
         }
 
         foreach ($invalid_annotations as $invalid_annotation) {
@@ -743,6 +742,8 @@ final class FunctionLikeDocblockScanner
         ) {
             $storage->specialize_call = true;
         }
+
+        $storage->returns_fresh = $docblock_info->returns_fresh;
     }
 
     /**
@@ -870,7 +871,7 @@ final class FunctionLikeDocblockScanner
      * @param  array<string, TypeAlias>|null   $type_aliases
      * @param  array<string, non-empty-array<string, Union>> $function_template_types
      * @return array{
-     *     array<int, array{0: string, 1: int, 2?: string}>,
+     *     array<int, array{0: string, 1: int, 2?: string, 3?: string}>,
      *     array<string, non-empty-array<string, Union>>
      * }
      */
@@ -900,8 +901,12 @@ final class FunctionLikeDocblockScanner
         foreach ($fixed_type_tokens as $i => $type_token) {
             $token_body = $type_token[0];
 
-            // the name of a parameter of a callable type is not a reference to a parameter of the function
-            if ($token_body[0] === '$' && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)) {
+            // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
+            // the function
+            if ($token_body[0] === '$'
+                && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
+                && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
+            ) {
                 foreach ($storage->params as $j => $param_storage) {
                     if ('$' . $param_storage->name === $token_body) {
                         if (!isset($param_type_mapping[$token_body])) {
@@ -1011,10 +1016,6 @@ final class FunctionLikeDocblockScanner
             $is_strict_equality = true;
             $assertion_type = substr($assertion_type, 1);
         }
-
-        $class_template_types = !$stmt instanceof PhpParser\Node\Stmt\ClassMethod || !$stmt->isStatic()
-            ? $class_template_types
-            : [];
 
         if ($assertion_type === 'array-key-exists') {
             return [$is_negation ? new ArrayKeyDoesNotExist() : new ArrayKeyExists()];
@@ -1137,10 +1138,6 @@ final class FunctionLikeDocblockScanner
         $cased_method_id = $base . $storage->cased_name;
 
         $unused_docblock_params = [];
-
-        $class_template_types = !$function instanceof PhpParser\Node\Stmt\ClassMethod || !$function->isStatic()
-            ? $class_template_types
-            : [];
 
         foreach ($docblock_params as $docblock_param) {
             $param_name = $docblock_param['name'];
@@ -1296,7 +1293,10 @@ final class FunctionLikeDocblockScanner
                 $storage_param->description = $docblock_param['description'];
             }
 
-            if (!$storage_param->type || $storage_param->type->hasMixed() || $storage->template_types) {
+            if (!$storage_param->type
+                || $storage_param->type->hasMixed()
+                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+            ) {
                 if ($existing_param_type_nullable
                     && !$new_param_type->isNullable()
                     && !$new_param_type->hasTemplate()
@@ -1447,6 +1447,15 @@ final class FunctionLikeDocblockScanner
                 if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
+
+                // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
+                $storage->this_member_return_type = $docblock_return_type !== '$this'
+                    && !$fake_method
+                    && !$storage->is_static
+                    && str_contains($docblock_return_type, '$this')
+                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                        ? $docblock_return_type
+                        : null;
             }
 
             if ($storage->signature_return_type) {
@@ -1526,27 +1535,7 @@ final class FunctionLikeDocblockScanner
             );
         }
 
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_nullable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_nullable_issues = true;
-        }
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_falsable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_falsable_issues = true;
-        }
+        self::addIgnoredReturnIssues($codebase, $docblock_info, $storage, $file_storage);
 
         if ($stmt->returnsByRef() && $storage->return_type) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
@@ -1554,6 +1543,47 @@ final class FunctionLikeDocblockScanner
         }
 
         $storage->return_type_description = $docblock_info->return_type_description;
+    }
+
+    /**
+     * Applies `@psalm-ignore-nullable-return` and `@psalm-ignore-falsable-return`
+     */
+    private static function addIgnoredReturnIssues(
+        Codebase $codebase,
+        FunctionDocblockComment $docblock_info,
+        FunctionLikeStorage $storage,
+        FileStorage $file_storage,
+    ): void {
+        if ($storage->return_type === null) {
+            return;
+        }
+
+        $ignored_issues = [];
+
+        // we make sure we only add ignore flag for internal stubs if the config is set to true
+        if ($docblock_info->ignore_nullable_return
+            && ($codebase->config->ignore_internal_nullable_issues
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+        ) {
+            $ignored_issues['ignore_nullable_issues'] = true;
+        }
+
+        if ($docblock_info->ignore_falsable_return
+            && ($codebase->config->ignore_internal_falsable_issues
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+        ) {
+            $ignored_issues['ignore_falsable_issues'] = true;
+        }
+
+        // a copy: a stubbed method or a property hook may share this instance with other declarations
+        $return_type = $storage->return_type->setProperties($ignored_issues);
+
+        // the same instance tells that no docblock declares the return type
+        if ($storage->signature_return_type === $storage->return_type) {
+            $storage->signature_return_type = $return_type;
+        }
+
+        $storage->return_type = $return_type;
     }
 
     /**
@@ -1747,6 +1777,28 @@ final class FunctionLikeDocblockScanner
 
             if ($conditional !== null) {
                 $storage->conditionally_removed_taints[] = $conditional;
+            }
+        }
+
+        foreach ($docblock_info->conditional_taint_sources as $source) {
+            $conditional = self::parseTaintConditional(
+                $codebase,
+                $stmt,
+                $aliases,
+                $source,
+                'The taint of a source',
+                $function_template_types,
+                $class_template_types,
+                $type_aliases,
+                $storage,
+                $classlike_storage,
+                $cased_function_id,
+                $file_storage,
+                $file_scanner,
+            );
+
+            if ($conditional !== null) {
+                $storage->conditional_taint_sources[] = $conditional;
             }
         }
 
@@ -2359,6 +2411,14 @@ final class FunctionLikeDocblockScanner
             }
         }
 
+        $storage->template_types = self::boundTemplatesBySignature(
+            $storage->template_types,
+            $storage->params,
+            $storage->signature_return_type,
+            $docblock_info,
+            'fn-' . strtolower($cased_function_id),
+        );
+
         // a bound read another template before that template's own bound was final
         for ($pass = count($dependent_bounds); $pass > 0; $pass--) {
             $settled = true;
@@ -2419,6 +2479,84 @@ final class FunctionLikeDocblockScanner
         $storage->docblock_issues = [...$storage->docblock_issues, ...$default_issues];
 
         return array_merge($template_types ?: [], $storage->template_types);
+    }
+
+    /**
+     * A template without bound nor default can only hold values of the native type of the parameters it types,
+     * when it types them alone and they share one native type, and a value it returns has the native return type
+     *
+     * @psalm-capabilities read-props
+     * @param array<string, non-empty-array<string, Union>> $template_types
+     * @param list<FunctionLikeParameter> $params
+     * @return array<string, non-empty-array<string, Union>>
+     */
+    private static function boundTemplatesBySignature(
+        array $template_types,
+        array $params,
+        ?Union $signature_return_type,
+        FunctionDocblockComment $docblock_info,
+        string $defining_id,
+    ): array {
+        $signature_params = [];
+
+        foreach ($params as $param) {
+            $signature_params[$param->name] = $param;
+        }
+
+        $return_bound = $docblock_info->return_type !== null
+            && $signature_return_type !== null
+            && !$signature_return_type->by_ref
+            && !$signature_return_type->isVoid()
+            && !$signature_return_type->isNever()
+            && !$signature_return_type->isMixed()
+            // the class `static` stands for depends on the call
+            && !$signature_return_type->hasStaticObject()
+            ? $signature_return_type
+            : null;
+
+        foreach ($template_types as $template_name => $bounds) {
+            if (!isset($bounds[$defining_id])
+                || !$bounds[$defining_id]->isVanillaMixed()
+                || isset($docblock_info->template_defaults[$template_name])
+            ) {
+                continue;
+            }
+
+            $template_regex = '/(?<![\w\\\\$-])' . preg_quote($template_name, '/') . '(?![\w\\\\-])/';
+            $bound = null;
+
+            foreach ($docblock_info->params as $docblock_param) {
+                if (!preg_match($template_regex, $docblock_param['type'])) {
+                    continue;
+                }
+
+                $param = $signature_params[ltrim($docblock_param['name'], '.$')] ?? null;
+
+                if (trim($docblock_param['type']) !== $template_name
+                    || $param === null
+                    || $param->signature_type === null
+                    || ($bound !== null && $bound->getId() !== $param->signature_type->getId())
+                ) {
+                    $bound = null;
+                    break;
+                }
+
+                $bound = $param->signature_type;
+            }
+
+            if ($bound === null
+                && $return_bound !== null
+                && trim((string) $docblock_info->return_type) === $template_name
+            ) {
+                $bound = $return_bound;
+            }
+
+            if ($bound !== null && !$bound->isMixed()) {
+                $template_types[$template_name][$defining_id] = $bound;
+            }
+        }
+
+        return $template_types;
     }
 
     private static function handleUnexpectedTags(

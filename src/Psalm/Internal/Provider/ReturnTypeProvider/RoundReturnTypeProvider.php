@@ -13,6 +13,7 @@ use function array_slice;
 use function count;
 use function round;
 
+use const PHP_ROUND_HALF_ODD;
 use const PHP_ROUND_HALF_UP;
 
 /**
@@ -63,11 +64,16 @@ final class RoundReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             if ($offset === 1) {
                 $precision_val = $type->getSingleIntLiteral()->value;
             } else {
-                /** @var positive-int|0 $mode_val */
                 $mode_val = $type->getSingleIntLiteral()->value;
+
+                // PHP 8.4+ throws on any other mode, older versions accept it
+                if ($mode_val < PHP_ROUND_HALF_UP || $mode_val > PHP_ROUND_HALF_ODD) {
+                    return $float;
+                }
             }
         }
 
+        /** @var positive-int $mode_val */
         return new Type\Union([new Type\Atomic\TLiteralFloat(round($num_type->value, $precision_val, $mode_val))]);
     }
 }

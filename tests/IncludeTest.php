@@ -279,6 +279,23 @@ final class IncludeTest extends TestCase
                 ],
                 'hoist_constants' => false,
             ],
+            'hoistedConstantUsedBeforeItsDeclaration' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        class B {
+                            const C = A;
+                        }
+
+                        echo A;
+                        new B;
+
+                        const A = 5;',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'hoist_constants' => true,
+            ],
             'includedCodeCheckingThisDoesNotChangeIt' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
@@ -651,7 +668,7 @@ final class IncludeTest extends TestCase
                         }
 
                         namespace Other {
-                            /** @psalm-check-type-exact $size = int<1, max> */
+                            /** @psalm-check-type-exact $size = 4|8 */
                             $size = PHP_INT_SIZE;
                         }',
                 ],
@@ -1257,6 +1274,25 @@ final class IncludeTest extends TestCase
                 ],
                 'error_message' => 'EmptyArrayAccess',
             ],
+            'includedFileUnsetsAPropertyTheConstructorAssignedFirst' => [
+                'files' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php' => '<?php
+                        final class A {
+                            private int $p;
+
+                            public function __construct() {
+                                $this->p = 1;
+                                require __DIR__ . "/file2.php";
+                            }
+                        }',
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file2.php' => '<?php
+                        unset($this->p);',
+                ],
+                'files_to_check' => [
+                    (string) getcwd() . DIRECTORY_SEPARATOR . 'file1.php',
+                ],
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'requireGuardedByFileExistsOfAnotherFile' => [
                 'files' => [
                     (string) getcwd() . DIRECTORY_SEPARATOR . 'a' . DIRECTORY_SEPARATOR . 'script.php' => '<?php
@@ -1641,6 +1677,61 @@ final class IncludeTest extends TestCase
 
         $this->assertSame(
             [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($main),
+            ),
+        );
+    }
+
+    public function testVariablesTheIncludedCodeMayReadAreUsed(): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->reportUnusedVariables();
+        $codebase->config->throw_exception = false;
+
+        $main = (string) getcwd() . DIRECTORY_SEPARATOR . 'main.php';
+        $template = (string) getcwd() . DIRECTORY_SEPARATOR . 'template.php';
+        $namespaced_template = (string) getcwd() . DIRECTORY_SEPARATOR . 'namespaced_template.php';
+
+        $this->addFile($main, '<?php
+            function render(string $title, array $items): void {
+                $unused = 1;
+                require __DIR__ . "/template.php";
+            }
+
+            function renderNamespaced(string $label): void {
+                require __DIR__ . "/namespaced_template.php";
+            }
+
+            function renderAnything(string $path, int $page): void {
+                /** @psalm-suppress UnresolvableInclude */
+                require $path;
+            }
+
+            function renderMissing(int $page): void {
+                /** @psalm-suppress MissingFile */
+                require __DIR__ . "/missing.php";
+            }');
+        $this->addFile($template, '<?php
+            echo $title;');
+        $this->addFile($namespaced_template, '<?php
+            namespace Templates;
+
+            echo $label;');
+
+        $codebase->scanner->addFilesToShallowScan([$template => $template, $namespaced_template => $namespaced_template]);
+        $codebase->addFilesToAnalyze([$main => $main]);
+        $codebase->scanFiles();
+
+        $file_analyzer = new FileAnalyzer($this->project_analyzer, $main, $codebase->config->shortenFileName($main));
+        $file_analyzer->analyze();
+
+        $this->assertSame(
+            [
+                'UnusedVariable: $unused is never referenced or the value is not used',
+                'UnusedParam: Param items is never referenced in this method',
+            ],
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
                 IssueBuffer::getIssuesDataForFile($main),
@@ -2292,6 +2383,23 @@ final class IncludeTest extends TestCase
                 require __DIR__ . "/New.php";
             }',
             'required_files' => ['Old.php' => $base, 'New.php' => $base],
+        ];
+
+        yield 'a bootstrap returning the file it requires per PHP version' => [
+            'require' => 'require __DIR__ . "/bootstrap.php";',
+            'required_files' => [
+                'bootstrap.php' => '<?php
+                    if (\PHP_VERSION_ID >= 80000) {
+                        return require __DIR__ . "/New.php";
+                    }
+
+                    return require __DIR__ . "/Old.php";',
+                'Old.php' => $base,
+                // not required at the analysed PHP version 7.4
+                'New.php' => '<?php
+                    namespace Lib;
+                    class Base {}',
+            ],
         ];
 
         yield 'one file' => [

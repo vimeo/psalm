@@ -46,7 +46,10 @@ function f(?Foo $x): void {
   e.g. "Self-analysis no longer hangs in taint resolution." Numbers only if they *are* the
   fix ("cuts self-analysis memory from 20 GB to 3 GB").
 - Keep closing keywords for issues the PR fixes (`Fixes #1234`) on their own last line,
-  so GitHub links and closes them.
+  so GitHub links and closes them. Use `Fixes` only when every snippet of the issue is
+  fixed on the head; otherwise `Refs #1234`.
+- The title becomes the merge commit message. After merging master or narrowing the PR,
+  re-check the title and the Before block against current master.
 - Leave out: background and motivation, design notes, "stacked on / combines / merged
   #…", measurements that aren't the point, review follow-ups, checklists, test lists,
   changelog prose, and any AI attribution.

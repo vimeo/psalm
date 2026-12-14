@@ -10,6 +10,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\LanguageServer\ClientConfiguration;
 use Psalm\Internal\LanguageServer\LanguageServer;
@@ -30,18 +31,25 @@ use Psalm\Tests\Config\Plugin\ReportabilityExpandingHook;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\LanguageServer\MockProtocolStream;
 use Psalm\Tests\Progress\EchoProgress;
-use Psalm\Tests\TestConfig;
 use Psalm\Type\Union;
 
 use function array_map;
+use function file_put_contents;
 use function get_class;
 use function getcwd;
+use function ksort;
 use function microtime;
+use function mkdir;
 use function ob_end_clean;
 use function ob_get_clean;
 use function ob_start;
 use function realpath;
+use function rmdir;
+use function sort;
 use function str_replace;
+use function sys_get_temp_dir;
+use function uniqid;
+use function unlink;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -254,6 +262,197 @@ final class Bat
 
         $this->assertTrue($this->project_analyzer->getCodebase()->diff_run);
         $this->assertTrue(self::isSeenByScanHook($this->project_analyzer, 'Vimeo\Test\DummyProject\Bat'));
+    }
+
+    #[DataProvider('provideTaintAnalysisEntryPoints')]
+    public function testTaintKeepsPublicMethodsReportableAcrossCliCalls(bool $explicit_paths): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $entry = $root . DIRECTORY_SEPARATOR . 'CliEntry.php';
+        $reporter = $root . DIRECTORY_SEPARATOR . 'CliReporter.php';
+        $this->file_provider->registerFile($entry, <<<'PHP'
+            <?php
+            namespace App;
+
+            final class Command {
+                /** @psalm-cli-only */
+                public static function run(): void {
+                    Reporter::summary();
+                    Reporter::shared();
+                    Reporter::deferred();
+                    Reporter::polymorphic();
+                    Reporter::exported();
+                }
+            }
+
+            /** @psalm-cli-only */
+            function command(): void {
+                (new Reporter())->inline();
+                Reporter::create()->factory();
+            }
+
+            Reporter::shared();
+            Reporter::dispatch();
+            $callback = Reporter::deferred(...);
+            $callback();
+            PHP);
+        $this->file_provider->registerFile($reporter, <<<'PHP'
+            <?php
+            namespace App;
+
+            abstract class BaseReporter {
+                public static function dispatch(): void { static::polymorphic(); }
+                abstract public static function polymorphic(): void;
+            }
+
+            final class Reporter extends BaseReporter {
+                /** @psalm-cli-only */
+                public static function summary(): void { self::printSummary(); }
+                private static function printSummary(): void { echo (string) $_GET['cli']; }
+                public function inline(): void { echo (string) $_GET['inline']; }
+                public static function create(): static { return new static(); }
+                public function factory(): void { echo (string) $_GET['factory']; }
+                public static function shared(): void { self::printShared(); }
+                private static function printShared(): void { echo (string) $_GET['shared']; }
+                public static function deferred(): void { echo (string) $_GET['deferred']; }
+                public static function polymorphic(): void { echo (string) $_GET['override']; }
+                /** @psalm-api */
+                public static function exported(): void { echo (string) $_GET['external']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        if ($explicit_paths) {
+            $project_analyzer->checkPaths([$entry, $reporter]);
+        } else {
+            $project_analyzer->check($root);
+        }
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($reporter) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        sort($tainted_lines);
+        self::assertSame([13, 15, 17, 18, 19, 21], $tainted_lines);
+    }
+
+    #[DataProvider('provideTaintAnalysisEntryPoints')]
+    public function testTaintFindsPrivateHelpersOfCliOnlyInstances(bool $explicit_paths): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $importer = $root . DIRECTORY_SEPARATOR . 'CliImporter.php';
+        $this->file_provider->registerFile($importer, <<<'PHP'
+            <?php
+            namespace App;
+
+            /** @psalm-cli-only-instances */
+            final class Importer {
+                public function __construct() {
+                    if (PHP_SAPI !== 'cli') {
+                        throw new \LogicException('Run it from the command line');
+                    }
+                }
+
+                public function __wakeup(): void {
+                    if (PHP_SAPI !== 'cli') {
+                        throw new \LogicException('Run it from the command line');
+                    }
+                }
+
+                public function run(): void { self::show(); }
+
+                private static function show(): void { echo (string) $_GET['file']; }
+            }
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        if ($explicit_paths) {
+            $project_analyzer->checkPaths([$importer]);
+        } else {
+            $project_analyzer->check($root);
+        }
+
+        $issue_types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($importer) as $issue) {
+            $issue_types[] = $issue->type;
+        }
+        self::assertNotContains('TaintedHtml', $issue_types);
+    }
+
+    public function testTaintOfCliOnlyCodeRecordsOnlyTheUsesOfPrivateMethods(): void
+    {
+        $root = (string) realpath(__DIR__ . '/fixtures/DummyProject');
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            '<psalm><projectFiles><directory name="tests/fixtures/DummyProject" /></projectFiles></psalm>',
+        );
+        $config->setIncludeCollector(new IncludeCollector());
+        $reporter = $root . DIRECTORY_SEPARATOR . 'CliReporter.php';
+        $this->file_provider->registerFile($reporter, <<<'PHP'
+            <?php
+            namespace App;
+
+            final class Reporter {
+                /** @psalm-cli-only */
+                public static function summary(): void { self::printSummary(); }
+                private static function printSummary(): void { echo (string) $_GET['cli']; }
+                public static function shared(): void { self::summary(); self::printShared(); }
+                private static function printShared(): void { echo (string) $_GET['shared']; }
+            }
+
+            Reporter::shared();
+            PHP);
+
+        $project_analyzer = new ProjectAnalyzer($config, $this->getInMemoryProviders($config), new ReportOptions());
+        $project_analyzer->trackTaintedInputs();
+        $project_analyzer->check($root);
+
+        $tainted_lines = [];
+        foreach (IssueBuffer::getIssuesDataForFile($reporter) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $tainted_lines[] = $issue->line_from;
+            }
+        }
+        self::assertSame([9], $tainted_lines);
+
+        $graph = $project_analyzer->getCodebase()->code_use_graph;
+        self::assertSame([], $graph->getReferencingNodes(CodeUseGraph::functionLikeNode('app\\reporter::summary')));
+        self::assertSame([], $graph->getReferencingNodes(CodeUseGraph::functionLikeNode('app\\reporter::shared')));
+        $print_summary_references = $graph->getReferencingNodes(
+            CodeUseGraph::functionLikeNode('app\\reporter::printsummary'),
+        );
+        ksort($print_summary_references);
+        self::assertSame(
+            [
+                CodeUseGraph::functionLikeNode('app\\reporter::summary') => true,
+                CodeUseGraph::functionLikeReturnNode('app\\reporter::printsummary') => true,
+            ],
+            $print_summary_references,
+        );
+    }
+
+    /**
+     * @return iterable<string, list{bool}>
+     * @psalm-pure
+     */
+    public static function provideTaintAnalysisEntryPoints(): iterable
+    {
+        yield 'project' => [false];
+        yield 'explicit paths' => [true];
     }
 
     public function testCheckFileReportsIssueWithoutInitialisedProjectFiles(): void
@@ -585,6 +784,54 @@ function checkDirRegression(): int
             . "examples/plugins/StringChecker.php\n\nScanning files",
             $output,
         );
+    }
+
+    public function testCheckListsOnlyUnknownRequiredExtensionsAsUnsupported(): void
+    {
+        $directory = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-extensions-', true);
+        mkdir($directory);
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'composer.json', '{
+            "require": {
+                "php": "^8.1",
+                "ext-bz2": "*",
+                "ext-fileinfo": "*",
+                "ext-foo": "*",
+                "ext-mbstring": "*",
+                "ext-mysqlnd": "*",
+                "ext-odbc": "*",
+                "ext-opcache": "*",
+                "ext-pdo_oci": "*",
+                "ext-PDO_SQLite": "*",
+                "ext-redis": "*",
+                "ext-zend-opcache": "*"
+            }
+        }');
+        file_put_contents($directory . DIRECTORY_SEPARATOR . 'a.php', '<?php');
+
+        try {
+            $config = Config::loadFromXML(
+                $directory,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+            $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+            $this->project_analyzer->setPhpVersion('8.1', 'tests');
+            $this->project_analyzer->progress = new EchoProgress();
+
+            ob_start();
+            $this->project_analyzer->check($directory);
+            $output = str_replace("\r\n", "\n", (string) ob_get_clean());
+        } finally {
+            unlink($directory . DIRECTORY_SEPARATOR . 'a.php');
+            unlink($directory . DIRECTORY_SEPARATOR . 'composer.json');
+            rmdir($directory);
+        }
+
+        $this->assertStringContainsString("\nEnabled extensions: redis\nUnsupported extensions: foo\n", $output);
     }
 
     #[DataProvider('entryPointProvider')]
