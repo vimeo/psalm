@@ -146,6 +146,9 @@ final class TryAnalyzer
             [],
         );
 
+        // the code after the try is only reached through a catch
+        $try_block_never_completes = !in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true);
+
         $newly_assigned_var_ids = $context->assigned_var_ids;
 
         $context->assigned_var_ids = array_merge(
@@ -559,10 +562,10 @@ final class TryAnalyzer
 
                 // when the try block always ends, the first catch that goes on gives the variables, and the other
                 // ones are combined with it
-                $is_first_continuing_catch = $try_block_control_actions === [ScopeAnalyzer::ACTION_END]
+                $is_first_continuing_catch = $try_block_never_completes
                     && !$has_continuing_catch;
 
-                if ($try_block_control_actions === [ScopeAnalyzer::ACTION_END] && $has_continuing_catch) {
+                if ($try_block_never_completes && $has_continuing_catch) {
                     foreach ($context->vars_in_scope as $var_id => $type) {
                         if (!isset($catch_context->vars_in_scope[$var_id])) {
                             $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
@@ -575,7 +578,7 @@ final class TryAnalyzer
                 foreach ($catch_context->vars_in_scope as $var_id => $type) {
                     if ($is_first_continuing_catch) {
                         $context->vars_in_scope[$var_id] = $type;
-                    } elseif ($try_block_control_actions === [ScopeAnalyzer::ACTION_END]) {
+                    } elseif ($try_block_never_completes) {
                         $context->vars_in_scope[$var_id] = isset($context->vars_in_scope[$var_id])
                             ? Type::combineUnionTypes($context->vars_in_scope[$var_id], $type)
                             : $type->setPossiblyUndefined(true, true);

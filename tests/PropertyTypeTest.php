@@ -10803,6 +10803,23 @@ final class PropertyTypeTest extends TestCase
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
             ],
+            'possiblyBadFetchOnObjectShapeUnionUnnamedProperty' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): void {
+                        echo (string) $cur->current;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'unnamedPropertyOnObjectShapeInUnionGivesMixed' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): string {
+                        return $cur->current;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['PossiblyInvalidPropertyFetch'],
+            ],
             'possiblyBadFetchOnMixedOrFalse' => [
                 'code' => '<?php
                     function fetch(mixed $user, bool $forbidden): void {
