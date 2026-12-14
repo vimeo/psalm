@@ -578,6 +578,8 @@ final class Scanner
 
             // the workers forget these (InitScannerTask), so the merge has to keep them over a later declaration
             $earlier_classlike_storages = ClassLikeStorageProvider::getAll();
+            $earlier_file_storages = FileStorageProvider::getAll();
+            $earlier_new_file_storages = $this->file_storage_provider->getNew();
 
             // Run scanning one file at a time, splitting the set of
             // files up among a given number of child processes.
@@ -649,7 +651,14 @@ final class Scanner
                 Perf\Collector::mergeDone();
             }
 
-            unset($pool, $pool_data);
+            $this->file_storage_provider->orderScanned(
+                $earlier_file_storages,
+                $earlier_new_file_storages,
+                $files_to_scan,
+            );
+            Perf\Collector::mergeDone();
+
+            unset($pool, $pool_data, $earlier_file_storages, $earlier_new_file_storages);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
@@ -910,6 +919,10 @@ final class Scanner
 
             foreach ($file_storage->classlike_aliases as $aliased_name => $unaliased_name) {
                 $this->codebase->classlikes->addClassAlias($unaliased_name, $aliased_name);
+            }
+
+            foreach ($file_storage->never_declared_classlikes as $fq_classlike_name_lc => $_) {
+                $this->codebase->classlikes->addNeverDeclaredClassLike($fq_classlike_name_lc);
             }
         }
     }
