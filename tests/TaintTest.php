@@ -10632,6 +10632,14 @@ final class TaintTest extends TestCase
 
                     f(["a" => (string) $_GET["a"]]);',
             ],
+            'intvalOfUnpackedNestedArrayDoesNotReturnElementTaints' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [[(string) $_GET["seconds"]]]));',
+            ],
+            'intvalOfUnpackedArrayDoesNotInheritBaseTaint' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [1, (int) $_GET["base"]]));',
+            ],
             'nosqlFilterEscapedByStringCast' => [
                 'code' => '<?php
                     function getUser(): MongoDB\Driver\Query {
@@ -37465,6 +37473,32 @@ final class TaintTest extends TestCase
                     sleep($toInt((string) $_GET["seconds"]));',
                 'error_message' => 'TaintedSleep',
                 'php_version' => '8.1',
+            ],
+            'sleepSurvivesIntvalInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [(string) $_GET["seconds"]]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesIntvalOfAnUnpackedArray' => [
+                'code' => '<?php // --taint-analysis
+                    $args = [];
+                    foreach ([0, 1] as $_) {
+                        $args[] = (string) $_GET["seconds"];
+                    }
+                    sleep(intval(...$args));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesIntvalOfAnUnpackedMixedItem' => [
+                'code' => '<?php // --taint-analysis
+                    /** @var mixed */
+                    $seconds = $_GET["seconds"];
+                    sleep(call_user_func_array("intval", [$seconds]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'taintThroughMbStrSplitInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    echo call_user_func_array("mb_str_split", [(string) $_GET["text"]])[1];',
+                'error_message' => 'TaintedHtml',
             ],
             'sleepSurvivesNumericNarrowing' => [
                 'code' => '<?php
