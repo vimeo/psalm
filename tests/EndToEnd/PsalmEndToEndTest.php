@@ -1620,7 +1620,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         assert($psalmXmlContent !== false);
         $count = 0;
         $psalmXmlContent = (string) preg_replace('/resolveFromConfigFile="true"/', 'resolveFromConfigFile="false"', $psalmXmlContent, -1, $count);
-        $this->assertEquals(1, $count);
+        $this->assertSame(1, $count);
 
         file_put_contents(self::$tmpDir . '/src/psalm.xml', $psalmXmlContent);
 
