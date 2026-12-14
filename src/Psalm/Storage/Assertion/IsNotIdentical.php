@@ -19,8 +19,7 @@ final class IsNotIdentical extends Assertion
     /**
      * @param ?string $comparand what the value is compared with, when its type has more than one value
      * @param bool $of_operands the assertion is on an operand of `$a !== $b`: it says nothing where the operands
-     *  differ, and where they don't, the operand has the type. The same goes for a value that is not of an unknown
-     *  type argument within the type (`Handler<covariant Node>`).
+     *  differ, and where they don't, the operand has the type
      */
     public function __construct(
         public readonly Atomic $type,

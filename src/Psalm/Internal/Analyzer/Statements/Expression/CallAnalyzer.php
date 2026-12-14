@@ -97,6 +97,7 @@ use UnexpectedValueException;
 
 use function array_any;
 use function array_count_values;
+use function array_diff_key;
 use function array_filter;
 use function array_key_first;
 use function array_keys;
@@ -1531,8 +1532,8 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The assertions made by every possible target of a call: one that only some of the targets make with an unknown
-     * type argument says no more than they do (see compareWithUnknownTypeArguments())
+     * The assertions made by every possible target of a call, each as the target that says the least makes it: `=T`
+     * or the `T` of a `Handler<*>` says less than `T`
      *
      * @param non-empty-list<array<int, Possibilities>> $targets_assertions
      * @return list<Possibilities>
@@ -1562,10 +1563,7 @@ abstract class CallAnalyzer
 
                 foreach ($possibilities->rule as $offset => $rule) {
                     $other_rule = $other_possibilities->rule[$offset] ?? $rule;
-                    $rules[] = ($other_rule instanceof IsIdentical || $other_rule instanceof IsNotIdentical)
-                        && $other_rule->of_operands
-                        ? $other_rule
-                        : $rule;
+                    $rules[] = $other_rule->hasEquality() && !self::isOfUnknownType($rule) ? $other_rule : $rule;
                 }
 
                 $still_common[] = new Possibilities($possibilities->var_id, $rules);
@@ -1584,12 +1582,20 @@ abstract class CallAnalyzer
     {
         return $possibilities->var_id . ':' . implode('|', array_map(
             static fn(Assertion $rule): string => (string) match (true) {
-                $rule instanceof IsIdentical && $rule->of_operands => new IsType($rule->type),
-                $rule instanceof IsNotIdentical && $rule->of_operands => new IsNotType($rule->type),
+                $rule instanceof IsType, $rule instanceof IsIdentical => new IsType($rule->type),
+                $rule instanceof IsNotType, $rule instanceof IsNotIdentical => new IsNotType($rule->type),
                 default => $rule,
             },
             $possibilities->rule,
         ));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isOfUnknownType(Assertion $rule): bool
+    {
+        return ($rule instanceof IsType || $rule instanceof IsNotType) && $rule->comparand !== null;
     }
 
     /**
@@ -1784,21 +1790,26 @@ abstract class CallAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $assertions_resolver = new AssertionsFromInheritanceResolver($codebase);
 
-        $assertions = self::compareWithUnknownTypeArguments(
-            $assertions_resolver->resolve($method_storage, $class_storage),
-            $template_result,
-            $stmt,
-        );
-        $if_true_assertions = self::compareWithUnknownTypeArguments(
-            $assertions_resolver->resolveIfTrue($method_storage, $class_storage),
-            $template_result,
-            $stmt,
-        );
-        $if_false_assertions = self::compareWithUnknownTypeArguments(
-            $assertions_resolver->resolveIfFalse($method_storage, $class_storage),
-            $template_result,
-            $stmt,
-        );
+        $assertions = $assertions_resolver->resolve($method_storage, $class_storage);
+        $if_true_assertions = $assertions_resolver->resolveIfTrue($method_storage, $class_storage);
+        $if_false_assertions = $assertions_resolver->resolveIfFalse($method_storage, $class_storage);
+
+        if ($template_result->star_bindings !== []) {
+            // two calls don't check the same type: their assertions are not each other's negation
+            $call_id = (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
+
+            [$assertions, $if_true_assertions, $if_false_assertions] = array_map(
+                /** @param array<int, Possibilities> $kind_assertions */
+                static fn(array $kind_assertions): array => self::markUnknownTypeArguments(
+                    $kind_assertions,
+                    $template_result,
+                    $class_storage,
+                    $codebase,
+                    $call_id,
+                ),
+                [$assertions, $if_true_assertions, $if_false_assertions],
+            );
+        }
 
         if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
             return;
@@ -1874,39 +1885,46 @@ abstract class CallAnalyzer
     }
 
     /**
-     * The assertions with those on a template that the receiver binds to an unknown type argument (`Handler<*>`,
-     * `Handler<covariant Node>`) made comparisons with some value of the bound that replaces the template: a value of
-     * the unknown type is of the bound, but one that is not of it may still be
+     * The assertions with the types naming a template that the receiver binds to an unknown type argument
+     * (`Handler<*>`, `Handler<covariant Node>`) marked as such: the bound that replaces the template holds for a value
+     * of the unknown type, but not being of that type doesn't exclude the bound.
+     *
+     * The object the method is called on, and what it declares with the same template, are of the same unknown type,
+     * so that the negation holds for them: a `T|null` property that is not a `T` is null.
      *
      * @param array<int, Possibilities> $assertions
      * @return array<int, Possibilities>
      * @psalm-capabilities read-props
      */
-    private static function compareWithUnknownTypeArguments(
+    private static function markUnknownTypeArguments(
         array $assertions,
         TemplateResult $template_result,
-        PhpParser\Node\Expr $stmt,
+        ClassLikeStorage $class_storage,
+        Codebase $codebase,
+        string $call_id,
     ): array {
-        if ($template_result->star_bindings === []) {
-            return $assertions;
-        }
-
-        $comparand = '*' . (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
-
         foreach ($assertions as $offset => $possibilities) {
+            if ($possibilities->var_id === '$this') {
+                continue;
+            }
+
+            $member_type = self::getAssertedMemberType($possibilities->var_id, $class_storage, $codebase);
+            $member_templates = $member_type !== null ? $template_result->getStarTemplates($member_type, true) : [];
             $rules = [];
 
             foreach ($possibilities->rule as $rule) {
-                $type = $rule->getAtomicType();
+                $is_negation = $rule instanceof IsNotType || $rule instanceof IsNotIdentical;
+                $type = $is_negation || $rule instanceof IsType || $rule instanceof IsIdentical ? $rule->type : null;
 
-                if ($type === null || !$template_result->mentionsStarBinding(new Union([$type]))) {
+                // not being of a type wider than X, which the `T` of a `contravariant X` is, is not being of X
+                $templates = $type !== null
+                    ? $template_result->getStarTemplates(new Union([$type]), !$is_negation)
+                    : [];
+
+                if ($type === null || array_diff_key($templates, $member_templates) === []) {
                     $rules[] = $rule;
-                } elseif ($rule instanceof IsType || $rule instanceof IsIdentical) {
-                    $rules[] = new IsIdentical($type, $comparand, true);
-                } elseif ($rule instanceof IsNotType || $rule instanceof IsNotIdentical) {
-                    $rules[] = new IsNotIdentical($type, $comparand, true);
                 } else {
-                    $rules[] = $rule;
+                    $rules[] = $is_negation ? new IsNotType($type, $call_id) : new IsType($type, $call_id);
                 }
             }
 
@@ -1914,6 +1932,36 @@ abstract class CallAnalyzer
         }
 
         return $assertions;
+    }
+
+    /**
+     * The declared type of the property or of the method of the called object an assertion is on (`$this->value`,
+     * `$this->get()`), null if it is on anything else
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getAssertedMemberType(
+        int|string $var_id,
+        ClassLikeStorage $class_storage,
+        Codebase $codebase,
+    ): ?Union {
+        if (preg_match('/^\$this->(\w+)(\(\))?$/D', (string) $var_id, $matches) !== 1) {
+            return null;
+        }
+
+        if (isset($matches[2])) {
+            $method_id = $codebase->methods->getDeclaringMethodId(
+                new MethodIdentifier($class_storage->name, strtolower($matches[1])),
+            );
+
+            return $method_id !== null ? $codebase->methods->getStorage($method_id)->return_type : null;
+        }
+
+        $declaring_class = $class_storage->declaring_property_ids[$matches[1]] ?? null;
+
+        return $declaring_class !== null
+            ? $codebase->properties->getStorage($declaring_class . '::$' . $matches[1])->type
+            : null;
     }
 
     /**
@@ -2106,7 +2154,6 @@ abstract class CallAnalyzer
                                         || $assertion_rule instanceof IsNotIdentical
                                         || $assertion_rule instanceof IsLooselyEqual
                                         || $assertion_rule instanceof IsNotLooselyEqual)
-                                    && $assertion_rule->comparand === null
                                 ) {
                                     // =T and !=T compare with one value of the type T stands for, not with all of them
                                     $assertion_rule = new ($assertion_rule::class)(
@@ -2124,9 +2171,7 @@ abstract class CallAnalyzer
 
                                 $orred_rules[] = $assertion_rule;
                             }
-                        } elseif ($assertion_rule instanceof IsType
-                            || ($assertion_rule instanceof IsIdentical && $assertion_rule->of_operands)
-                        ) {
+                        } elseif ($assertion_rule instanceof IsType) {
                             $asserted_type = $context->vars_in_scope[$assertion_var_id] ?? null;
                             if ($asserted_type
                                 && !UnionTypeComparator::canExpressionTypesBeIdentical(
@@ -2149,7 +2194,7 @@ abstract class CallAnalyzer
                             // being of a union is being of one of its types, as for a union written out
                             // in the docblock, whether or not the variable is in scope yet
                             foreach ($assertion_type->getAtomicTypes() as $atomic_type) {
-                                $orred_rules[] = $assertion_rule->setAtomicType($atomic_type);
+                                $orred_rules[] = new IsType($atomic_type);
                             }
                         } elseif (isset($context->vars_in_scope[$assertion_var_id])) {
                             $asserted_type = $context->vars_in_scope[$assertion_var_id];
