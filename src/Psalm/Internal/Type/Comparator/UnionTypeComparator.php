@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -62,7 +63,6 @@ use function array_values;
 use function assert;
 use function count;
 use function implode;
-use function is_array;
 use function sort;
 
 use const PHP_INT_MAX;
@@ -284,47 +284,13 @@ final class UnionTypeComparator
                     continue;
                 }
 
-                // if params are specified
+                // too few or too many non-optional params provided in callback
                 if ($container_type_part instanceof TCallable
-                    && is_array($container_type_part->params)
+                    && $container_type_part->params !== null
                     && $input_type_part instanceof TCallable
+                    && !self::acceptsParamCount($input_type_part->params, $container_type_part->params)
                 ) {
-                    $container_all_param_count = count($container_type_part->params);
-                    $container_fixed_param_count = $container_all_param_count;
-                    $container_required_param_count = 0;
-                    foreach ($container_type_part->params as $index => $container_param) {
-                        if ($container_param->is_variadic === true) {
-                            // a variadic parameter and the optional ones before it may get no argument at all
-                            $container_all_param_count = PHP_INT_MAX;
-                            $container_fixed_param_count = $container_required_param_count;
-                        } elseif (!$container_param->is_optional) {
-                            $container_required_param_count = $index + 1;
-                        }
-                    }
-
-                    $input_required_param_count = 0;
-                    if (!is_array($input_type_part->params)) {
-                        // it's not declared, there can be an arbitrary number of params
-                        $input_all_param_count = PHP_INT_MAX;
-                    } else {
-                        $input_all_param_count = count($input_type_part->params);
-                        foreach ($input_type_part->params as $index => $input_param) {
-                            if ($input_param->is_variadic === true) {
-                                $input_all_param_count = PHP_INT_MAX;
-                            } elseif (!$input_param->is_optional) {
-                                $input_required_param_count = $index + 1;
-                            }
-                        }
-                    }
-
-                    // too few or too many non-optional params provided in callback
-                    if ($container_fixed_param_count > $input_all_param_count
-                        || $container_required_param_count > $input_all_param_count
-                        || $input_required_param_count > $container_all_param_count
-                        || $input_required_param_count > $container_required_param_count
-                    ) {
-                        continue;
-                    }
+                    continue;
                 }
 
                 if ($union_comparison_result) {
@@ -544,6 +510,49 @@ final class UnionTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * Whether a callable can be called with the arguments the expected one is called with
+     *
+     * @param array<int, FunctionLikeParameter>|null $input_params
+     * @param array<int, FunctionLikeParameter> $container_params
+     * @psalm-pure
+     */
+    private static function acceptsParamCount(?array $input_params, array $container_params): bool
+    {
+        $container_all_param_count = count($container_params);
+        $container_fixed_param_count = $container_all_param_count;
+        $container_required_param_count = 0;
+        foreach ($container_params as $index => $container_param) {
+            if ($container_param->is_variadic === true) {
+                // a variadic parameter and the optional ones before it may get no argument at all
+                $container_all_param_count = PHP_INT_MAX;
+                $container_fixed_param_count = $container_required_param_count;
+            } elseif (!$container_param->is_optional) {
+                $container_required_param_count = $index + 1;
+            }
+        }
+
+        $input_required_param_count = 0;
+        if ($input_params === null) {
+            // it's not declared, there can be an arbitrary number of params
+            $input_all_param_count = PHP_INT_MAX;
+        } else {
+            $input_all_param_count = count($input_params);
+            foreach ($input_params as $index => $input_param) {
+                if ($input_param->is_variadic === true) {
+                    $input_all_param_count = PHP_INT_MAX;
+                } elseif (!$input_param->is_optional) {
+                    $input_required_param_count = $index + 1;
+                }
+            }
+        }
+
+        return $container_fixed_param_count <= $input_all_param_count
+            && $container_required_param_count <= $input_all_param_count
+            && $input_required_param_count <= $container_all_param_count
+            && $input_required_param_count <= $container_required_param_count;
     }
 
     /**

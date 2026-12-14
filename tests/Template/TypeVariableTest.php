@@ -3592,6 +3592,70 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultGivenToAParameterNamingATemplateInsideIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<Collection<T>> $_collections
+                     * @return Collection<T>
+                     */
+                    function flatten(Collection $_collections): Collection { return new Collection([]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<list<T>> $_lists
+                     * @return T
+                     */
+                    function firstOf(Collection $_lists): mixed { throw new Exception(); }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    /** @param Collection<string> $_names */
+                    function takesStrings(Collection $_names): void {}
+
+                    /** @param Collection<int> $ids */
+                    function f(Collection $ids, int $id): void
+                    {
+                        takesInts(flatten(box(box($id))));
+                        takesInts(flatten($ids->map(fn(int $i): Collection => box($i))));
+                    }
+
+                    $flat = flatten(box(box(random_int(0, 9))));
+                    $first = firstOf(box([random_int(0, 9)]));',
+                'assertions' => [
+                    '$flat' => 'Collection<int<0, 9>>',
+                    '$first' => 'int<0, 9>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultWidenedToWhatTheCallbackTakes' => [
                 'code' => '<?php
                     class Animal {}
@@ -5952,6 +6016,63 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:43:32 - The inferred type \'Collection<Collection<\'a\'>>\' does not match',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenToAParameterNamingATemplateInsideItKeepsItsType' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<Collection<T>> $_collections
+                     * @return Collection<T>
+                     */
+                    function flatten(Collection $_collections): Collection { return new Collection([]); }
+
+                    /**
+                     * @template T
+                     * @param Collection<list<T>> $_lists
+                     * @return T
+                     */
+                    function firstOf(Collection $_lists): mixed { throw new Exception(); }
+
+                    /** @param Collection<int> $_ids */
+                    function takesInts(Collection $_ids): void {}
+
+                    /** @param Collection<string> $_names */
+                    function takesStrings(Collection $_names): void {}
+
+                    function f(int $id): void
+                    {
+                        takesStrings(flatten(box(box($id))));
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:50:38 - Argument 1 of takesStrings expects Collection<string>, but Collection<int> provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

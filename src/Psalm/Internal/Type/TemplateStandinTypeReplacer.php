@@ -1351,6 +1351,9 @@ final class TemplateStandinTypeReplacer
     ): array {
         $matching_atomic_types = [];
 
+        // `Coll<T>` matches what the variable of `Coll<`_0>`, which a call returned, holds
+        $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
+
         foreach ($input_type->getAtomicTypes() as $atomic_input_type) {
             foreach (self::getIntersectionAtomics($atomic_input_type) as $part) {
                 self::matchAtomicPartForTemplate(
