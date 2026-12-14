@@ -11630,6 +11630,78 @@ final class TaintTest extends TestCase
                     show((string) $_GET["a"]);
                     show(new Link("https://example.com/"));',
             ],
+            'dontTaintAnImmutableObjectWithAnArrayReturnedByTheSameFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayOrAStringReturnedByTheSameMethod' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Finder {
+                        /** @return Link|array<string, string>|string|null */
+                        public function find(string $title): Link|array|string|null {
+                            if (rand(0, 1)) {
+                                return new Link("https://example.com/");
+                            }
+                            if (rand(0, 1)) {
+                                return $title;
+                            }
+                            return rand(0, 1) ? null : ["title" => $title];
+                        }
+                    }
+
+                    final class LinkFinder extends Finder {}
+
+                    function show(LinkFinder $finder): void {
+                        $found = $finder->find((string) $_GET["a"]);
+                        if ($found === null || is_array($found) || is_string($found)) {
+                            return;
+                        }
+                        echo $found->url;
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayReturnedBySpecializedCalls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /**
+                     * @return Link|array<string, string>
+                     * @psalm-taint-specialize
+                     */
+                    function find(string $title): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => $title];
+                    }
+
+                    if (($found = find((string) $_GET["a"])) instanceof Link) {
+                        echo $found->url;
+                    }',
+            ],
             'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameterOfAClosure' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-immutable */
@@ -17946,6 +18018,160 @@ final class TaintTest extends TestCase
 
                     show("https://example.com/", 1);
                     show(new Link((string) $_GET["a"]), 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArrayReturnedByAFunctionReturningAnObjectToo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    $found = find();
+                    if (!$found instanceof Link) {
+                        echo $found["title"] ?? "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputReturnedByAFunctionReturningArraysToo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link((string) $_GET["a"]);
+                        }
+                        return ["title" => "Home"];
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectReturnedAsTheVariableThatIsAnArrayElsewhere' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /**
+                     * @param Link|array<string, string> $found
+                     * @return Link|array<string, string>
+                     */
+                    function check(Link|array $found): Link|array {
+                        if (is_array($found)) {
+                            return $found;
+                        }
+                        return $found;
+                    }
+
+                    $found = check(new Link((string) $_GET["a"]));
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAReturnedArrayIsConvertedToBeforeItIsReturned' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    function convert(): object|string {
+                        return rand(0, 1) ? "" : (object) find();
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }
+
+                    $converted = convert();
+                    if ($converted instanceof stdClass) {
+                        echo (string) $converted->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAFunctionConvertsTheArrayItIsGivenTo' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param array<string, string> $values
+                     * @psalm-flow ($values) -> return
+                     */
+                    function convert(array $values): stdClass|string {
+                        return $values === [] ? "" : new stdClass();
+                    }
+
+                    $converted = convert(["title" => (string) $_GET["a"]]);
+                    if ($converted instanceof stdClass) {
+                        echo (string) $converted->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectACallConvertsTheArrayReturnedTo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function find(): mixed {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    function convert(mixed &$value): void {
+                        $value = (object) $value;
+                    }
+
+                    $found = find();
+                    convert($found);
+                    if (is_object($found)) {
+                        /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                        echo $found->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAGeneratorReturnedWithOtherValuesReturns' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return Generator<int, int, mixed, string>|string */
+                    function generate() {
+                        yield 1;
+                        return (string) $_GET["a"];
+                    }
+
+                    $generator = generate();
+                    if ($generator instanceof Generator) {
+                        foreach ($generator as $_) {
+                        }
+                        echo $generator->getReturn();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheParameterOfAClosureACallableParameterNarrowedToAClosureIsGiven' => [
