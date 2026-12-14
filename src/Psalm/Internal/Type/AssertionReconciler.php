@@ -876,6 +876,8 @@ final class AssertionReconciler extends Reconciler
         }
 
         // a narrowed T[K] is one of the narrowed values of T
+        $indexed_access = null;
+
         if ($template_of instanceof TTemplateIndexedAccess) {
             $value_of = $template_of->getValueOf();
 
@@ -883,6 +885,7 @@ final class AssertionReconciler extends Reconciler
                 return $narrowed_atomics;
             }
 
+            $indexed_access = $template_of;
             $template_of = $value_of;
         }
 
@@ -894,7 +897,24 @@ final class AssertionReconciler extends Reconciler
             return $narrowed_atomics;
         }
 
-        return [TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_bound, $key_type, $value_type)];
+        $narrowed_template_of = TemplateKeyOrValueOf::narrow(
+            $template_of,
+            $template,
+            $narrowed_bound,
+            $key_type,
+            $value_type,
+        );
+
+        // it stays a T[K], so that the branches of a condition join to T[K] again
+        return [$indexed_access
+            ? new TTemplateIndexedAccess(
+                $indexed_access->array_param_name,
+                $indexed_access->offset,
+                $indexed_access->defining_class,
+                $indexed_access->from_docblock,
+                $narrowed_template_of->as,
+            )
+            : $narrowed_template_of];
     }
 
     /**
