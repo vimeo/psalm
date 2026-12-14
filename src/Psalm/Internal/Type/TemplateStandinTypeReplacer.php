@@ -268,18 +268,7 @@ final class TemplateStandinTypeReplacer
 
         // a class string a `class-string<T>` of the union takes binds that atom, not the bare `T` of the union
         // (`Foo::class` for `class-string<T>|T` is not a `T`), by template
-        $class_string_atomic_types = [];
-
-        foreach ($original_atomic_types as $original_atomic_type) {
-            if ($original_atomic_type instanceof TTemplateParamClass) {
-                $class_string_atomic_types[$original_atomic_type->param_name]
-                    [$original_atomic_type->defining_class] = [
-                        ...$class_string_atomic_types[$original_atomic_type->param_name]
-                            [$original_atomic_type->defining_class] ?? [],
-                        ...self::getClassStringsOfTemplateParamClass($original_atomic_type, $template_result),
-                    ];
-            }
-        }
+        $class_string_atomic_types = self::getClassStringsOfTemplateParamClasses($original_atomic_types, $template_result);
 
         foreach ($original_atomic_types as $key => $atomic_type) {
             $matches_input_key = $input_type && $input_type->hasType($key);
@@ -409,6 +398,31 @@ final class TemplateStandinTypeReplacer
         }
 
         return $union_type;
+    }
+
+    /**
+     * The class strings of the `class-string<T>` atoms of a union, by template
+     *
+     * @param array<string, Atomic> $atomic_types
+     * @return array<string, array<string, non-empty-list<TClassString>>>
+     * @psalm-capabilities read-props
+     */
+    private static function getClassStringsOfTemplateParamClasses(
+        array $atomic_types,
+        TemplateResult $template_result,
+    ): array {
+        $class_strings = [];
+
+        foreach ($atomic_types as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParamClass) {
+                $class_strings[$atomic_type->param_name][$atomic_type->defining_class] = [
+                    ...self::getClassStringsOfTemplateParamClass($atomic_type, $template_result),
+                    ...$class_strings[$atomic_type->param_name][$atomic_type->defining_class] ?? [],
+                ];
+            }
+        }
+
+        return $class_strings;
     }
 
     /**
