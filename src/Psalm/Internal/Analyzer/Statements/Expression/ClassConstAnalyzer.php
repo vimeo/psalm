@@ -139,6 +139,7 @@ final class ClassConstAnalyzer
         Union $type,
         ClassLikeStorage $class_storage,
         string $constant_name,
+        bool $final = false,
     ): Union {
         $declaring_storage = self::getDeclaringClass($codebase, $class_storage, $constant_name);
 
@@ -148,7 +149,53 @@ final class ClassConstAnalyzer
             $declaring_storage->name,
             $declaring_storage->name,
             $declaring_storage->parent_class,
+            true,
+            false,
+            $final,
         );
+    }
+
+    /**
+     * The type `static::NAME` has in the subclasses of $fq_class_name too, null where it is the value of the constant:
+     * no subclass can give it another one
+     */
+    public static function getDeclaredTypeOfOverridableConstant(
+        Codebase $codebase,
+        string $fq_class_name,
+        string $constant_name,
+    ): ?Union {
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+
+        if ($class_storage === null || $class_storage->final) {
+            return null;
+        }
+
+        $constant_storage = $class_storage->constants[$constant_name] ?? null;
+
+        if ($constant_storage === null
+            || $constant_storage->final
+            || !self::hasDeclaredType($constant_storage)
+        ) {
+            return null;
+        }
+
+        try {
+            $type = $codebase->classlikes->getClassConstantType(
+                $fq_class_name,
+                $constant_name,
+                ReflectionProperty::IS_PRIVATE,
+                null,
+                [],
+                true,
+            );
+        } catch (CircularReferenceException) {
+            return null;
+        }
+
+        return $type === null
+            ? null
+            // a declared type may name its own constant (`@var static::NAME`): its `static` isn't late again
+            : self::expandDeclaredType($codebase, $type, $class_storage, $constant_name, true);
     }
 
     /**

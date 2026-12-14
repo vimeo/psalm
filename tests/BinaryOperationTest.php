@@ -3195,6 +3195,34 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['MixedAssignment', 'MixedOperand', 'InvalidOperand'],
                 'php_version' => '8.3',
             ],
+            'moduloOfAStringOrABoolIsAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $digits */
+                    $digits = "12";
+                    /** @var bool $flag */
+                    $flag = true;
+                    /** @var int $int */
+                    $int = 5;
+                    /** @var string|int $either */
+                    $either = 5;
+
+                    $string = $digits % 97;
+                    $bool = $flag % 2;
+                    $divisor = $int % $flag;
+                    $union = $either % 3;
+                    $concatenated = ($int . $digits) % 97;
+                    PHP,
+                'assertions' => [
+                    '$string===' => 'int',
+                    '$bool===' => 'int',
+                    '$divisor===' => 'int',
+                    '$union===' => 'int<-2, 2>',
+                    '$concatenated===' => 'int',
+                ],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+                'php_version' => '8.3',
+            ],
             'bitwiseOperationsOfIntegralFloatsAreNotReported' => [
                 'code' => '<?php
                     /** @var float $f */
@@ -4587,9 +4615,9 @@ final class BinaryOperationTest extends TestCase
                     '$e1' => 'float|int',
                     '$e2' => 'float|int',
                     '$e3' => 'float|int',
-                    '$f1' => 'float|int',
-                    '$f2' => 'float|int',
-                    '$f3' => 'float|int',
+                    '$f1' => 'int',
+                    '$f2' => 'int',
+                    '$f3' => 'int',
                 ],
                 'ignored_issues' => ['InvalidOperand'],
             ],

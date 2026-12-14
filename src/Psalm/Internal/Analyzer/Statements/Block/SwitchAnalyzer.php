@@ -290,6 +290,14 @@ final class SwitchAnalyzer
                 : array_intersect_key($context->null_array_offsets_read, $switch_scope->null_array_offsets_read);
         }
 
+        if ($switch_scope->released_references !== null) {
+            $context->keepReferencesReleasedOnEveryPath(
+                $all_options_matched
+                    ? $switch_scope->released_references
+                    : array_intersect_key($context->released_references, $switch_scope->released_references),
+            );
+        }
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$switch_scope->new_vars_possibly_in_scope,
