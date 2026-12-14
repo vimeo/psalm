@@ -259,6 +259,18 @@ if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
 }
 ```
 
+Base64 has `/`, `+` and `=`, so it keeps `file` and `url_component`. Base64url has none of them and removes both, when
+the calls of `strtr()`, `str_replace()`, `rtrim()` or `trim()` are written around `base64_encode()` with literal
+characters. Replacing the characters again, or decoding them, gives the taints back:
+
+```php
+<?php
+$token = rtrim(strtr(base64_encode($_GET['data']), '+/', '-_'), '=');
+unlink('/data/' . $token); // no issue
+unlink('/data/' . strtr($token, '-_', '+/')); // TaintedFile
+unlink('/data/' . base64_encode($_GET['data'])); // TaintedFile
+```
+
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
 trusts the check as long as the variable holding the URL isn't assigned again:
 

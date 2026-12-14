@@ -44,6 +44,7 @@ use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function basename;
 use function explode;
@@ -2155,6 +2156,91 @@ final class TaintTest extends TestCase
         }
 
         self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
+     * Base64url holds no character of a path nor of the syntax of a URL, until its characters are replaced or decoded
+     */
+    public function testBase64UrlHoldsNoPathNorUrlSyntax(): void
+    {
+        $file = ['TaintedFile'];
+        $component = ['TaintedUrlComponent'];
+        $url = 'file_get_contents("https://a.com/" . ';
+        $cases = [
+            'unlink(encode($x));' => [],
+            'unlink(conf() . "/" . encode($x));' => [],
+            'unlink(keep(conf() . substr(encode($x), 0, 8)));' => [],
+            'unlink(rtrim(strtr(base64_encode($x), ["+" => "-", "/" => "_"]), "="));' => [],
+            'unlink(str_replace(["+", "/", "="], ["-", "_", ""], base64_encode($x)));' => [],
+            'unlink(strtr(rtrim(base64_encode($x), "="), "+/", "-_"));' => [],
+            'header("Location: https://a.com/" . encode($x));' => [],
+            $url . 'encode($x));' => [],
+            'echo encode($x);' => [],
+            // the characters of base64
+            'unlink(base64_encode($x));' => $file,
+            $url . 'base64_encode($x));' => $component,
+            $url . 'strtr(base64_encode($x), "+/", "-_"));' => $component,
+            // other characters than those of base64url
+            'unlink(rtrim(strtr(base64_encode($x), "+/", "./"), "="));' => $file,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "&_"), "="));' => $component,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "=_"), "="));' => $component,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "-."), "="));' => ['TaintedUrlPath'],
+            'echo rtrim(strtr(base64_encode($x), "+/", "<>"), "=");' => ['TaintedHtml', 'TaintedTextWithQuotes'],
+            'unlink(strtr(base64_encode($x), "+/", $y));' => $file,
+            'unlink(strtr(base64_encode($x), $y, "-_"));' => $file,
+            'unlink(rtrim(strtr(base64_encode($x) . $y, "+/", "-_"), "="));' => $file,
+            // replaced or decoded again
+            'unlink(strtr(encode($x), "-_", "+/"));' => $file,
+            'unlink(keep(conf() . strtr(keep(encode($x)), "-_", "+/")));' => $file,
+            'unlink(str_replace("_", "/", encode($x)));' => $file,
+            'unlink((string) preg_replace("~_~", "/", encode($x)));' => $file,
+            'unlink(encode($x) ^ "abc");' => $file,
+            $url . 'strtr(encode($x), "-_", "+/"));' => $component,
+            'unlink(decode(encode($x)));' => $file,
+            $url . 'decode(encode($x)));' => $component,
+            'echo decode(encode($x));' => ['TaintedHtml', 'TaintedTextWithQuotes'],
+            // what needs none of the characters base64url doesn't have
+            'shell_exec("ls " . encode($x));' => ['TaintedShell'],
+            '(new PDO("sqlite:"))->query("SELECT " . encode($x));' => ['TaintedSql'],
+            'fsockopen(encode($x), 80);' => ['TaintedSSRF'],
+            'include encode($x);' => ['TaintedInclude'],
+        ];
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            function encode(string $s): string { return rtrim(strtr(base64_encode($s), "+/", "-_"), "="); }
+            function decode(string $s): string { return (string) base64_decode(strtr($s, "-_", "+/")); }
+            /** @psalm-taint-specialize */
+            function keep(string $s): string { return $s; }
+            function conf(): string { return __DIR__ . (string) rand(0, 9); }
+            $x = (string) $_GET["x"];
+            $y = (string) $_GET["y"];';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, array_values(array_unique($issues)));
     }
 
     /**
@@ -6429,6 +6515,16 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $data = (string) $_GET["data"];
                     file_get_contents("https://cdn.example.com/files/" . rawurlencode(base64_encode($data)));',
+            ],
+            'base64UrlInAPathAndAUrl' => [
+                'code' => '<?php
+                    function base64UrlEncode(string $data): string {
+                        return rtrim(strtr(base64_encode($data), "+/", "-_"), "=");
+                    }
+
+                    $token = base64UrlEncode((string) $_GET["data"]);
+                    unlink("/data/" . $token);
+                    file_get_contents("https://cdn.example.com/files/" . $token . "?token=" . $token);',
             ],
             'valueMatchingAPatternFormattedWithoutAPrecisionInThePathOfAUrl' => [
                 'code' => '<?php
