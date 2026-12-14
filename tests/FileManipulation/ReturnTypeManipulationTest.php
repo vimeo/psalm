@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -35,6 +36,26 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '5.6',
                 'issues_to_fix' => ['MissingClosureReturnType'],
                 'safe_types' => true,
+            ],
+            'dontAddMissingClosureReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    $a = function() {
+                        return "hello";
+                    };',
+                'output' => '<?php
+                    $a = function() {
+                        return "hello";
+                    };',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['MissingClosureReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingClosureReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'addMissingVoidReturnTypeClosureUse71' => [
                 'input' => '<?php
@@ -68,6 +89,32 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => true,
             ],
+            'dontFixInvalidReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo() {
+                        return "hello";
+                    }',
+                'php_version' => '5.6',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('InvalidReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
             'fixInvalidNativeReturnTypeToNever81' => [
                 'input' => '<?php
                     function foo(): string {
@@ -80,6 +127,26 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '8.1',
                 'issues_to_fix' => ['InvalidReturnType'],
                 'safe_types' => false,
+            ],
+            'dontFixInvalidReturnTypeToNeverSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo(): string {
+                        exit;
+                    }',
+                'output' => '<?php
+                    function foo(): string {
+                        exit;
+                    }',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['InvalidReturnType'],
+                'safe_types' => false,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('InvalidReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'dontFixInvalidNativeReturnTypeToNeverInTrait81' => [
                 'input' => '<?php
@@ -156,6 +223,26 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidFalsableReturnType'],
                 'safe_types' => true,
             ],
+            'dontFixInvalidFalsableReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo(): string {
+                        return rand(0, 1) ? "hello" : false;
+                    }',
+                'output' => '<?php
+                    function foo(): string {
+                        return rand(0, 1) ? "hello" : false;
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['InvalidFalsableReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('InvalidFalsableReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
             'fixInvalidFalsableReturnTypeOfAUnionReturnType80' => [
                 'input' => '<?php
                     class Foo {}
@@ -211,6 +298,26 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['InvalidNullableReturnType'],
                 'safe_types' => true,
             ],
+            'dontFixInvalidNullableReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo(): string {
+                        return rand(0, 1) ? "hello" : null;
+                    }',
+                'output' => '<?php
+                    function foo(): string {
+                        return rand(0, 1) ? "hello" : null;
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['InvalidNullableReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('InvalidNullableReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
+            ],
             'fixInvalidIntReturnTypeJustInTypehintWithComment70' => [
                 'input' => '<?php
                     function foo() /** cool : beans */ : int /** cool : beans */ {
@@ -254,6 +361,32 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.0',
                 'issues_to_fix' => ['MismatchingDocblockReturnType'],
                 'safe_types' => true,
+            ],
+            'dontFixMismatchingDocblockReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo(): string {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @return int
+                     */
+                    function foo(): string {
+                        return "hello";
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MismatchingDocblockReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MismatchingDocblockReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'preserveFormat' => [
                 'input' => '<?php
@@ -328,6 +461,46 @@ final class ReturnTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['LessSpecificReturnType'],
                 'safe_types' => true,
+            ],
+            'dontFixLessSpecificReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    namespace A\B {
+                        class C {}
+                    }
+
+                    namespace C {
+                        use A\B;
+
+                        class D {
+                            public function getArrayOfC(): array {
+                                return [new \A\B\C];
+                            }
+                        }
+                    }',
+                'output' => '<?php
+                    namespace A\B {
+                        class C {}
+                    }
+
+                    namespace C {
+                        use A\B;
+
+                        class D {
+                            public function getArrayOfC(): array {
+                                return [new \A\B\C];
+                            }
+                        }
+                    }',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['LessSpecificReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('LessSpecificReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'fixLessSpecificClosureReturnType' => [
                 'input' => '<?php

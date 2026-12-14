@@ -61,7 +61,8 @@ use function count;
 use function debug_print_backtrace;
 use function dirname;
 use function explode;
-use function file_put_contents;
+use function fclose;
+use function fopen;
 use function fwrite;
 use function hash;
 use function implode;
@@ -200,6 +201,9 @@ final class IssueBuffer
             $raised_issue_keys[self::getIssueLocationKey($e::getIssueType(), $e)] = true;
             self::$raised_issue_keys[] = $raised_issue_keys;
         }
+
+        // only an issue psalter has a fix for can be fixable, whatever the caller says
+        $is_fixable = $is_fixable && ProjectAnalyzer::canFixIssue($e);
 
         $config = Config::getInstance();
         $project_analyzer = ProjectAnalyzer::getInstance();
@@ -444,7 +448,7 @@ final class IssueBuffer
         }
 
         // Make issue type for trace variable specific ("Trace" => "Trace~$var").
-        $trace_var = $issue_type === 'Trace' && preg_match('/^(\$.+?):/', $e->message, $m) === 1 && isset($m[1])
+        $trace_var = $issue_type === 'Trace' && preg_match('/^(\$.+?):/', $e->message, $m) === 1
             ? '~' . $m[1]
             : '';
 
@@ -1095,14 +1099,14 @@ final class IssueBuffer
         Perf\Collector::step('output');
 
         // The report is written to the terminal, not into a web page, so it goes to STDOUT rather than through echo.
-        fwrite(
-            STDOUT,
-            self::getOutput(
-                $issues_data,
-                $project_analyzer->stdout_report_options,
-                $codebase->analyzer->getTotalTypeCoverage($codebase),
-            ),
+        $report = self::getReport(
+            $issues_data,
+            $project_analyzer->stdout_report_options,
+            $codebase->analyzer->getTotalTypeCoverage($codebase),
         );
+        foreach ($report->createParts() as $part) {
+            fwrite(STDOUT, $part);
+        }
 
         foreach ($issues_data as $file_issues) {
             foreach ($file_issues as $issue_data) {
@@ -1153,14 +1157,22 @@ final class IssueBuffer
             if (!is_dir($folder) && !mkdir($folder, 0777, true) && !is_dir($folder)) {
                 throw new RuntimeException(sprintf('Directory "%s" was not created', $folder));
             }
-            file_put_contents(
-                $report_options->output_path,
-                self::getOutput(
-                    $issues_data,
-                    $report_options,
-                    $codebase->analyzer->getTotalTypeCoverage($codebase),
-                ),
+            $report_file = fopen($report_options->output_path, 'wb');
+            if ($report_file === false) {
+                // fopen() warned about it, as file_put_contents() did
+                continue;
+            }
+            $report = self::getReport(
+                $issues_data,
+                $report_options,
+                $codebase->analyzer->getTotalTypeCoverage($codebase),
             );
+            foreach ($report->createParts() as $part) {
+                fwrite($report_file, $part);
+            }
+            fclose($report_file);
+            // a report in one part would stay in memory while the next one is built
+            unset($part);
         }
 
         Perf\Collector::step('summary');
@@ -1527,6 +1539,18 @@ final class IssueBuffer
         ReportOptions $report_options,
         array $mixed_counts = [0, 0],
     ): string {
+        return self::getReport($issues_data, $report_options, $mixed_counts)->create();
+    }
+
+    /**
+     * @param array<string, array<int, IssueData>> $issues_data
+     * @param array{int, int} $mixed_counts
+     */
+    private static function getReport(
+        array $issues_data,
+        ReportOptions $report_options,
+        array $mixed_counts,
+    ): Report {
         $total_expression_count = $mixed_counts[0] + $mixed_counts[1];
         $mixed_expression_count = $mixed_counts[0];
 
@@ -1534,7 +1558,7 @@ final class IssueBuffer
 
         $format = $report_options->format;
 
-        $output = match ($format) {
+        return match ($format) {
             Report::TYPE_COMPACT => new CompactReport(
                 $normalized_data,
                 self::$fixable_issue_counts,
@@ -1628,8 +1652,6 @@ final class IssueBuffer
                 $report_options,
             ),
         };
-
-        return $output->create();
     }
 
     /**

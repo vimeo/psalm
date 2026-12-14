@@ -8,7 +8,9 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
@@ -31,6 +33,9 @@ use function substr;
  */
 final class ParamPropertyMutationResolver
 {
+    /** Stands for what a builtin writes of an object: it has no body telling which properties */
+    public const UNKNOWN_PROPERTY = '{}';
+
     /**
      * Of the file being analyzed ($resolved_file): a function called by name resolves to the declaration that file
      * sees
@@ -76,6 +81,23 @@ final class ParamPropertyMutationResolver
     }
 
     /**
+     * The properties of `$this` a method writes, as MethodStorage::$this_property_mutations gives them, with those the
+     * calls it passes `$this` to write; null when it records none
+     *
+     * @return ?array<string, bool>
+     */
+    public static function getThisPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): ?array {
+        $passed_this = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+
+        return $passed_this === []
+            ? $storage->this_property_mutations
+            : self::mergeWrites($storage->this_property_mutations ?? [], $passed_this);
+    }
+
+    /**
      * The properties of the objects held by the variables a closure captures that its body writes, by variable name,
      * as getParamPropertyMutations() gives them. The class of a captured variable is only known where the closure is
      * called, so the methods called on one are those of what it holds there.
@@ -114,7 +136,9 @@ final class ParamPropertyMutationResolver
                     $param_name = self::getParamName($method_storage, $arg);
 
                     $written = match (true) {
-                        $arg === null => $method_storage->this_property_mutations ?? [],
+                        $arg === null => self::writesUnknownProperty($method_storage)
+                            ? [self::UNKNOWN_PROPERTY => true]
+                            : self::getThisPropertyMutations($statements_analyzer, $method_storage) ?? [],
                         $param_name === null => [],
                         default => self::resolve($statements_analyzer, $method_storage, $resolved)[$param_name] ?? [],
                     };
@@ -127,6 +151,29 @@ final class ParamPropertyMutationResolver
         }
 
         return $mutations;
+    }
+
+    /**
+     * Whether the function is a builtin that changes the objects it is given, as `date_add()`. One that may do
+     * anything, as `class_exists()` through the autoloader, isn't known to change them.
+     *
+     * @psalm-external-mutation-free
+     */
+    public static function isBuiltinWritingItsArguments(string $function_id): bool
+    {
+        $capabilities = ImpureFunctionsList::getCapabilities($function_id);
+
+        return $capabilities !== Capabilities::ALL && ($capabilities & Capabilities::WRITE_PROPS) !== 0;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function writesUnknownProperty(MethodStorage $storage): bool
+    {
+        return $storage->builtin
+            && !$storage->is_static
+            && ($storage->capabilities & Capabilities::WRITE_THIS_PROPS) !== 0;
     }
 
     /**
@@ -201,12 +248,29 @@ final class ParamPropertyMutationResolver
         $mutations = $found_before;
 
         foreach ($storage->param_calls as [$param_name, $callee_id, $arg]) {
+            if ($arg !== null && self::isBuiltinWritingItsArguments($callee_id)) {
+                $mutations[$param_name][self::UNKNOWN_PROPERTY] = true;
+                continue;
+            }
+
             foreach (self::getCalleeStorages($statements_analyzer, $storage, $callee_id) as $callee_storage) {
                 $callee_param_name = self::getParamName($callee_storage, $arg);
 
                 $written = match (true) {
                     $arg === null => $callee_storage instanceof MethodStorage
-                        ? $callee_storage->this_property_mutations ?? []
+                        ? self::mergeWrites(
+                            self::writesUnknownProperty($callee_storage)
+                                ? [self::UNKNOWN_PROPERTY => true]
+                                : $callee_storage->this_property_mutations ?? [],
+                            self::resolveOnce(
+                                $statements_analyzer,
+                                $callee_storage,
+                                $resolved,
+                                $found,
+                                $visited,
+                                $changed,
+                            )['this'] ?? [],
+                        )
                         : [],
                     $callee_param_name === null => [],
                     default => self::resolveOnce(
@@ -250,6 +314,21 @@ final class ParamPropertyMutationResolver
         }
 
         return null;
+    }
+
+    /**
+     * @param array<string, bool> $written
+     * @param array<string, bool> $more
+     * @return array<string, bool>
+     * @psalm-pure
+     */
+    private static function mergeWrites(array $written, array $more): array
+    {
+        foreach ($more as $name => $writes_property) {
+            $written[$name] = $writes_property || ($written[$name] ?? false);
+        }
+
+        return $written;
     }
 
     /**

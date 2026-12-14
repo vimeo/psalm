@@ -33,8 +33,12 @@ use function array_diff;
 use function array_values;
 use function chmod;
 use function explode;
+use function fclose;
 use function file_get_contents;
 use function file_put_contents;
+use function filesize;
+use function fopen;
+use function ftruncate;
 use function function_exists;
 use function glob;
 use function hash;
@@ -223,8 +227,10 @@ final class CacheTest extends TestCase
      *     files: array<string, string|null>,
      *     issues?: array<string, list<string>>,
      *     type_coverage?: array{int, int},
+     *     cached_issue_files?: list<string>,
+     *     is_diff?: bool,
      * }> $interactions
-     * @param bool $is_diff the diff mode, which the command line does not use
+     * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
      */
     #[DataProvider('provideCacheInteractions')]
     public function testCacheInteractions(
@@ -245,12 +251,13 @@ final class CacheTest extends TestCase
         $config->setIncludeCollector(new IncludeCollector());
 
         $file_provider = new FakeFileProvider();
+        $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $providers = new Providers(
             $file_provider,
             new ParserCacheProvider($config, '', CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
-            new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+            $reference_cache,
             new ProjectCacheProvider(),
         );
 
@@ -268,7 +275,7 @@ final class CacheTest extends TestCase
 
             $start_time = microtime(true);
             $project_analyzer = new ProjectAnalyzer($config, $providers);
-            $project_analyzer->check($config->base_dir, $is_diff);
+            $project_analyzer->check($config->base_dir, $interaction['is_diff'] ?? $is_diff);
             $project_analyzer->finish($start_time, PSALM_VERSION);
 
             $issues = self::normalizeIssueData(IssueBuffer::getIssuesData());
@@ -277,6 +284,19 @@ final class CacheTest extends TestCase
             if (isset($interaction['type_coverage'])) {
                 $codebase = $project_analyzer->getCodebase();
                 self::assertSame($interaction['type_coverage'], $codebase->analyzer->getTotalTypeCoverage($codebase));
+            }
+
+            if (isset($interaction['cached_issue_files'])) {
+                $cached_issue_files = [];
+                foreach ($reference_cache->getCachedIssues() ?? [] as $file_path => $_) {
+                    $cached_issue_files[] = str_replace(
+                        [$config->base_dir . DIRECTORY_SEPARATOR, DIRECTORY_SEPARATOR],
+                        ['', '/'],
+                        (string) $file_path,
+                    );
+                }
+                sort($cached_issue_files);
+                self::assertSame($interaction['cached_issue_files'], $cached_issue_files);
             }
         }
     }
@@ -588,6 +608,23 @@ final class CacheTest extends TestCase
         self::assertNull($cache->getItem(self::KEY, 'the hash'));
     }
 
+    /** A warm run takes what each library stub declares from the index of the run before, if the stubs are the same */
+    public function testLibraryStubIndexIsReadForTheSameStubs(): void
+    {
+        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get']]];
+        $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash of the stubs', $index);
+
+        // A fresh instance, so the in-memory cache cannot mask a bad disk read
+        $provider = $this->newParserCacheProvider();
+        self::assertSame($index, $provider->loadLibraryStubIndex('/stubs', 'hash of the stubs'));
+        self::assertNull($provider->loadLibraryStubIndex('/stubs', 'hash of other stubs'));
+        self::assertNull($provider->loadLibraryStubIndex('/other/stubs', 'hash of the stubs'));
+        self::assertNull(
+            (new ParserCacheProvider($this->newConfig(), '', CacheMode::Memory))
+                ->loadLibraryStubIndex('/stubs', 'hash of the stubs'),
+        );
+    }
+
     public function testMissesRaiseNoWarning(): void
     {
         $cache = $this->newCache();
@@ -803,6 +840,50 @@ final class CacheTest extends TestCase
                 ini_set('memory_limit', (string) (memory_get_usage() + 32 * 1024 * 1024));
                 self::assertNull($cache->getHash(self::KEY));
                 self::assertNull($cache->getItem(self::KEY, null));
+                $status = 0;
+            } finally {
+                exit($status);
+            }
+        }
+
+        pcntl_waitpid($pid, $wait_status);
+        self::assertTrue(pcntl_wifexited($wait_status));
+        self::assertSame(0, pcntl_wexitstatus($wait_status));
+    }
+
+    /** A consolidated data file cut short keeps its index, which gives each record the length it had */
+    public function testConsolidatedDeclaredLengthIsNotAllocatedBeyondTheFile(): void
+    {
+        if (!function_exists('pcntl_fork')) {
+            self::markTestSkipped('pcntl_fork() is unavailable');
+        }
+
+        $hash_length = 40 * 1024 * 1024;
+        $cache = $this->newCache();
+        $cache->saveItem(self::KEY, 'the payload', str_repeat('h', $hash_length));
+        $cache->consolidate();
+        unset($cache);
+
+        $data_files = glob($this->entryDirectory() . '/consolidated-*.data');
+        self::assertNotFalse($data_files);
+        self::assertCount(1, $data_files);
+        // cut inside the hash: the prefix that declares it stays
+        $size = filesize($data_files[0]);
+        self::assertNotFalse($size);
+        $handle = fopen($data_files[0], 'r+');
+        self::assertNotFalse($handle);
+        ftruncate($handle, $size - $hash_length);
+        fclose($handle);
+        $cache = $this->newCache();
+
+        $pid = pcntl_fork();
+        self::assertNotSame(-1, $pid);
+        if ($pid === 0) {
+            // the child must never fall through to PHPUnit
+            $status = 1;
+            try {
+                ini_set('memory_limit', (string) (memory_get_usage() + 32 * 1024 * 1024));
+                self::assertNull($cache->getHash(self::KEY));
                 $status = 0;
             } finally {
                 exit($status);
@@ -1114,6 +1195,8 @@ final class CacheTest extends TestCase
      *         files: array<string, string|null>,
      *         issues?: array<string, list<string>>,
      *         type_coverage?: array{int, int},
+     *         cached_issue_files?: list<string>,
+     *         is_diff?: bool,
      *     }>,
      *     1?: bool,
      * }>
@@ -1156,6 +1239,54 @@ final class CacheTest extends TestCase
                     ],
                 ],
             ],
+        ];
+
+        yield 'classAliasWinsOverACachedDeclarationThatNeverRuns' => [
+            [
+                [
+                    'files' => [
+                        'src/NewName.php' => <<<'PHP'
+                            <?php
+                            final class NewName {
+                                public function get(): string
+                                {
+                                    return 'new!';
+                                }
+                            }
+                            class_alias(NewName::class, 'OldName');
+                            PHP,
+                        'src/OldName.php' => <<<'PHP'
+                            <?php
+                            if (false) {
+                                final class OldName {}
+                            }
+                            PHP,
+                        'src/use.php' => <<<'PHP'
+                            <?php
+                            echo (new OldName())->get();
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/OldName.php' => [
+                            'TypeDoesNotContainType: Operand of type false is always falsy',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/use.php' => <<<'PHP'
+                            <?php
+                            echo (new OldName())->get() . 'changed';
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/OldName.php' => [
+                            'TypeDoesNotContainType: Operand of type false is always falsy',
+                        ],
+                    ],
+                ],
+            ],
+            false,
         ];
 
         yield 'classPropertyTypeChangeInvalidatesReferencingMethod' => [
@@ -1397,6 +1528,40 @@ final class CacheTest extends TestCase
         yield 'deletedFileIsNotCountedInTheTypeCoverage' => [$deleted_file_interactions, false];
 
         yield 'deletedFileIsNotCountedInTheTypeCoverageOfADiffRun' => [$deleted_file_interactions];
+
+        yield 'deletedFileIssuesAreNotCachedAgainWithoutDiff' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => str_replace('function untyped', 'function alsoUntyped', $untyped),
+                        'src/Untyped.php' => $untyped,
+                    ],
+                    'issues' => ['src/A.php' => $mixed_argument, 'src/Untyped.php' => $mixed_argument],
+                    'cached_issue_files' => ['src/A.php', 'src/Untyped.php'],
+                ],
+                [
+                    'files' => ['src/Untyped.php' => null],
+                    'issues' => ['src/A.php' => $mixed_argument],
+                    'cached_issue_files' => ['src/A.php'],
+                ],
+            ],
+            false,
+        ];
+
+        yield 'diffRunReusesTheIssuesOfARunWithoutDiff' => [
+            [
+                [
+                    'files' => ['src/A.php' => $typed, 'src/Untyped.php' => $untyped],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'is_diff' => false,
+                ],
+                [
+                    'files' => [],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'type_coverage' => [1, 2],
+                ],
+            ],
+        ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [
             [
