@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Union;
 
@@ -87,6 +88,14 @@ final class TypeComparisonResult
     public array $type_variable_upper_bounds = [];
 
     /**
+     * What the container declares for the type arguments of objects built empty, by the name of their type variable:
+     * `string` for a `Bag<`_0>` compared with a `Bag<string>`.
+     *
+     * @var array<string, Union>
+     */
+    public array $empty_construction_types = [];
+
+    /**
      * Takes the type-variable bounds recorded by the comparison of a part (an array value, a shape entry).
      *
      * @psalm-external-mutation-free
@@ -102,6 +111,24 @@ final class TypeComparisonResult
             $this->type_variable_upper_bounds,
             $part_comparison_result->type_variable_upper_bounds,
         );
+
+        $this->addEmptyConstructionTypes($part_comparison_result);
+    }
+
+    /**
+     * Takes what the comparison with a part of the container declares: an object can be used as any of them
+     * (`Bag<int>|Bag<string>`).
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addEmptyConstructionTypes(self $part_comparison_result): void
+    {
+        foreach ($part_comparison_result->empty_construction_types as $name => $type) {
+            $this->empty_construction_types[$name] = Type::combineUnionTypes(
+                $this->empty_construction_types[$name] ?? null,
+                $type,
+            );
+        }
     }
 
     /**

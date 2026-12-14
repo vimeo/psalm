@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Psalm\Internal\Type\Comparator;
 
 use Psalm\Codebase;
-use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Type\Atomic;
@@ -188,11 +187,11 @@ final class GenericTypeComparator
                     $atomic_comparison_result_type_params[$i] = $container_param;
                 }
 
-                $atomic_comparison_result?->addTypeVariableBounds(self::getBoundsOfEmptyConstruction(
-                    $input_param,
-                    $container_param,
-                    !$container_is_covariant,
-                ));
+                $input_variable = $input_param->getSingleAtomic();
+
+                if ($atomic_comparison_result && $input_variable instanceof TTypeVariable && !$container_is_covariant) {
+                    $atomic_comparison_result->empty_construction_types[$input_variable->name] = $container_param;
+                }
 
                 continue;
             }
@@ -443,42 +442,6 @@ final class GenericTypeComparator
         }
 
         return false;
-    }
-
-    /**
-     * What a declared type argument requires of an object built empty: the `string` of a `Bag<string>` limits what can
-     * be added to it, and is what it can hold once others see it as a `Bag<string>`
-     */
-    private static function getBoundsOfEmptyConstruction(
-        Union $input_param,
-        Union $container_param,
-        bool $is_invariant,
-    ): TypeComparisonResult {
-        $result = new TypeComparisonResult();
-        $variable = $input_param->getSingleAtomic();
-
-        // what a call infers for its template (or leaves to another variable) is not declared
-        if (!$variable instanceof TTypeVariable || $container_param->had_template) {
-            return $result;
-        }
-
-        foreach ($container_param->getAtomicTypes() as $container_atomic) {
-            if ($container_atomic instanceof TTypeVariable) {
-                return $result;
-            }
-        }
-
-        $upper_bound = new TemplateBound($container_param);
-        $upper_bound->from_invariant_argument = $is_invariant;
-        $result->type_variable_upper_bounds[] = [$variable->name, $upper_bound];
-
-        if ($is_invariant) {
-            $lower_bound = new TemplateBound($container_param);
-            $lower_bound->from_invariant_argument_mirror = true;
-            $result->type_variable_lower_bounds[] = [$variable->name, $lower_bound];
-        }
-
-        return $result;
     }
 
     /**
