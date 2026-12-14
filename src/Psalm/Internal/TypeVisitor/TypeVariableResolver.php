@@ -56,6 +56,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
      *      bounds only; a read of the values the variable stands for (e.g. the
      *      elements a callback receives) must count every value that flowed in
      * @param ?bool $from_call resolve only the variables of the results of calls, or with false only the others
+     * @param bool $only_in_arrays resolve what arrays hold, leaving what objects hold live
      * @psalm-mutation-free
      */
     public function __construct(
@@ -64,6 +65,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         private readonly bool $keep_never_bound = false,
         private readonly bool $construction_site_only = true,
         private readonly ?bool $from_call = null,
+        private readonly bool $only_in_arrays = false,
     ) {
     }
 
@@ -247,7 +249,9 @@ final class TypeVariableResolver extends MutableTypeVisitor
     protected function enterNode(TypeNode &$type): ?int
     {
         if (!$type instanceof Union) {
-            return null;
+            return $this->only_in_arrays && !$type instanceof TArray && !$type instanceof TKeyedArray
+                ? self::DONT_TRAVERSE_CHILDREN
+                : null;
         }
 
         // the members are traversed here: only what a variable resolves to is traversed with that variable kept,

@@ -974,6 +974,11 @@ final class TemplateInferredTypeReplacer
             )
             : null;
 
+        if ($template_type) {
+            // the condition is on what the result of a call holds
+            $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+        }
+
         $subject_type = $atomic_type->subject_type;
         $from_type_variable = $template_type?->containsFromTypeVariable() === true;
 
