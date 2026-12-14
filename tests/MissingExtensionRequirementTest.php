@@ -736,6 +736,18 @@ final class MissingExtensionRequirementTest extends TestCase
                         return 0;
                     }',
             ],
+            'objectIsNotAnInstanceOfAClassOfACheckedExtension' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if (!extension_loaded("zip")) {
+                            return 0;
+                        }
+                        if (!$o instanceof ZipArchive) {
+                            return ZipArchive::CREATE;
+                        }
+                        return 0;
+                    }',
+            ],
             'extensionCheckedAgainAfterATry' => [
                 'code' => '<?php
                     function f(object $o): int {
