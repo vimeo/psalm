@@ -53,10 +53,15 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -70,6 +75,7 @@ use Psalm\Type\Union;
 use function array_fill;
 use function array_key_last;
 use function array_keys;
+use function array_map;
 use function array_pop;
 use function array_reverse;
 use function array_shift;
@@ -80,6 +86,7 @@ use function end;
 use function implode;
 use function is_int;
 use function is_string;
+use function ord;
 use function preg_match;
 use function reset;
 use function sort;
@@ -89,6 +96,7 @@ use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpos;
+use function strtolower;
 use function substr;
 
 /**
@@ -177,7 +185,9 @@ final class ArrayAssignmentAnalyzer
 
         $kept_types = self::getTypesKeptByTheWrite($statements_analyzer, $context, $child_stmts);
 
-        if ($root_type->hasMixed()) {
+        $root_is_mixed = $root_type->hasMixed();
+
+        if ($root_is_mixed) {
             self::readTheWrittenChain($statements_analyzer, $stmt, $context, $child_stmts);
         }
 
@@ -216,7 +226,6 @@ final class ArrayAssignmentAnalyzer
             $by_reference,
         );
 
-        $root_is_string = $root_type->isString();
         $key_values = [];
 
         if ($current_dim instanceof PhpParser\Node\Scalar\String_) {
@@ -224,12 +233,9 @@ final class ArrayAssignmentAnalyzer
             if ($value_type instanceof TLiteralString) {
                 $key_values[] = $value_type;
             }
-        } elseif ($current_dim instanceof PhpParser\Node\Scalar\Int_ && !$root_is_string) {
+        } elseif ($current_dim instanceof PhpParser\Node\Scalar\Int_) {
             $key_values[] = new TLiteralInt($current_dim->value);
-        } elseif ($current_dim
-            && ($key_type = $statements_analyzer->node_data->getType($current_dim))
-            && !$root_is_string
-        ) {
+        } elseif ($current_dim && ($key_type = $statements_analyzer->node_data->getType($current_dim))) {
             $key_values = self::getLiteralKeyValues($key_type);
         }
 
@@ -240,13 +246,8 @@ final class ArrayAssignmentAnalyzer
                 $current_type,
                 $key_values,
             );
-        } elseif (!$root_is_string
-            && !self::writesIntoAString(
-                $root_type,
-                $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
-            )
-        ) {
-            $new_child_type = self::writeUnderAComputedKey(
+        } else {
+            $new_child_type = self::updateTypeAtAnOffsetThatIsNoLiteral(
                 $statements_analyzer,
                 $codebase,
                 $current_dim,
@@ -258,8 +259,6 @@ final class ArrayAssignmentAnalyzer
                 $parent_var_id,
                 $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch,
             );
-        } else {
-            $new_child_type = $root_type;
         }
 
         $new_child_type = $new_child_type->getBuilder();
@@ -387,8 +386,8 @@ final class ArrayAssignmentAnalyzer
             || $root_array_expr instanceof PhpParser\Node\Expr\StaticCall
             || $root_array_expr instanceof PhpParser\Node\Expr\FuncCall
         ) {
-            // a function returning by reference returns the array itself
-            if ($root_type->hasArray() && !$root_type->by_ref) {
+            // a function returning by reference returns the array itself, and one of an unknown type may do so
+            if (!$root_is_mixed && $root_type->hasArray() && !$root_type->by_ref) {
                 IssueBuffer::maybeAdd(
                     new InvalidArrayAssignment(
                         'Assigning to the output of a function has no effect',
@@ -1316,6 +1315,147 @@ final class ArrayAssignmentAnalyzer
     }
 
     /**
+     * @param non-empty-list<PhpParser\Node\Expr\ArrayDimFetch> $child_stmts
+     */
+    private static function updateTypeAtAnOffsetThatIsNoLiteral(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        ?PhpParser\Node\Expr $current_dim,
+        Context $context,
+        Union $current_type,
+        Union $root_type,
+        array $child_stmts,
+        bool $offset_already_existed,
+        ?string $parent_var_id,
+        bool $is_nested_write,
+    ): Union {
+        if ($root_type->isString()) {
+            return self::writeCharacterAtAnUnknownOffset($root_type, $current_type);
+        }
+
+        if (self::writesIntoAString(
+            $root_type,
+            $current_dim ? $statements_analyzer->node_data->getType($current_dim) : null,
+        )) {
+            return $root_type;
+        }
+
+        return self::writeUnderAComputedKey(
+            $statements_analyzer,
+            $codebase,
+            $current_dim,
+            $context,
+            $current_type,
+            $root_type,
+            $child_stmts,
+            $offset_already_existed,
+            $parent_var_id,
+            $is_nested_write,
+        );
+    }
+
+    /**
+     * The strings a character is written into at an offset that isn't known
+     *
+     * @psalm-pure
+     */
+    private static function writeCharacterAtAnUnknownOffset(Union $strings, Union $value): Union
+    {
+        return $strings->setTypes(array_map(
+            static fn(Atomic $string): Atomic => $string instanceof TString
+                ? self::writeCharacterIntoString($string, $value)
+                : $string,
+            $strings->getAtomicTypes(),
+        ));
+    }
+
+    /**
+     * A string with a character written into it is not empty, and is as literal or lowercase as it was
+     * if the character is too
+     *
+     * @psalm-pure
+     */
+    private static function writeCharacterIntoString(TString $string, Union $value): TString
+    {
+        $is_literal_value = true;
+        $is_lowercase_value = true;
+
+        foreach ($value->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TLiteralString && !$atomic instanceof TNonspecificLiteralString) {
+                $is_literal_value = false;
+            }
+
+            if ($atomic instanceof TLiteralString) {
+                $is_lowercase_value = $is_lowercase_value
+                    && $atomic->value !== ''
+                    && ord($atomic->value[0]) < 128
+                    && strtolower($atomic->value[0]) === $atomic->value[0];
+            } elseif (!$atomic instanceof TLowercaseString && !$atomic instanceof TNonEmptyLowercaseString) {
+                $is_lowercase_value = false;
+            }
+        }
+
+        if ($is_literal_value
+            && ($string instanceof TLiteralString || $string instanceof TNonspecificLiteralString)
+        ) {
+            return new TNonEmptyNonspecificLiteralString();
+        }
+
+        if ($is_lowercase_value
+            && ($string instanceof TLowercaseString
+                || $string instanceof TNonEmptyLowercaseString
+                || ($string instanceof TLiteralString && strtolower($string->value) === $string->value))
+        ) {
+            return new TNonEmptyLowercaseString();
+        }
+
+        return new TNonEmptyString();
+    }
+
+    /**
+     * The offsets of a string the keys write at: PHP throws for a key that is no integer string
+     *
+     * @param non-empty-list<TLiteralInt|TLiteralString> $key_values
+     * @return list<int>
+     * @psalm-pure
+     */
+    private static function getStringOffsets(array $key_values): array
+    {
+        $offsets = [];
+        foreach ($key_values as $key_value) {
+            if ($key_value instanceof TLiteralInt) {
+                $offsets[] = $key_value->value;
+            } elseif (preg_match('/^\s*[+-]?\d+\s*$/D', $key_value->value) === 1) {
+                $offsets[] = (int) $key_value->value;
+            }
+        }
+
+        return $offsets;
+    }
+
+    /**
+     * The string a value's first character is written into at an offset, at one that isn't known when null
+     */
+    private static function writeCharacter(Codebase $codebase, TString $string, ?int $offset, Union $value): TString
+    {
+        if ($string instanceof TLiteralString
+            && $offset !== null
+            // PHP pads a string written past its end with spaces
+            && $offset < $codebase->config->max_string_length
+            && $offset >= -strlen($string->value)
+            && $value->isSingleStringLiteral()
+            && ($character = $value->getSingleStringLiteral()->value) !== ''
+        ) {
+            $written = $string->value;
+            $written[$offset] = $character[0];
+
+            return Type::getAtomicStringFromLiteral($written);
+        }
+
+        return self::writeCharacterIntoString($string, $value);
+    }
+
+    /**
      * Whether a write under an int offset of a value goes into the characters of the string it may be: a string, an
      * array-key, a numeric or a scalar (each has a string kind), or a template bounded by one of them
      *
@@ -1471,26 +1611,20 @@ final class ArrayAssignmentAnalyzer
             ) {
                 // `$map[Foo::class] = new Foo()` is what the class-string-map holds
                 $has_matching_objectlike_property = true;
+            } elseif ($type instanceof TString && ($offsets = self::getStringOffsets($key_values)) !== []) {
+                $has_matching_string = true;
+                $type = self::writeCharacter(
+                    $codebase,
+                    $type,
+                    count($key_values) === 1 ? $offsets[0] : null,
+                    $current_type,
+                );
             } elseif ($type instanceof TArray) {
                 $has_unwritten_array = true;
-            } elseif (self::isWrittenAsAString($type)) {
+            } elseif (!$type instanceof TString && self::isWrittenAsAString($type)) {
                 foreach ($key_values as $key_value) {
                     if ($key_value instanceof TLiteralInt) {
                         $has_matching_string = true;
-
-                        if ($type instanceof TLiteralString
-                            && $current_type->isSingleStringLiteral()
-                        ) {
-                            $new_char = $current_type->getSingleStringLiteral()->value;
-
-                            if (strlen($new_char) === 1 && $type->value[0] !== $new_char) {
-                                $v = $type->value;
-                                $v[0] = $new_char;
-                                $changed = true;
-                                $type = Type::getAtomicStringFromLiteral($v);
-                                break;
-                            }
-                        }
                     }
                 }
             }

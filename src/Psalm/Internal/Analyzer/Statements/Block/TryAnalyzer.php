@@ -34,6 +34,8 @@ use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_merge_recursive;
+use function array_unique;
 use function array_values;
 use function in_array;
 use function is_string;
@@ -146,12 +148,20 @@ final class TryAnalyzer
             [],
         );
 
+        // the code after the try is only reached through a catch
+        $try_block_never_completes = !in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true);
+
         $newly_assigned_var_ids = $context->assigned_var_ids;
 
         $context->assigned_var_ids = array_merge(
             $assigned_var_ids,
             $newly_assigned_var_ids,
         );
+
+        // the try body and each catch going on may leave a mixed variable with the value of another assignment
+        $mixed_assignment_offsets = in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true)
+            ? StatementsAnalyzer::getMixedAssignmentOffsets($context)
+            : [];
 
         $checks_of_try = [];
 
@@ -321,7 +331,22 @@ final class TryAnalyzer
             $try_scope->var_ids_changed_before_catch = $changed_var_ids;
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
-                if (!isset($old_context->vars_in_scope[$var_id])) {
+                if (!isset($old_context->vars_in_scope[$var_id])
+                    && $var_id[0] !== '#'
+                    && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
+                    && strpos($var_id, '[') === false
+                ) {
+                    // a property or a memoized call is not a variable that may not be defined: what the body only
+                    // fetched or checked is not known where it threw, what it assigned is
+                    if (isset($newly_assigned_var_ids[$var_id])) {
+                        $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
+                            $type->possibly_undefined,
+                            false,
+                        );
+                    } else {
+                        unset($catch_context->vars_in_scope[$var_id]);
+                    }
+                } elseif (!isset($old_context->vars_in_scope[$var_id])) {
                     $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
                         $catch_context->vars_in_scope[$var_id]->possibly_undefined,
                         true,
@@ -552,6 +577,11 @@ final class TryAnalyzer
                 $context->intersectNullArrayOffsets($catch_context);
                 $context->intersectReleasedReferences($catch_context);
 
+                $mixed_assignment_offsets = array_merge_recursive(
+                    $mixed_assignment_offsets,
+                    StatementsAnalyzer::getMixedAssignmentOffsets($catch_context),
+                );
+
                 $definitely_newly_assigned_var_ids = array_intersect_key(
                     $new_catch_assigned_var_ids,
                     $definitely_newly_assigned_var_ids,
@@ -559,10 +589,10 @@ final class TryAnalyzer
 
                 // when the try block always ends, the first catch that goes on gives the variables, and the other
                 // ones are combined with it
-                $is_first_continuing_catch = $try_block_control_actions === [ScopeAnalyzer::ACTION_END]
+                $is_first_continuing_catch = $try_block_never_completes
                     && !$has_continuing_catch;
 
-                if ($try_block_control_actions === [ScopeAnalyzer::ACTION_END] && $has_continuing_catch) {
+                if ($try_block_never_completes && $has_continuing_catch) {
                     foreach ($context->vars_in_scope as $var_id => $type) {
                         if (!isset($catch_context->vars_in_scope[$var_id])) {
                             $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
@@ -575,7 +605,7 @@ final class TryAnalyzer
                 foreach ($catch_context->vars_in_scope as $var_id => $type) {
                     if ($is_first_continuing_catch) {
                         $context->vars_in_scope[$var_id] = $type;
-                    } elseif ($try_block_control_actions === [ScopeAnalyzer::ACTION_END]) {
+                    } elseif ($try_block_never_completes) {
                         $context->vars_in_scope[$var_id] = isset($context->vars_in_scope[$var_id])
                             ? Type::combineUnionTypes($context->vars_in_scope[$var_id], $type)
                             : $type->setPossiblyUndefined(true, true);
@@ -736,6 +766,21 @@ final class TryAnalyzer
                     if ($type_after_finally !== null) {
                         $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
+                }
+            }
+        }
+
+        if (!$stmt->finally) {
+            foreach ($mixed_assignment_offsets as $var_id => $offsets) {
+                unset($context->branch_assigned_var_offsets[$var_id]);
+
+                if (isset($context->assigned_var_ids[$var_id], $context->vars_in_scope[$var_id])
+                    && $context->vars_in_scope[$var_id]->hasMixed()
+                ) {
+                    $context->branch_assigned_var_offsets[$var_id] = [
+                        $context->assigned_var_ids[$var_id],
+                        array_values(array_unique($offsets)),
+                    ];
                 }
             }
         }
