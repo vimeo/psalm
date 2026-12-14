@@ -6067,6 +6067,18 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'nonPublicCallbackOfHeaderRegisterCallbackIsCalledInTheClass' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __construct() {
+                            header_register_callback(array($this, "hello"));
+                        }
+
+                        private function hello(): void {
+                            header("X-Test: hello");
+                        }
+                    }',
+            ],
             'nonPublicCallbackOfANativeFunctionOutsideTheCallbackListIsCalledInTheClass' => [
                 'code' => '<?php
                     final class Job
@@ -9097,19 +9109,6 @@ final class CallableTest extends TestCase
 
                     protected function hello(): void {
                         echo "hello";
-                    }
-                }',
-                'error_message' => 'InvalidArgument',
-            ],
-            'callableInstanceArrayMethodClassContextPhpNativeUnsupportedNonStaticNonPublic' => [
-                'code' => '<?php
-                class Foo {
-                    public function __construct() {
-                        header_register_callback(array($this, "hello"));
-                    }
-
-                    private function hello(): void {
-                        header("X-Test: hello");
                     }
                 }',
                 'error_message' => 'InvalidArgument',
