@@ -900,9 +900,9 @@ issue:
 | `url_path` | [TaintedUrlPath](../running_psalm/issues/TaintedUrlPath.md) | `.` or `..` segments in a URL path (including URL-encoded) |
 | `sleep` | [TaintedSleep](../running_psalm/issues/TaintedSleep.md) | Controlling wait durations (`sleep()`, cURL timeouts, ...; carried by numbers too) |
 | `llm_prompt` | [TaintedLlmPrompt](../running_psalm/issues/TaintedLlmPrompt.md) | Prompt injection into an LLM |
-| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret |
-| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
-| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()` |
+| `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)), or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
+| `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()`, or passing it to a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
 
 `user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
 of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`

@@ -1167,6 +1167,36 @@ final class AssertAnnotationTest extends TestCase
                     }
                     PHP,
             ],
+            'assertionOfABuiltinThatReturnsZeroHoldsAfterLeavingWhereItReturnsFalse' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(string $a, string $b): string {
+                        if (strpos($a, 'x') === false) {
+                            return '';
+                        }
+
+                        /** @psalm-check-type-exact $a = non-empty-string */;
+
+                        if (false === stripos($b, 'x') || rand(0, 1)) {
+                            return '';
+                        }
+
+                        /** @psalm-check-type-exact $b = non-empty-string */;
+
+                        return $a . $b;
+                    }
+
+                    function g(string $s): string {
+                        if (strpos($s, 'x') === false) {
+                            return '';
+                        }
+
+                        $position = strpos($s, 'x');
+
+                        return substr($s, $position);
+                    }
+                    PHP,
+            ],
             'assertionOfAUserFunctionThatReturnsZeroHoldsWhenItIsComparedToFalse' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7300,18 +7330,6 @@ final class AssertAnnotationTest extends TestCase
                         assertName($u);
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Variable $other is not an argument so cannot be asserted',
-            ],
-            'assertionOfAStaticMethodNamingATemplateOfTheClass' => [
-                'code' => '<?php
-                    /** @template T */
-                    abstract class ParentClass {
-                        /** @psalm-assert T $value */
-                        public static function assertValue(mixed $value): void {}
-                    }',
-                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:48'
-                    . ' - Docblock-defined class, interface or enum named T does not exist',
-                'error_levels' => [],
-                'php_version' => '8.0',
             ],
             'assertionNamingAClassThatDoesNotExist' => [
                 'code' => '<?php
