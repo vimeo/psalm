@@ -7,6 +7,7 @@ namespace Psalm\Storage;
 use Psalm\Aliases;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TypeAlias;
+use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Type\Union;
@@ -120,6 +121,13 @@ final class FileStorage
      * @var array<string, TypeAlias>
      */
     public array $type_aliases = [];
+
+    /**
+     * Every `@psalm-import-type` of the file: two classes may import an alias of the same name
+     *
+     * @var list<LinkableTypeAlias>
+     */
+    public array $type_imports = [];
 
     /**
      * @var array<string, string>

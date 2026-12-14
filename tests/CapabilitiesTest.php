@@ -17,6 +17,8 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function explode;
+use function getcwd;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
@@ -12302,6 +12304,46 @@ final class CapabilitiesTest extends TestCase
             ],
             $issues,
         );
+    }
+
+    public function testBuiltinsOfTheImpureFunctionsListAreImpureCalledOrPassedByName(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $calls = [
+            'microtime' => 'microtime(true)',
+            'gettimeofday' => 'gettimeofday(true)',
+            'getenv' => 'getenv($s)',
+            'str_shuffle' => 'str_shuffle($s)',
+            'realpath' => 'realpath($s)',
+            'uniqid' => 'uniqid($s)',
+        ];
+        $code = '<?php
+            /**
+             * @psalm-pure
+             * @param pure-callable $f
+             */
+            function takesPure(callable $f): int { return 0; }
+            /** @psalm-pure */
+            function call(string $s): int {';
+        $expected = [];
+
+        foreach ($calls as $function_id => $call) {
+            $code .= "\n" . '$_ = ' . $call . ';';
+            $code .= "\n" . 'takesPure("' . $function_id . '");';
+            $expected[] = 'ImpureFunctionCall: $_ = ' . $call . ';';
+            $expected[] = 'ArgumentTypeCoercion: takesPure("' . $function_id . '");';
+        }
+
+        $this->addFile($file_path, $code . "\nreturn 0;\n}");
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+
+        $this->assertSame($expected, array_map(
+            static fn(IssueData $issue): string => $issue->type . ': ' . $lines[$issue->line_from - 1],
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
     }
 
     public function testPureNewAndStaticCallsKeepPropertyRefinements(): void

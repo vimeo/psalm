@@ -343,7 +343,7 @@ final class ExpressionIdentifier
                     && ($stmt_dim_type = $source->node_data->getType($stmt->dim))
                     && (!$stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                         || !$stmt->dim->name instanceof PhpParser\Node\Identifier
-                        || $stmt->dim->name->name !== 'class'
+                        || $stmt->dim->name->toLowerString() !== 'class'
                     )
                 ) {
                     if ($stmt_dim_type->isSingleStringLiteral()) {

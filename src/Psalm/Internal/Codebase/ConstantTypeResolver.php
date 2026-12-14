@@ -36,6 +36,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedSubtractionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedTernary;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\LiteralCast;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -61,6 +62,7 @@ use ReflectionProperty;
 use UnitEnum;
 
 use function array_unshift;
+use function array_values;
 use function ctype_digit;
 use function is_array;
 use function is_float;
@@ -68,6 +70,7 @@ use function is_int;
 use function is_string;
 use function ltrim;
 use function spl_object_id;
+use function strtolower;
 
 /**
  * @internal
@@ -109,30 +112,12 @@ final class ConstantTypeResolver
             $found_type = ConstFetchAnalyzer::getConstType($statements_analyzer, $name, true, null);
 
             if ($found_type) {
-                return self::getAtomicOfConstantType($found_type);
+                return self::toAtomic($found_type);
             }
         }
 
-        return new TMixed;
-    }
-
-    /**
-     * A constant of several types is not any of its literals: an operation on its first one would be wrong for the
-     * others
-     *
-     * @psalm-pure
-     */
-    private static function getAtomicOfConstantType(Union $type): Atomic
-    {
-        if ($type->isSingleAtomic()) {
-            return $type->getSingleAtomic();
-        }
-
-        if ($type->isInt()) {
-            return new TInt();
-        }
-
-        return $type->isString() ? new TString() : new TMixed();
+        // the file fetching a class constant may not see a define() of the file declaring it
+        return self::resolveScannedConstant($classlikes, $c, $visited_constant_ids);
     }
 
     /**
@@ -145,23 +130,50 @@ final class ConstantTypeResolver
     ): Atomic {
         // PHP resolves `A\SOME` of any file before the global `SOME`
         foreach (self::getConstantNames($c) as $name) {
+            // files may define the constant with different values
+            $types = [];
+
             foreach (FileStorageProvider::getAll() as $file_storage) {
                 if (isset($file_storage->unresolved_constants[$name])) {
-                    return self::resolve(
+                    $types[] = self::resolve(
                         $classlikes,
                         $file_storage->unresolved_constants[$name],
                         null,
                         $visited_constant_ids,
                     );
+                } elseif (isset($file_storage->constants[$name])) {
+                    $types = [...$types, ...array_values($file_storage->constants[$name]->getAtomicTypes())];
                 }
+            }
 
-                if (isset($file_storage->constants[$name])) {
-                    return self::getAtomicOfConstantType($file_storage->constants[$name]);
-                }
+            if ($types !== []) {
+                return self::toAtomic(TypeCombiner::combine($types));
             }
         }
 
         return new TMixed;
+    }
+
+    /**
+     * The resolver computes with one atomic: of a union, as of a ternary, the type all its members are of
+     *
+     * @psalm-pure
+     */
+    private static function toAtomic(Union $type): Atomic
+    {
+        if ($type->isSingleAtomic()) {
+            return $type->getSingleAtomic();
+        }
+
+        if ($type->isInt()) {
+            return new TInt();
+        }
+
+        if ($type->isString()) {
+            return $type->isNonEmptyString() ? new TNonEmptyString() : new TString();
+        }
+
+        return new TMixed();
     }
 
     /**
@@ -485,7 +497,7 @@ final class ConstantTypeResolver
         }
 
         if ($c instanceof ClassConstant) {
-            if ($c->name === 'class') {
+            if (strtolower($c->name) === 'class') {
                 return new TLiteralClassString($c->fqcln);
             }
 
@@ -501,7 +513,7 @@ final class ConstantTypeResolver
                 // the atomic loses the flag of a constant that may be a float from an overflow
                 $from_calculation = $found_type->from_calculation;
 
-                return self::getAtomicOfConstantType($found_type);
+                return self::toAtomic($found_type);
             }
         }
 
