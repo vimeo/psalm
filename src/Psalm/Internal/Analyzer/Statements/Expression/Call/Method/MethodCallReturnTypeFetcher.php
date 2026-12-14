@@ -290,7 +290,8 @@ final class MethodCallReturnTypeFetcher
                         $codebase,
                         $return_type_candidate,
                         $fq_class_name,
-                        null,
+                        // `static::NAME` is expanded here: its value is known where the class is
+                        $static_type instanceof TNamedObject && $static_type->definite_class ? $static_type : null,
                         $class_storage->parent_class,
                         true,
                         false,

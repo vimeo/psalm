@@ -1990,21 +1990,44 @@ abstract class CallAnalyzer
                     $assertion_type_atomic = $assertion_rule->getAtomicType();
 
                     if ($assertion_type_atomic) {
+                        $assertion_type = TemplateInferredTypeReplacer::replace(
+                            new Union([$assertion_type_atomic]),
+                            $template_result,
+                            $codebase,
+                        );
+                        $assertion_static_type = is_string($static_class_type)
+                            ? new TNamedObject($static_class_type)
+                            : $static_class_type;
+                        // a given type is `static` as is: late static only when it already is
+                        $is_static_final = $static_class_type instanceof TNamedObject && !$static_class_type->is_static;
+
+                        // `static::NAME` is one unknown value of its type where a subclass may override the constant
+                        if (TypeExpander::hasLateStaticConstant(
+                            $codebase,
+                            $assertion_type,
+                            $self_class,
+                            $assertion_static_type,
+                            $is_static_final,
+                        )) {
+                            if ($assertion_rule->isNegation()) {
+                                continue;
+                            }
+
+                            if ($assertion_rule instanceof IsType) {
+                                $assertion_rule = new IsIdentical($assertion_type_atomic);
+                            }
+                        }
+
                         // key-of<A::B>, value-of<A::B> and A::B* stand for the literals they name
                         $assertion_type = TypeExpander::expandUnion(
                             $codebase,
-                            TemplateInferredTypeReplacer::replace(
-                                new Union([$assertion_type_atomic]),
-                                $template_result,
-                                $codebase,
-                            ),
+                            $assertion_type,
                             $self_class,
-                            is_string($static_class_type) ? new TNamedObject($static_class_type) : $static_class_type,
+                            $assertion_static_type,
                             null,
                             true,
                             false,
-                            // a given type is `static` as is: late static only when it already is
-                            $static_class_type instanceof TNamedObject && !$static_class_type->is_static,
+                            $is_static_final,
                         );
 
                         if (count($assertion_type->getAtomicTypes()) === 1) {
