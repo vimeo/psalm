@@ -2032,24 +2032,17 @@ abstract class CallAnalyzer
                         // a given type is `static` as is: late static only when it already is
                         $is_static_final = $static_class_type instanceof TNamedObject && !$static_class_type->is_static;
 
-                        $is_late_constant_type = false;
-
                         // `static::NAME` is one unknown value of its type where a subclass may override the constant
-                        if (TypeExpander::hasLateStaticConstant(
+                        $is_unknown_value = TypeExpander::hasLateStaticConstant(
                             $codebase,
                             $assertion_type,
                             $self_class,
                             $assertion_static_type,
                             $is_static_final,
-                        )) {
-                            if ($assertion_rule->isNegation()) {
-                                continue;
-                            }
+                        );
 
-                            if ($assertion_rule instanceof IsType) {
-                                $assertion_rule = new IsIdentical($assertion_type_atomic);
-                                $is_late_constant_type = true;
-                            }
+                        if ($is_unknown_value && $assertion_rule->isNegation()) {
+                            continue;
                         }
 
                         // key-of<A::B>, value-of<A::B> and A::B* stand for the literals they name
@@ -2065,7 +2058,9 @@ abstract class CallAnalyzer
                         );
 
                         if (count($assertion_type->getAtomicTypes()) === 1) {
-                            if ($is_late_constant_type) {
+                            if ($is_unknown_value && $assertion_rule instanceof IsType) {
+                                // one value of the type, so asserting it isn't redundant for a value of the type
+                                $assertion_rule = new IsIdentical($assertion_type_atomic);
                                 self::reportImpossibleAssertion(
                                     $statements_analyzer,
                                     $expr,
