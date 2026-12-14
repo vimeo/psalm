@@ -1216,8 +1216,8 @@ final class MethodCallPurityAnalyzer
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
      * @param array<string, bool> $this_property_mutations
-     * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what they write
-     *                                                of the objects the properties hold is not recorded
+     * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what these write
+     *                                                of an object passed whole is not recorded
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
@@ -1232,6 +1232,18 @@ final class MethodCallPurityAnalyzer
         array $class_template_params,
         bool $runs_on_mixin,
     ): void {
+        $item_mutations_of_calls = [];
+
+        foreach ($this_property_mutations as $path => $writes_last) {
+            [$name, $sub_path] = explode('->', $path, 2) + [1 => null];
+
+            if ($sub_path !== null) {
+                unset($this_property_mutations[$path]);
+                $this_property_mutations[$name] ??= false;
+                $item_mutations_of_calls[$name][$sub_path] = $writes_last;
+            }
+        }
+
         foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
 
@@ -1241,6 +1253,10 @@ final class MethodCallPurityAnalyzer
                 continue;
             }
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
+
+            foreach ($item_mutations_of_calls[$name] ?? [] as $sub_path => $writes_last) {
+                $item_mutations[$sub_path] = $writes_last || ($item_mutations[$sub_path] ?? false);
+            }
 
             if (!$writes_property
                 && $item_mutations

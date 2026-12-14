@@ -89,13 +89,15 @@ final class ExpressionScannerTest extends TestCase
                     helper($o->p);
                     helper($o->p["k"]);
                     helper($o->p->q);
+                    helper($o->p->q[0]->r);
                     helper($o->{"p"});
                 }',
             'f',
             [
                 ['o', 'helper', 0, ['p', true]],
                 ['o', 'helper', 0, ['p', false]],
-                ['o', 'helper', 0, ['p', false]],
+                ['o', 'helper', 0, ['p->q', true]],
+                ['o', 'helper', 0, ['p->q', false]],
             ],
         ];
     }

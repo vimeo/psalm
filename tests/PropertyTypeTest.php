@@ -4023,6 +4023,42 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'otherPropertyOfAHeldObjectIsKeptAfterACallThatPassesOneByReference' => [
+                'code' => '<?php
+                    final class Data {
+                        public ?int $n = null;
+
+                        /** @var list<string> */
+                        public array $list = [];
+                    }
+
+                    final class Holder {
+                        private Data $data;
+
+                        public function __construct() {
+                            $this->data = new Data();
+                        }
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function change(): void {
+                            self::clear($this->data->list);
+                        }
+
+                        public function run(): int {
+                            if ($this->data->n !== null) {
+                                $this->change();
+
+                                return $this->data->n;
+                            }
+
+                            return 0;
+                        }
+                    }',
+            ],
             'propertyWhoseItemsAMethodDestructuresByReferenceIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Letters {
