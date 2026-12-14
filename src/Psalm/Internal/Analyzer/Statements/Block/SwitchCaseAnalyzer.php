@@ -168,14 +168,7 @@ final class SwitchCaseAnalyzer
             ? Algebra::simplifyCNF([...$original_context->clauses, ...$entry_negations])
             : $original_context->clauses;
 
-        // a case is only compared once the ones before it didn't match
-        if ($case->cond && $switch_scope->switch_var_negations) {
-            [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
-                $statements_analyzer,
-                $switch_scope,
-                $original_context,
-            );
-        }
+        self::applyEntryContext($statements_analyzer, $switch_scope, $case, $case_context, $original_context);
 
         if ($case->cond && $entry_negations) {
             $negated_truths = Algebra::getTruthsFromFormula($entry_formula);
@@ -220,6 +213,7 @@ final class SwitchCaseAnalyzer
                 $statements_analyzer,
                 $switch_scope,
                 $case->cond,
+                $context,
                 $case_context,
                 $entry_formula,
             )) {
@@ -410,6 +404,7 @@ final class SwitchCaseAnalyzer
             $case,
             $case_context,
             $context,
+            $original_context,
             $switch_scope,
             $switch_var_id,
             $entry_formula,
@@ -566,11 +561,14 @@ final class SwitchCaseAnalyzer
         PhpParser\Node\Stmt\Case_ $case,
         Context $case_context,
         Context $context,
+        Context $original_context,
         SwitchScope $switch_scope,
         ?string $switch_var_id,
         array $entry_formula,
         ?PhpParser\Node\Expr $case_equality_expr,
     ): void {
+        self::mergeFallthroughCondVars($switch_scope, $case_context, $original_context, $codebase);
+
         $case_clauses = [];
 
         if ($case_equality_expr) {
@@ -926,6 +924,8 @@ final class SwitchCaseAnalyzer
         bool $continue_case_equality_expr,
         Context $context,
     ): void {
+        $switch_scope->fallthrough_cond_vars_history[] = $switch_scope->cond_vars_in_scope;
+
         $repeats_label = $case_equality_expr !== null
             && $case_equality_expr === $switch_scope->leftover_case_equality_expr;
 
@@ -968,10 +968,12 @@ final class SwitchCaseAnalyzer
         StatementsAnalyzer $statements_analyzer,
         SwitchScope $switch_scope,
         PhpParser\Node\Expr $cond,
+        Context $context,
         Context $case_context,
         array $entry_formula,
     ): bool {
         $vars_before_cond = $case_context->vars_in_scope;
+        $assigned_var_ids_before_cond = $case_context->assigned_var_ids;
         $vars_narrowed_for_cond = self::narrowForCaseCondition(
             $statements_analyzer,
             $switch_scope,
@@ -995,6 +997,15 @@ final class SwitchCaseAnalyzer
                 unset($case_context->vars_in_scope[$var_id]);
             }
         }
+
+        self::recordCaseConditionAssignments(
+            $statements_analyzer,
+            $switch_scope,
+            $context,
+            $case_context,
+            $cond,
+            $assigned_var_ids_before_cond,
+        );
 
         return true;
     }
@@ -1708,6 +1719,115 @@ final class SwitchCaseAnalyzer
                 ),
                 $statements_analyzer->getSuppressedIssues(),
             );
+        }
+    }
+
+    private static function applyEntryContext(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        PhpParser\Node\Stmt\Case_ $case,
+        Context $case_context,
+        Context $original_context,
+    ): void {
+        // a case is only compared once the ones before it didn't match
+        if ($case->cond && $switch_scope->switch_var_negations) {
+            [$case_context->vars_in_scope, $case_context->references_in_scope] = self::narrowBySwitchVarNegations(
+                $statements_analyzer,
+                $switch_scope,
+                $original_context,
+            );
+        }
+
+        if (!$switch_scope->cond_vars_in_scope) {
+            return;
+        }
+
+        $case_context->vars_in_scope = [
+            ...$case_context->vars_in_scope,
+            ...$switch_scope->cond_vars_in_scope,
+        ];
+        $case_context->vars_possibly_in_scope = [
+            ...$case_context->vars_possibly_in_scope,
+            ...$switch_scope->cond_vars_possibly_in_scope,
+        ];
+        $case_context->assigned_var_ids = [
+            ...$case_context->assigned_var_ids,
+            ...$switch_scope->cond_assigned_var_ids,
+        ];
+
+        foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $_) {
+            $case_context->possibly_assigned_var_ids[$cond_var_id] = true;
+        }
+    }
+
+    /**
+     * @param array<string, int> $assigned_var_ids_before_cond
+     */
+    private static function recordCaseConditionAssignments(
+        StatementsAnalyzer $statements_analyzer,
+        SwitchScope $switch_scope,
+        Context $context,
+        Context $case_context,
+        PhpParser\Node\Expr $case_cond,
+        array $assigned_var_ids_before_cond,
+    ): void {
+        $cond_assigned_var_ids = FormulaGenerator::getAssignedVarIds(
+            $case_cond,
+            $context->self,
+            $statements_analyzer->node_data,
+        );
+
+        foreach ($case_context->assigned_var_ids as $var_id => $offset) {
+            if (($assigned_var_ids_before_cond[$var_id] ?? null) !== $offset) {
+                $cond_assigned_var_ids[$var_id] = true;
+                $switch_scope->cond_assigned_var_ids[$var_id] = $offset;
+            }
+        }
+
+        foreach ($cond_assigned_var_ids as $var_id => $_) {
+            if (isset($case_context->vars_in_scope[$var_id])) {
+                $switch_scope->cond_vars_in_scope[$var_id] = $case_context->vars_in_scope[$var_id];
+            }
+
+            if (isset($case_context->vars_possibly_in_scope[$var_id])) {
+                $switch_scope->cond_vars_possibly_in_scope[$var_id] = true;
+            }
+        }
+    }
+
+    private static function mergeFallthroughCondVars(
+        SwitchScope $switch_scope,
+        Context $case_context,
+        Context $original_context,
+        Codebase $codebase,
+    ): void {
+        $history = $switch_scope->fallthrough_cond_vars_history;
+        $switch_scope->fallthrough_cond_vars_history = [];
+
+        if (!$history || !$switch_scope->cond_vars_in_scope) {
+            return;
+        }
+
+        foreach ($switch_scope->cond_vars_in_scope as $cond_var_id => $_) {
+            foreach ($history as $prev_cond_vars) {
+                $fallthrough_type = $prev_cond_vars[$cond_var_id]
+                    ?? $original_context->vars_in_scope[$cond_var_id]
+                    ?? null;
+
+                if ($fallthrough_type === null) {
+                    unset($case_context->vars_in_scope[$cond_var_id]);
+                    unset($case_context->assigned_var_ids[$cond_var_id]);
+                    break;
+                }
+
+                if (isset($case_context->vars_in_scope[$cond_var_id])) {
+                    $case_context->vars_in_scope[$cond_var_id] = Type::combineUnionTypes(
+                        $case_context->vars_in_scope[$cond_var_id],
+                        $fallthrough_type,
+                        $codebase,
+                    );
+                }
+            }
         }
     }
 }

@@ -683,6 +683,81 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
             ],
+            'assignmentInReturningCaseCondition' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        switch (true) {
+                            case ($x = "s") && c():
+                                return;
+                            default:
+                                /** @psalm-check-type-exact $x = "s" */;
+                                echo 1;
+                        }
+                        /** @psalm-check-type-exact $x = "s" */;
+                        echo "after";
+                    }',
+            ],
+            'assignmentInReturningCaseConditionWithoutDefault' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(): void {
+                        $x = 1;
+                        switch (true) {
+                            case ($x = "s") && c():
+                                return;
+                        }
+                        /** @psalm-check-type-exact $x = "s" */;
+                        echo "after";
+                    }',
+            ],
+            'assignmentInSecondCaseConditionAfterBreakingCase' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(bool $b): void {
+                        $x = 1;
+                        switch (true) {
+                            case $b:
+                                break;
+                            case ($x = "s") && c():
+                                return;
+                            default:
+                                /** @psalm-check-type-exact $x = "s" */;
+                                echo 1;
+                        }
+                        /** @psalm-check-type-exact $x = 1|"s" */;
+                        echo "after";
+                    }',
+            ],
+            'assignmentInCaseConditionAfterFallthroughCase' => [
+                'code' => '<?php
+                    function c(): bool {
+                        return (bool) random_int(0, 1);
+                    }
+
+                    function f(int $v): void {
+                        $x = 1;
+                        switch (true) {
+                            case $v === 1:
+                                echo 1;
+                            case ($x = "s") && c():
+                                echo 2;
+                            case $v === 3:
+                                /** @psalm-check-type-exact $x = 1|"s" */;
+                                return;
+                        }
+                    }',
+            ],
             'groupedCasesThatContinueOrBreakALoop' => [
                 'code' => '<?php
                     /** @param list<string> $l */
@@ -3686,7 +3761,7 @@ final class SwitchTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnType',
-                'error_levels' => [],
+                'error_levels' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'switchTrueWithACaseThatCallsAMethodChangingTheTestedPropertyIsNotExhaustive' => [

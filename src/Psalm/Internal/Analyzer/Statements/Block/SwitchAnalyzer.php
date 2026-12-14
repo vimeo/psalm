@@ -265,16 +265,43 @@ final class SwitchAnalyzer
             }
 
             $stmt->setAttribute('allMatched', true);
-        } elseif ($switch_scope->possibly_redefined_vars) {
-            foreach ($switch_scope->possibly_redefined_vars as $var_id => $type) {
-                if (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
-                        $statements_analyzer,
-                        $stmt,
-                        $var_id,
-                        $type,
-                        $context->vars_in_scope[$var_id],
-                    );
+        } else {
+            if ($switch_scope->possibly_redefined_vars) {
+                foreach ($switch_scope->possibly_redefined_vars as $var_id => $type) {
+                    if (isset($context->vars_in_scope[$var_id])) {
+                        $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
+                            $statements_analyzer,
+                            $stmt,
+                            $var_id,
+                            $type,
+                            $context->vars_in_scope[$var_id],
+                        );
+                    }
+                }
+            }
+
+            if ($switch_scope->cond_vars_in_scope) {
+                foreach ($switch_scope->cond_vars_in_scope as $var_id => $type) {
+                    if ($all_options_returned) {
+                        $context->vars_in_scope[$var_id] = $type;
+                    } elseif (isset($context->vars_in_scope[$var_id])) {
+                        $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
+                            $statements_analyzer,
+                            $stmt,
+                            $var_id,
+                            $type,
+                            $context->vars_in_scope[$var_id],
+                        );
+                    }
+                }
+
+                $context->vars_possibly_in_scope = [
+                    ...$context->vars_possibly_in_scope,
+                    ...$switch_scope->cond_vars_possibly_in_scope,
+                ];
+
+                if ($all_options_returned && $switch_scope->cond_assigned_var_ids) {
+                    $context->assigned_var_ids += $switch_scope->cond_assigned_var_ids;
                 }
             }
         }
