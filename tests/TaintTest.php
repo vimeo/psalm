@@ -5032,7 +5032,7 @@ final class TaintTest extends TestCase
             // what a call returns only takes paths no other taint does
             'returnsOnlyLiteralsTake' => '
                 /** @psalm-taint-specialize */
-                function key(): string {
+                function literalKey(): string {
                     return "0123456789abcdef0123456789abcdef";
                 }
                 /**
@@ -5063,7 +5063,7 @@ final class TaintTest extends TestCase
                     }
                 }
                 $iv = random_bytes(16);
-                openssl_encrypt("data", "aes-256-cbc", key(), 0, $iv); // TaintedHardcodedSecret
+                openssl_encrypt("data", "aes-256-cbc", literalKey(), 0, $iv); // TaintedHardcodedSecret
                 openssl_encrypt("data", "aes-256-cbc", derive("0123456789abcdef"), 0, $iv); // TaintedHardcodedSecret
                 openssl_encrypt("data", "aes-256-cbc", conditional("0123456789abcdef", true), 0, $iv); // TaintedHardcodedSecret
                 $literals = ["key" => literal()];

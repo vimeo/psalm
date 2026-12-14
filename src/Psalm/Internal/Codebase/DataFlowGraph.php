@@ -146,28 +146,24 @@ abstract class DataFlowGraph
             return;
         }
 
-        $this->forward_edges[$from_id][$to_id] = $this->getPath(
-            $path_type,
-            self::getPathLength($from, $to),
-            $added_taints | TaintShadows::of($added_taints),
-            $removed_taints | TaintShadows::of($removed_taints) | $position_removed_taints,
-            $restored_taints,
-        );
-    }
+        $length = 0;
 
-    /**
-     * @psalm-mutation-free
-     */
-    protected static function getPathLength(DataFlowNode $from, DataFlowNode $to): int
-    {
         if ($from->code_location
             && $to->code_location
             && $from->code_location->file_path === $to->code_location->file_path
         ) {
-            return abs($to->code_location->raw_line_number - $from->code_location->raw_line_number);
+            $to_line = $to->code_location->raw_line_number;
+            $from_line = $from->code_location->raw_line_number;
+            $length = abs($to_line - $from_line);
         }
 
-        return 0;
+        $this->forward_edges[$from_id][$to_id] = $this->getPath(
+            $path_type,
+            $length,
+            $added_taints | TaintShadows::of($added_taints),
+            $removed_taints | TaintShadows::of($removed_taints) | $position_removed_taints,
+            $restored_taints,
+        );
     }
 
     /**

@@ -50,7 +50,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\UnaryPlusMinusAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\YieldAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\YieldFromAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\HardcodedSecrets;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
@@ -475,12 +474,7 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Scalar\String_) {
-            $statements_analyzer->node_data->setType($stmt, HardcodedSecrets::addSource(
-                $statements_analyzer,
-                $stmt,
-                Type::getString($stmt->value),
-                HardcodedSecrets::getLiteralLabel($stmt->value),
-            ));
+            $statements_analyzer->node_data->setType($stmt, Type::getString($stmt->value));
 
             return true;
         }
