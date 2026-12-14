@@ -243,10 +243,10 @@ final class ForeachTest extends TestCase
 
                 /** @param list<int> $list */
                 function possiblyDefinedBeforeTheLoopWithNoType(array $list, int $n): void {
-                    switch ($n) {
-                        case 1:
-                            $x = "s";
-                            break;
+                    try {
+                        echo $n;
+                    } catch (Exception $e) {
+                        $x = "s";
                     }
                     foreach ($list as $_) {
                         $x = 1;
