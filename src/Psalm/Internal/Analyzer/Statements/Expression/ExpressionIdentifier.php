@@ -20,7 +20,10 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Perf;
 use Psalm\Internal\PrettyPrinter;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Union;
 
 use function addcslashes;
@@ -546,14 +549,16 @@ final class ExpressionIdentifier
     }
 
     /**
-     * A canonical key for an arithmetic or scalar-cast offset expression, parenthesizing
+     * A canonical key for an arithmetic or int-cast offset expression, parenthesizing
      * every operation so distinct expressions can never share a key: `$i + 1` becomes
      * `($i+1)`, `($i + 1) * 2` becomes `(($i+1)*2)`, and `(int) $b` becomes `((int)$b)`.
-     * Supports `(int)` and `(bool)` casts only when the operand type cannot be an array or
-     * object (since mutating an array element or object can change the cast result without
-     * reassigning the variable). `(string)` casts are not tracked because they produce string keys,
-     * while only casts producing an integer key are supported here (`(int)`, and `(bool)`, which PHP
-     * stores as 0 or 1). `(float)` casts are excluded because float offsets are invalid.
+     * Supports `(int)` casts only when every atomic of the operand type is `int`, `bool`,
+     * or `null` (so mutable values such as arrays, objects, or strings cannot change the
+     * cast result without reassigning the variable). `(string)` casts are not tracked
+     * because they produce string keys, while only casts producing an integer key are
+     * supported here. `(float)` and `(bool)` casts are excluded because float and bool
+     * offsets are reported as `InvalidArrayOffset`, and tracking them would hide that
+     * issue on reads inside a narrowed branch.
      * Null when the expression is not a supported arithmetic/cast expression over variables
      * and integer literals: keys of impure or unsupported expressions cannot be tracked
      * soundly, so they keep no id, as before. Float literals are untracked because their
@@ -587,23 +592,24 @@ final class ExpressionIdentifier
             return '(' . $sign . $inner . ')';
         }
 
-        if ($expr instanceof PhpParser\Node\Expr\Cast\Int_
-            || $expr instanceof PhpParser\Node\Expr\Cast\Bool_
-        ) {
+        if ($expr instanceof PhpParser\Node\Expr\Cast\Int_) {
             if (!$source instanceof StatementsAnalyzer) {
                 return null;
             }
 
             $operand_type = $source->node_data->getType($expr->expr);
 
-            if ($operand_type === null
-                || $operand_type->hasArray()
-                || $operand_type->hasIterable()
-                || $operand_type->hasObjectType()
-                || $operand_type->hasMixed()
-                || $operand_type->hasTemplate()
-            ) {
+            if ($operand_type === null) {
                 return null;
+            }
+
+            foreach ($operand_type->getAtomicTypes() as $atomic_type) {
+                if (!$atomic_type instanceof TInt
+                    && !$atomic_type instanceof TBool
+                    && !$atomic_type instanceof TNull
+                ) {
+                    return null;
+                }
             }
 
             $inner = self::getArithmeticOffsetKey($expr->expr, $source);
@@ -612,9 +618,7 @@ final class ExpressionIdentifier
                 return null;
             }
 
-            $cast = $expr instanceof PhpParser\Node\Expr\Cast\Int_ ? 'int' : 'bool';
-
-            return '((' . $cast . ')' . $inner . ')';
+            return '((int)' . $inner . ')';
         }
 
         if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Plus

@@ -5336,6 +5336,22 @@ final class IssetTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
+            'issetCastOffsetStringOperandMutated' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: int, 1?: int} $d
+                     * @param \'0\'|\'1\' $s
+                     */
+                    function viaCastStringMutated(array $d, string $s): int {
+                        if (isset($d[(int) $s])) {
+                            $s[0] = \'1\';
+                            return $d[(int) $s];
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
             'issetOfAnOptionalOffsetWhoseValueIsNeverIsDeadCode' => [
                 'code' => '<?php
                     /** @param array{id?: never, ...<string, string>} $m */
