@@ -145,6 +145,7 @@ final class TemplateInferredTypeReplacer
                     $atomic_type,
                     $inferred_lower_bounds,
                     $key,
+                    $template_result,
                 );
 
                 if ($template_type) {
@@ -747,6 +748,7 @@ final class TemplateInferredTypeReplacer
         TTemplateParam $atomic_type,
         array $inferred_lower_bounds,
         string $key,
+        TemplateResult $template_result,
     ): ?Union {
         $template_type = null;
 
@@ -762,7 +764,10 @@ final class TemplateInferredTypeReplacer
             $template_type = $traversed_type;
 
             if ($template_type->isMixed() && !$atomic_type->as->isMixed()) {
-                $template_type = $atomic_type->as;
+                // a bound that names other templates is what they were inferred as
+                $template_type = $atomic_type->as->getTemplateTypes()
+                    ? self::replaceTypes($atomic_type->as, $template_result, $codebase)
+                    : $atomic_type->as;
             }
 
             if ($atomic_type->extra_types) {
@@ -807,7 +812,12 @@ final class TemplateInferredTypeReplacer
                             $atomic_type->extra_types,
                             $atomic_template_type->extra_types,
                         ));
-                    } elseif ($atomic_template_type instanceof TObject) {
+                    } elseif ($atomic_template_type instanceof TObject
+                        || TemplateStandinTypeReplacer::canOnlyBeIntersectedWithAnObject(
+                            $atomic_template_type,
+                            $atomic_type->extra_types,
+                        )
+                    ) {
                         $extra_types = $atomic_type->extra_types;
                         $first_atomic_type = array_shift($extra_types);
 
@@ -887,19 +897,12 @@ final class TemplateInferredTypeReplacer
         $template = $template_type->isSingleAtomic() ? $template_type->getSingleAtomic() : null;
 
         if ($template instanceof TTemplateParam && CallableTemplates::isOwner($template->defining_class)) {
-            return $atomic_type instanceof TTemplateKeyOf
-                ? new TTemplateKeyOf(
-                    $template->param_name,
-                    $template->defining_class,
-                    $template->as,
-                    $atomic_type->from_docblock,
-                )
-                : new TTemplateValueOf(
-                    $template->param_name,
-                    $template->defining_class,
-                    $template->as,
-                    $atomic_type->from_docblock,
-                );
+            return TemplateKeyOrValueOf::withTemplate(
+                $atomic_type,
+                $template->param_name,
+                $template->defining_class,
+                $template->as,
+            );
         }
 
         if ($atomic_type instanceof TTemplateKeyOf

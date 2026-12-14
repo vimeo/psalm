@@ -9,11 +9,9 @@ use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Stmt\ClassMethod;
 use PhpParser\Node\Stmt\Function_;
-use Psalm\DocComment;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
-use Psalm\Internal\Scanner\ParsedDocblock;
 use Psalm\Internal\Type\PurityWildcardPaths;
 use Psalm\Storage\Capabilities;
 
@@ -345,14 +343,7 @@ final class FunctionDocblockManipulator
     private function getDocblock(): string
     {
         $docblock = $this->stmt->getDocComment();
-
-        if ($docblock) {
-            $parsed_docblock = DocComment::parsePreservingLength(
-                LegacySyntaxFixes::apply($docblock, $this->file_path),
-            );
-        } else {
-            $parsed_docblock = new ParsedDocblock('', []);
-        }
+        $parsed_docblock = LegacySyntaxFixes::parse($docblock, $this->file_path);
 
         $modified_docblock = false;
 
