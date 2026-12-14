@@ -1227,6 +1227,234 @@ final class StarProjectionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'falseOfAnAssertionOfAnUnknownTypeArgumentSaysNothing' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Branch implements Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(Node $node): bool;
+                    }
+
+                    /** @param Handler<*> $handler */
+                    function star(Node $node, Handler $handler): string {
+                        if (!$handler->supports($node)) {
+                            return "unsupported";
+                        }
+                        return "supported";
+                    }
+
+                    /** @param Handler<covariant Node> $handler */
+                    function covariant(Node $node, Handler $handler): string {
+                        return $handler->supports($node) ? "supported" : "unsupported";
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function narrows(Leaf|Branch $node, Handler $handler): void {
+                        if ($handler->supports($node)) {
+                            /** @psalm-check-type-exact $node = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $node = Branch|Leaf */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfAnUnknownTypeArgumentAreNotNegated' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Branch implements Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-false T $node */
+                        public function rejects(Node $node): bool;
+
+                        /** @psalm-assert-if-true !T $node */
+                        public function refuses(Node $node): bool;
+
+                        /** @psalm-assert-if-true list<T> $nodes */
+                        public function supportsAll(mixed $nodes): bool;
+                    }
+
+                    /**
+                     * @param Handler<*> $handler
+                     * @param list<Node>|null $nodes
+                     */
+                    function f(Node $a, Node $b, ?array $nodes, Handler $handler): void {
+                        if ($handler->rejects($a)) {
+                            /** @psalm-check-type-exact $a = Node */
+                        }
+                        if ($handler->refuses($b)) {
+                            /** @psalm-check-type-exact $b = Node */
+                        }
+                        if (!$handler->supportsAll($nodes)) {
+                            /** @psalm-check-type-exact $nodes = list<Node>|null */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unconditionalAssertionsOfAnUnknownTypeArgument' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Branch implements Node {}
+
+                    /** @template T of Node|null */
+                    interface Handler {
+                        /** @psalm-assert T $node */
+                        public function check(?Node $node): void;
+
+                        /** @psalm-assert !T $node */
+                        public function checkNot(?Node $node): void;
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function f(Leaf $a, Leaf $b, Leaf|Branch $c, Handler $handler): void {
+                        $handler->check($a);
+                        $handler->checkNot($b);
+                        /** @psalm-check-type-exact $b = Leaf */
+                        $handler->check($c);
+                        /** @psalm-check-type-exact $c = Leaf */
+                    }
+
+                    /** @param Handler<covariant Leaf|Branch> $handler */
+                    function union(?Node $node, Handler $handler): void {
+                        $handler->check($node);
+                        /** @psalm-check-type-exact $node = Branch|Leaf */
+                    }
+
+                    /** @template T of Node */
+                    final class Holder {
+                        public ?Node $node = null;
+
+                        /** @psalm-assert T $this->node */
+                        public function load(): void {}
+                    }
+
+                    /** @param Holder<covariant Leaf|Branch> $holder */
+                    function property(Holder $holder): Leaf|Branch {
+                        $holder->load();
+                        return $holder->node;
+                    }
+
+                    /** @param Handler<covariant null> $handler */
+                    function nullOnly(?Leaf $node, Handler $handler): void {
+                        $handler->checkNot($node);
+                        /** @psalm-check-type-exact $node = Leaf|null */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unknownTypeArgumentWithinSingleValues' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+
+                        /** @psalm-assert-if-false T $value */
+                        public function isNot(mixed $value): bool;
+
+                        /** @psalm-assert-if-true =T $value */
+                        public function equals(mixed $value): bool;
+                    }
+
+                    final class Leaf {}
+                    enum Suit { case Hearts; case Spades; }
+
+                    /**
+                     * @param Guard<covariant Leaf|null> $nullable
+                     * @param Guard<covariant "a"|"b"> $letter
+                     * @param Guard<covariant Suit::Hearts> $hearts
+                     * @param "a"|"b"|"c" $c
+                     */
+                    function f(
+                        ?Leaf $a,
+                        ?Leaf $b,
+                        string $c,
+                        Suit $d,
+                        Guard $nullable,
+                        Guard $letter,
+                        Guard $hearts,
+                    ): void {
+                        if (!$nullable->is($a)) {
+                            /** @psalm-check-type-exact $a = Leaf|null */
+                        }
+                        if ($nullable->isNot($b)) {
+                            /** @psalm-check-type-exact $b = Leaf|null */
+                        }
+                        if ($letter->is($c)) {
+                            /** @psalm-check-type-exact $c = "a"|"b" */
+                        } else {
+                            /** @psalm-check-type-exact $c = "a"|"b"|"c" */
+                        }
+                        if (!$letter->equals($c)) {
+                            /** @psalm-check-type-exact $c = "a"|"b"|"c" */
+                        }
+                        if (!$hearts->is($d)) {
+                            /** @psalm-check-type-exact $d = Suit */
+                        }
+                    }
+
+                    /**
+                     * @param Guard<covariant "a"> $first
+                     * @param Guard<covariant "a"> $second
+                     * @param "a"|"b" $value
+                     */
+                    function two(string $value, Guard $first, Guard $second): void {
+                        if (!$first->is($value) && $second->is($value)) {
+                            /** @psalm-check-type-exact $value = "a" */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'commonAssertionOfAnUnknownTypeArgumentAndAKnownOne' => [
+                'code' => '<?php
+                    class Leaf {}
+
+                    /** @template T */
+                    interface Guard {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+                    }
+
+                    /** @template T */
+                    interface Filter {
+                        /** @psalm-assert-if-true T $value */
+                        public function is(mixed $value): bool;
+                    }
+
+                    /**
+                     * @param Guard<covariant Leaf>|Filter<Leaf> $first
+                     * @param Filter<Leaf>|Guard<covariant Leaf> $second
+                     */
+                    function f(Leaf|int $a, Leaf|int $b, Guard|Filter $first, Filter|Guard $second): void {
+                        if ($first->is($a)) {
+                            /** @psalm-check-type-exact $a = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $a = Leaf|int */
+                        }
+                        if ($second->is($b)) {
+                            /** @psalm-check-type-exact $b = Leaf */
+                        } else {
+                            /** @psalm-check-type-exact $b = Leaf|int */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'starProjectionBindsACovariantTemplateAsTheBound' => [
                 'code' => '<?php
                     /** @template-covariant T of Countable */
@@ -3380,6 +3608,61 @@ final class StarProjectionTest extends TestCase
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:35 - Argument 1 of takes expects list<Inv<Countable>>, but parent type list<Inv<*>> provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'falseOfAnAssertionOfAKnownTypeArgument' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(Node $node): bool;
+                    }
+
+                    /** @param Handler<Node> $handler */
+                    function f(Node $node, Handler $handler): void {
+                        if (!$handler->supports($node)) {
+                            echo "unsupported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'falseOfAnAssertionOfAnOmittedTypeArgument' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /** @template T of Node */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(Node $node): bool;
+                    }
+
+                    /** @param Handler $handler */
+                    function f(Node $node, Handler $handler): void {
+                        if (!$handler->supports($node)) {
+                            echo "unsupported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'unknownTypeArgumentNeverOfTheTypeOfTheValue' => [
+                'code' => '<?php
+                    final class Leaf {}
+                    final class Branch {}
+
+                    /** @template T of object */
+                    interface Handler {
+                        /** @psalm-assert-if-true T $node */
+                        public function supports(object $node): bool;
+                    }
+
+                    /** @param Handler<covariant Leaf> $handler */
+                    function f(Branch $node, Handler $handler): void {
+                        if ($handler->supports($node)) {
+                            echo "supported";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'starProjectionCallableOfAMethodReturningTheTemplateIsNotTheBound' => [
                 'code' => '<?php

@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_replace_recursive;
 
 /**
@@ -216,6 +219,23 @@ final class TemplateResult
     public function isStarInput(string $template_name, string $defining_class): bool
     {
         return $this->star_input && isset($this->star_bindings[$template_name][$defining_class]);
+    }
+
+    /**
+     * Whether a type mentions a template the receiver bound to a `*`, a `covariant` or a `contravariant` argument
+     *
+     * @psalm-mutation-free
+     */
+    public function mentionsStarBinding(Union $type): bool
+    {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray($type->getAtomicTypes());
+
+        return array_any(
+            $collector->getTemplateTypes(),
+            fn(TTemplateParam $template): bool
+                => isset($this->star_bindings[$template->param_name][$template->defining_class]),
+        );
     }
 
     /**
