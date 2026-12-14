@@ -2167,6 +2167,14 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TObject) {
                 $iterable_types[] = new TNamedObject('Traversable');
                 $redundant = false;
+            } elseif ($type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($type->value)
+                && !$codebase->classlike_storage_provider->get($type->value)->final
+                && !$codebase->classlike_storage_provider->get($type->value)->anonymous
+            ) {
+                // a class or an interface that isn't Traversable has children that are
+                $iterable_types[] = $type->addIntersectionType(new TNamedObject('Traversable'));
+                $redundant = false;
             } elseif (($parts = AtomicParts::split($type, new TIterable(), $codebase)) !== null) {
                 // e.g. the iterable callables are the callable-arrays and the Traversable objects
                 $parts_failed_reconciliation = Reconciler::RECONCILIATION_OK;
