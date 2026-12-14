@@ -1180,24 +1180,20 @@ final class UnionTypeComparator
                 continue;
             }
 
-            // an iterable fits a container as its array and Traversable forms do, each maybe in another part
-            if ($coerced_parts_match && $input_type_part instanceof TIterable) {
-                $iterable_comparison_result = new TypeComparisonResult();
-
-                self::isIterableContainedBy(
+            // For a possible match, either form of the iterable can fit, just as in an explicit union.
+            if ($coerced_parts_match
+                && $input_type_part instanceof TIterable
+                && self::canBeContainedBy(
                     $codebase,
-                    $input_type_part,
+                    new Union(AtomicParts::splitIterable($input_type_part, $codebase)),
                     $container_type,
                     $ignore_null,
                     $ignore_false,
-                    $iterable_comparison_result,
-                    false,
-                    true,
-                );
-
-                if ($iterable_comparison_result->type_coerced) {
-                    $matching_input_keys[$input_type_part->getKey()] = true;
-                }
+                    coerced_parts_match: true,
+                )
+            ) {
+                $matching_input_keys[$input_type_part->getKey()] = true;
+                continue;
             }
 
             $input_type_parts[] = $input_type_part;

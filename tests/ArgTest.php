@@ -3335,7 +3335,23 @@ final class ArgTest extends TestCase
                     PHP,
                 'error_message' => 'MixedArgumentTypeCoercion',
             ],
-            'mixedIterableCannotBeArray' => [
+            'iterableMayBeAnArray' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function arrayOnly(array $items): int { return count($items); }
+                    function ofIterable(iterable $items): int { return arrayOnly($items); }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'iterableMayBeTraversable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function objectsOnly(Traversable $items): void {}
+                    function ofIterable(iterable $items): void { objectsOnly($items); }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
+            'mixedIterableMayBeAnArrayOfStrings' => [
                 'code' => <<<'PHP'
                     <?php
                     /** @param array<string> $values */
@@ -3343,7 +3359,7 @@ final class ArgTest extends TestCase
                     /** @param iterable<mixed, mixed> $values */
                     function test(iterable $values): void { accept($values); }
                     PHP,
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'PossiblyInvalidArgument',
             ],
             'incompatibleIterableArgument' => [
                 'code' => <<<'PHP'
