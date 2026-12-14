@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
@@ -269,6 +270,18 @@ class Reconciler
 
             if ($is_found_id) {
                 continue;
+            }
+
+            foreach ($new_type_parts as $new_type_part_parts) {
+                foreach (ExtensionRequirementAnalyzer::getAssertedExtensions(
+                    $codebase,
+                    $new_type_part_parts,
+                    $statements_analyzer->getFilePath(),
+                ) as $extension) {
+                    $extension_var_id = Context::getExtensionVarId($extension);
+                    $existing_types[$extension_var_id] = Type::getTrue();
+                    $changed_var_ids[$extension_var_id] = true;
+                }
             }
 
             $has_negation = false;

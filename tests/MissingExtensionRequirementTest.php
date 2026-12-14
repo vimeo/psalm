@@ -566,6 +566,109 @@ final class MissingExtensionRequirementTest extends TestCase
                         return ZipArchive::CREATE;
                     }',
             ],
+            'objectIsAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    function inIf(object $o): int {
+                        if ($o instanceof XMLReader) {
+                            return XMLReader::ELEMENT;
+                        }
+                        return 0;
+                    }
+
+                    function afterEarlyReturn(object $o): int {
+                        if (!$o instanceof XMLReader) {
+                            return 0;
+                        }
+                        return XMLReader::ELEMENT;
+                    }
+
+                    function inTernary(object $o): int {
+                        return $o instanceof XMLReader ? XMLReader::ELEMENT : 0;
+                    }
+
+                    function inTheCondition(object $o, int $i): bool {
+                        return $o instanceof XMLReader && $i === XMLReader::ELEMENT;
+                    }
+
+                    function inMatch(object $o): int {
+                        return match (true) {
+                            $o instanceof XMLReader => XMLReader::ELEMENT,
+                            default => 0,
+                        };
+                    }
+
+                    function afterAssert(object $o): int {
+                        assert($o instanceof XMLReader);
+                        return XMLReader::ELEMENT;
+                    }
+
+                    function afterReassignment(object $o): int {
+                        if (!$o instanceof XMLReader) {
+                            return 0;
+                        }
+                        $o = new stdClass();
+                        return XMLReader::ELEMENT;
+                    }
+
+                    /** @param list<object> $objects */
+                    function inLoop(array $objects): int {
+                        $sum = 0;
+                        foreach ($objects as $o) {
+                            if (!$o instanceof XMLReader) {
+                                continue;
+                            }
+                            $sum += XMLReader::ELEMENT;
+                        }
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'objectIsAnInstanceOfOneOfTwoClassesOfTheExtension' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof DOMText || $o instanceof DOMElement) {
+                            return DOMNode::DOCUMENT_POSITION_PRECEDING;
+                        }
+                        return 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'classOfTheObjectIsAClassOfTheExtension' => [
+                'code' => '<?php
+                    function isA(object $o): int {
+                        return is_a($o, XMLReader::class) ? XMLReader::ELEMENT : 0;
+                    }
+
+                    function getClass(object $o): int {
+                        return get_class($o) === XMLReader::class ? XMLReader::ELEMENT : 0;
+                    }
+
+                    /** @param class-string<XMLReader> $class */
+                    function instanceOfAClassString(object $o, string $class): int {
+                        return $o instanceof $class ? XMLReader::ELEMENT : 0;
+                    }',
+            ],
+            'objectIsNotAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    /** @param XMLReader|stdClass $o */
+                    function f(object $o): stdClass {
+                        if ($o instanceof XMLReader) {
+                            return new stdClass();
+                        }
+                        return $o;
+                    }
+
+                    function g(XMLReader|stdClass $o): stdClass {
+                        return !$o instanceof XMLReader ? $o : new stdClass();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureOfAGuardedBranch' => [
                 'code' => '<?php
                     function f(): ?Closure {
@@ -614,6 +717,50 @@ final class MissingExtensionRequirementTest extends TestCase
                     }',
                 'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:68'
                     . ' - ZipArchive is part of the ext-zip extension',
+            ],
+            'classOfTheExtensionUsedWhereTheObjectIsNotAnInstanceOfIt' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        return $o instanceof XMLReader ? 0 : XMLReader::ELEMENT;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:62'
+                    . ' - XMLReader is part of the ext-xmlreader extension',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtensionOrNot' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof XMLReader || $o instanceof stdClass) {
+                            return XMLReader::ELEMENT;
+                        }
+                        return 0;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36'
+                    . ' - XMLReader is part of the ext-xmlreader extension',
+            ],
+            'afterTheBranchWhereTheObjectIsAnInstanceOfAClassOfTheExtension' => [
+                'code' => '<?php
+                    function f(object $o): int {
+                        if ($o instanceof XMLReader) {
+                            echo "reader";
+                        }
+                        return XMLReader::ELEMENT;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32'
+                    . ' - XMLReader is part of the ext-xmlreader extension',
+            ],
+            'objectIsAnInstanceOfAClassOfTheExtensionInALoopLeftBeforeTheCheck' => [
+                'code' => '<?php
+                    /** @param list<object> $objects */
+                    function f(array $objects): int {
+                        foreach ($objects as $o) {
+                            if ($o instanceof XMLReader) {
+                                break;
+                            }
+                        }
+                        return XMLReader::ELEMENT;
+                    }',
+                'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32'
+                    . ' - XMLReader is part of the ext-xmlreader extension',
             ],
             'extensionCheckedOnlyInAnIf' => [
                 'code' => '<?php
