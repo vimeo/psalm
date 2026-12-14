@@ -1,0 +1,677 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Internal\Codebase;
+
+use PhpParser\Node;
+use PhpParser\Node\Expr;
+use PhpParser\Node\Scalar;
+use PhpParser\Node\Stmt;
+use PhpParser\NodeFinder;
+use Psalm\CodeLocation;
+use Psalm\CodeLocation\Raw;
+use Psalm\Codebase;
+use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Storage\Capabilities;
+
+use function array_key_exists;
+use function array_key_first;
+use function array_reverse;
+use function count;
+use function explode;
+use function in_array;
+use function is_array;
+use function is_string;
+use function ltrim;
+use function preg_match;
+use function reset;
+use function strrpos;
+use function strtolower;
+use function substr;
+
+/**
+ * Reads the code at the locations of the nodes of the taint graph, for HardcodedSecretSearch: the expressions there, the
+ * constants they fetch, and whether a value is written in the code, all of it.
+ *
+ * @internal
+ */
+final class WrittenCode
+{
+    /** @var array<string, list<Stmt>> */
+    private array $statements = [];
+
+    /** @var array<lowercase-string, string>|null the paths of the files, by the names specialization keys have */
+    private ?array $file_paths = null;
+
+    /** @var array<string, CodeLocation>|null where the functions and the methods are declared, by their id */
+    private ?array $functions = null;
+
+    /** @var array<string, ?WrittenExpr> the values of the global constants */
+    private array $constants = [];
+
+    /** @var array<string, true> the constants being read, which an invalid constant can be part of itself */
+    private array $read_constants = [];
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function __construct(
+        private readonly Codebase $codebase,
+    ) {
+    }
+
+    /**
+     * The nodes of the code containing the code from $start to $end, the innermost last
+     *
+     * @return list<Node>
+     */
+    public function getNodesAround(string $file_path, int $start, int $end): array
+    {
+        $around = [];
+        $nodes = $this->statements[$file_path] ??= $this->codebase->getStatementsForFile($file_path);
+
+        while (($node = self::getChildAround($nodes, $start, $end)) !== null) {
+            $around[] = $node;
+            $nodes = [];
+
+            foreach ($node->getSubNodeNames() as $name) {
+                /** @var mixed $child */
+                $child = $node->$name;
+
+                foreach (is_array($child) ? $child : [$child] as $child_node) {
+                    if ($child_node instanceof Node) {
+                        $nodes[] = $child_node;
+                    }
+                }
+            }
+        }
+
+        return $around;
+    }
+
+    /**
+     * The type of a function-like, which its return node is at, may be in its docblock
+     *
+     * @param list<Node> $nodes
+     */
+    private static function getChildAround(array $nodes, int $start, int $end): ?Node
+    {
+        foreach ($nodes as $node) {
+            if (($node->getDocComment()?->getStartFilePos() ?? $node->getStartFilePos()) <= $start
+                && $node->getEndFilePos() >= $end
+            ) {
+                return $node;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The path of the file of name $file_name in the ids of nodes
+     */
+    private function getFilePath(string $file_name): ?string
+    {
+        if ($this->file_paths === null) {
+            $this->file_paths = [];
+            foreach (FileStorageProvider::getAll() as $storage) {
+                $this->file_paths[strtolower($this->codebase->config->shortenFileName($storage->file_path))]
+                    = $storage->file_path;
+            }
+        }
+
+        return $this->file_paths[$file_name] ?? null;
+    }
+
+    /**
+     * The label, the file and the offsets of the node $id (see DataFlowNode::getForAssignment()), null if it has none
+     *
+     * @return array{string, string, int, int}|null
+     */
+    public function getPlace(string $id): ?array
+    {
+        if (preg_match('/^(.+) from (.+):(\d+)-(\d+)/sD', $id, $matches) !== 1) {
+            return null;
+        }
+
+        $file_path = $this->getFilePath($matches[2]);
+
+        return $file_path === null ? null : [$matches[1], $file_path, (int) $matches[3], (int) $matches[4]];
+    }
+
+    /**
+     * The call of the builtin function $function_id at $specialization_key (see DataFlowNode::getSpecializationKey())
+     */
+    public function getCall(string $function_id, string $specialization_key): ?WrittenExpr
+    {
+        $pos = (int) strrpos($specialization_key, ':');
+        // a body analyzed for an inheriting class has a suffix
+        while ($pos > 0 && $this->getFilePath(substr($specialization_key, 0, $pos)) === null) {
+            $pos = (int) strrpos(substr($specialization_key, 0, $pos), ':');
+        }
+
+        $file_path = $this->getFilePath(substr($specialization_key, 0, $pos));
+        if ($file_path === null) {
+            return null;
+        }
+
+        $start = (int) substr($specialization_key, $pos + 1);
+        $around = $this->getNodesAround($file_path, $start, $start);
+
+        foreach ($around as $node) {
+            if ($node instanceof Expr\FuncCall
+                && $node->getStartFilePos() === $start
+                && $this->getBuiltinFunction($node) === $function_id
+            ) {
+                return new WrittenExpr($node, $file_path, self::getClass($around));
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The name of the class the innermost of $around is in
+     *
+     * @param list<Node> $around
+     */
+    public static function getClass(array $around): ?string
+    {
+        foreach (array_reverse($around) as $node) {
+            if ($node instanceof Stmt\ClassLike) {
+                if ($node->name === null) {
+                    return null;
+                }
+
+                foreach ($around as $namespace) {
+                    if ($namespace instanceof Stmt\Namespace_ && $namespace->name !== null) {
+                        return $namespace->name->toString() . '\\' . $node->name->toString();
+                    }
+                }
+
+                return $node->name->toString();
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The lowercase name of the builtin function $call calls, null if it calls anything else
+     */
+    public function getBuiltinFunction(Expr\FuncCall $call): ?string
+    {
+        if (!$call->name instanceof Node\Name || $call->isFirstClassCallable()) {
+            return null;
+        }
+
+        /** @var mixed $resolved_name */
+        $resolved_name = $call->name->getAttribute('resolvedName');
+        $function_id = strtolower(is_string($resolved_name) ? $resolved_name : $call->name->toString());
+
+        return $this->isBuiltinFunction($function_id) && $this->getDeclaredFunction($call) === null
+            ? $function_id
+            : null;
+    }
+
+    /**
+     * The id of the function declared in the code $call calls, null if it calls anything else
+     */
+    public function getDeclaredFunction(Expr\FuncCall $call): ?string
+    {
+        if (!$call->name instanceof Node\Name || $call->isFirstClassCallable()) {
+            return null;
+        }
+
+        /** @var mixed $resolved_name */
+        $resolved_name = $call->name->getAttribute('resolvedName');
+        /** @var mixed $namespaced_name */
+        $namespaced_name = $call->name->getAttribute('namespacedName');
+
+        foreach ([$resolved_name, $namespaced_name, $call->name->toString()] as $name) {
+            $function_id = is_string($name) ? strtolower($name) : '';
+
+            if ($function_id !== '' && $this->getFunctionLocation($function_id) !== null) {
+                return $function_id;
+            }
+        }
+
+        return null;
+    }
+
+    public function getFunctionLocation(string $function_id): ?CodeLocation
+    {
+        if ($this->functions === null) {
+            $this->functions = [];
+            foreach (FileStorageProvider::getAll() as $storage) {
+                foreach ($storage->functions as $id => $function_storage) {
+                    if (!$function_storage->builtin && $function_storage->location !== null) {
+                        $this->functions[$id] = $function_storage->location;
+                    }
+                }
+
+                foreach ($storage->classlikes_in_file as $class) {
+                    foreach ($this->codebase->classlike_storage_provider->has($class)
+                        ? $this->codebase->classlike_storage_provider->get($class)->methods
+                        : [] as $name => $method_storage) {
+                        if ($method_storage->location !== null) {
+                            $this->functions[strtolower($class) . '::' . $name] = $method_storage->location;
+                        }
+                    }
+                }
+            }
+        }
+
+        return $this->functions[$function_id] ?? null;
+    }
+
+    public function isBuiltinFunction(string $function_id): bool
+    {
+        return InternalCallMapHandler::inCallMap($function_id) && $this->getFunctionLocation($function_id) === null;
+    }
+
+    /**
+     * Whether what the builtin function returns is computed from its arguments, and nothing else
+     */
+    public function isComputed(string $function_id): bool
+    {
+        return $this->codebase->functions->getCallMapFunctionCapabilities(
+            null,
+            null,
+            $this->codebase,
+            $function_id,
+            null,
+        ) === Capabilities::NONE;
+    }
+
+    /**
+     * Whether the value of $value is written in the code, all of it: literals and constants, and what is computed from
+     * them
+     */
+    public function isWritten(WrittenExpr $value): bool
+    {
+        $expr = $value->expr;
+
+        if ($expr instanceof Scalar\InterpolatedString || $expr instanceof Expr\BinaryOp\Concat) {
+            foreach (self::getJoinedParts($value) as $part) {
+                if (!$this->isWritten($part)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ($expr instanceof Scalar) {
+            return !$expr instanceof Scalar\MagicConst;
+        }
+
+        if ($expr instanceof Expr\Array_) {
+            foreach ($expr->items as $item) {
+                if (!$this->isWritten($value->with($item->value))
+                    || ($item->key !== null && !$this->isWritten($value->with($item->key)))
+                ) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ($expr instanceof Expr\BinaryOp) {
+            return $this->isWritten($value->with($expr->left)) && $this->isWritten($value->with($expr->right));
+        }
+
+        if ($expr instanceof Expr\Cast
+            || $expr instanceof Expr\ErrorSuppress
+            || $expr instanceof Expr\UnaryMinus
+            || $expr instanceof Expr\UnaryPlus
+        ) {
+            return $this->isWritten($value->with($expr->expr));
+        }
+
+        if ($expr instanceof Expr\ArrayDimFetch) {
+            return $expr->dim !== null
+                && $this->isWritten($value->with($expr->var))
+                && $this->isWritten($value->with($expr->dim));
+        }
+
+        if ($expr instanceof Expr\FuncCall) {
+            $function_id = $this->getBuiltinFunction($expr);
+
+            if ($function_id === null || $expr->args === [] || !$this->isComputed($function_id)) {
+                return false;
+            }
+
+            foreach ($expr->getArgs() as $arg) {
+                if ($arg->unpack || !$this->isWritten($value->with($arg->value))) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        $constant = $this->getConstant($value);
+
+        if ($constant !== null) {
+            return $this->read($value, $constant, $this->isWritten(...)) === true;
+        }
+
+        return $expr instanceof Expr\ConstFetch
+            && (in_array($expr->name->toLowerString(), ['true', 'false', 'null'], true)
+                || $this->codebase->getStubbedConstantType($expr->name->toString()) !== null);
+    }
+
+    /**
+     * What $read returns for $constant, the value of the constant $fetch fetches, null for one whose value has itself
+     * in it, which PHP refuses
+     *
+     * @template T
+     * @param callable(WrittenExpr): T $read
+     * @return T|null
+     */
+    public function read(WrittenExpr $fetch, WrittenExpr $constant, callable $read): mixed
+    {
+        $id = $constant->file_path . ':' . $constant->expr->getStartFilePos();
+
+        if (isset($this->read_constants[$id])) {
+            return null;
+        }
+
+        $this->read_constants[$id] = true;
+        $result = $read($constant);
+        unset($this->read_constants[$id]);
+
+        return $result;
+    }
+
+    /**
+     * The parts of a string an interpolation or a concatenation joins
+     *
+     * @return list<WrittenExpr>
+     */
+    public static function getJoinedParts(WrittenExpr $value): array
+    {
+        $expr = $value->expr;
+
+        if ($expr instanceof Expr\BinaryOp\Concat) {
+            return [
+                ...self::getJoinedParts($value->with($expr->left)),
+                ...self::getJoinedParts($value->with($expr->right)),
+            ];
+        }
+
+        if (!$expr instanceof Scalar\InterpolatedString) {
+            return [$value];
+        }
+
+        $parts = [];
+        foreach ($expr->parts as $part) {
+            $parts[] = $value->with(
+                $part instanceof Expr ? $part : new Scalar\String_($part->value, $part->getAttributes()),
+            );
+        }
+
+        return $parts;
+    }
+
+    /**
+     * The value of the constant of a class, the case of an enum or the global constant $fetch fetches, null if it isn't
+     * one, or not one declared in the code
+     */
+    public function getConstant(WrittenExpr $fetch): ?WrittenExpr
+    {
+        $expr = $fetch->expr;
+
+        if ($expr instanceof Expr\ConstFetch) {
+            return $this->getGlobalConstant($expr->name);
+        }
+
+        // the value of a case of an enum
+        if ($expr instanceof Expr\PropertyFetch
+            && $expr->name instanceof Node\Identifier
+            && $expr->name->toString() === 'value'
+        ) {
+            $expr = $expr->var;
+        }
+
+        if (!$expr instanceof Expr\ClassConstFetch
+            || !$expr->class instanceof Node\Name
+            || !$expr->name instanceof Node\Identifier
+        ) {
+            return null;
+        }
+
+        $class = $this->getFetchedClass($expr->class, $fetch->class);
+        $name = $expr->name->toString();
+        if ($class === null || !$this->codebase->classlike_storage_provider->has($class)) {
+            return null;
+        }
+
+        $storage = $this->codebase->classlike_storage_provider->get($class);
+        $location = $expr === $fetch->expr
+            ? $storage->constants[$name]->stmt_location ?? null
+            : $storage->enum_cases[$name]->stmt_location ?? null;
+
+        if ($location === null) {
+            return null;
+        }
+
+        $around = $this->getNodesAround($location->file_path, $location->raw_file_start, $location->raw_file_end);
+        $statement = $around[count($around) - 1] ?? null;
+        $declaring_class = self::getClass($around);
+
+        if ($statement instanceof Stmt\EnumCase && $statement->expr !== null) {
+            return new WrittenExpr($statement->expr, $location->file_path, $declaring_class);
+        }
+
+        foreach ($around as $node) {
+            foreach ($node instanceof Stmt\ClassConst ? $node->consts : [] as $const) {
+                if ($const->name->toString() === $name) {
+                    return new WrittenExpr($const->value, $location->file_path, $declaring_class);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function getFetchedClass(Node\Name $name, ?string $class): ?string
+    {
+        $special_name = strtolower($name->toString());
+
+        if (in_array($special_name, ['self', 'static'], true)) {
+            return $class;
+        }
+
+        if ($special_name === 'parent') {
+            return $class !== null && $this->codebase->classlike_storage_provider->has($class)
+                ? $this->codebase->classlike_storage_provider->get($class)->parent_class
+                : null;
+        }
+
+        /** @var mixed $resolved_name */
+        $resolved_name = $name->getAttribute('resolvedName');
+
+        return is_string($resolved_name) ? $resolved_name : $name->toString();
+    }
+
+    private function getGlobalConstant(Node\Name $name): ?WrittenExpr
+    {
+        /** @var mixed $resolved_name */
+        $resolved_name = $name->getAttribute('resolvedName');
+        /** @var mixed $namespaced_name */
+        $namespaced_name = $name->getAttribute('namespacedName');
+
+        foreach ([$resolved_name, $namespaced_name, $name->toString()] as $constant_name) {
+            if (!is_string($constant_name)) {
+                continue;
+            }
+
+            if (!array_key_exists($constant_name, $this->constants)) {
+                $this->constants[$constant_name] = $this->findGlobalConstant($constant_name);
+            }
+
+            if ($this->constants[$constant_name] !== null) {
+                return $this->constants[$constant_name];
+            }
+        }
+
+        return null;
+    }
+
+    private function findGlobalConstant(string $name): ?WrittenExpr
+    {
+        $file_paths = [];
+        foreach (FileStorageProvider::getAll() as $storage) {
+            if (isset($storage->declaring_constants[$name])) {
+                $file_paths[$storage->declaring_constants[$name]] = true;
+            }
+        }
+
+        // one declared in several files may have any of their values
+        if (count($file_paths) !== 1) {
+            return null;
+        }
+
+        $file_path = (string) array_key_first($file_paths);
+        $values = [];
+        $statements = $this->statements[$file_path] ??= $this->codebase->getStatementsForFile($file_path);
+        $namespaces = [['', $statements]];
+        foreach ($statements as $statement) {
+            if ($statement instanceof Stmt\Namespace_) {
+                $namespaces[] = [$statement->name === null ? '' : $statement->name->toString() . '\\', $statement->stmts];
+            }
+        }
+
+        foreach ($namespaces as [$namespace, $namespace_statements]) {
+            foreach ((new NodeFinder())->findInstanceOf($namespace_statements, Stmt\Const_::class) as $statement) {
+                foreach ($statement->consts as $const) {
+                    if ($namespace . $const->name->toString() === $name) {
+                        $values[$const->value->getStartFilePos()] = $const->value;
+                    }
+                }
+            }
+        }
+
+        foreach ((new NodeFinder())->findInstanceOf($statements, Expr\FuncCall::class) as $call) {
+            $args = $call->isFirstClassCallable() ? [] : $call->getArgs();
+
+            if ($this->getBuiltinFunction($call) === 'define'
+                && isset($args[1])
+                && $args[0]->value instanceof Scalar\String_
+                && ltrim($args[0]->value->value, '\\') === $name
+            ) {
+                $values[$args[1]->value->getStartFilePos()] = $args[1]->value;
+            }
+        }
+
+        return count($values) === 1 ? new WrittenExpr(reset($values), $file_path, null) : null;
+    }
+
+    /**
+     * The value the static variable $name of the function or method $function_id starts with
+     */
+    public function getStaticVariable(string $function_id, string $name): ?WrittenExpr
+    {
+        $location = $this->getFunctionLocation($function_id);
+        if ($location === null) {
+            return null;
+        }
+
+        $around = $this->getNodesAround($location->file_path, $location->raw_file_start, $location->raw_file_end);
+
+        foreach (array_reverse($around) as $node) {
+            if ($node instanceof Node\FunctionLike) {
+                foreach ((new NodeFinder())->findInstanceOf($node->getStmts() ?? [], Node\StaticVar::class) as $static) {
+                    if ($static->var->name === $name && $static->default !== null) {
+                        return new WrittenExpr($static->default, $location->file_path, self::getClass($around));
+                    }
+                }
+
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The default value of the property $property_id (`Class::$name`)
+     */
+    public function getPropertyDefault(string $property_id): ?WrittenExpr
+    {
+        [$class, $name] = explode('::$', $property_id, 2) + ['', ''];
+
+        if (!$this->codebase->classlike_storage_provider->has($class)) {
+            return null;
+        }
+
+        $declaring_class = $this->codebase->classlike_storage_provider->get($class)->declaring_property_ids[$name]
+            ?? $class;
+        $location = $this->codebase->classlike_storage_provider->get($declaring_class)->properties[$name]->location
+            ?? null;
+
+        if ($location === null) {
+            return null;
+        }
+
+        $around = $this->getNodesAround($location->file_path, $location->raw_file_start, $location->raw_file_end);
+
+        foreach (array_reverse($around) as $node) {
+            if ($node instanceof Stmt\Property) {
+                foreach ($node->props as $property) {
+                    if ($property->name->toString() === $name && $property->default !== null) {
+                        return new WrittenExpr($property->default, $location->file_path, self::getClass($around));
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The key of the array item or fetch $key, quoted as the paths of the graph have it, null if it isn't known
+     */
+    public function getKey(WrittenExpr $key): ?string
+    {
+        $expr = $key->expr;
+
+        if ($expr instanceof Scalar\String_) {
+            return "'" . $expr->value . "'";
+        }
+
+        if ($expr instanceof Scalar\Int_) {
+            return "'" . $expr->value . "'";
+        }
+
+        $constant = $this->getConstant($key);
+
+        return $constant === null ? null : $this->read($key, $constant, $this->getKey(...));
+    }
+
+    /**
+     * The start of the code of $value
+     */
+    public function getSnippet(WrittenExpr $value): string
+    {
+        $start = $value->expr->getStartFilePos();
+        $code = substr($this->codebase->getFileContents($value->file_path), $start, $value->expr->getEndFilePos() + 1 - $start);
+
+        return mb_strimwidth((string) preg_replace('/\s+/', ' ', $code), 0, 32, '...');
+    }
+
+    public function getLocation(WrittenExpr $value): CodeLocation
+    {
+        return new Raw(
+            $this->codebase->getFileContents($value->file_path),
+            $value->file_path,
+            $this->codebase->config->shortenFileName($value->file_path),
+            $value->expr->getStartFilePos(),
+            $value->expr->getEndFilePos(),
+        );
+    }
+}

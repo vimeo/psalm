@@ -11,11 +11,9 @@ use function array_flip;
 use function count;
 use function is_bool;
 use function is_int;
-use function is_string;
 use function pack;
 use function strlen;
 use function strpos;
-use function strtolower;
 use function substr;
 use function unpack;
 
@@ -54,9 +52,6 @@ final class NodeTable
     private const END_OFFSET = 13;
     private const LINE_OFFSET = 17;
     private const STATE_OFFSET = 21;
-
-    /** The length of the rows of getForTaint() nodes (see encodeTaint()) */
-    public const TAINT_ROW_LENGTH = 29;
 
     /**
      * The labels of the nodes and the states of their locations
@@ -197,37 +192,6 @@ final class NodeTable
         }
 
         return pack('CV', $flags, $this->intern($node->label)) . $location . $taints;
-    }
-
-    /**
-     * The row of $node if its id is the one getTaintId() makes of it, which then needs not be kept, and its length
-     * TAINT_ROW_LENGTH
-     *
-     * @psalm-external-mutation-free
-     */
-    public function encodeTaint(DataFlowNode $node): ?string
-    {
-        if ($node->unspecialized_id !== $node->label || $node->taints === 0 || $node->code_location === null) {
-            return null;
-        }
-
-        $row = $this->encode($node);
-
-        return is_string($row) && strlen($row) === self::TAINT_ROW_LENGTH && $this->getTaintId($row) === $node->id
-            ? $row
-            : null;
-    }
-
-    /**
-     * The id of the node of DataFlowNode::getForTaint() of row $row
-     *
-     * @psalm-mutation-free
-     */
-    public function getTaintId(string $row): string
-    {
-        return $this->strings[self::uint32($row, self::LABEL_OFFSET)] . TaintFlowGraph::SPECIALIZATION_SEPARATOR
-            . strtolower($this->file_names[self::uint32($row, self::FILE_OFFSET)])
-            . ':' . self::int32($row, self::START_OFFSET);
     }
 
     /**
@@ -589,22 +553,5 @@ final class NodeTable
         }
 
         return $imported . substr($row, $rest);
-    }
-
-    /**
-     * The row of encodeTaint() $row of another table, with the maps importTables() returned for it
-     *
-     * @param list<int> $strings
-     * @param list<int> $files
-     * @psalm-pure
-     */
-    public static function importTaintRow(string $row, array $strings, array $files): string
-    {
-        return pack(
-            'CVV',
-            self::flags($row),
-            $strings[self::uint32($row, self::LABEL_OFFSET)],
-            $files[self::uint32($row, self::FILE_OFFSET)],
-        ) . substr($row, self::START_OFFSET);
     }
 }

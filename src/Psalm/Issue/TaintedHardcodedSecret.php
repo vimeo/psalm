@@ -9,6 +9,6 @@ namespace Psalm\Issue;
  */
 final class TaintedHardcodedSecret extends TaintedInput
 {
-    public const SHORTCODE = 397;
+    public const SHORTCODE = 398;
     public const CWE_IDS = [321, 329, 760];
 }

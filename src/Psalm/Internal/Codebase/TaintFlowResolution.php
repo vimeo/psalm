@@ -1080,13 +1080,6 @@ final class TaintFlowResolution
     private array $reported_pointers = [];
 
     /**
-     * The nodes from which a sink is reachable, when the graph was prepared before the resolution (see prepare())
-     *
-     * @var array<string, true>|null
-     */
-    private ?array $sink_reachable = null;
-
-    /**
      * Sink id => predecessor id => origin id => taints already reported for that flow
      *
      * @var array<string, array<string, array<string, int>>>
@@ -1150,16 +1143,6 @@ final class TaintFlowResolution
      *                                              call leaves in a property or a global variable, another call can
      *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
-     * @param int $followed_taints the taints of the sources and sinks the resolution follows, and those the paths add
-     *                             (see TaintFlowGraph::connectSinksAndSources())
-     * @param bool $is_hardcoded_secret whether the resolution follows the flows of the values written in the code
-     *                                  (see HardcodedSecrets), from most strings of the code: they leave the calls at
-     *                                  each property and global variable, as at shared state (see walk()), and share
-     *                                  the convergences of a node by the class of their innermost array assignment
-     *                                  alone (see getConvergenceOpenAssignments()), so that they go to more calls in
-     *                                  far fewer states. They keep their open assignments otherwise: a value written
-     *                                  under one key of an array or property copied whole doesn't reach a fetch of
-     *                                  another.
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1177,8 +1160,6 @@ final class TaintFlowResolution
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
         private readonly Codebase $codebase,
-        private readonly int $followed_taints,
-        private readonly bool $is_hardcoded_secret,
     ) {
         // NO_OPEN_ASSIGNMENTS and CALL_OPEN_ASSIGNMENTS
         $this->internOpenAssignments([[], []], [self::NO_CALL, self::NO_CALL]);
@@ -1186,20 +1167,19 @@ final class TaintFlowResolution
 
         // a shadow isn't a taint a sink takes (see TaintShadows)
         foreach ($sinks as $id => $row) {
-            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL & $followed_taints;
+            $this->sink_taints[$id] = $table->getTaints($row) & ~TaintShadows::INTERNAL;
         }
     }
 
     public function resolve(Progress $progress): void
     {
-        $sink_reachable = $this->sink_reachable ?? $this->prepareGraph();
-        $this->sink_reachable = null;
+        $sink_reachable = $this->prepareGraph();
 
         $sources = $this->sources;
         ksort($sources);
 
         foreach ($sources as $id => $source) {
-            $source_taints = $this->table->getTaints($source) & $this->followed_taints;
+            $source_taints = $this->table->getTaints($source);
 
             if (!isset($sink_reachable[$id]) || $source_taints === 0) {
                 continue;
@@ -1220,7 +1200,7 @@ final class TaintFlowResolution
             $this->reach($id, -1, $open_assignments, 0, $source_taints, -1, 0, -1);
         }
 
-        unset($sink_reachable, $sources);
+        unset($sink_reachable);
 
         $this->contractPassThroughNodes();
 
@@ -1291,17 +1271,6 @@ final class TaintFlowResolution
         $this->reported_pointers = [];
 
         $this->reportFlows();
-    }
-
-    /**
-     * Prepares the graph (see prepareGraph()) before the resolution, so that the edges it leaves out can be freed
-     * before it starts.
-     *
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function prepare(): void
-    {
-        $this->sink_reachable = $this->prepareGraph();
     }
 
     /**
@@ -1388,39 +1357,26 @@ final class TaintFlowResolution
             }
         }
 
-        // Into new arrays: the graph keeps its own, and removing most of the entries of a copy of it wouldn't make
-        // the copy smaller. The flows only reach nodes from which a sink is reachable, and the links of those.
-        $forward_edges = [];
-
         foreach ($this->forward_edges as $from_id => $destinations) {
             if (!isset($sink_reachable[$from_id])) {
+                unset($this->forward_edges[$from_id]);
+
                 continue;
             }
 
-            // Only the edges a flow can take, which the graph sorted (see TaintFlowGraph::connectSinksAndSources()):
-            // the same array unless some are left out.
+            // Only the edges a flow can take, in the same order whichever order the analysis of the files
+            // added them in: the traces of the flows reported depend on the order the states are walked in.
             foreach ($destinations as $to_id => $_) {
                 if (!isset($sink_reachable[$to_id]) || !isset($this->nodes[$to_id])) {
                     unset($destinations[$to_id]);
                 }
             }
 
-            $forward_edges[$from_id] = $destinations;
-        }
-
-        $this->forward_edges = $forward_edges;
-        unset($forward_edges);
-
-        $specialization_links = [];
-
-        foreach ($this->specialization_links as $id => $linked_ids) {
-            if (isset($sink_reachable[$id])) {
-                $specialization_links[$id] = $linked_ids;
+            if (count($destinations) > 1) {
+                ksort($destinations, SORT_STRING);
             }
+            $this->forward_edges[$from_id] = $destinations;
         }
-
-        $this->specialization_links = $specialization_links;
-        unset($specialization_links);
 
         // The states, and so where flows converge (see enterConvergence()) and the traces of the flows
         // reported, depend on the order the call sites of a node are left through (see walk()).
@@ -1728,32 +1684,7 @@ final class TaintFlowResolution
      */
     private function computeObservableDepths(array $reverse): void
     {
-        // The nodes linked by a specialization, either way, have the same depths: each set of them is one component,
-        // named by one of its nodes, whose depths are raised at once rather than through each of its links.
-        $components = [];
-        $members = [];
-
-        foreach ($this->specialization_links as $id => $_) {
-            if (isset($components[$id])) {
-                continue;
-            }
-
-            $components[$id] = $id;
-            $members[$id] = [$id];
-            $stack = [$id];
-
-            while ($stack) {
-                foreach ((array) ($this->specialization_links[array_pop($stack)] ?? []) as $linked_id) {
-                    if (!isset($components[$linked_id])) {
-                        $components[$linked_id] = $id;
-                        $members[$id][] = $linked_id;
-                        $stack[] = $linked_id;
-                    }
-                }
-            }
-        }
-
-        $depths_of = [];
+        $queue = [];
         $initial_depths = [];
 
         foreach ($this->forward_edges as $from_id => $destinations) {
@@ -1768,82 +1699,48 @@ final class TaintFlowResolution
             }
 
             if ($depths !== 0) {
-                $component = $components[$from_id] ?? $from_id;
-                $depths_of[$component] = self::maxDepths($depths_of[$component] ?? 0, $depths);
+                $this->observable_depths[$from_id] = $depths;
+                $queue[] = $from_id;
             }
         }
 
-        // Whenever the depths of a component grow, so may those of the nodes with an edge to one of its nodes. The
-        // components are taken deepest first (the sum of their depths, which grows with them), so that what one
-        // passes on is mostly final: the depths reached don't depend on the order, the number of times a component
-        // is taken does, by orders of magnitude on large graphs.
-        $buckets = [];
-        $top = 0;
+        // whenever the depths of a node grow, so may those of the nodes with an edge to it
+        while ($queue) {
+            $id = array_pop($queue);
+            $depths = $this->observable_depths[$id];
 
-        foreach ($depths_of as $component => $depths) {
-            $level = ($depths & self::DEPTH_MASK) + ($depths >> self::DEPTH_BITS);
-            $buckets[$level][] = $component;
-            $top = max($top, $level);
-        }
-
-        $observed_depths = [];
-
-        while ($top >= 0) {
-            if (!isset($buckets[$top])) {
-                $top--;
-
-                continue;
-            }
-
-            $component = array_pop($buckets[$top]);
-
-            if ($buckets[$top] === []) {
-                unset($buckets[$top]);
-            }
-            $depths = $depths_of[$component];
-
-            // taken at a deeper level since
-            if (($depths & self::DEPTH_MASK) + ($depths >> self::DEPTH_BITS) !== $top) {
-                continue;
-            }
-
-            foreach ($members[$component] ?? [$component] as $id) {
-                foreach ((array) ($reverse[$id] ?? []) as $from_id) {
-                    if (!isset($this->forward_edges[$from_id][$id])) {
-                        continue;
-                    }
-
-                    $type = $this->forward_edges[$from_id][$id]->type;
-                    $observed = $observed_depths[$type][$depths] ??= $this->getObservedDepths(
-                        $depths,
-                        $this->getPathTypeId($type),
+            foreach ((array) ($reverse[$id] ?? []) as $from_id) {
+                if (isset($this->forward_edges[$from_id][$id])) {
+                    $this->raiseObservableDepths(
+                        $queue,
+                        $from_id,
+                        $this->getObservedDepths(
+                            $depths,
+                            $this->getPathTypeId($this->forward_edges[$from_id][$id]->type),
+                        ),
                     );
-
-                    if ($observed === 0) {
-                        continue;
-                    }
-
-                    $from_component = $components[$from_id] ?? $from_id;
-                    $previous = $depths_of[$from_component] ?? 0;
-                    $raised = self::maxDepths($previous, $observed);
-
-                    if ($raised !== $previous) {
-                        $depths_of[$from_component] = $raised;
-                        $level = ($raised & self::DEPTH_MASK) + ($raised >> self::DEPTH_BITS);
-                        $buckets[$level][] = $from_component;
-
-                        if ($level > $top) {
-                            $top = $level;
-                        }
-                    }
                 }
             }
-        }
 
-        foreach ($depths_of as $component => $depths) {
-            foreach ($members[$component] ?? [$component] as $id) {
-                $this->observable_depths[$id] = $depths;
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
+                $this->raiseObservableDepths($queue, $linked_id, $depths);
             }
+        }
+    }
+
+    /**
+     * @param list<string> $queue
+     * @param-out list<string> $queue
+     * @psalm-external-mutation-free
+     */
+    private function raiseObservableDepths(array &$queue, string $id, int $depths): void
+    {
+        $previous = $this->observable_depths[$id] ?? 0;
+        $depths = self::maxDepths($previous, $depths);
+
+        if ($depths !== $previous) {
+            $this->observable_depths[$id] = $depths;
+            $queue[] = $id;
         }
     }
 
@@ -1924,7 +1821,7 @@ final class TaintFlowResolution
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             foreach ($destinations as $path) {
-                if (($path->added_taints & $this->followed_taints) !== 0) {
+                if ($path->added_taints !== 0) {
                     $this->taint_adding_reachable[$from_id] = true;
                     $queue[] = $from_id;
 
@@ -2871,10 +2768,7 @@ final class TaintFlowResolution
         $context = (($this->state_keys[$state] >> 32) - 1);
 
         if (isset($this->walk_edges[$id]) && !$this->isOutsideOfCalls($context)) {
-            if (isset($this->shared_state[$id])
-                || ($this->is_hardcoded_secret
-                    && ($this->properties_and_globals[$id] ??= DataFlowNode::isPropertyOrGlobal($id)))
-            ) {
+            if (isset($this->shared_state[$id])) {
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
                 // until it reaches an exit of it, which would then only lead back to the call site.
@@ -2902,8 +2796,6 @@ final class TaintFlowResolution
                 && ($this->isOutsideOfCalls(($this->state_keys[$state] >> 32) - 1)
                     || count($this->call_entries_reaching[$id] ?? []) > 1
                     || !$this->hasLocation($id))
-                // the literals of an array only meet there: they converge where what it flows into does
-                && !str_starts_with($id, HardcodedSecrets::ARRAY_LABEL)
             ) {
                 if (!$this->revealHiddenTaints($state)) {
                     $this->enterConvergence($state, $id);
@@ -2930,9 +2822,7 @@ final class TaintFlowResolution
             /** @var string $unspecialized_id */
             $unspecialized_id = $this->table->getUnspecializedId($id, $row);
 
-            if (!isset($this->walk_edges[$unspecialized_id])
-                || $this->isOnlyDispatched($unspecialized_id)
-            ) {
+            if (!isset($this->walk_edges[$unspecialized_id])) {
                 return;
             }
 
@@ -3024,31 +2914,6 @@ final class TaintFlowResolution
     }
 
     /**
-     * Whether the only paths from node $id are those of a virtual call dispatched to it (see
-     * MethodCallReturnTypeFetcher::getReturnDispatchNode()): it is what a method without a body, such as a builtin
-     * one, returns. Its call sites take its flows (`@psalm-flow`) on their own specializations of it: a flow reaching
-     * one of these doesn't enter it, which would take it to the call sites of every method it overrides.
-     *
-     * @psalm-mutation-free
-     */
-    private function isOnlyDispatched(string $id): bool
-    {
-        $destinations = $this->walk_edges[$id] ?? [];
-
-        if (is_string($destinations)) {
-            return $this->single_edge_paths[$id]->type === 'dispatch';
-        }
-
-        foreach ($destinations as $path) {
-            if ($path->type !== 'dispatch') {
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    /**
      * Follows every outgoing edge of node $from_id from a state.
      */
     private function walkEdges(int $state, string $from_id): void
@@ -3073,7 +2938,7 @@ final class TaintFlowResolution
             : $destinations as $to_id => $path
         ) {
             $removed_taints = $path->removed_taints;
-            $path_added = $path->added_taints & $this->followed_taints;
+            $path_added = $path->added_taints;
 
             // A path adds the input taints (a decoder giving back what escapes removed) to a flow of input only: a
             // flow of secrets doesn't become user input. A source of input a plugin adds is a source of its own.
@@ -3478,8 +3343,7 @@ final class TaintFlowResolution
      * the open assignments of the flows entering it are only known through those of the flows entering the
      * first one (see getAssignmentClass()). Past MAX_CONVERGENCE_KEYS of them at a node, the flows share a
      * convergence that knows only the class of their innermost array assignment (see
-     * getConvergenceOpenAssignmentClass()). The flows of the values written in the code always do: they come
-     * from most strings of the code, and a convergence per key multiplied the states of their resolution.
+     * getConvergenceOpenAssignmentClass()).
      *
      * @psalm-external-mutation-free
      */
@@ -3508,9 +3372,7 @@ final class TaintFlowResolution
         );
 
         if (!isset($this->convergence_open_assignments[$id][$open_assignments])) {
-            $max_keys = $this->is_hardcoded_secret ? 0 : self::MAX_CONVERGENCE_KEYS;
-
-            if (count($this->convergence_open_assignments[$id] ?? []) >= $max_keys) {
+            if (count($this->convergence_open_assignments[$id] ?? []) >= self::MAX_CONVERGENCE_KEYS) {
                 Perf\Collector::cap('taint.convergence_keys');
 
                 return $this->getConvergenceOpenAssignmentClass($known, $id);
