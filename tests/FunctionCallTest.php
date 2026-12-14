@@ -4193,6 +4193,27 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'array{fragment?: string, host?: string, pass?: string, path?: string, port?: int, query?: string, scheme?: string, user?: string}|false',
                 ],
             ],
+            'parseUrlComponentNotKnownMayBeFalseOrAllOfThem' => [
+                'code' => '<?php
+                    /** @param int<0, 7> $component */
+                    function part(string $url, int $component): string|int|null {
+                        $value = parse_url($url, $component);
+                        if ($value === false) {
+                            throw new InvalidArgumentException("Malformed URL: $url");
+                        }
+                        return $value;
+                    }
+
+                    function f(string $url, bool $port, int $component): void {
+                        $host_or_port = parse_url($url, $port ? PHP_URL_PORT : PHP_URL_HOST);
+                        /** @psalm-check-type-exact $host_or_port = false|int|null|string */;
+                        $any = parse_url($url, $component);
+                        /** @psalm-check-type-exact $any = array{fragment?: string, host?: string, pass?: string, path?: string, port?: int, query?: string, scheme?: string, user?: string}|false|int|null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'curlGetinfoOption' => [
                 'code' => '<?php
                     function status(CurlHandle $handle): int
