@@ -148,7 +148,44 @@ final class ClassConstAnalyzer
             $declaring_storage->name,
             $declaring_storage->name,
             $declaring_storage->parent_class,
+            true,
+            false,
+            // a declared type may name its own constant: `@var static::NAME`
+            true,
         );
+    }
+
+    /**
+     * The type `static::NAME` has in the subclasses of $fq_class_name too, null where it is the value of the constant:
+     * no subclass can give it another one
+     */
+    public static function getDeclaredTypeOfOverridableConstant(
+        Codebase $codebase,
+        string $fq_class_name,
+        string $constant_name,
+    ): ?Union {
+        $class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
+        $constant_storage = $class_storage->constants[$constant_name] ?? null;
+
+        if ($class_storage === null
+            || $class_storage->final
+            || $constant_storage === null
+            || $constant_storage->final
+            || !self::hasDeclaredType($constant_storage)
+        ) {
+            return null;
+        }
+
+        $type = $codebase->classlikes->getClassConstantType(
+            $fq_class_name,
+            $constant_name,
+            ReflectionProperty::IS_PRIVATE,
+            null,
+            [],
+            true,
+        );
+
+        return $type === null ? null : self::expandDeclaredType($codebase, $type, $class_storage, $constant_name);
     }
 
     /**

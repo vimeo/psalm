@@ -721,6 +721,179 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantOfADocblockIsTheDeclaredTypeWhereASubclassMayOverrideIt' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+                        /** @var positive-int */
+                        const int PRIORITY = 1;
+
+                        /** @return static::NAME */
+                        public function name(): string {
+                            return static::NAME;
+                        }
+
+                        /** @return static::PRIORITY */
+                        public function priority(): int {
+                            return static::PRIORITY;
+                        }
+
+                        /** @return list<static::NAME> */
+                        public function names(): array {
+                            return [static::NAME];
+                        }
+
+                        /** @param static::NAME $name */
+                        public function rename(string $name): void {
+                            echo $name;
+                        }
+                    }
+
+                    final class Seo extends Plugin {
+                        const string NAME = "seo";
+                        const int PRIORITY = 2;
+                    }
+
+                    function isSeo(Plugin $plugin): bool {
+                        return $plugin->name() === "seo";
+                    }
+
+                    function renamePlugin(Plugin $plugin): void {
+                        $plugin->rename("seo");
+                    }
+
+                    function read(Plugin $plugin, Seo $seo): void {
+                        $late = $plugin->name();
+                        /** @psalm-check-type-exact $late = string */
+                        $late_docblock = $plugin->priority();
+                        /** @psalm-check-type-exact $late_docblock = int<1, max> */
+                        $late_list = $plugin->names();
+                        /** @psalm-check-type-exact $late_list = list<string> */
+                        $final = $seo->name();
+                        /** @psalm-check-type-exact $final = "seo" */
+                        $exact = (new Plugin())->name();
+                        /** @psalm-check-type-exact $exact = "default" */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantOfADocblockIsItsValueWhereNoSubclassOverridesIt' => [
+                'code' => '<?php
+                    class Plugin {
+                        final const string FINAL_NAME = "default";
+                        const UNTYPED = "default";
+                        const string NAME = "default";
+
+                        /** @return static::FINAL_NAME */
+                        public function finalName(): string {
+                            return static::FINAL_NAME;
+                        }
+
+                        /** @return static::UNTYPED */
+                        public function untyped(): string {
+                            return self::UNTYPED;
+                        }
+
+                        /** @return static::NAME */
+                        public static function name(): string {
+                            return static::NAME;
+                        }
+                    }
+
+                    function plugin(): Plugin {
+                        return new Plugin();
+                    }
+
+                    $final_name = plugin()->finalName();
+                    $untyped = plugin()->untyped();
+                    $named_class = Plugin::name();',
+                'assertions' => [
+                    '$final_name===' => "'default'",
+                    '$untyped===' => "'default'",
+                    '$named_class===' => "'default'",
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.3',
+            ],
+            'staticConstantOfADocblockWithATypeNamingOtherConstants' => [
+                'code' => '<?php
+                    class Base {
+                        const string KIND_A = "a";
+                        const string KIND_B = "b";
+                        /** @var self::KIND_* */
+                        const string KIND = self::KIND_A;
+                        /** @var static::LOOP */
+                        const string LOOP = "loop";
+
+                        /** @return static::KIND */
+                        public function kind(): string {
+                            return static::KIND;
+                        }
+
+                        /** @return static::LOOP */
+                        public function loop(): string {
+                            return self::LOOP;
+                        }
+                    }
+
+                    class Child extends Base {
+                        const string KIND_A = "child";
+                    }
+
+                    function child(): Child {
+                        return new Child();
+                    }
+
+                    $kind = child()->kind();
+                    $loop = child()->loop();',
+                'assertions' => [
+                    '$kind===' => "'a'|'b'",
+                    '$loop===' => "'loop'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantAsTheConditionOfAMethodASubclassInherits' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /** @psalm-assert-if-true static::NAME $name */
+                        public function isName(string $name): bool {
+                            return $name === static::NAME;
+                        }
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+                    }
+
+                    function check(Plugin $plugin, string $name): void {
+                        if ($plugin->isName($name)) {
+                            echo $name;
+                        } else {
+                            /** @psalm-check-type-exact $name = string */
+                            echo $name;
+                        }
+
+                        $seo = $name === "seo" ? "seo" : "default";
+                        if ($plugin->isName($seo)) {
+                            /** @psalm-check-type-exact $seo = "seo"|"default" */
+                            echo $seo;
+                        } else {
+                            /** @psalm-check-type-exact $seo = "seo"|"default" */
+                            echo $seo;
+                        }
+
+                        $got = $plugin->get("other");
+                        /** @psalm-check-type-exact $got = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'floatClassConstantOfAnIntValueIsAFloat' => [
                 'code' => '<?php
                     final class A {
