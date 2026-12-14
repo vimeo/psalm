@@ -3361,6 +3361,16 @@ final class ArgTest extends TestCase
                     PHP,
                 'error_message' => 'PossiblyInvalidArgument',
             ],
+            'iterableMayMatchListAlongsideIterableIntersection' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<int>|(iterable<int, int>&Iterator) $x */
+                    function accept($x): void {}
+                    /** @param iterable<int, int> $i */
+                    function test(iterable $i): void { accept($i); }
+                    PHP,
+                'error_message' => 'PossiblyInvalidArgument',
+            ],
             'incompatibleIterableArgument' => [
                 'code' => <<<'PHP'
                     <?php
