@@ -5344,6 +5344,68 @@ final class ArrayFunctionCallTest extends TestCase
                     '$seen' => 'non-empty-list<string>',
                 ],
             ],
+            'arrayReverseAndSpliceInConditionImpossibleInTheFirstPassOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function reversed(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_reverse($k);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function spliced(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_splice($k, 0, 2);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function splicedInPlace(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                array_splice($k, 0, 2);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function splicedWithReplacement(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                array_splice($k, 0, 2, [$n]);
+                            }
+                        }
+                        return $k;
+                    }',
+            ],
             'arraySliceInConditionImpossibleInTheFirstPassOfALoop' => [
                 'code' => '<?php
                     /**
