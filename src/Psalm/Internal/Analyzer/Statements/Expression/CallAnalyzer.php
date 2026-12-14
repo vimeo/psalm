@@ -110,6 +110,7 @@ use function array_unique;
 use function array_values;
 use function assert;
 use function count;
+use function explode;
 use function implode;
 use function in_array;
 use function is_int;
@@ -572,7 +573,7 @@ abstract class CallAnalyzer
                 $context->vars_in_scope[$var_id] = self::replacePropertyInCreationShape(
                     $statements_analyzer->getCodebase(),
                     $context->vars_in_scope[$var_id],
-                    $name,
+                    explode('->', $name, 2)[0],
                 );
             }
 
