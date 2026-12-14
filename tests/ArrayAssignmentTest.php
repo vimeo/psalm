@@ -836,6 +836,37 @@ final class ArrayAssignmentTest extends TestCase
                     '$byClass===' => "array{0: int, a: 'v'|int, ...<class-string, 'v'>}",
                 ],
             ],
+            'nestedWriteUnderAnUnknownKeyLeavesTheItemsThatCannotHoldItAsTheyWere' => [
+                'code' => '<?php
+                    /** @param array{name: string, options: array<string, int>} $user */
+                    function name(array $user, string $key): string {
+                        $user[$key]["done"] = 1;
+
+                        return $user["name"];
+                    }
+
+                    function page(string $region): int {
+                        $page = ["#type" => "page", "#attached" => ["library" => ["block"]]];
+                        $page[$region]["#type"] = "inline";
+                        $page["#attached"]["top"] = ["x"];
+
+                        return count($page);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'nestedWriteUnderAnUnknownKeyOfAShapeKeepsTheTypesOfItsScalarItems' => [
+                'code' => '<?php
+                    /** @var array{name: string, options: array<string, int>} $user */
+                    $user = unserialize("");
+                    $key = uniqid();
+                    $user[$key]["done"] = 1;
+                ',
+                'assertions' => [
+                    '$user===' => 'array{name: string, options: array<string, int>, ...<non-empty-string, array{done: 1, ...<string, int>}>}',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
             'writeUnderAnUnknownKeyKeepsTheItemsTheKeyCantBe' => [
                 'code' => '<?php
                     /**

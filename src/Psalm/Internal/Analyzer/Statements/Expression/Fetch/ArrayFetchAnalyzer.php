@@ -2431,9 +2431,14 @@ final class ArrayFetchAnalyzer
         Union $value_type,
         bool $appends = false,
         bool $key_exists = false,
+        bool $holds_nested_write = false,
     ): ?TKeyedArray {
         // a shape that may be empty is no longer once written: only a shape whose keys say it can't be keeps its items
         $has_an_item = $type->isNonEmpty() && !$type->is_non_empty;
+
+        if ($holds_nested_write) {
+            $value_type = self::withoutTypesOfANestedWrite($value_type) ?? $value_type;
+        }
 
         $existing_keys = $appends || !$has_an_item ? null : self::getItemKeysOfAWrittenKey($type, $key_type);
 
@@ -2443,9 +2448,10 @@ final class ArrayFetchAnalyzer
             $properties = $type->properties;
 
             foreach ($properties as $key => $property) {
-                if ($existing_keys !== null
+                if (($existing_keys !== null
                     ? in_array($key, $existing_keys, true)
-                    : (is_int($key) ? $can_be_int : $can_be_string)
+                    : (is_int($key) ? $can_be_int : $can_be_string))
+                    && (!$holds_nested_write || self::canHoldANestedWrite($property))
                 ) {
                     $properties[$key] = Type::combineUnionTypes(
                         $property,
@@ -2494,6 +2500,7 @@ final class ArrayFetchAnalyzer
         foreach ($type->properties as $key => $property) {
             // an item the write may not have reached may still be missing
             $properties[$key] = (is_int($key) ? $can_be_int : $can_be_string)
+                && (!$holds_nested_write || self::canHoldANestedWrite($property))
                 ? Type::combineUnionTypes(
                     $property,
                     $value_type,
@@ -2518,6 +2525,39 @@ final class ArrayFetchAnalyzer
         );
 
         return $shape instanceof TKeyedArray ? $shape->setNonEmpty() : null;
+    }
+
+    /**
+     * An item that is a string, a number or true is not written under: the write throws, and an item of another type
+     * is the one that gets it. An item that may be missing may be created by it.
+     *
+     * @psalm-pure
+     */
+    private static function canHoldANestedWrite(Union $item_type): bool
+    {
+        return $item_type->possibly_undefined || self::withoutTypesOfANestedWrite($item_type) !== null;
+    }
+
+    /**
+     * What an item is after a nested write went through it: the types that are not written under are gone
+     *
+     * @psalm-pure
+     */
+    private static function withoutTypesOfANestedWrite(Union $item_type): ?Union
+    {
+        $kept = [];
+
+        foreach ($item_type->getAtomicTypes() as $key => $atomic_type) {
+            if (!$atomic_type instanceof TString
+                && !$atomic_type instanceof TInt
+                && !$atomic_type instanceof TFloat
+                && !$atomic_type instanceof TTrue
+            ) {
+                $kept[$key] = $atomic_type;
+            }
+        }
+
+        return $kept === [] ? null : $item_type->setTypes($kept);
     }
 
     /**

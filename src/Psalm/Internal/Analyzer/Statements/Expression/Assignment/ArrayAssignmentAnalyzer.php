@@ -2278,6 +2278,7 @@ final class ArrayAssignmentAnalyzer
             $array_atomic_key_type,
             $value_type,
             $offset_already_existed,
+            $is_nested_write,
         );
         if ($array_atomic_type === null && !$current_dim && !$context->inside_loop) {
             $atomic_root_types = $root_type->getAtomicTypes();
@@ -2469,6 +2470,7 @@ final class ArrayAssignmentAnalyzer
         ?Union $key_type,
         Union $value_type,
         bool $key_exists,
+        bool $holds_nested_write = false,
     ): ?TKeyedArray {
         $root_array_type = $root_type->getAtomicTypes()['array'] ?? null;
 
@@ -2477,7 +2479,14 @@ final class ArrayAssignmentAnalyzer
         }
 
         return $key_type !== null
-            ? ArrayFetchAnalyzer::writeUnknownKeyOfAShape($root_array_type, $key_type, $value_type, false, $key_exists)
+            ? ArrayFetchAnalyzer::writeUnknownKeyOfAShape(
+                $root_array_type,
+                $key_type,
+                $value_type,
+                false,
+                $key_exists,
+                $holds_nested_write,
+            )
             : ArrayFetchAnalyzer::writeUnknownKeyOfAShape($root_array_type, Type::getInt(), $value_type, true);
     }
 
@@ -2794,6 +2803,7 @@ final class ArrayAssignmentAnalyzer
                             : null,
                         $current_type,
                         $is_existing_offset_of_list,
+                        $previous_child_stmt !== null,
                     );
 
                 $new_child_type = $child_shape
