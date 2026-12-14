@@ -3898,6 +3898,24 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyOfAnObjectHeldByAnObjectMadeFromAnArrayPassedByReferenceIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function clear(array &$items): void {
+                        $items = [];
+                    }
+
+                    function clearList(stdClass $x): void {
+                        clear($x->o->list);
+                    }
+
+                    $x = (object) ["o" => (object) ["list" => ["a"]]];
+                    clearList($x);
+                    if ($x->o->list === []) {
+                        echo "empty";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedArgument', 'MixedAssignment', 'MixedPropertyAssignment'],
+            ],
             'propertyOfACapturedVariablePassedByReferenceByAClosureIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Queue {
