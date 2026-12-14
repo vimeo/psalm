@@ -606,7 +606,7 @@ final class ArgumentAnalyzer
             }
 
             if ($arg_value_type->hasArray()) {
-                $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray());
+                $unpacked_atomic_array = self::getPositionalShape($arg_value_type->getArray(), $function_param);
                 $arg_value_type = self::analyzeUnpackedArrayArgument(
                     $statements_analyzer,
                     $cased_method_id,
@@ -1169,6 +1169,7 @@ final class ArgumentAnalyzer
      */
     private static function getPositionalShape(
         TKeyedArray|TArray|TClassStringMap $array,
+        FunctionLikeParameter $function_param,
     ): TKeyedArray|TArray|TClassStringMap {
         if (!$array instanceof TKeyedArray
             || $array->is_list
@@ -1184,14 +1185,20 @@ final class ArgumentAnalyzer
             foreach ($array->getDisjointMembers() as $member) {
                 $positional_type = Type::combineUnionTypes(
                     $positional_type,
-                    new Union([self::getPositionalShape($member)]),
+                    new Union([self::getPositionalShape($member, $function_param)]),
                 );
             }
 
             $positional_array = $positional_type->getArray();
-            $merged_array = self::getPositionalShape($array->setDisjointShapes([]));
 
-            // the positions that no shape of the union reaches stay possibly undefined
+            // a parameter that no shape of the union reaches has its default value
+            if ($function_param->is_optional) {
+                return $positional_array;
+            }
+
+            $merged_array = self::getPositionalShape($array->setDisjointShapes([]), $function_param);
+
+            // a required one is possibly undefined
             return $positional_array instanceof TKeyedArray && $merged_array instanceof TKeyedArray
                 ? TKeyedArray::make($positional_array->properties + $merged_array->properties, null, null, true)
                 : $positional_array;
@@ -2506,7 +2513,7 @@ final class ArgumentAnalyzer
         if ($unpacked_type->hasMixed()) {
             $element_type = $unpacked_type;
         } elseif ($unpacked_type->hasArray()) {
-            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray());
+            $unpacked_atomic_array = self::getPositionalShape($unpacked_type->getArray(), $function_param);
             if ($unpacked_atomic_array instanceof TKeyedArray) {
                 $element_type = self::getUnpackedElementType(
                     $statements_analyzer,
