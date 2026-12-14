@@ -2242,6 +2242,7 @@ final class ClassLikeStringTest extends TestCase
                     interface A {}
                     interface B {}
                     final class AA implements A {}
+                    final class BB implements B {}
 
                     /** @template T of A|B */
                     final class Box {
@@ -2280,8 +2281,10 @@ final class ClassLikeStringTest extends TestCase
                     $box = new Box(null);
                     $from_a_method = $box->all("foo");
                     $from_a_static_method = Box::allStatic("foo");
-                    $from_a_class = all(AA::class);',
+                    $from_a_class = all(AA::class);
+                    $from_both_classes = all(rand(0, 1) ? AA::class : BB::class);',
                 'assertions' => [
+                    '$from_both_classes===' => 'list<AA|BB>',
                     '$from_a_string===' => 'list<A|B>',
                     '$box===' => 'Box<A|B>',
                     '$from_a_method===' => 'list<A|B>',
@@ -2314,6 +2317,29 @@ final class ClassLikeStringTest extends TestCase
                 'assertions' => [
                     '$r===' => 'class-string<B>',
                     '$box' => 'Box<B>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classStringOfAUnionBoundWithAGenericClassAcceptsEveryClassOfTheBound' => [
+                'code' => '<?php
+                    /** @template TV of object */
+                    final class Coll {}
+
+                    final class B {}
+
+                    /**
+                     * @template T as Coll|B
+                     * @param class-string<T> $class
+                     * @return class-string<T>
+                     */
+                    function test(string $class): string {
+                        return $class;
+                    }
+
+                    $r = test(B::class);',
+                'assertions' => [
+                    '$r===' => 'class-string<B>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
