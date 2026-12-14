@@ -2088,6 +2088,10 @@ final class ForeachTest extends TestCase
                             }
                             $items[$row["k"]]["y"] = 2;
                         }
+                        $first = reset($items);
+                        if ($first !== false) {
+                            echo $first["y"];
+                        }
                         foreach ($items as $item) {
                             echo $item["y"];
                         }
