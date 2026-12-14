@@ -366,6 +366,25 @@ final class ExpressionScanner
                 $var = $var->var;
             }
 
+            if ($var instanceof PhpParser\Node\Expr\StaticPropertyFetch && $storage instanceof MethodStorage) {
+                $static_property_id = self::getWrittenStaticPropertyId($var);
+
+                if ($static_property_id === null) {
+                    continue;
+                }
+
+                foreach ($callee_ids as $callee_id) {
+                    $storage->param_calls[] = [
+                        '::',
+                        $callee_id,
+                        $arg->name->name ?? $offset,
+                        [$static_property_id, $var === $arg->value],
+                    ];
+                }
+
+                continue;
+            }
+
             if (!$var instanceof PhpParser\Node\Expr\Variable
                 || !is_string($var->name)
                 || ($property === null && $var !== $arg->value)
@@ -383,7 +402,29 @@ final class ExpressionScanner
     }
 
     /**
-     * The arguments of a function call that a builtin function takes by reference and writes
+     * The id of a static property in MethodStorage::$static_property_mutations
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getWrittenStaticPropertyId(PhpParser\Node\Expr\StaticPropertyFetch $node): ?string
+    {
+        if (!$node->class instanceof PhpParser\Node\Name || !$node->name instanceof PhpParser\Node\Identifier) {
+            return null;
+        }
+
+        $class_name = $node->class->getFirst();
+
+        $written_class = $node->class->isUnqualified()
+            && in_array(strtolower($class_name), ['self', 'static', 'parent'], true)
+            ? strtolower($class_name)
+            : strtolower((string) ($node->class->getAttribute('resolvedName') ?? $class_name));
+
+        return $written_class . '::$' . $node->name->name;
+    }
+
+    /**
+     * What a builtin function writes of the arguments of its call: those it takes by reference, or an item of those it
+     * leaves an array
      *
      * @return list<PhpParser\Node\Expr>
      */
@@ -396,7 +437,7 @@ final class ExpressionScanner
 
         foreach (self::getFunctionIds($name, $aliases) as $function_id) {
             // these only move the internal pointer of the array, or read it
-            if (in_array($function_id, ['reset', 'end', 'next', 'prev', 'extract'], true)) {
+            if (in_array($function_id, ['reset', 'end', 'next', 'prev', 'each', 'extract'], true)) {
                 continue;
             }
 
@@ -405,14 +446,21 @@ final class ExpressionScanner
                     continue;
                 }
 
+                $writes_variable = null;
+
                 foreach (InternalCallMapHandler::getCallablesFromCallMap($function_id) ?? [] as $callable) {
-                    if (ParamPropertyMutationResolver::takesArgumentByReference(
+                    $callable_writes_variable = ParamPropertyMutationResolver::writesArgumentByReference(
                         $callable->params ?? [],
                         $arg->name->name ?? $offset,
-                    )) {
-                        $written[] = $arg->value;
-                        break;
+                    );
+
+                    if ($callable_writes_variable !== null) {
+                        $writes_variable = $callable_writes_variable || $writes_variable === true;
                     }
+                }
+
+                if ($writes_variable !== null) {
+                    $written[] = $writes_variable ? $arg->value : new PhpParser\Node\Expr\ArrayDimFetch($arg->value);
                 }
             }
         }

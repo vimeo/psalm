@@ -886,9 +886,14 @@ final class MethodCallPurityAnalyzer
             );
         }
 
-        if ($method_storage->static_property_mutations !== null) {
+        $static_property_mutations = ParamPropertyMutationResolver::getStaticPropertyMutations(
+            $statements_analyzer,
+            $method_storage,
+        );
+
+        if ($static_property_mutations !== []) {
             $context->resetMutatedStaticProperties(
-                $method_storage->static_property_mutations,
+                $static_property_mutations,
                 $method_id->fq_class_name,
                 $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
@@ -932,6 +937,10 @@ final class MethodCallPurityAnalyzer
                     $lhs_var_id,
                     $method_storage,
                     $this_property_mutations,
+                    ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
+                        $statements_analyzer,
+                        $method_storage,
+                    ),
                     $class_storage,
                     $class_template_params,
                     $runs_on_mixin,
@@ -1207,6 +1216,8 @@ final class MethodCallPurityAnalyzer
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
      * @param array<string, bool> $this_property_mutations
+     * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what they write
+     *                                                of the objects the properties hold is not recorded
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
@@ -1216,6 +1227,7 @@ final class MethodCallPurityAnalyzer
         string $lhs_var_id,
         MethodStorage $method_storage,
         array $this_property_mutations,
+        array $mutations_of_calls,
         ClassLikeStorage $class_storage,
         array $class_template_params,
         bool $runs_on_mixin,
@@ -1230,7 +1242,11 @@ final class MethodCallPurityAnalyzer
             }
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
 
-            if (!$writes_property && $item_mutations && !isset($item_mutations[''])) {
+            if (!$writes_property
+                && $item_mutations
+                && !isset($item_mutations[''])
+                && !isset($mutations_of_calls[$name])
+            ) {
                 // for another type of the receiver, the call left the property holding another object
                 if (isset($result->property_types_after_call[$mutation_var_id])) {
                     $context->forgetPropertyDescendents($mutation_var_id);

@@ -91,11 +91,37 @@ final class ParamPropertyMutationResolver
         StatementsAnalyzer $statements_analyzer,
         MethodStorage $storage,
     ): ?array {
-        $passed_this = self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+        $passed_this = self::getThisPropertyMutationsOfCalls($statements_analyzer, $storage);
 
         return $passed_this === []
             ? $storage->this_property_mutations
             : self::mergeWrites($storage->this_property_mutations ?? [], $passed_this);
+    }
+
+    /**
+     * Those of getThisPropertyMutations() that the calls the method passes `$this` or its properties to write
+     *
+     * @return array<string, bool>
+     */
+    public static function getThisPropertyMutationsOfCalls(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): array {
+        return self::getParamPropertyMutations($statements_analyzer, $storage)['this'] ?? [];
+    }
+
+    /**
+     * The static properties a method writes, as MethodStorage::$static_property_mutations gives them, with those the
+     * calls it passes them to write
+     *
+     * @return array<string, bool>
+     */
+    public static function getStaticPropertyMutations(
+        StatementsAnalyzer $statements_analyzer,
+        MethodStorage $storage,
+    ): array {
+        return ($storage->static_property_mutations ?? [])
+            + (self::getParamPropertyMutations($statements_analyzer, $storage)['::'] ?? []);
     }
 
     /**
@@ -300,20 +326,23 @@ final class ParamPropertyMutationResolver
     }
 
     /**
-     * Whether the parameter that takes the argument at offset or name $arg is by reference
+     * Whether a call writes the variable given as the argument at offset or name $arg: false when it only writes items
+     * of the array the variable holds, null when it takes it by value
      *
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    public static function takesArgumentByReference(array $params, int|string $arg): bool
+    public static function writesArgumentByReference(array $params, int|string $arg): ?bool
     {
         foreach ($params as $offset => $param) {
             if ($arg === $offset || $arg === $param->name || ($param->is_variadic && is_int($arg))) {
-                return $param->by_ref;
+                return $param->by_ref
+                    ? !$param->type?->isArray() || ($param->out_type !== null && !$param->out_type->isArray())
+                    : null;
             }
         }
 
-        return false;
+        return null;
     }
 
     /**
@@ -328,9 +357,9 @@ final class ParamPropertyMutationResolver
         int|string|null $arg,
         array $property,
     ): array {
-        return $arg !== null && self::takesArgumentByReference($callee_storage->params, $arg)
-            ? [$property[0] => $property[1]]
-            : [];
+        $writes_variable = $arg === null ? null : self::writesArgumentByReference($callee_storage->params, $arg);
+
+        return $writes_variable === null ? [] : [$property[0] => $writes_variable && $property[1]];
     }
 
     /**

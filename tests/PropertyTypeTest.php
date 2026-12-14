@@ -3943,6 +3943,157 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'nullablePropertyPassedToAByReferenceArrayParameterByAMethodStaysNotNullAfterTheCall' => [
+                'code' => '<?php
+                    final class Numbers {
+                        /** @var list<int>|null */
+                        private ?array $list = null;
+
+                        private function sortBuiltin(): void {
+                            if ($this->list !== null) {
+                                sort($this->list);
+                            }
+                        }
+
+                        /** @param list<int> $list */
+                        private static function reverse(array &$list): void {
+                            $list = array_reverse($list);
+                        }
+
+                        private function reverseList(): void {
+                            if ($this->list !== null) {
+                                self::reverse($this->list);
+                            }
+                        }
+
+                        /** @return list<int> */
+                        public function sorted(): array {
+                            if ($this->list === null) {
+                                $this->list = [2, 1];
+                            }
+                            $this->sortBuiltin();
+
+                            return $this->list;
+                        }
+
+                        /** @return list<int> */
+                        public function reversed(): array {
+                            if ($this->list === null) {
+                                $this->list = [2, 1];
+                            }
+                            $this->reverseList();
+
+                            return $this->list;
+                        }
+                    }',
+            ],
+            'propertyOfAHeldObjectPassedByReferenceByAMethodAssigningAnotherOneIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Data {
+                        public int $a = 0;
+
+                        /** @var list<string> */
+                        public array $list = [];
+                    }
+
+                    final class Holder {
+                        private Data $data;
+
+                        public function __construct() {
+                            $this->data = new Data();
+                        }
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function change(): void {
+                            $this->data->a = 1;
+                            self::clear($this->data->list);
+                        }
+
+                        public function run(): void {
+                            if ($this->data->list !== []) {
+                                $this->change();
+                                if (!$this->data->list) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyWhoseItemsAMethodDestructuresByReferenceIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Letters {
+                        /** @var array{string} */
+                        private array $q = ["a"];
+
+                        /** @var list<array{string}> */
+                        private array $rows = [["a"]];
+
+                        private function change(): void {
+                            [&$letter] = $this->q;
+                            $letter = "b";
+                        }
+
+                        private function changeRows(): void {
+                            foreach ($this->rows as [&$letter]) {
+                                $letter = "b";
+                            }
+                        }
+
+                        public function run(): void {
+                            $this->q = ["a"];
+                            $this->change();
+                            if ($this->q[0] === "b") {
+                                echo "changed";
+                            }
+
+                            $this->rows = [["a"]];
+                            $this->changeRows();
+                            if ($this->rows === [["b"]]) {
+                                echo "changed";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyPassedByReferenceToAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private static array $q = [];
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private static function change(): void {
+                            self::clear(self::$q);
+                        }
+
+                        private function changeFromAnInstance(): void {
+                            self::clear(static::$q);
+                        }
+
+                        public function run(): void {
+                            if (self::$q !== []) {
+                                self::change();
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if (self::$q !== []) {
+                                $this->changeFromAnInstance();
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByNamedClassIsForgottenAfterTheCall' => [
                 'code' => '<?php
                     final class Flag {
@@ -9696,6 +9847,27 @@ final class PropertyTypeTest extends TestCase
 
                         private function change(): void {
                             end($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:',
+            ],
+            'propertyWhosePointerAMethodMovesWithEachKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var array<array-key, mixed> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            each($this->q);
                         }
 
                         public function run(): void {
