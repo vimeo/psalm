@@ -72,6 +72,57 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testMissingArgumentIsReportedOnceOnAnInstanceMethod(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {
+                    public function m(int $a, int $b): void {}
+                    public static function s(int $a, int $b): void {}
+                    public function __invoke(int $a, int $b): void {}
+                    public function byRef(int &$a, int $b): void {}
+                }
+                class B {
+                    public function m(int $x, int $y): void {}
+                }
+
+                function f(A $a, A|B $union): void {
+                    $a->m(1);
+                    A::s(1);
+                    $a->m();
+                    $a->m(b: 1);
+                    $a(1);
+                    $union->m(1);
+                    $a->byRef(1);
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                '13: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '14: TooFewArguments - Too few arguments for A::s - expecting b to be passed',
+                '15: TooFewArguments - Too few arguments for A::m - expecting a to be passed',
+                '15: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '16: TooFewArguments - Too few arguments for A::m - expecting a to be passed',
+                '17: TooFewArguments - Too few arguments for A::__invoke - expecting b to be passed',
+                '18: TooFewArguments - Too few arguments for B::m - expecting y to be passed',
+                '18: TooFewArguments - Too few arguments for A::m - expecting b to be passed',
+                '19: InvalidPassByReference - Parameter 1 of A::byRef expects a variable',
+                '19: TooFewArguments - Too few arguments for A::byRef - expecting b to be passed',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->line_from . ': ' . $issue->type . ' - ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testConstructorOverloadReportsBothIssuesOfTheLastDeclaredSignature(): void
     {
         $this->testConfig->throw_exception = false;
@@ -1026,6 +1077,67 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+                        $foo?->cancel($id);
+
+                        $name = $foo?->name;
+                        $foo?->cancel($name);
+
+                        if ($foo !== null) {
+                            echo strlen($id);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfSeveralNullsafeLinksIsNotNullWhereNoneOfTheirReceiversIs' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->next?->start();
+                        $foo?->next?->cancel($id);
+
+                        $deep = $foo?->next?->next?->start();
+                        if ($foo !== null && $foo->next !== null && $foo->next->next !== null) {
+                            echo strlen($deep);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodCallOnAnObjectShapeIntersectedWithAClassResolvesOnTheClass' => [
                 'code' => '<?php
                     class Card
@@ -2224,6 +2336,48 @@ final class MethodCallTest extends TestCase
 
                     function b(?B $b): void {
                         if (null === $b?->test()) {
+                            return;
+                        }
+
+                        $b->exec();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMethodCallLooselyEqualToNullNarrowsReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class B {
+                        public function test(): int {
+                            return 0;
+                        }
+
+                        public function exec(): void {}
+                    }
+
+                    function a(?B $b): void {
+                        if ($b?->test() == null) {
+                            return;
+                        }
+
+                        $b->exec();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeMixedMethodCallIdenticalToNullNarrowsReceiverAfterAnEarlyReturn' => [
+                'code' => '<?php
+                    final class B {
+                        public function m(): mixed {
+                            return null;
+                        }
+
+                        public function exec(): void {}
+                    }
+
+                    function a(?B $b): void {
+                        if ($b?->m() === null) {
                             return;
                         }
 
@@ -4244,6 +4398,34 @@ final class MethodCallTest extends TestCase
                     '$namespaces===' => 'array<string, string>|false',
                 ],
             ],
+            'callMapMethodsThatFailCanReturnFalse' => [
+                'code' => '<?php
+                    function path(DirectoryIterator $file): string {
+                        $path = $file->getRealPath();
+                        return $path === false ? "dangling link" : $path;
+                    }
+
+                    function signature(Phar $phar): string {
+                        $signature = $phar->getSignature();
+                        return $signature === false ? "not signed" : $signature["hash"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'uncheckedFalseOfACallMapMethodIsNotReported' => [
+                'code' => '<?php
+                    function path(DirectoryIterator $file): string {
+                        return $file->getRealPath();
+                    }
+
+                    function signature(Phar $phar): string {
+                        return $phar->getSignature()["hash"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'pdoStatementFetchAllColumn' => [
                 'code' => '<?php
                     /** @return list<scalar|null|resource> */
@@ -5941,6 +6123,187 @@ final class MethodCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'nullCheckOfANullsafeResultAfterTheCheckOfItsReceiverIsRedundant' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function start(): string {
+                            return "test";
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+
+                        if ($foo !== null && $id !== null) {
+                            echo $id;
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultThatIsNullableItselfMayBeNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->maybe();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultMayBeNullWhereAReassignedReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        $foo = $other;
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'reassignedNullsafeResultIsNotTiedToItsReceiver' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        $id = $other?->start();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfTwoNullsafeLinksMayBeNullWhereTheFirstReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->next?->start();
+                        $foo?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'resultOfTwoNullsafeLinksMayBeNullWhereAReassignedReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, Foo $other): void {
+                        $id = $foo?->next?->start();
+                        if ($foo !== null) {
+                            $foo->next = $other;
+                        }
+                        $foo?->next?->cancel($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeResultIsNullWhereItsReceiverMayBe' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo, ?Foo $other): void {
+                        $id = $foo?->start();
+                        echo strlen($id);
+                    }',
+                'error_message' => 'PossiblyNullArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'isCallableOfAPublicMethodIsRedundant' => [
                 'code' => '<?php
                     final class Task {
@@ -6500,48 +6863,6 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'nullsafeMethodCallLooselyEqualToNullKeepsPossiblyNullReceiver' => [
-                'code' => '<?php
-                    final class B {
-                        public function test(): int {
-                            return 0;
-                        }
-
-                        public function exec(): void {}
-                    }
-
-                    function a(?B $b): void {
-                        if ($b?->test() == null) {
-                            return;
-                        }
-
-                        $b->exec();
-                    }',
-                'error_message' => 'PossiblyNullReference',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'nullsafeMethodCallAfterAMixedLinkIdenticalToNullDoesNotNarrowTheReceiver' => [
-                'code' => '<?php
-                    final class B {
-                        public function m(): mixed {
-                            return null;
-                        }
-
-                        public function exec(): void {}
-                    }
-
-                    function a(?B $b): void {
-                        if ($b?->m() === null) {
-                            return;
-                        }
-
-                        $b->exec();
-                    }',
-                'error_message' => 'PossiblyNullReference',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
             'nullsafeChainWithTwoHopsNotIdenticalToNullDoesNotNarrowTheElseBranch' => [
                 'code' => '<?php
                     final class Box {
@@ -6896,6 +7217,40 @@ final class MethodCallTest extends TestCase
                 'code' => '<?php
                     ("hello")->someMethod();',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'methodCallOnCallable' => [
+                'code' => '<?php
+                    /** @param callable $handler a closure when $bind is true */
+                    function bind($handler, bool $bind): void {
+                        if ($bind) {
+                            $handler->bindTo(null);
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:39 - Cannot call method on possible callable[impure] variable $handler',
+            ],
+            'invokeCallOnCallable' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        $handler->__invoke();
+                    }',
+                'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:35 - Cannot call method on possible callable[impure] variable $handler',
+            ],
+            'invokeCallOnCallableWithAnArgumentItDoesNotAccept' => [
+                'code' => '<?php
+                    /** @param callable(int): string $handler */
+                    function f($handler): void {
+                        $handler->__invoke("a");
+                    }',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => ['PossiblyInvalidMethodCall'],
+            ],
+            'argumentsOfAMethodCallOnCallableAreAnalyzed' => [
+                'code' => '<?php
+                    function f(callable $handler): void {
+                        $handler->bindTo($undefined);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['PossiblyInvalidMethodCall'],
             ],
             'possiblyInvalidMethodCall' => [
                 'code' => '<?php

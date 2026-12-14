@@ -998,6 +998,58 @@ final class ReferenceTest extends TestCase
                     }
                 ',
             ],
+            'writeThroughAReferenceBoundInTheConditionOfAnElseifThatReturns' => [
+                'code' => '<?php
+                    /** @return list{string, int} */
+                    function f(bool $b): array {
+                        $v = 1;
+                        $r = 0;
+                        if ($b) {
+                            echo "b";
+                        } elseif (($r = &$v) > rand(0, 5)) {
+                            return ["", $r];
+                        }
+                        /** @psalm-suppress ReferenceReusedFromConfusingScope */
+                        $r = "a";
+                        /** @psalm-check-type-exact $v = "a"|1 */
+                        return [$r, 1];
+                    }',
+            ],
+            'referenceBoundInABranchThatEndsIsNotReused' => [
+                'code' => '<?php
+                    function boundInIf(bool $b, int $v): int {
+                        if ($b) {
+                            $r = &$v;
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+
+                    function boundAndWrittenInElseif(bool $b, int $v): int {
+                        if ($b) {
+                            echo $v;
+                        } elseif ($v > 1) {
+                            $r = &$v;
+                            $r++;
+                            throw new Exception((string) $r);
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+
+                    function boundAndWrittenInElse(bool $b, int $v): int {
+                        if ($b) {
+                            echo $v;
+                        } else {
+                            $r = &$v;
+                            $r++;
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }',
+            ],
             'referenceToProperty' => [
                 'code' => '<?php
                     class Foo
@@ -1490,6 +1542,18 @@ final class ReferenceTest extends TestCase
                 'assertions' => [
                     '$a[\'x\']===' => '\'s\'',
                 ],
+            ],
+            'writeThroughAReferenceToTheItemUnderAKeyThatIsAnArrayItemChangesTheItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int|string> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d): int {
+                        $r = &$a[$d["k"]];
+                        $r = 1;
+                        return $a[$d["k"]];
+                    }',
             ],
             'dynamicArrayOffsetReferenceCanBeConditionallySet' => [
                 'code' => <<<'PHP'
@@ -2957,6 +3021,69 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
+            'referenceReuseOfAVariableOnlyBoundInIf' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        if ($b) {
+                            $var = &$v;
+                        }
+
+                        $var = 2;
+
+                        return $v + $var;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseOnTheNextIterationAfterAContinue' => [
+                'code' => '<?php
+                    /** @param list<int> $l */
+                    function f(array $l, int $v): int {
+                        foreach ($l as $i) {
+                            if ($i > 1) {
+                                $r = &$v;
+                                continue;
+                            }
+                            $r = 2;
+                            echo $r;
+                        }
+                        return $v;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseBoundInTheConditionOfAnElseifThatReturns' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        $r = 0;
+                        if ($b) {
+                            echo $v;
+                        } elseif (($r = &$v) > 5) {
+                            return $r;
+                        }
+                        $r = 2;
+                        return $r;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
+            'referenceReuseInTheFinallyOfATryThatReturns' => [
+                'code' => '<?php
+                    function f(bool $b, int $v): int {
+                        try {
+                            if ($b) {
+                                $r = &$v;
+                                return $r;
+                            }
+                        } finally {
+                            $r = 2;
+                            echo $r, $v;
+                        }
+                        return $v;
+                    }
+                ',
+                'error_message' => 'ReferenceReusedFromConfusingScope',
+            ],
             'referenceNotReboundBeforeABreakStillWritesToTheParameter' => [
                 'code' => '<?php
                     /**
@@ -3077,15 +3204,26 @@ final class ReferenceTest extends TestCase
                 ',
                 'error_message' => 'ReferenceReusedFromConfusingScope',
             ],
-            'unsupportedReferenceUsageWithReferenceToArrayOffsetOfArrayOffset' => [
+            'keyThatIsAnArrayItemChangedAfterAReferenceToTheItemUnderIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int|string> $a
+                     * @param array{k: string} $d
+                     */
+                    function f(array $a, array $d, string $s): int {
+                        $r = &$a[$d["k"]];
+                        $r = 1;
+                        $d["k"] = $s;
+                        return $a[$d["k"]];
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'unsupportedReferenceUsageWithReferenceToArrayOffsetOfCall' => [
                 'code' => '<?php
                     /** @var array<string, string> */
                     $arr = [];
 
-                    /** @var non-empty-list<string> */
-                    $foo = ["foo"];
-
-                    $bar = &$arr[$foo[0]];
+                    $bar = &$arr[strrev((string) getenv("A"))];
                 ',
                 'error_message' => 'UnsupportedReferenceUsage',
             ],
@@ -3094,11 +3232,8 @@ final class ReferenceTest extends TestCase
                     /** @var array<string, string> */
                     $arr = [];
 
-                    /** @var non-empty-list<string> */
-                    $foo = ["foo"];
-
                     /** @psalm-suppress UnsupportedReferenceUsage */
-                    $bar = &$arr[$foo[0]];
+                    $bar = &$arr[strrev((string) getenv("A"))];
 
                     /** @psalm-trace $bar */;
                 ',
