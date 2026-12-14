@@ -125,11 +125,19 @@ final class LoopScope
     public array $possibly_redefined_loop_parent_vars = [];
 
     /**
-     * The references where a break leaves the loop: one that a break rebound is not bound as before after the loop
+     * The references where a break or the end of a pass over the body leaves the loop: one rebound there is not bound
+     * as before after the loop
      *
      * @var list<array<string, string>>
      */
-    public array $references_in_scope_at_breaks = [];
+    public array $references_in_scope_at_exits = [];
+
+    /**
+     * The references at every `continue` and end of a pass over the body, which the next iteration starts with
+     *
+     * @var list<array<string, string>>
+     */
+    public array $references_in_scope_at_iteration_ends = [];
 
     /**
      * @var array<string, Union>
@@ -205,6 +213,13 @@ final class LoopScope
     public ?array $null_array_offsets_read_at_jumps = null;
 
     /**
+     * The references released at every `break`, `continue` and end of the body so far, null before there is one
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * Kept by the outermost loop while it is analysed: what the variables each inner loop (by the id of its first
      * node) defines held where its last pass started, and the ones only possibly defined there
      *
@@ -220,6 +235,31 @@ final class LoopScope
         $this->null_array_offsets_read_at_jumps = $this->null_array_offsets_read_at_jumps === null
             ? $context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read_at_jumps, $context->null_array_offsets_read);
+        $this->keepReleasedReferences(
+            // the finally may bind them back
+            $context->finally_scope === $this->loop_parent_context->finally_scope ? $context->released_references : [],
+        );
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function addReferencesAtPassEnd(Context $context): void
+    {
+        $this->keepReleasedReferences($context->released_references);
+        $this->references_in_scope_at_exits[] = $context->references_in_scope;
+        $this->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
+    }
+
+    /**
+     * @param array<string, array{string, string}> $released_references
+     * @psalm-external-mutation-free
+     */
+    private function keepReleasedReferences(array $released_references): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $released_references
+            : array_intersect_key($this->released_references, $released_references);
     }
 
     /**
