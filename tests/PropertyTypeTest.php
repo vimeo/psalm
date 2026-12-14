@@ -122,6 +122,76 @@ final class PropertyTypeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testFirstClassCallableOfAStaticMethodKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Job {
+                    private ?string $value = null;
+
+                    public function set(string $value): void {
+                        $this->value = $value;
+                    }
+
+                    public static function notify(): void {
+                        echo "done";
+                    }
+
+                    public function load(): string {
+                        if ($this->value === null) {
+                            throw new Exception();
+                        }
+
+                        $callback = self::notify(...);
+                        echo get_class($callback);
+
+                        return $this->value;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testStaticCallStillForgetsPropertyRefinements(): void
+    {
+        $this->expectExceptionMessage('NullableReturnStatement');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Job {
+                    private ?string $value = null;
+
+                    public function set(string $value): void {
+                        $this->value = $value;
+                    }
+
+                    public static function notify(): void {
+                        echo "done";
+                    }
+
+                    public function load(): string {
+                        if ($this->value === null) {
+                            throw new Exception();
+                        }
+
+                        self::notify();
+
+                        return $this->value;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testForgetPropertyAssignmentsPassesNormally(): void
     {
         $this->addFile(
