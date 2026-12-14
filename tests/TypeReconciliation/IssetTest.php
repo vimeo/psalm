@@ -3696,6 +3696,52 @@ final class IssetTest extends TestCase
                         return (int) $m[2];
                     }',
             ],
+            'coalescedLiteralNotIdenticalAfterEarlyReturnKeepsNullableOperandNullOrEmpty' => [
+                'code' => '<?php
+                    function f(?string $s): void {
+                        if (($s ?? \'\') !== \'\') {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $s = \'\'|null */;
+                        if ($s === \'\') {}
+                    }',
+            ],
+            'coalescedLiteralLooseComparisonNarrowsBothBranches' => [
+                'code' => '<?php
+                    /** @param ?string $a */
+                    function f(?string $a): void {
+                        if (($a ?? \'\') != \'\') {
+                            /** @psalm-check-type-exact $a = non-empty-string */;
+                        } else {
+                            /** @psalm-check-type-exact $a = \'\'|null */;
+                        }
+                    }',
+            ],
+            'coalescedFloatLiteralComparisonSetsOffset' => [
+                'code' => '<?php
+                    /** @param list{0: float, 1?: float} $m */
+                    function f(array $m): float {
+                        return ($m[1] ?? 0.0) !== 0.0 ? $m[1] : 0.0;
+                    }',
+            ],
+            'coalescedNegativeIntLiteralComparisonSetsOffset' => [
+                'code' => '<?php
+                    /** @param list{0: int, 1?: int} $m */
+                    function f(array $m): int {
+                        return ($m[1] ?? -1) !== -1 ? $m[1] : 0;
+                    }',
+            ],
+            'coalescedClassConstantComparisonSetsOffset' => [
+                'code' => '<?php
+                    class C {
+                        const NONE = 0;
+
+                        /** @param list{0: int, 1?: int} $m */
+                        public function f(array $m): int {
+                            return ($m[1] ?? self::NONE) !== self::NONE ? $m[1] : 0;
+                        }
+                    }',
+            ],
             'itemOfAnItemThatMayBeMissingMayBeMissing' => [
                 'code' => '<?php
                     /** @param array<string, array{a: array{port: int}}> $a */
@@ -6135,6 +6181,15 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyUndefinedVariable',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'coalescedLiteralComparisonOfAnOffsetWithDocblockTypeIsStillRedundant' => [
+                'code' => '<?php
+                    /** @param array{k: int} $a */
+                    function f(array $a): void {
+                        if (($a[\'k\'] ?? \'\') !== \'\') {}
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+                'error_levels' => [],
             ],
             'issetOnPropertyOfUnionWhoseMembersAllHaveItThroughAnIntersectionIsRedundant' => [
                 'code' => '<?php

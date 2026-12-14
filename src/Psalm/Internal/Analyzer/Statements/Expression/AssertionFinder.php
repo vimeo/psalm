@@ -662,18 +662,6 @@ final class AssertionFinder
             );
         }
 
-        // `($a ?? D) === D` with a literal `D` holds exactly when `!isset($a) || $a === D`, so the negation is
-        // `isset($a) && $a !== D`
-        if (($coalesced_literal = self::getCoalescedLiteralComparison($conditional, $this_class_name, $source)) !== null) {
-            [$coalesced_var_name, $literal_atomic] = $coalesced_literal;
-            $loose = $conditional instanceof Equal || $conditional instanceof NotEqual;
-            $equal = $loose ? new IsLooselyEqual($literal_atomic) : new IsIdentical($literal_atomic);
-
-            return $negated
-                ? [[$coalesced_var_name => [[new IsIsset()], [$equal->getNegation()]]]]
-                : [[$coalesced_var_name => [[new IsNotIsset(), $equal]]]];
-        }
-
         $node_data = $source instanceof StatementsAnalyzer ? $source->node_data : null;
         $false_position = self::hasFalseVariable($conditional, $node_data);
 
@@ -806,33 +794,47 @@ final class AssertionFinder
             );
         }
 
+        $coalesced_assertions = self::getCoalescedLiteralComparisonAssertions(
+            $conditional,
+            $this_class_name,
+            $source,
+            $negated,
+        );
+
         $typed_value_position = self::hasTypedValueComparison($conditional, $source);
 
-        if ($typed_value_position) {
-            $assertions = self::getTypedValueComparisonAssertions(
-                $conditional,
-                $this_class_name,
-                $source,
-                $codebase,
-                $typed_value_position,
-                $negated,
-            );
-
-            $step_assertions = self::getSteppedVariableComparisonAssertions(
-                $conditional,
-                $this_class_name,
-                $source,
-                $negated,
-            );
-
-            if ($step_assertions === []) {
-                return $assertions;
-            }
-
-            return $assertions === [] ? $step_assertions : [$assertions[0] + $step_assertions[0]];
+        if ($typed_value_position === false) {
+            return $coalesced_assertions !== []
+                ? $coalesced_assertions
+                : self::getOperandTypeComparisonAssertions($conditional, $this_class_name, $source, $codebase);
         }
 
-        return self::getOperandTypeComparisonAssertions($conditional, $this_class_name, $source, $codebase);
+        $assertions = self::getTypedValueComparisonAssertions(
+            $conditional,
+            $this_class_name,
+            $source,
+            $codebase,
+            $typed_value_position,
+            $negated,
+        );
+
+        $step_assertions = self::getSteppedVariableComparisonAssertions(
+            $conditional,
+            $this_class_name,
+            $source,
+            $negated,
+        );
+
+        if ($step_assertions !== []) {
+            $assertions = $assertions === [] ? $step_assertions : [$assertions[0] + $step_assertions[0]];
+        }
+
+        if ($coalesced_assertions === []) {
+            return $assertions;
+        }
+
+        // Both results are single clauses, so their variables are combined in one
+        return $assertions === [] ? $coalesced_assertions : [$assertions[0] + $coalesced_assertions[0]];
     }
 
     /**
@@ -3199,15 +3201,17 @@ final class AssertionFinder
     }
 
     /**
-     * The id of `$a` and the literal type `D` in `($a ?? D) <op> D` with a literal `D` on both sides
+     * The assertions of `($a ?? D) <op> D` when both sides are the same literal `D`. The comparison holds exactly when
+     * `isset($a) && $a !== D` for `!==` and `!=`, and when `!isset($a) || $a === D` otherwise.
      *
-     * @return array{string, TLiteralString|TLiteralInt}|null
+     * @return list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      */
-    private static function getCoalescedLiteralComparison(
+    private static function getCoalescedLiteralComparisonAssertions(
         PhpParser\Node\Expr\BinaryOp $conditional,
         ?string $this_class_name,
-        FileSource $source,
-    ): ?array {
+        StatementsAnalyzer $source,
+        bool $negated,
+    ): array {
         $operands = [
             [$conditional->left, $conditional->right],
             [$conditional->right, $conditional->left],
@@ -3218,26 +3222,41 @@ final class AssertionFinder
                 continue;
             }
 
-            if ($coalesce->right instanceof PhpParser\Node\Scalar\String_
-                && $literal instanceof PhpParser\Node\Scalar\String_
-                && $coalesce->right->value === $literal->value
+            $default_type = $source->node_data->getType($coalesce->right);
+            $literal_type = $source->node_data->getType($literal);
+
+            if ($default_type === null
+                || $literal_type === null
+                || count($literal_type->getAtomicTypes()) !== 1
+                || $default_type->getId() !== $literal_type->getId()
             ) {
-                $literal_atomic = new TLiteralString($literal->value);
-            } elseif ($coalesce->right instanceof Int_
-                && $literal instanceof Int_
-                && $coalesce->right->value === $literal->value
+                continue;
+            }
+
+            $literal_atomic = array_values($literal_type->getAtomicTypes())[0];
+
+            if (!$literal_atomic instanceof TLiteralString
+                && !$literal_atomic instanceof TLiteralInt
+                && !$literal_atomic instanceof TLiteralFloat
             ) {
-                $literal_atomic = new TLiteralInt($literal->value);
-            } else {
                 continue;
             }
 
             $var_id = ExpressionIdentifier::getExtendedVarId($coalesce->left, $this_class_name, $source);
 
-            return $var_id === null ? null : [$var_id, $literal_atomic];
+            if ($var_id === null) {
+                return [];
+            }
+
+            $loose = $conditional instanceof Equal || $conditional instanceof NotEqual;
+            $equal = $loose ? new IsLooselyEqual($literal_atomic) : new IsIdentical($literal_atomic);
+
+            return $negated
+                ? [[$var_id => [[new IsIsset()], [$equal->getNegation()]]]]
+                : [[$var_id => [[new IsNotIsset(), $equal]]]];
         }
 
-        return null;
+        return [];
     }
 
     /**
