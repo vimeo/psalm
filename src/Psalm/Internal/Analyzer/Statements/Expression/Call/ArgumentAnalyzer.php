@@ -1162,6 +1162,8 @@ final class ArgumentAnalyzer
      * A sealed shape with integer keys that is not a list passes its values in the order of the shape, whatever the
      * keys are, as the list of them. Optional items after the required ones are taken to be left out from the end, as
      * those of a list are; one before a required item leaves its position to the items after it.
+     * Each shape of a union gives its own positions, as `array{0: int, 1?: int}|array{0?: int, 1: int}` always has a
+     * first value.
      *
      * @psalm-capabilities read-props|write-this-props
      */
@@ -1174,6 +1176,25 @@ final class ArgumentAnalyzer
             || !array_all(array_keys($array->properties), static fn(int|string $key): bool => is_int($key))
         ) {
             return $array;
+        }
+
+        if ($array->hasDisjointMembers()) {
+            $positional_type = null;
+
+            foreach ($array->getDisjointMembers() as $member) {
+                $positional_type = Type::combineUnionTypes(
+                    $positional_type,
+                    new Union([self::getPositionalShape($member)]),
+                );
+            }
+
+            $positional_array = $positional_type->getArray();
+            $merged_array = self::getPositionalShape($array->setDisjointShapes([]));
+
+            // the positions that no shape of the union reaches stay possibly undefined
+            return $positional_array instanceof TKeyedArray && $merged_array instanceof TKeyedArray
+                ? TKeyedArray::make($positional_array->properties + $merged_array->properties, null, null, true)
+                : $positional_array;
         }
 
         $properties = array_values($array->properties);
