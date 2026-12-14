@@ -38,3 +38,22 @@ function hash(string $algo, string $data, bool $binary = false): string {}
  * @return non-empty-string
  */
 function hash_hmac(string $algo, string $data, string $key, bool $binary = false): string {}
+
+/**
+ * @return (
+ *     $associative is true
+ *     ? array{
+ *         tm_sec: int,
+ *         tm_min: int,
+ *         tm_hour: int,
+ *         tm_mday: int,
+ *         tm_mon: int,
+ *         tm_year: int,
+ *         tm_wday: int,
+ *         tm_yday: int,
+ *         tm_isdst: int
+ *     }
+ *     : list{int, int, int, int, int, int, int, int, int}
+ * )
+ */
+function localtime(?int $timestamp = null, bool $associative = false): array {}

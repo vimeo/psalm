@@ -895,7 +895,7 @@ final class ArrayAssignmentTest extends TestCase
                     $sealedAppended[] = "v";',
                 'assertions' => [
                     '$mixedKeys===' => 'array{0: string|true, name: string, ...<int, bool>}',
-                    '$sealed===' => 'array{a: \'v\'|int, ...<non-empty-lowercase-string, \'v\'>}',
+                    '$sealed===' => 'array{a: \'v\'|int, ...<lowercase-string&non-falsy-string, \'v\'>}',
                     '$numericKey===' => 'array{a: int, ...<int, \'v\'>}',
                     '$possiblyEmpty===' => 'non-empty-array<\'name\'|int, bool|string>',
                     '$optionalMixed===' => 'array{a?: list{1}|mixed, b: int|list{1}, ...<string, list{1}|mixed>}',
@@ -1857,7 +1857,7 @@ final class ArrayAssignmentTest extends TestCase
                     $kept = array_flip([nonDecimalInt()]);',
                 'assertions' => [
                     '$flipped===' => 'non-empty-array<int, 0>',
-                    '$filled===' => 'array<int, 1>',
+                    '$filled===' => 'non-empty-array<int, 1>',
                     '$combined===' => 'false|non-empty-array<int, 1>',
                     '$kept===' => 'non-empty-array<non-decimal-int-string, 0>',
                 ],
@@ -3258,7 +3258,7 @@ final class ArrayAssignmentTest extends TestCase
 
                     /**
                      * @param mixed $form
-                     * @param list<int|string> $ids
+                     * @param list<int> $ids
                      * @psalm-suppress MixedArrayAccess
                      * @psalm-suppress MixedArrayAssignment
                      */
@@ -4736,6 +4736,82 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackTemplateNarrowedToAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return array<mixed>
+                     */
+                    function toArray(mixed $value): array
+                    {
+                        if (is_array($value)) {
+                            return [...$value];
+                        }
+
+                        return [$value];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackTemplateAsItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template TShape of array{string, int}
+                     * @template TNested of TShape
+                     * @template TTraversable of Traversable<int, string>
+                     * @template TObject of object
+                     * @template TArray of array<int, string>
+                     * @param TShape $shape
+                     * @param TNested $nested
+                     * @param TTraversable $traversable
+                     * @param TObject&Traversable<int, int> $intersection
+                     * @param TArray|array<int, int> $union
+                     * @return array{
+                     *     array{1, string, int},
+                     *     array{string, int},
+                     *     list<string>,
+                     *     list<int>,
+                     *     list<int|string>,
+                     * }
+                     */
+                    function unpack_all(
+                        array $shape,
+                        array $nested,
+                        Traversable $traversable,
+                        object $intersection,
+                        array $union,
+                    ): array {
+                        return [[1, ...$shape], [...$nested], [...$traversable], [...$intersection], [...$union]];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackTemplateIntoAnArrayFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int, string>
+                     * @param T $values
+                     * @param list<int> $pushed
+                     * @param list<int> $unshifted
+                     * @return array{list<int|string>, array<int, int|string>}
+                     */
+                    function add(array $values, array $pushed, array $unshifted): array
+                    {
+                        array_push($pushed, ...$values);
+                        array_unshift($unshifted, ...$values);
+
+                        return [$pushed, $unshifted];
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
 
             'ArrayOffsetNumericSupPHPINTMAX' => [
                 'code' => '<?php
@@ -4744,6 +4820,147 @@ final class ArrayAssignmentTest extends TestCase
                         "9223372036854775809" => 2
                     ];
                 ',
+            ],
+            'swapItemsOfAListUnderItsForeachKeysKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $_) {
+                            $min = $i;
+                            foreach ($rows as $j => $row) {
+                                if ($j > $i && $row < $rows[$min]) {
+                                    $min = $j;
+                                }
+                            }
+                            $item = $rows[$i];
+                            $rows[$i] = $rows[$min];
+                            $rows[$min] = $item;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeyOfAListWhenAVariableHoldingItTooIsReassignedInABranchKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $_) {
+                            $previous = $i;
+                            if ($i === 0) {
+                                $previous = 7;
+                            }
+                            $rows[$i] = $previous;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAListWhenAVariableHoldingItTooIsReassignedInALoopKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        $j = array_key_first($rows);
+                        while (rand(0, 1)) {
+                            if ($i === 0) {
+                                $j = 3;
+                            }
+                        }
+                        $rows[$i] = $j;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenAgainThenNarrowedKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        if (rand(0, 1)) {
+                            $rows = [1, ...$rows];
+                            $i = array_key_last($rows);
+                            if ($i < 1) {
+                                return [];
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderANarrowedKeyOfAListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        if ($i > 3) {
+                            $rows[$i] = 1;
+                        }
+                        if ($i !== 0) {
+                            $rows[$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeyOfAListOrItsFirstOffsetKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $max = 0;
+                        foreach ($rows as $i => $row) {
+                            if ($row > $rows[$max]) {
+                                $max = $i;
+                            }
+                        }
+                        $rows[$max] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheLastKeyOfAListOrItsFirstOffsetKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows) ?? 0;
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheLastKeyOfAListOfAtMostOneItemOrItsFirstOffsetKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list{0?: int} $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows) ?? 0;
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
             ],
             'assignToNestedKeyOfListWithForeachKey' => [
                 'code' => '<?php
@@ -4771,6 +4988,206 @@ final class ArrayAssignmentTest extends TestCase
                         }
 
                         return $list;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @return list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $row) {
+                            foreach ($rows[$i] as $j => $_) {
+                                $rows[$i][$j] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListOrAnEmptyArrayKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfAListUnderALiteralKeyKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: list<int>} $rows
+                     * @return array{a: list<int>}
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows["a"] as $i => $_) {
+                            $rows["a"][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'nestedWriteUnderTheForeachKeysOfANestedListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<array{n: int}>> $rows
+                     * @return list<list<array{n: int}>>
+                     */
+                    function f(array $rows, int $i): array {
+                        if (isset($rows[$i])) {
+                            foreach ($rows[$i] as $j => $_) {
+                                $rows[$i][$j]["n"] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheLastKeyOfANestedListKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        if (isset($rows[$k])) {
+                            $rows[$k][array_key_last($rows[$k])] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAListReplacedWithItsKeyInABranch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, array $other): array {
+                        $i = array_key_last($rows);
+                        if ($other !== []) {
+                            $rows = [1, 2];
+                            $i = array_key_last($rows);
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAListReplacedWithItsKeyInALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows[$i] = 1;
+                            $rows = [1, 2];
+                            $i = array_key_last($rows);
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfAListReplacedInTheSameCondition' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @param list<int> $other
+                     * @return list<int>
+                     */
+                    function f(array $rows, array $other, int $x): array {
+                        echo (string) array_key_last($rows);
+                        if (($rows = $other) && ($i = array_key_last($rows)) !== $x) {
+                            $rows[$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheKeyOfANestedListTakenAgainAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        if (rand(0, 1) && isset($rows[$x])) {
+                            $k = $x;
+                            $i = array_key_last($rows[$k]);
+                        }
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+            ],
+            'writeToAnItemOfANestedListAfterIssetKeepsItAList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, int $i): array {
+                        if (isset($rows[$k][$i])) {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListShapeKeepsIt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list{0: int, 1?: int}> $rows
+                     * @return array<string, list{0: int, 1?: int}>
+                     */
+                    function f(array $rows, string $k): array {
+                        if (isset($rows[$k])) {
+                            foreach ($rows[$k] as $i => $_) {
+                                $rows[$k][$i] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+            ],
+            'writeUnderTheForeachKeysOfANestedListOfAPropertyKeepsItAList' => [
+                'code' => '<?php
+                    final class Foo {
+                        /** @var array<string, list<int>> */
+                        public array $lists = [];
+
+                        /** @var list<int> */
+                        public array $list = [];
+
+                        public function write(string $k): void {
+                            foreach ($this->lists[$k] ?? [] as $i => $_) {
+                                $this->lists[$k][$i] = 1;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, Foo> $foos */
+                    function write(array $foos, string $k): void {
+                        if (isset($foos[$k])) {
+                            foreach ($foos[$k]->list as $i => $_) {
+                                $foos[$k]->list[$i] = 1;
+                            }
+                        }
                     }',
             ],
             'assignWithStaticClassOffsetKeepsTheKeyTypeOfTheProperty' => [
@@ -5288,6 +5705,33 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'nestedWritesAroundAnIfUnderAForgottenKeyKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Row {
+                        public int $id = 0;
+                        public function load(): string {
+                            return (string) $this->id++;
+                        }
+                    }
+
+                    /** @param list<Row> $rows */
+                    function f(array $rows): void {
+                        $names = [];
+                        foreach ($rows as $row) {
+                            $names[$row->id]["first"] = "a";
+                            $last = $row->load();
+                            if ($last === "1") {
+                                echo "one";
+                            }
+                            $names[$row->id]["last"] = $last;
+                        }
+                        foreach ($names as $name) {
+                            echo $name["last"];
+                        }
+                    }
+                PHP,
+            ],
             'arrayCreatedByANestedAssignmentInALoopIsNotEmpty' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5353,8 +5797,422 @@ final class ArrayAssignmentTest extends TestCase
                     '$a===' => 'non-empty-array<string, array<int, int>>',
                     '$b===' => 'non-empty-array<string, list<int>>',
                     '$c===' => 'non-empty-array<string, array{x?: int}>',
-                    '$d===' => 'non-empty-array<string, non-empty-array<string, list<int>>>',
+                    '$d===' => 'non-empty-array<string, array<string, list<int>>>',
                     '$e===' => 'non-empty-array<string, list<int>>',
+                ],
+            ],
+            'nestedWriteKeepsTheOtherItemsPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, list<int>> */
+                    function getLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, int>> */
+                    function getArrays(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, list<int>>> */
+                    function getNestedLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, array{errors: list<int>}> */
+                    function getShapes(): array {
+                        return [];
+                    }
+                    /** @return list<list<int>> */
+                    function getListOfLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, non-empty-list<int>> */
+                    function getNonEmptyLists(): array {
+                        return [];
+                    }
+                    /** @return array<string, array<string, int>|null> */
+                    function getNullableArrays(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $append = getLists();
+                    $append[$k][] = 1;
+
+                    $untracked_key = getLists();
+                    $untracked_key[$k . ':' . $j][] = 1;
+
+                    $key = getArrays();
+                    $key[$k]['x'] = 1;
+
+                    $unknown_key = getArrays();
+                    $unknown_key[$k][$j] = 1;
+
+                    $deep = getNestedLists();
+                    $deep[$k][$j][] = 1;
+
+                    $deep_untracked_key = getNestedLists();
+                    $deep_untracked_key[$k . ':'][$j . ':'][] = 1;
+
+                    $shape = getShapes();
+                    $shape[$k]['errors'][] = 1;
+
+                    $new_item = getListOfLists();
+                    $new_item[][] = 1;
+
+                    $checked = getLists();
+                    if (isset($checked[$k])) {
+                        $checked[$k][] = 1;
+                    }
+
+                    $non_empty = getNonEmptyLists();
+                    $non_empty[$k][] = 1;
+
+                    $nullable = getNullableArrays();
+                    $nullable[$k][$j] = 1;
+                PHP,
+                'assertions' => [
+                    '$append===' => 'non-empty-array<string, list<int>>',
+                    '$untracked_key===' => 'non-empty-array<string, list<int>>',
+                    '$key===' => 'non-empty-array<string, array<string, int>>',
+                    '$unknown_key===' => 'non-empty-array<string, array<string, int>>',
+                    '$deep===' => 'non-empty-array<string, array<string, list<int>>>',
+                    '$deep_untracked_key===' => 'non-empty-array<string, array<string, list<int>>>',
+                    '$shape===' => 'non-empty-array<string, array{errors: list<int>}>',
+                    '$new_item===' => 'non-empty-list<list<int>>',
+                    '$checked===' => 'array<string, list<int>>',
+                    '$non_empty===' => 'non-empty-array<string, non-empty-list<int>>',
+                    '$nullable===' => 'non-empty-array<string, array<string, int>|null>',
+                ],
+            ],
+            'appendToOneRowDoesNotFillTheOtherRows' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<int, list<string>> $messagesByUser */
+                    function notify(array $messagesByUser, int $admin): void
+                    {
+                        $messagesByUser[$admin][] = 'report';
+
+                        foreach ($messagesByUser as $user => $messages) {
+                            if ($messages === []) {
+                                echo "nothing for user $user";
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'appendInOneShapeKeepsTheShapesOfTheOtherItemsApart' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, array{t: 'a', v: int, l: list<int>}|array{t: 'b', v: string, l: list<int>}> $rows */
+                    function f(array $rows, string $k): void
+                    {
+                        $rows[$k]['l'][] = 1;
+
+                        foreach ($rows as $row) {
+                            if ($row['t'] === 'a') {
+                                echo $row['v'] + 1;
+                            }
+                            if ($row['l'] === []) {
+                                echo 'empty';
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'appendUnderAnUnknownKeyOfASealedShapeAddsANonEmptyList' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array{a: list<int>, b: non-empty-list<int>} */
+                    function getShape(): array {
+                        return ['a' => [], 'b' => [1]];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    $a = getShape();
+                    $a[$k][] = 1;
+                PHP,
+                'assertions' => [
+                    '$a===' => 'array{a: list<int>, b: non-empty-list<int>, ...<string, non-empty-list<int>>}',
+                ],
+            ],
+            'appendAfterTheKeyChangedKeepsTheItemOfTheFormerKeyPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, non-empty-list<int>> $a */
+                    function f(array $a, string $k, string $j): void
+                    {
+                        $a[$k] = [];
+                        $k = $j;
+                        if (!isset($a[$k])) {
+                            return;
+                        }
+                        $a[$k][] = 1;
+
+                        foreach ($a as $l) {
+                            if ($l === []) {
+                                echo 'empty';
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'appendAfterAWriteToAnotherItemInATernaryOrByReferenceKeepsThatItemPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, non-empty-list<int>> $a */
+                    function ternary(array $a, string $k, string $j, bool $b): void
+                    {
+                        $a[$k] = [];
+                        $written = $b ? ($a[$j] = []) : null;
+                        $a[$k][] = 1;
+
+                        foreach ($a as $l) {
+                            if ($l === []) {
+                                echo $written === null ? 'a' : 'b';
+                            }
+                        }
+                    }
+
+                    /** @param array<string, non-empty-list<int>> $a */
+                    function reference(array $a, string $k, string $j): void
+                    {
+                        $a[$k] = [];
+                        $item = &$a[$j];
+                        $item = [];
+                        unset($item);
+                        $a[$k][] = 1;
+
+                        foreach ($a as $l) {
+                            if ($l === []) {
+                                echo 'empty';
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'nestedWritesAroundAReferenceToTheItemKeepTheirKeysDefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{string, int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $a = [];
+                    foreach (getRows() as [$k, $v]) {
+                        $a[$k]['n'] = $k;
+                        $item = &$a[$k];
+                        $a[$k]['z'] = $v;
+                        unset($item);
+                        $a[$k]['y'] = $v;
+                    }
+                PHP,
+                'assertions' => [
+                    '$a===' => 'array<string, array{n: string, y: int, z: int}>',
+                ],
+            ],
+            'nestedWritesAfterAnIfInAnotherIfOrBeforeAnUnrelatedIfFillTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{string, string, int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $inner = [];
+                    $else = [];
+                    $first = [];
+                    $second = [];
+                    $unrelated = [];
+                    foreach (getRows() as [$k, $j, $v]) {
+                        if ($v > 2) {
+                            if (!isset($inner[$k])) {
+                                $inner[$k] = [];
+                            }
+                            $inner[$k][] = $k;
+                        } else {
+                            if (empty($else[$k])) {
+                                $else[$k] = [];
+                            }
+                            $else[$k][] = $k;
+                        }
+
+                        if (empty($first[$k])) {
+                            $first[$k] = [];
+                        }
+                        if (empty($second[$j])) {
+                            $second[$j] = [];
+                        }
+                        $first[$k][] = $j;
+                        $second[$j][] = $k;
+
+                        if (empty($unrelated[$k])) {
+                            $unrelated[$k] = [];
+                        }
+                        if ($v > 2) {
+                            echo $v;
+                        }
+                        $unrelated[$k][] = $j;
+                    }
+                PHP,
+                'assertions' => [
+                    '$inner===' => 'array<string, non-empty-list<string>>',
+                    '$else===' => 'array<string, non-empty-list<string>>',
+                    '$first===' => 'array<string, non-empty-list<string>>',
+                    '$second===' => 'array<string, non-empty-list<string>>',
+                    '$unrelated===' => 'array<string, non-empty-list<string>>',
+                ],
+            ],
+            'appendAfterAnAppendToAnotherItemKeepsThatItem' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+                    /** @var int $v */
+                    $v = 1;
+
+                    $a = [];
+                    $a[$k][] = $v;
+                    $a[$j][] = $v;
+                    $a[$k][] = $v;
+
+                    $b = [];
+                    $b[$k][] = $v;
+                    $b = [$j => [$v]];
+                    $b[$k][] = $v;
+                PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-array<string, non-empty-list<int>>',
+                    '$b===' => 'non-empty-array<string, list{0: int, 1?: int, ...<int>}>',
+                ],
+            ],
+            'appendToOneItemOfAnArrayInitializedWithEmptyArraysDoesNotFillTheOthers' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<string> $users */
+                    function notify(array $users, string $admin): void
+                    {
+                        $messages_by_user = [];
+                        foreach ($users as $user) {
+                            $messages_by_user[$user] = [];
+                        }
+                        $messages_by_user[$admin][] = 'report';
+                        $messages_by_user[strtolower($admin)][] = 'report';
+
+                        foreach ($messages_by_user as $user => $messages) {
+                            if ($messages === []) {
+                                echo "nothing for user $user";
+                            }
+                        }
+                    }
+                PHP,
+            ],
+            'nestedWritesAfterAnIfThatCreatesTheItemFillTheItemsOfAnArrayBuiltFromEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return list<array{string, string, int}> */
+                    function getRows(): array {
+                        return [];
+                    }
+
+                    $lists = [];
+                    $shapes = [];
+                    $deep = [];
+                    $empty = [];
+                    $coalesce = [];
+                    $elseif = [];
+                    $else = [];
+                    foreach (getRows() as [$k, $j, $v]) {
+                        if (!isset($lists[$k])) {
+                            $lists[$k] = [];
+                        }
+                        $lists[$k][] = $v;
+
+                        if (!isset($shapes[$k])) {
+                            $shapes[$k] = ['total' => 0, 'items' => []];
+                        }
+                        $shapes[$k]['items'][] = $v;
+
+                        if (!isset($deep[$k][$j])) {
+                            $deep[$k][$j] = [];
+                        }
+                        $deep[$k][$j][] = $v;
+
+                        if (empty($empty[$k])) {
+                            $empty[$k] = [];
+                        }
+                        $empty[$k][] = $v;
+
+                        if (!($coalesce[$k] ?? null)) {
+                            $coalesce[$k] = [];
+                        }
+                        $coalesce[$k][] = $v;
+
+                        if (isset($elseif[$k])) {
+                            echo 'known';
+                        } elseif ($v > 1) {
+                            $elseif[$k] = [];
+                        } else {
+                            $elseif[$k] = [0];
+                        }
+                        $elseif[$k][] = $v;
+
+                        if (isset($else[$k])) {
+                            $else[$k][] = $v;
+                        } else {
+                            $else[$k] = [$v];
+                        }
+                    }
+                PHP,
+                'assertions' => [
+                    '$lists===' => 'array<string, non-empty-list<int>>',
+                    '$shapes===' => 'array<string, array{items: non-empty-list<int>, total: 0}>',
+                    '$deep===' => 'array<string, non-empty-array<string, non-empty-list<int>>>',
+                    '$empty===' => 'array<string, non-empty-list<int>>',
+                    '$coalesce===' => 'array<string, non-empty-list<int>>',
+                    '$elseif===' => 'array<string, list{0: int, 1?: int, ...<int>}>',
+                    '$else===' => 'array<string, non-empty-list<int>>',
+                ],
+            ],
+            'nestedWriteAfterAnIfThatWritesToAnotherItemKeepsTheItemsPossiblyEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return array<string, list<int>> */
+                    function getLists(): array {
+                        return [];
+                    }
+                    /** @var string $k */
+                    $k = 'a';
+                    /** @var string $j */
+                    $j = 'b';
+
+                    $other_item = getLists();
+                    if (!isset($other_item[$j])) {
+                        $other_item[$j] = [];
+                    }
+                    $other_item[$k][] = 1;
+
+                    $declared = getLists();
+                    if (!isset($declared[$k])) {
+                        $declared[$k] = [];
+                    }
+                    $declared[$k][] = 1;
+
+                    $branch_adds_empty = [];
+                    if (!isset($branch_adds_empty[$k])) {
+                        $branch_adds_empty[$j] = [];
+                        $branch_adds_empty[$k] = [];
+                    }
+                    $branch_adds_empty[$k][] = 1;
+                PHP,
+                'assertions' => [
+                    '$other_item===' => 'non-empty-array<string, list<int>>',
+                    '$declared===' => 'non-empty-array<string, list<int>>',
+                    '$branch_adds_empty===' => 'non-empty-array<string, list<1>>',
                 ],
             ],
             'offsetWriteKeepsTheEmptyArraysOfTheOtherKeys' => [
@@ -5420,7 +6278,7 @@ final class ArrayAssignmentTest extends TestCase
                     '$c===' => 'non-empty-list<list{0?: 1}>',
                     '$d===' => 'array{a: list{0?: 1}, ...<string, list{0?: 1}>}',
                     '$e===' => 'array{a: list{0?: 1}, ...<string, list{1}>}',
-                    '$f===' => 'non-empty-array<int, non-empty-array<string, array{c?: true}>>',
+                    '$f===' => 'non-empty-array<int, array<string, array{c?: true}>>',
                     '$o===' => 'non-empty-array<string, list{0?: 1}>',
                 ],
             ],
@@ -6134,6 +6992,774 @@ final class ArrayAssignmentTest extends TestCase
                         $list[$key]["name"] = "baz";
 
                         return $list;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfAnotherNestedList' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$x][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $k = $x;
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItsIntKeyWasIncremented' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, list<int>> $rows
+                     * @return array<int, list<int>>
+                     */
+                    function f(array $rows, int $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $k++;
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterTheOuterArrayWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows = ["a" => [1]];
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$k] = [1];
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterAnItemThatMayBeItWasReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $rows[$x] = [1];
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItShrank' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            array_pop($rows[$k]);
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterItWasUnset' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            unset($rows[$k]);
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListTakenInABranchAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (isset($rows[$k])) {
+                            $i = array_key_last($rows[$k]);
+                        } else {
+                            return [];
+                        }
+                        $k = $x;
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyWasPassedByReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            change($k);
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }
+
+                    function change(string &$k): void {
+                        $k .= "a";
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyLeftByTheForeachOverANestedListOfAnOuterForeach' => [
+                'code' => '<?php
+                    /**
+                     * @param list<list<int>> $rows
+                     * @return list<list<int>>
+                     */
+                    function f(array $rows): array {
+                        $j = 5;
+                        foreach ($rows as $i => $_) {
+                            foreach ($rows[$i] as $j => $_) {
+                            }
+                            $rows[$i][$j] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyLeftByAForeachThatMayNotRun' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = 5;
+                        foreach ($rows as $i => $_) {
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfAListUnderAKeyThatMayBeReplaced' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, list<int>> $rows
+                     * @param array<string, int> $keys
+                     * @return array<int, list<int>>
+                     */
+                    function f(array $rows, array $keys, string $x): array {
+                        if (isset($keys["a"], $rows[$keys["a"]])) {
+                            foreach ($rows[$keys["a"]] as $i => $_) {
+                                $keys[$x] = 7;
+                                $rows[$keys["a"]][$i] = 1;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListReplacedAtTheEndOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $_) {
+                            $rows[$i] = 1;
+                            if (rand(0, 1)) {
+                                $rows = [1];
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyChangedAtTheEndOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        while (rand(0, 1)) {
+                            $rows[$k][$i] = 1;
+                            $k = $x;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyChangedBeforeAContinue' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        while (rand(0, 1)) {
+                            $rows[$k][$i] = 1;
+                            if (rand(0, 1)) {
+                                $k = $x;
+                                continue;
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyChangedBeforeAContinueOutOfASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        while (rand(0, 1)) {
+                            $rows[$k][$i] = 1;
+                            switch (rand(0, 1)) {
+                                case 1:
+                                    $k = $x;
+                                    continue 2;
+                                default:
+                                    echo "a";
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListTakenInAConditionAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (isset($rows[$k]) && ($i = array_key_last($rows[$k])) !== null) {
+                            $k = $x;
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyMayHaveChangedInACondition' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        if (rand(0, 1) && ($k = $x) !== "") {
+                            echo "a";
+                        }
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListInTheBodyOfAConditionThatChangedItsKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        if (rand(0, 1) && ($k = $x) !== "") {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyChangedForOneItem' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        if ($i === 0) {
+                            $k = $x;
+                        }
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListThatReplacedTheOneItIsUnder' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, list<int>> $rows
+                     * @return array<int, list<int>>
+                     */
+                    function f(array $rows, int $i): array {
+                        foreach ($rows[$i] ?? [] as $i => $_) {
+                            $rows[$i][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListAfterItsKeyChangedThroughAReference' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        $r = &$k;
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        $r = $x;
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListReplacedThroughAReference' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<non-empty-list<int>> $rows
+                     * @return non-empty-list<non-empty-list<int>>
+                     */
+                    function f(array $rows): array {
+                        $r = &$rows[0];
+                        $i = array_key_last($rows[0]);
+                        $r = [1];
+                        $rows[0][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyLeftByTheForeachesOverSeveralNestedLists' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<non-empty-list<int>> $rows
+                     * @return non-empty-list<non-empty-list<int>>
+                     */
+                    function f(array $rows): array {
+                        foreach ($rows as $i => $_) {
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            foreach ($rows[$i] as $j => $_) {
+                            }
+                        }
+                        if (isset($j)) {
+                            $rows[$i][$j] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListMaybeTakenAgain' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        if (rand(0, 1)) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                $i = array_key_last($rows);
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListReplacedInALoopMaybeTakenAgain' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                $i = array_key_last($rows);
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyBeforeABreak' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        foreach ([1, 2] as $_) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                $i = array_key_last($rows);
+                                break;
+                            }
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyAfterABreak' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                break;
+                            }
+                            $i = array_key_last($rows);
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyAfterABreakOutOfASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        switch (rand(0, 2)) {
+                            case 1:
+                                $rows = [1];
+                                if (rand(0, 1)) {
+                                    break;
+                                }
+                                $i = array_key_last($rows);
+                                break;
+                            default:
+                                echo "a";
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListTakenAgainOnlyAfterAContinue' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        while (rand(0, 1)) {
+                            $rows[$i] = 1;
+                            if (rand(0, 1)) {
+                                return $rows;
+                            }
+                            $rows = [1];
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            $i = array_key_last($rows);
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListReplacedWithAnotherIntInABranch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, array $other): array {
+                        $i = array_key_last($rows);
+                        if ($other !== []) {
+                            $i = count($other);
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListMaybeTakenAgainAfterItsKeyChanged' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        while (rand(0, 1)) {
+                            $rows[$k][$i] = 1;
+                            $k = $x;
+                            if (rand(0, 1) && isset($rows[$k])) {
+                                $i = array_key_last($rows[$k]);
+                            }
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenBeforeAContinue' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        do {
+                            if ($n > 1) {
+                                $i = array_key_last($rows);
+                                continue;
+                            }
+                            return $rows;
+                        } while (rand(0, 1));
+                        $rows = [1];
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenBeforeABreakOutOfASwitch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        switch ($n) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $i = array_key_last($rows);
+                                    break;
+                                }
+                                return $rows;
+                            default:
+                                return $rows;
+                        }
+                        $rows = [1];
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAReplacedListTakenInACatch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return non-empty-list<int>
+                     */
+                    function f(array $rows, int $n): array {
+                        try {
+                            echo intdiv(1, $n);
+                            return $rows;
+                        } catch (ArithmeticError $e) {
+                            $i = array_key_last($rows);
+                        }
+                        $rows = [1];
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfANestedListChangedByReferenceInABranch' => [
+                'code' => '<?php
+                    /** @param-out int<0, max> $i */
+                    function change(int &$i): void {
+                        $i = 7;
+                    }
+
+                    /**
+                     * @param array<string, non-empty-list<int>> $rows
+                     * @return array<string, non-empty-list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        if (!isset($rows[$k])) {
+                            return $rows;
+                        }
+                        $i = array_key_last($rows[$k]);
+                        if (rand(0, 1)) {
+                            change($i);
+                        }
+                        $rows[$k][$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeyOfAListChangedByAClosureInABranch' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $rows
+                     * @return list<int>
+                     */
+                    function f(array $rows): array {
+                        $i = array_key_last($rows);
+                        $change = function () use (&$i, $rows): void {
+                            $i = count($rows);
+                        };
+                        if (rand(0, 1)) {
+                            $change();
+                        }
+                        $rows[$i] = 1;
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheForeachKeysOfANestedListAfterAClosureChangedItsKey' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k, string $x): array {
+                        $change = function () use (&$k, $x): void {
+                            $k = $x;
+                        };
+                        foreach ($rows[$k] ?? [] as $i => $_) {
+                            $change();
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
+            'writeUnderTheKeysOfTheWrongCoalesceOperand' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, list<int>> $rows
+                     * @return array<string, list<int>>
+                     */
+                    function f(array $rows, string $k): array {
+                        foreach ($rows[$k] ?? [1, 2] as $i => $_) {
+                            $rows[$k][$i] = 1;
+                        }
+
+                        return $rows;
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
             ],
@@ -6968,6 +8594,19 @@ final class ArrayAssignmentTest extends TestCase
                 ',
                 'error_message' => 'InvalidOperand',
             ],
+            'unpackTemplateBoundToANonIterable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $value
+                     */
+                    function foo(int $value): array
+                    {
+                        return [...$value];
+                    }
+                ',
+                'error_message' => 'InvalidOperand',
+            ],
             'cantUnpackWhenKeyIsntArrayKey' => [
                 'code' => '<?php
                     /** @var Traversable<object, object> */
@@ -7003,6 +8642,23 @@ final class ArrayAssignmentTest extends TestCase
                     }
                 PHP,
                 'error_message' => "InvalidArrayOffset - src" . DIRECTORY_SEPARATOR . "somefile.php:6:18 - Cannot access value on variable \$a using offset value of '1', expecting 0",
+            ],
+            'nestedKeyUnderOffsetThatMayBeAnObjectOfKeyedArrayUnderMixed' => [
+                'code' => '<?php
+                    final class T {}
+
+                    /**
+                     * @param mixed $form
+                     * @param list<int|string> $ids
+                     * @psalm-suppress MixedArrayAssignment
+                     */
+                    function f($form, array $ids): void {
+                        $form["links"] = ["#empty" => new T(), "#attributes" => ["id" => "s"]];
+                        foreach ($ids as $id) {
+                            $form["links"][$id]["#weight"] = 1;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29',
             ],
             'itemUnderAKeyNarrowedToATypeTheArrayCantHave' => [
                 'code' => <<<'PHP'
