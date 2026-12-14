@@ -1430,10 +1430,12 @@ final class ArithmeticOpAnalyzer
                 return null;
             }
 
-            // a bitwise operation on an int and a string that may be numeric gives an int
+            // a bitwise operation on an int or a float and a string that may be numeric gives an int
             if (self::isBitwiseOperator($parent)
-                && (($left_type_part instanceof TInt && self::mayBeNumericString($right_type_part))
-                    || ($right_type_part instanceof TInt && self::mayBeNumericString($left_type_part)))
+                && ((($left_type_part instanceof TInt || $left_type_part instanceof TFloat)
+                        && self::mayBeNumericString($right_type_part))
+                    || (($right_type_part instanceof TInt || $right_type_part instanceof TFloat)
+                        && self::mayBeNumericString($left_type_part)))
             ) {
                 $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
             }

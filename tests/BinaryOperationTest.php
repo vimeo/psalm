@@ -2923,6 +2923,41 @@ final class BinaryOperationTest extends TestCase
                     }
                     PHP,
             ],
+            'bitwiseOperationOnTemplatesBoundByAStringGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of string
+                     * @param T|'x' $t
+                     */
+                    function unionWithALiteral(string $t, string $s): string {
+                        return $t & $s;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     */
+                    function template(string $t, string $s): string {
+                        return $t | $s;
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOfAFloatAndAStringThatMayBeNumericMayGiveAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var float|string $a */
+                    $a = 1.0;
+                    /** @var string $s */
+                    $s = "3";
+
+                    $r = $a & $s;
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'int|string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
             'incrementOfANonDecimalIntStringIsAStringIncrement' => [
                 'code' => <<<'PHP'
                     <?php
