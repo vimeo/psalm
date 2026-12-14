@@ -125,11 +125,12 @@ final class LoopScope
     public array $possibly_redefined_loop_parent_vars = [];
 
     /**
-     * The references where a break leaves the loop: one that a break rebound is not bound as before after the loop
+     * The references where a break or the end of a pass over the body leaves the loop: one rebound there is not bound
+     * as before after the loop
      *
      * @var list<array<string, string>>
      */
-    public array $references_in_scope_at_breaks = [];
+    public array $references_in_scope_at_exits = [];
 
     /**
      * @var array<string, Union>
