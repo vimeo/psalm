@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\PropertyItem;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -19,6 +18,8 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
@@ -37,6 +38,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InaccessibleProperty;
@@ -63,6 +65,7 @@ use Psalm\Storage\PropertyStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -74,6 +77,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -87,7 +91,6 @@ use function array_values;
 use function count;
 use function explode;
 use function implode;
-use function in_array;
 use function reset;
 use function str_ends_with;
 use function strtolower;
@@ -407,6 +410,8 @@ final class InstancePropertyAssignmentAnalyzer
             $context->include_location,
         );
 
+        $matching_results = [];
+        $replacement_type = null;
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
             if ($assigned_property->through_set_hook) {
@@ -436,11 +441,23 @@ final class InstancePropertyAssignmentAnalyzer
 
             if ($type_match_found && $union_comparison_results->replacement_union_type) {
                 if ($var_id && $can_narrow_property) {
-                    $context->vars_in_scope[$var_id] = $union_comparison_results->replacement_union_type
-                        ->setProperties([
-                            'initialized_class' => ($context->vars_in_scope[$var_id] ?? null)?->initialized_class,
-                        ]);
+                    $replacement_type = Type::combineUnionTypes(
+                        $replacement_type,
+                        self::getStoredType(
+                            $codebase,
+                            $union_comparison_results->replacement_union_type,
+                            $assigned_property->native_type,
+                        ),
+                        $codebase,
+                    );
+                    $context->vars_in_scope[$var_id] = $replacement_type->setProperties([
+                        'initialized_class' => ($context->vars_in_scope[$var_id] ?? null)?->initialized_class,
+                    ]);
                 }
+            }
+
+            if ($type_match_found) {
+                $matching_results[] = $union_comparison_results;
             }
 
             if ($type_match_found
@@ -483,9 +500,64 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        $common_result = new TypeComparisonResult();
+        $common_result->addCommonEmptyConstructionTypes($matching_results);
+        self::bindObjectsBuiltEmpty($codebase, $context, $common_result);
+
         // the value may fit the property of another of the classes the object can be of
         foreach ($mismatch_reporters as $mismatch_reporter) {
             $mismatch_reporter->reportDeferredMismatch($has_valid_assignment_value_type);
+        }
+    }
+
+    /**
+     * Once in a `Bag<string>` property, an object built empty (`new Bag()`) is a `Bag<string>` for every variable it
+     * is in
+     */
+    public static function bindObjectsBuiltEmpty(
+        Codebase $codebase,
+        Context $context,
+        TypeComparisonResult $comparison_result,
+    ): void {
+        if ($comparison_result->empty_construction_types === []) {
+            return;
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            $atomic_types = [];
+            $changed = false;
+
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TGenericObject) {
+                    $type_params = $atomic_type->type_params;
+
+                    foreach ($type_params as $i => $type_param) {
+                        $variable = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                        if ($variable instanceof TTypeVariable) {
+                            $type_params[$i] = $comparison_result->empty_construction_types[$variable->name]
+                                ?? $type_param;
+                        }
+                    }
+
+                    if ($type_params !== $atomic_type->type_params) {
+                        $atomic_type = $atomic_type->setTypeParams($type_params);
+                        $changed = true;
+                    }
+                }
+
+                $atomic_types[] = $atomic_type;
+            }
+
+            if ($changed) {
+                $context->vars_in_scope[$var_id] = $type->setTypes(
+                    TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
+                );
+
+                if ($context->inside_conditional && !isset($context->assigned_var_ids[$var_id])) {
+                    $context->assigned_var_ids[$var_id] = 0;
+                }
+            }
         }
     }
 
@@ -564,6 +636,7 @@ final class InstancePropertyAssignmentAnalyzer
             $stmt,
             $property_id,
             $property_storage,
+            $declaring_class_storage,
             $context,
             $property_var_pure_compatible,
             $modifies_value,
@@ -656,11 +729,28 @@ final class InstancePropertyAssignmentAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,
         PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_class_storage,
         Context $context,
         bool $property_var_pure_compatible,
         bool $modifies_value,
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
+
+        // a virtual property with only a get hook has no value to write
+        if ($property_storage->is_virtual
+            && $property_storage->hook_get !== null
+            && $property_storage->hook_set === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface
+        ) {
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot modify read-only virtual property ' . $property_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
@@ -1324,7 +1414,11 @@ final class InstancePropertyAssignmentAnalyzer
 
                 $read_type = $assigned_property->through_set_hook
                     ? $assigned_property->read_type
-                    : $assigned_property->assignment_type;
+                    : self::getStoredType(
+                        $codebase,
+                        $assigned_property->assignment_type,
+                        $assigned_property->native_type,
+                    );
                 if ($read_type === null) {
                     $can_cache_read = false;
                 } else {
@@ -1429,15 +1523,6 @@ final class InstancePropertyAssignmentAnalyzer
         // Hack has a similar issue: https://github.com/facebook/hhvm/issues/5164
         if ($lhs_type_part instanceof TObject
             || $codebase->classlikes->isUniversalObjectCrate($lhs_type_part->value, $prop_name)
-            || in_array(
-                strtolower($lhs_type_part->value),
-                Config::getInstance()->getUniversalObjectCrates() + [
-                    'dateinterval',
-                    'domdocument',
-                    'domnode',
-                ],
-                true,
-            )
         ) {
             if ($var_id) {
                 if (($lhs_type_part instanceof TNamedObject
@@ -1454,6 +1539,15 @@ final class InstancePropertyAssignmentAnalyzer
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
                     $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
+
+                if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                    $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$lhs_var_id],
+                        $prop_name,
+                        $context->vars_in_scope[$var_id],
+                    );
                 }
             }
 
@@ -2127,7 +2221,76 @@ final class InstancePropertyAssignmentAnalyzer
             $assignment_value_type,
             $set_hook_write,
             $read_type,
+            $property_storage?->signature_type,
         );
+    }
+
+    /**
+     * What a property of a native type holds once $value_type is assigned to it: PHP converts an int to the float
+     * the property is declared as, also with strict_types
+     */
+    public static function getStoredType(Codebase $codebase, Union $value_type, ?Union $native_type): Union
+    {
+        if ($native_type === null || !$native_type->hasFloat() || $native_type->hasInt()) {
+            return $value_type;
+        }
+
+        [$other_types, $floats] = self::splitInts($codebase, $value_type);
+
+        return $floats === []
+            ? $value_type
+            : $value_type->getBuilder()
+                ->setTypes(TypeCombiner::combine([...$other_types, ...$floats], $codebase)->getAtomicTypes())
+                ->freeze();
+    }
+
+    /**
+     * @return array{list<Atomic>, list<Atomic>} the types that aren't ints, and the floats the ints are converted to
+     */
+    private static function splitInts(Codebase $codebase, Union $type): array
+    {
+        $other_types = [];
+        $floats = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt) {
+                $numbers = CastAnalyzer::castScalarToNumber($codebase, $atomic_type, false);
+
+                if ($numbers === null || $numbers === []) {
+                    $numbers = [new TFloat()];
+                }
+
+                foreach ($numbers as $number) {
+                    $floats[] = $number->setFromDocblock($atomic_type->from_docblock);
+                }
+            } elseif ($atomic_type instanceof TTemplateParam) {
+                [$other_bounds, $bound_floats] = self::splitInts($codebase, $atomic_type->as);
+
+                if ($bound_floats === []) {
+                    $other_types[] = $atomic_type;
+                } else {
+                    $floats = [...$floats, ...$bound_floats];
+                    $kept_bounds = [];
+
+                    foreach ($other_bounds as $other_bound) {
+                        // a null check removes a plain null, but leaves a template of null
+                        if ($other_bound instanceof TNull) {
+                            $other_types[] = $other_bound;
+                        } else {
+                            $kept_bounds[] = $other_bound;
+                        }
+                    }
+
+                    if ($kept_bounds !== []) {
+                        $other_types[] = $atomic_type->replaceAs(new Union($kept_bounds));
+                    }
+                }
+            } else {
+                $other_types[] = $atomic_type;
+            }
+        }
+
+        return [$other_types, $floats];
     }
 
     public static function getExpandedPropertyType(
@@ -2291,10 +2454,13 @@ final class InstancePropertyAssignmentAnalyzer
             ],
         );
 
+        $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is written directly: the call changes nothing
+            $property_var_id !== null && $context->hasFoundProperty($property_var_id) ? clone $context : $context,
             false,
         );
 

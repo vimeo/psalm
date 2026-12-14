@@ -603,11 +603,96 @@ final class ArrayFunctionCallTest extends TestCase
                     array_multisort($a, SORT_DESC, $b);
                     array_multisort($c, $d);',
                 'assertions' => [
-                    '$a===' => "non-empty-list<'b'|int>",
-                    '$b===' => "non-empty-list<'x'|int>",
-                    '$c===' => "array{k: 'x', l: int}",
-                    '$d===' => "non-empty-array<'k'|int, 'x'|int>",
+                    '$a===' => "non-empty-list<'b'|int<0, max>>",
+                    '$b===' => "non-empty-list<'x'|int<0, max>>",
+                    '$c===' => "array{k: 'x', l: int<0, max>}",
+                    '$d===' => "non-empty-array<'k'|int, 'x'|int<0, max>>",
                 ],
+            ],
+            'arrayMapOfAFirstClassCallableOfAFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+
+                    $values = array_map(array_values(...), $lists);
+                    $keys = array_map(array_keys(...), $lists);
+                    $first = array_map(array_key_first(...), $lists);
+
+                    $callable = array_values(...);
+                    $viaVariable = array_map($callable, $lists);',
+                'assertions' => [
+                    '$values===' => 'list<list<int>>',
+                    '$keys===' => 'list<list<string>>',
+                    '$first===' => 'list<null|string>',
+                    '$viaVariable===' => 'list<list<int>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfAUserFunctionWithAConditionalReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @return (T is non-empty-array ? non-empty-list<value-of<T>> : list<value-of<T>>)
+                     */
+                    function values(array $a): array {
+                        return array_values($a);
+                    }
+
+                    /** @var non-empty-list<int> $ne */
+                    $ne = $_GET["x"];
+                    /** @var list<int> $maybeEmpty */
+                    $maybeEmpty = $_GET["y"];
+
+                    $nonEmpty = array_map(values(...), [$ne]);
+                    $any = array_map(values(...), [$maybeEmpty]);',
+                'assertions' => [
+                    '$nonEmpty===' => 'list{non-empty-list<int>}',
+                    '$any===' => 'list{list<int>}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAClosureLiteralReturningATypeComputedFromATemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $arr
+                     * @param list<int> $ints
+                     * @return list<key-of<T>|null>
+                     */
+                    function f(array $arr, array $ints): array {
+                        return array_map(fn(int $_i) => array_key_first($arr), $ints);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayMapOfAFirstClassCallableOfACamelCaseFunctionWithATypeComputedFromItsTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array
+                     * @param T $arr
+                     * @return list<key-of<T>>
+                     */
+                    function keysWithSeparator(array $arr, string $separator = ""): array {
+                        return array_keys($arr);
+                    }
+
+                    /** @var list<array<string, int>> $lists */
+                    $lists = $_GET["x"];
+                    /** @var list<string> $separators */
+                    $separators = $_GET["y"];
+
+                    $one = array_map(keysWithSeparator(...), $lists);
+                    $two = array_map(keysWithSeparator(...), $lists, $separators);',
+                'assertions' => [
+                    '$one===' => 'list<list<string>>',
+                    '$two===' => 'list<list<string>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'arrayMapClosureParamsOfSeveralArrays' => [
                 'code' => '<?php
@@ -867,6 +952,17 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $values = array<string, string> */
                         /** @psalm-check-type-exact $nested = array<int, array<int, int>> */
                         /** @psalm-check-type-exact $shape = array{key: list{1, 2}} */
+                    }
+                    PHP,
+            ],
+            'arrayWalkWrittenInAnotherCaseKeepsTheItems' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $values */
+                    function visit(array $values): void {
+                        Array_Walk($values, static fn(string $value): string => trim($value));
+
+                        /** @psalm-check-type-exact $values = array<string, string> */
                     }
                     PHP,
             ],
@@ -2000,6 +2096,73 @@ final class ArrayFunctionCallTest extends TestCase
                     '$c' => 'non-empty-list<string>',
                 ],
             ],
+            'arrayValuesAndArrayKeysKeepTheCountedSize' => [
+                'code' => '<?php
+                    /** @var array<string, float> */
+                    $a = $_GET["a"];
+                    /** @var array<string, float> */
+                    $atLeast = $_GET["b"];
+                    /** @var array<string, float> */
+                    $big = $_GET["c"];
+
+                    assert(count($a) === 2);
+                    assert(count($atLeast) >= 2);
+                    assert(count($big) === 101);
+
+                    $values = array_values($a);
+                    $keys = array_keys($a);
+                    $reversed = array_values(array_reverse($a));
+                    $filtered_keys = array_keys($a, 1.5, true);
+                    $unpacked_keys = array_keys(...[$a, 1.5]);
+                    $values_at_least = array_values($atLeast);
+                    $big_values = array_values($big);
+                    $big_keys = array_keys($big);
+
+                    $a["k"] = 1.5;
+                    $values_after_write = array_values($a);
+                    array_pop($a);
+                    $values_after_pop = array_values($a);',
+                'assertions' => [
+                    '$values===' => 'list{float, float}',
+                    '$keys===' => 'list{string, string}',
+                    '$reversed===' => 'list{float, float}',
+                    '$filtered_keys===' => 'list<string>',
+                    '$unpacked_keys===' => 'list<string>',
+                    '$values_at_least===' => 'non-empty-list<float>',
+                    '$big_values===' => 'non-empty-list<float>',
+                    '$big_keys===' => 'non-empty-list<string>',
+                    '$values_after_write===' => 'non-empty-list<float>',
+                    '$values_after_pop===' => 'list<float>',
+                ],
+            ],
+            'arrayValuesOfACountedArrayIsATuple' => [
+                'code' => '<?php
+                    /** @param list{string, string} $pair */
+                    function takesPair(array $pair): void { echo $pair[0] . $pair[1]; }
+
+                    /** @param array<string, string> $v */
+                    function f(array $v): void {
+                        if (count($v) === 2) {
+                            takesPair(array_values($v));
+                        }
+                    }',
+            ],
+            'arraySpliceWithAnUnknownReplacementForgetsTheCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+
+                    array_splice($a, 0, 0, json_decode("1"));
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'arrayCombine' => [
                 'code' => '<?php
                     $c = array_combine(["a", "b", "c"], [1, 2, 3]);',
@@ -2143,6 +2306,27 @@ final class ArrayFunctionCallTest extends TestCase
                     '$d===' => "list{string, ...<int|string>}",
                 ],
             ],
+            'arrayMergeOfTemplatedArrays' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list<list<int>>
+                     * @param T $lists
+                     * @return list<int>
+                     */
+                    function unpacked(array $lists): array {
+                        return array_merge(...$lists);
+                    }
+
+                    /**
+                     * @template T of list<int>
+                     * @param T $a
+                     * @param T $b
+                     * @return list<int>
+                     */
+                    function merged(array $a, array $b): array {
+                        return array_merge($a, $b);
+                    }',
+            ],
             'arrayMergeEmpty' => [
                 'code' => '<?php
 
@@ -2191,6 +2375,19 @@ final class ArrayFunctionCallTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'arrayMergeKeepsTheEmptyArraysItMerges' => [
+                'code' => '<?php
+                    /** @param list<array{name: string}> $rows */
+                    function f(array $rows): void {
+                        $all = array_merge($rows, [[]]);
+                        /** @psalm-check-type-exact $all = non-empty-list<array{name?: string}> */;
+                    }
+
+                    $merged = array_merge(["c" => 0, 0 => ["c" => null], 1 => []], [1 => 1.5]);',
+                'assertions' => [
+                    '$merged===' => 'array{c: 0, ...<int, array{c?: null}|float(1.5)>}',
+                ],
             ],
             'arrayMergeOfShapesPastTheSizeLimitKeepsThemWhenItAppendsNoItem' => [
                 'code' => '<?php
@@ -2547,6 +2744,21 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a' => 'list<int>',
                 ],
             ],
+            'arrayReverseOfAnArrayThatMayBeFalseOrNull' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_reverse($lines);
+                    /** @var array<string, int>|null $map */
+                    $b = array_reverse($map, true);
+                    /** @var list{int, string}|false $pair */
+                    $c = array_reverse($pair);',
+                'assertions' => [
+                    '$a===' => 'list<string>',
+                    '$b===' => 'array<string, int>',
+                    '$c===' => 'list{string, int}',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument', 'PossiblyNullArgument'],
+            ],
             'arrayReverseDontPreserveKeyExplicitArg' => [
                 'code' => '<?php
                     $d = array_reverse(["a", "b", 1, "d" => 4], false);',
@@ -2852,6 +3064,23 @@ final class ArrayFunctionCallTest extends TestCase
                     if (2 < count($rightCount)) {
                         echo $rightCount[0];
                     }',
+            ],
+            'arraysOfAtLeastTwoItemsCombinedHaveNoExactCount' => [
+                'code' => '<?php
+                    /** @var array<string, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) >= 2);
+
+                    if (rand(0, 1)) {
+                        $a = ["x" => 1, "y" => 2, "z" => 3];
+                    }
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
             ],
             'arrayEmptyArrayAfterCountLessThanOne' => [
                 'code' => '<?php
@@ -3176,6 +3405,108 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [
                     '$foo' => 'float',
                 ],
+            ],
+            'arraySumAndProductOfIntsOrFloatsMayBeInt' => [
+                'code' => '<?php
+                    /** @param list<int|float> $prices */
+                    function total(array $prices): string {
+                        $total = array_sum($prices);
+                        return is_int($total) ? "integer" : "decimal";
+                    }
+                    /** @param list<int|float> $factors */
+                    function product(array $factors): string {
+                        $product = array_product($factors);
+                        return is_int($product) ? "integer" : "decimal";
+                    }
+                    /** @var array{price: int|float, tax?: float} $shape */
+                    $shape = ["price" => 1];
+                    $shape_sum = array_sum($shape);
+                    $shape_product = array_product($shape);',
+                'assertions' => [
+                    '$shape_sum===' => 'float|int',
+                    '$shape_product===' => 'float|int',
+                ],
+            ],
+            'arraySumAndProductOfFloatsIsIntWhenEmpty' => [
+                'code' => '<?php
+                    /** @var array<float> $floats */
+                    $floats = [];
+                    $sum = array_sum($floats);
+                    $product = array_product($floats);
+                    /** @var list<float> $list */
+                    $list = [];
+                    $list_sum = array_sum($list);
+                    $list_product = array_product($list);',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                    '$list_sum===' => 'float|int',
+                    '$list_product===' => 'float|int',
+                ],
+            ],
+            'arraySumAndProductWithAFloatIsFloat' => [
+                'code' => '<?php
+                    /** @var non-empty-array<float> $array */
+                    $array = [1.5];
+                    $array_sum = array_sum($array);
+                    /** @var non-empty-list<float> $list */
+                    $list = [1.5];
+                    $list_product = array_product($list);
+                    /** @var array{price: int, tax: float, shipping?: int} $shape */
+                    $shape = ["price" => 1, "tax" => 1.5];
+                    $shape_sum = array_sum($shape);
+                    $shape_product = array_product($shape);',
+                'assertions' => [
+                    '$array_sum===' => 'float',
+                    '$list_product===' => 'float',
+                    '$shape_sum===' => 'float',
+                    '$shape_product===' => 'float',
+                ],
+            ],
+            'arraySumAndProductOfInferredTemplateOfCollection' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array { return $this->values; }
+                        /** @return array{first: T, count: int} */
+                        public function summary(): array {
+                            return ["first" => $this->values[0], "count" => count($this->values)];
+                        }
+                        /** @param T $value */
+                        public function add(mixed $value): void { $this->values[] = $value; }
+                    }
+                    function sum(): int {
+                        return array_sum((new Collection([1]))->toArray());
+                    }
+                    function sumOfVariable(): int {
+                        $collection = new Collection([1]);
+                        return array_sum($collection->toArray());
+                    }
+                    function product(): int {
+                        $collection = new Collection([1, 2]);
+                        return array_product($collection->toArray());
+                    }
+                    function sumOfShape(): int {
+                        $collection = new Collection([1]);
+                        return array_sum($collection->summary());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arraySumAndProductWithAnObjectAndAFloat' => [
+                'code' => '<?php
+                    $sum = array_sum([gmp_init(42), 2.5]);
+                    $product = array_product([gmp_init(42), 2.5]);',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                    '$product===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'arrayProductOfBools' => [
                 'code' => '<?php
@@ -4841,6 +5172,210 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => ['InvalidScalarArgument'],
                 'php_version' => '8.1',
             ],
+            'arraySliceOfListShape' => [
+                'code' => '<?php
+                    $l = ["a", "b", "c"];
+                    $tail = array_slice($l, 1);
+                    $head = array_slice($l, 0, 2);
+                    $null_length = array_slice($l, 1, null);
+                    $last = array_slice($l, -1);
+                    $without_last = array_slice($l, 0, -1);
+                    $before_start = array_slice($l, -5, 1);
+                    $too_long = array_slice($l, 2, 5);
+                    $past_end = array_slice($l, 3);
+                    $no_length = array_slice($l, 1, 0);',
+                'assertions' => [
+                    '$tail===' => "list{'b', 'c'}",
+                    '$head===' => "list{'a', 'b'}",
+                    '$null_length===' => "list{'b', 'c'}",
+                    '$last===' => "list{'c'}",
+                    '$without_last===' => "list{'a', 'b'}",
+                    '$before_start===' => "list{'a'}",
+                    '$too_long===' => "list{'c'}",
+                    '$past_end===' => 'array<never, never>',
+                    '$no_length===' => 'array<never, never>',
+                ],
+            ],
+            'arraySliceOfListShapePreservingKeys' => [
+                'code' => '<?php
+                    function takesBool(bool $preserve): void {
+                        $l = ["a", "b", "c"];
+                        $tail = array_slice($l, 1, null, true);
+                        /** @psalm-check-type-exact $tail = array{1: "b", 2: "c"} */;
+                        $head = array_slice($l, 0, 2, true);
+                        /** @psalm-check-type-exact $head = list{"a", "b"} */;
+                        $maybe_tail = array_slice($l, 1, null, $preserve);
+                        /** @psalm-check-type-exact $maybe_tail = array<int<0, 2>, "a"|"b"|"c"> */;
+                        $maybe_head = array_slice($l, 0, 2, $preserve);
+                        /** @psalm-check-type-exact $maybe_head = list{"a", "b"} */;
+                    }',
+            ],
+            'arraySliceOfListShapeNamedArguments' => [
+                'code' => '<?php
+                    $l = ["a", "b", "c"];
+                    $a = array_slice(length: 1, offset: 1, array: $l);
+                    $b = array_slice($l, 1, preserve_keys: true);',
+                'assertions' => [
+                    '$a===' => "list{'b'}",
+                    '$b===' => "array{1: 'b', 2: 'c'}",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'arraySliceOfListShapeWithOptionalElements' => [
+                'code' => '<?php
+                    /** @param list{0: int, 1?: string, 2?: bool} $l */
+                    function f(array $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{0?: string, 1?: bool} */;
+                        $head = array_slice($l, 0, 2);
+                        /** @psalm-check-type-exact $head = list{0: int, 1?: string} */;
+                        $last = array_slice($l, -1);
+                        /** @psalm-check-type-exact $last = list<bool|int|string> */;
+                        $without_last = array_slice($l, 0, -1);
+                        /** @psalm-check-type-exact $without_last = list<bool|int|string> */;
+                    }',
+            ],
+            'arraySliceOfUnsealedListShape' => [
+                'code' => '<?php
+                    /** @param list{int, string, ...<bool>} $l */
+                    function f(array $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{string, ...<bool>} */;
+                        $head = array_slice($l, 0, 2);
+                        /** @psalm-check-type-exact $head = list{int, string} */;
+                        $longer = array_slice($l, 1, 2);
+                        /** @psalm-check-type-exact $longer = list{string, ...<bool>} */;
+                        $rest = array_slice($l, 2);
+                        /** @psalm-check-type-exact $rest = list<bool> */;
+                        $rest_with_keys = array_slice($l, 2, null, true);
+                        /** @psalm-check-type-exact $rest_with_keys = array<int<0, max>, bool> */;
+                        $last = array_slice($l, -1);
+                        /** @psalm-check-type-exact $last = list<bool|int|string> */;
+                    }',
+            ],
+            'arraySliceOfGenericList' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param non-empty-list<int> $n
+                     */
+                    function f(array $l, array $n): void {
+                        $a = array_slice($l, 0, 2);
+                        /** @psalm-check-type-exact $a = list<int> */;
+                        $b = array_slice($n, 1);
+                        /** @psalm-check-type-exact $b = list<int> */;
+                        $c = array_slice($n, 0, 2);
+                        /** @psalm-check-type-exact $c = non-empty-list<int> */;
+                        $d = array_slice($n, 0, -1);
+                        /** @psalm-check-type-exact $d = list<int> */;
+                    }',
+            ],
+            'arraySliceOfUnionOfListShapes' => [
+                'code' => '<?php
+                    /** @param list{"a", int}|list{"b", string, bool} $l */
+                    function f(array $l): void {
+                        $last = array_slice($l, -1);
+                        /** @psalm-check-type-exact $last = list{bool|int} */;
+                    }',
+            ],
+            'arraySliceOfTemplatedListShapes' => [
+                'code' => '<?php
+                    /**
+                     * @template T of list{int, string}
+                     * @param T|list{bool, float} $l
+                     */
+                    function f(array $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{float|string} */;
+                    }',
+            ],
+            'arraySliceOfListShapeOrNotAnArray' => [
+                'code' => '<?php
+                    /** @param list{int, string}|false $l */
+                    function f(array|false $l): void {
+                        $tail = array_slice($l, 1);
+                        /** @psalm-check-type-exact $tail = list{string} */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+                'php_version' => '8.0',
+            ],
+            'arraySliceOfListShapeWithUnknownOffsetOrLength' => [
+                'code' => '<?php
+                    /** @param list<int> $rest */
+                    function f(int $i, ?int $length, array $rest): void {
+                        $l = ["a", "b"];
+                        $a = array_slice($l, $i);
+                        /** @psalm-check-type-exact $a = list<"a"|"b"> */;
+                        $b = array_slice($l, 1, $i);
+                        /** @psalm-check-type-exact $b = list<"a"|"b"> */;
+                        $c = array_slice($l, 1, $length);
+                        /** @psalm-check-type-exact $c = list<"a"|"b"> */;
+                        $d = array_slice($l, 1, ...$rest);
+                        /** @psalm-check-type-exact $d = list<"a"|"b"> */;
+                        $e = array_slice($l, 1, null, ...$rest);
+                        /** @psalm-check-type-exact $e = list<"a"|"b"> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidScalarArgument'],
+            ],
+            'arraySliceOfShapeDoesNotRelyOnTheOrderOfItsKeys' => [
+                'code' => '<?php
+                    $a = ["b" => 1, "a" => "x"];
+                    ksort($a);
+                    $b = array_slice($a, 0, 1);',
+                'assertions' => [
+                    '$b===' => "array<'a'|'b', 'x'|1>",
+                ],
+            ],
+            'arraySliceOfListShapeInLoop' => [
+                'code' => '<?php
+                    $queue = ["a", "b", "c"];
+                    $seen = [];
+                    while ($queue) {
+                        $seen[] = $queue[0];
+                        $queue = array_slice($queue, 1);
+                        if (rand(0, 1)) {
+                            $queue[] = "d";
+                        }
+                    }',
+                'assertions' => [
+                    '$seen' => 'non-empty-list<string>',
+                ],
+            ],
+            'arraySliceInConditionImpossibleInTheFirstPassOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function lastThree(array $ns): array {
+                        $k = [0];
+                        foreach ($ns as $n) {
+                            $k = [...array_slice($k, 0, 5), $n];
+                            if (count($k) > 3) {
+                                $k = array_slice($k, 1);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function lastTwo(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_slice($k, 1);
+                            }
+                        }
+                        return $k;
+                    }',
+            ],
             'arrayReversePreserveNonEmptiness' => [
                 'code' => '<?php
                     /** @param string[] $arr */
@@ -4988,6 +5523,17 @@ final class ArrayFunctionCallTest extends TestCase
                     '$result' => 'array<array-key, mixed>',
                 ],
             ],
+            'arrayPadOfAnArrayThatMayBeFalse' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_pad($lines, 10, "");
+                    $b = array_pad($lines, 2, null);',
+                'assertions' => [
+                    '$a===' => 'list{string, string, string, string, string, string, string, string, string, string, ...<string>}',
+                    '$b===' => 'list{null|string, null|string, ...<string>}',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument'],
+            ],
             'arrayChunk' => [
                 'code' => '<?php
                     /** @var array{a: int, b: int, c: int, d: int} $arr */
@@ -4998,10 +5544,47 @@ final class ArrayFunctionCallTest extends TestCase
                     $c = array_chunk($arr, 2);
                     ',
                 'assertions' => [
-                    '$a' => 'list<non-empty-list<int>>',
+                    '$a' => 'non-empty-list<non-empty-list<int>>',
                     '$b' => 'list<non-empty-list<string>>',
                     '$c' => 'list<non-empty-list<float>>',
                 ],
+            ],
+            'arrayChunkOfANonEmptyArrayIsANonEmptyList' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<int> $nonEmptyList
+                     * @param non-empty-array<string, int> $nonEmptyArray
+                     * @param array{a: int, b?: int} $shape
+                     * @param array{a?: int} $optionalShape
+                     * @param list<int> $list
+                     * @param array<string, int> $array
+                     */
+                    function f(array $nonEmptyList, array $nonEmptyArray, array $shape, array $optionalShape, array $list, array $array): void {
+                        $a = array_chunk($nonEmptyList, 2);
+                        $b = array_chunk($nonEmptyArray, 2, true);
+                        $c = array_chunk($shape, 2);
+                        $d = array_chunk($optionalShape, 2);
+                        $e = array_chunk($list, 2);
+                        $g = array_chunk($array, 2, true);
+                        /** @psalm-check-type-exact $a = non-empty-list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $b = non-empty-list<non-empty-array<string, int>> */;
+                        /** @psalm-check-type-exact $c = non-empty-list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $d = list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $e = list<non-empty-list<int>> */;
+                        /** @psalm-check-type-exact $g = list<non-empty-array<string, int>> */;
+                    }',
+            ],
+            'arrayChunkOfAnArrayThatMayBeFalseOrNull' => [
+                'code' => '<?php
+                    /** @var list<string>|false $lines */
+                    $a = array_chunk($lines, 2);
+                    /** @var non-empty-array<string, int>|null $map */
+                    $b = array_chunk($map, 2, true);',
+                'assertions' => [
+                    '$a===' => 'list<non-empty-list<string>>',
+                    '$b===' => 'non-empty-list<non-empty-array<string, int>>',
+                ],
+                'ignored_issues' => ['PossiblyFalseArgument', 'PossiblyNullArgument'],
             ],
             'arrayChunkPreservedKeys' => [
                 'code' => '<?php
@@ -5012,7 +5595,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var array<string, float> $arr */
                     $c = array_chunk($arr, 2, true);',
                 'assertions' => [
-                    '$a' => 'list<non-empty-array<string, int>>',
+                    '$a' => 'non-empty-list<non-empty-array<string, int>>',
                     '$b' => 'list<non-empty-array<int<0, max>, string>>',
                     '$c' => 'list<non-empty-array<string, float>>',
                 ],
@@ -5066,7 +5649,7 @@ final class ArrayFunctionCallTest extends TestCase
                     /** @var mixed[] $arr */
                     $c = array_chunk($arr, 2);',
                 'assertions' => [
-                    '$a' => 'list<non-empty-list<mixed>>',
+                    '$a' => 'non-empty-list<non-empty-list<mixed>>',
                     '$b' => 'list<non-empty-list<mixed>>',
                     '$c' => 'list<non-empty-list<mixed>>',
                 ],
@@ -5104,6 +5687,40 @@ final class ArrayFunctionCallTest extends TestCase
                             $chars,
                             array_slice($chars, 1)
                         );
+                    }',
+            ],
+            'arrayFillKeysOfNonEmptyKeysIsNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-list<string> $list
+                     * @param non-empty-array<int, int> $array
+                     * @param list<string> $maybeEmpty
+                     * @param array<string> $any
+                     */
+                    function f(array $list, array $array, array $maybeEmpty, array $any): void {
+                        $a = array_fill_keys($list, 0);
+                        $b = array_fill_keys($array, true);
+                        $c = array_fill_keys($maybeEmpty, 0);
+                        $d = array_fill_keys($any, 0);
+                        /** @psalm-check-type-exact $a = non-empty-array<string, 0> */;
+                        /** @psalm-check-type-exact $b = non-empty-array<int, true> */;
+                        /** @psalm-check-type-exact $c = array<string, 0> */;
+                        /** @psalm-check-type-exact $d = array<string, 0> */;
+                    }',
+            ],
+            'arrayChangeKeyCaseOfNonEmptyArrayIsNonEmpty' => [
+                'code' => '<?php
+                    /**
+                     * @param non-empty-array<string, int> $nonEmpty
+                     * @param array<string, int> $any
+                     */
+                    function f(array $nonEmpty, array $any): void {
+                        $a = array_change_key_case($nonEmpty);
+                        $b = array_change_key_case($nonEmpty, CASE_UPPER);
+                        $c = array_change_key_case($any);
+                        /** @psalm-check-type-exact $a = non-empty-array<string, int> */;
+                        /** @psalm-check-type-exact $b = non-empty-array<string, int> */;
+                        /** @psalm-check-type-exact $c = array<string, int> */;
                     }',
             ],
             'arrayFillKeys' => [
@@ -7288,6 +7905,17 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'arrayMapOfAFirstClassCallableOfAFunctionThatChangesNothingIsRedundant' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $list */
+                    function f(array $list): array {
+                        return array_map(array_values(...), [$list]);
+                    }',
+                'error_message' => 'RedundantFunctionCall - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:42',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'uArrayKeyCallbackNotTakingTheKeysOfEveryArray' => [
                 'code' => '<?php
                     /**
@@ -8307,6 +8935,28 @@ final class ArrayFunctionCallTest extends TestCase
                         return array_sum($a);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'arraySumOfDocblockFloatsIsADocblockFloat' => [
+                'code' => '<?php
+                    /** @param non-empty-list<float> $prices */
+                    function total(array $prices): string {
+                        $total = array_sum($prices);
+                        return is_int($total) ? "integer" : "decimal";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
+            'arrayProductOfATemplateOfFloatsIsAFloat' => [
+                'code' => '<?php
+                    /**
+                     * @template TFactor of float
+                     * @template TFactors of non-empty-list<TFactor>
+                     * @param TFactors $factors
+                     */
+                    function product(array $factors): string {
+                        $product = array_product($factors);
+                        return is_int($product) ? "integer" : "decimal";
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'arrayCombineNotMatching' => [
                 'code' => '<?php
