@@ -2256,6 +2256,16 @@ final class ConditionalReturnTypeTest extends TestCase
                         return $value || $value === null ? "truthy or null" : "other";
                     }
 
+                    /** @return ($value is non-empty-mixed|false ? "truthy or false" : "other") */
+                    function checkOrFalse(mixed $value): string {
+                        return $value || $value === false ? "truthy or false" : "other";
+                    }
+
+                    /** @return ($value is non-empty-mixed|0|0.0|""|"0"|array{} ? "not null or false" : "other") */
+                    function checkOrEmpty(mixed $value): string {
+                        return $value !== null && $value !== false ? "not null or false" : "other";
+                    }
+
                     /**
                      * @template T
                      * @param T $value
@@ -2263,6 +2273,36 @@ final class ConditionalReturnTypeTest extends TestCase
                      */
                     function checkTemplate(mixed $value): string {
                         return $value ? "truthy" : "falsy";
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $value
+                     */
+                    function forwardBool(bool $value): string {
+                        $forwardedBool = checkOrFalse($value);
+                        /** @psalm-check-type-exact $forwardedBool = "truthy or false" */
+
+                        return $forwardedBool;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Countable $value
+                     */
+                    function forwardObject(mixed $value): string {
+                        $forwardedObject = check($value);
+                        /** @psalm-check-type-exact $forwardedObject = "truthy" */
+
+                        return $forwardedObject;
+                    }
+
+                    /** @param iterable<int>&Countable $value */
+                    function forwardIterableObject(iterable $value): string {
+                        $forwardedIterable = check($value);
+                        /** @psalm-check-type-exact $forwardedIterable = "truthy" */
+
+                        return $forwardedIterable;
                     }
 
                     /**
@@ -2325,7 +2365,15 @@ final class ConditionalReturnTypeTest extends TestCase
                     $templateBool = checkTemplate(getBool());
                     $stringOrNull = checkOrNull(getString());
                     $trueOrNull = checkOrNull(true);
-                    $nullOrNull = checkOrNull(null);',
+                    $nullOrNull = checkOrNull(null);
+                    $boolOrFalse = checkOrFalse(getBool());
+                    $stringOrFalse = checkOrFalse(getString());
+                    $boolOrEmpty = checkOrEmpty(getBool());
+                    $stringOrEmpty = checkOrEmpty(getString());
+                    $intOrEmpty = checkOrEmpty(getInt());
+                    $floatOrEmpty = checkOrEmpty(getFloat());
+                    $arrayOrEmpty = checkOrEmpty(getArray());
+                    $iterableOrEmpty = checkOrEmpty(getIterable());',
                 'assertions' => [
                     '$bool===' => "'falsy'|'truthy'",
                     '$string===' => "'falsy'|'truthy'",
@@ -2352,6 +2400,14 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$stringOrNull===' => "'other'|'truthy or null'",
                     '$trueOrNull===' => "'truthy or null'",
                     '$nullOrNull===' => "'truthy or null'",
+                    '$boolOrFalse===' => "'truthy or false'",
+                    '$stringOrFalse===' => "'other'|'truthy or false'",
+                    '$boolOrEmpty===' => "'not null or false'|'other'",
+                    '$stringOrEmpty===' => "'not null or false'",
+                    '$intOrEmpty===' => "'not null or false'",
+                    '$floatOrEmpty===' => "'not null or false'",
+                    '$arrayOrEmpty===' => "'not null or false'",
+                    '$iterableOrEmpty===' => "'not null or false'",
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.2',

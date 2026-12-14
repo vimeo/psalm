@@ -8,8 +8,10 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
+use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Storage\Assertion\Falsy;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -1506,6 +1508,7 @@ final class UnionTypeComparator
         ?TypeComparisonResult $comparison_result = null,
     ): bool {
         $comparison_result ??= new TypeComparisonResult();
+        $candidate_type = new Union([$candidate]);
 
         if (!$candidate->isTruthy()
             && ($conditional_type->getAtomicTypes()['mixed'] ?? null) instanceof TNonEmptyMixed
@@ -1518,11 +1521,18 @@ final class UnionTypeComparator
             }
 
             $conditional_type = $other_types->freeze();
+
+            // only the falsy values have to be of the other types, e.g. a bool is of `non-empty-mixed|false`
+            $candidate_type = SimpleNegatedAssertionReconciler::reconcile(
+                $codebase,
+                new Falsy(),
+                $candidate instanceof TTemplateParam ? $candidate->as : $candidate_type,
+            ) ?? $candidate_type;
         }
 
         return self::isContainedBy(
             $codebase,
-            new Union([$candidate]),
+            $candidate_type,
             $conditional_type,
             false,
             false,
