@@ -172,22 +172,33 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($lhs_type_part instanceof TCallableObject) {
-            // a part of an intersection: it says nothing of its other methods, the other parts decide
-            if ($is_intersection
-                && !($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === '__invoke')
-            ) {
+            // only __invoke() is the callable: other methods of a callable object are unknown, as those of an object
+            if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === '__invoke') {
+                self::handleCallableObject(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $lhs_type_part->callable,
+                    $result,
+                    $inferred_template_result,
+                );
                 return;
             }
 
-            self::handleCallableObject(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $lhs_type_part->callable,
-                $result,
-                $inferred_template_result,
-            );
-            return;
+            // a part of an intersection: it says nothing of its other methods, the other parts decide
+            if ($is_intersection) {
+                return;
+            }
+        }
+
+        // the other parts of `callable-object&Foo` have its other methods
+        if ($lhs_type_part instanceof TCallableObject && $lhs_type_part->extra_types) {
+            $extra_types = $lhs_type_part->extra_types;
+            $first_part = array_shift($extra_types);
+
+            $lhs_type_part = $extra_types
+                ? $first_part->setIntersectionTypes([...$first_part->getIntersectionTypes(), ...$extra_types])
+                : $first_part;
         }
 
         // a named member resolves the method: `object{a: int}&Foo` is called as `Foo&object{a: int}` is
@@ -826,12 +837,14 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         AtomicMethodCallAnalysisResult $result,
     ): void {
         if ($is_intersection
-            && $lhs_type_part instanceof TObjectWithProperties
-            && !isset($lhs_type_part->methods['__call'])
-            && !($stmt->name instanceof PhpParser\Node\Identifier
-                && isset($lhs_type_part->methods[strtolower($stmt->name->name)]))
+            && (($lhs_type_part instanceof TObjectWithProperties
+                    && !isset($lhs_type_part->methods['__call'])
+                    && !($stmt->name instanceof PhpParser\Node\Identifier
+                        && isset($lhs_type_part->methods[strtolower($stmt->name->name)])))
+                || $lhs_type_part instanceof TCallableObject)
         ) {
-            // a shape that declares neither the method nor __call() says nothing about it; the other parts decide
+            // a shape that declares neither the method nor __call(), or a callable object (it only declares
+            // __invoke()), says nothing about it; the other parts decide
             return;
         }
 
@@ -848,6 +861,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             case TNonEmptyMixed::class:
             case TObject::class:
             case TObjectWithProperties::class:
+            case TCallableObject::class:
                 $statements_analyzer->countMixed($context, true);
 
                 $result->has_mixed_method_call = true;
@@ -1085,11 +1099,20 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     null,
                     null,
                     $template_result,
-                    // `$c()` is a virtual call without a location of its own
+                    // `$c()` is a virtual call of __invoke(): only its name has a location
                     new CodeLocation($statements_analyzer->getSource(), $stmt->name),
                     $context,
                 );
             }
+        } elseif ($lhs_type_part_callable === null && !$stmt->isFirstClassCallable()) {
+            // the object may accept anything, but the arguments are evaluated all the same
+            ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            );
         }
 
         if ($stmt->isFirstClassCallable()) {
