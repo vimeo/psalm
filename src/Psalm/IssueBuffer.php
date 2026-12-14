@@ -125,8 +125,8 @@ final class IssueBuffer
     /** @var array<int, bool> whether each recording level is the one of a trial analysis */
     private static array $trial_recording_levels = [];
 
-    /** @var array<int, bool> whether what each recording level analyses is analysed again before it ends */
-    private static array $repeated_recording_levels = [];
+    /** How many of the recording levels were started by startUnrepeatedRecording() */
+    private static int $unrepeated_recording_count = 0;
 
     /**
      * The recorded issues that are fixable: bubbleUp() adds them as such
@@ -1686,7 +1686,6 @@ final class IssueBuffer
         self::$recording_level = 0;
         self::$recorded_issues = [];
         self::$trial_recording_levels = [];
-        self::$repeated_recording_levels = [];
         self::$unused_suppressions = [];
         self::$used_suppressions = [];
     }
@@ -1717,35 +1716,17 @@ final class IssueBuffer
     }
 
     /**
-     * Whether the code being analysed is analysed again, as in a loop, with what this analysis makes of the types
-     *
-     * @psalm-external-mutation-free
-     */
-    public static function isRecordingRepeatedAnalysis(): bool
-    {
-        for ($level = self::$recording_level; $level > 0; --$level) {
-            if (self::$repeated_recording_levels[$level] ?? false) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
      * Increase the recording level in order to start recording issues instead of adding them while in a loop
      *
      * @param bool $is_trial whether what is analysed until stopRecording() may not hold for the code: remove() then
      *                       leaves what the enclosing levels recorded
-     * @param bool $is_repeated see isRecordingRepeatedAnalysis()
      * @psalm-external-mutation-free
      */
-    public static function startRecording(bool $is_trial = false, bool $is_repeated = true): void
+    public static function startRecording(bool $is_trial = false): void
     {
         ++self::$recording_level;
         self::$recorded_issues[self::$recording_level] = [];
         self::$trial_recording_levels[self::$recording_level] = $is_trial;
-        self::$repeated_recording_levels[self::$recording_level] = $is_repeated;
     }
 
     /**
@@ -1761,6 +1742,37 @@ final class IssueBuffer
         }
 
         --self::$recording_level;
+    }
+
+    /**
+     * Like startRecording(), for code that is not analysed again with what this analysis makes of the types: ended by
+     * stopUnrepeatedRecording()
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function startUnrepeatedRecording(): void
+    {
+        self::startRecording();
+        ++self::$unrepeated_recording_count;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
+     */
+    public static function stopUnrepeatedRecording(): void
+    {
+        self::stopRecording();
+        --self::$unrepeated_recording_count;
+    }
+
+    /**
+     * Whether the code being analysed is analysed again, as in a loop, with what this analysis makes of the types
+     *
+     * @psalm-capabilities read-globals
+     */
+    public static function isRecordingRepeatedAnalysis(): bool
+    {
+        return self::$recording_level > self::$unrepeated_recording_count;
     }
 
     /**
