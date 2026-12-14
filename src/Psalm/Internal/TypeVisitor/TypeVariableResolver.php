@@ -55,6 +55,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
      * @param bool $construction_site_only resolve through the construction-site
      *      bounds only; a read of the values the variable stands for (e.g. the
      *      elements a callback receives) must count every value that flowed in
+     * @param ?bool $from_call resolve only the variables of the results of calls, or with false only the others
      * @psalm-mutation-free
      */
     public function __construct(
@@ -62,6 +63,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         private readonly bool $only_never_bound = false,
         private readonly bool $keep_never_bound = false,
         private readonly bool $construction_site_only = true,
+        private readonly ?bool $from_call = null,
     ) {
     }
 
@@ -94,11 +96,11 @@ final class TypeVariableResolver extends MutableTypeVisitor
     }
 
     /**
-     * The type as a message shows it: `Box<int>` for a `Box<`_0>` whose variable holds an int
+     * The type as a message shows it: `Box<int>` for a `Box<`_0>` a call returned, whose variable holds an int
      */
     public static function resolveForMessage(Union $type, Codebase $codebase): Union
     {
-        (new self($codebase, construction_site_only: false))->traverse($type);
+        (new self($codebase, construction_site_only: false, from_call: true))->traverse($type);
 
         return $type;
     }
@@ -119,6 +121,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
      * @param bool $keep_never_bound leave variables minted for an empty construction live
      * @param bool $construction_site_only resolve through the construction-site bounds only
      * @param array<string, true> $unrolling the variables being unrolled further up the stack
+     * @param ?bool $from_call resolve only the variables of the results of calls, or with false only the others
      * @return non-empty-list<Atomic>|null
      * @psalm-external-mutation-free
      */
@@ -129,6 +132,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         bool $keep_never_bound,
         bool $construction_site_only,
         array $unrolling = [],
+        ?bool $from_call = null,
     ): ?array {
         $resolved_types = [];
         $changed = false;
@@ -136,6 +140,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
         foreach ($atomic_types as $atomic_type) {
             if (!$atomic_type instanceof TTypeVariable
                 || isset($unrolling[self::getUnrollingKey($atomic_type)])
+                || ($from_call !== null && $from_call !== ($atomic_type->bounds?->from_call ?? false))
                 || ($only_never_bound && !$atomic_type->isNeverBound())
                 || ($keep_never_bound && $atomic_type->isNeverBound())
                 || ($resolved = $atomic_type->getResolvedType($codebase, $construction_site_only)) === null
@@ -156,6 +161,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
                 $keep_never_bound,
                 $construction_site_only,
                 $nested_unrolling,
+                $from_call,
             ) ?? array_values($resolved->getAtomicTypes());
 
             foreach ($resolved_atomics as $resolved_atomic) {
@@ -254,6 +260,7 @@ final class TypeVariableResolver extends MutableTypeVisitor
                     $this->keep_never_bound,
                     $this->construction_site_only,
                     $this->unrolling,
+                    $this->from_call,
                 )
                 : null;
 
