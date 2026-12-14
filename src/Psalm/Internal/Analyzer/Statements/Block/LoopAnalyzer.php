@@ -242,6 +242,10 @@ final class LoopAnalyzer
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
 
             self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
+
+            if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+                $loop_scope->addReferencesAtPassEnd($continue_context);
+            }
         } else {
             $original_parent_context = clone $loop_parent_context;
             $original_protected_var_ids = $loop_parent_context->protected_var_ids;
@@ -584,6 +588,10 @@ final class LoopAnalyzer
 
                 self::keepNullArrayOffsetsReadOnEveryPath($loop_parent_context, $continue_context, $loop_scope);
 
+                if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+                    $loop_scope->addReferencesAtPassEnd($continue_context);
+                }
+
                 // if there are no changes to the types, no need to re-examine
                 if (!$has_changes && !$force_pass) {
                     $settled = true;
@@ -821,6 +829,15 @@ final class LoopAnalyzer
             // the check before a pass adds what the previous one possibly defined: the last pass has none after it
             $loop_parent_context->vars_possibly_in_scope += $continue_context->vars_possibly_in_scope;
 
+            if ($loop_scope->final_actions !== [ScopeAnalyzer::ACTION_BREAK]) {
+                if (!$settled) {
+                    $loop_scope->addReferencesAtPassEnd($continue_context);
+                } elseif ($i === 0) {
+                    // the body was only analysed with the references it starts the first iteration with
+                    $loop_scope->references_in_scope_at_iteration_ends[] = $pre_loop_context->references_in_scope;
+                }
+            }
+
             // kept for the next analysis of this loop when the variables it defines no longer change; a variable the
             // body unsets would also have to start possibly undefined
             if ($loop_id !== null) {
@@ -869,13 +886,9 @@ final class LoopAnalyzer
         $loop_nodes = [...$pre_conditions, ...$stmts, ...$post_expressions];
 
         // the body is analysed in the continue context: the loop context does not get what it rebinds
-        if (!$does_always_break) {
-            $loop_parent_context->detachReferencesReboundIn($continue_context, $statements_analyzer, $loop_nodes);
-        }
-
-        foreach ($loop_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
+        foreach ($loop_scope->references_in_scope_at_exits as $references_in_scope_at_exit) {
             $loop_parent_context->detachReferencesReboundWhere(
-                $references_in_scope_at_break,
+                $references_in_scope_at_exit,
                 $statements_analyzer,
                 $loop_nodes,
             );
@@ -951,9 +964,11 @@ final class LoopAnalyzer
                     ;
 
                     // a mixed value the loop condition narrowed (`non-empty-mixed`) is not narrowed where the loop
-                    // is left, so it is combined with the type it had before the loop
+                    // is left, and a narrowed mixed the loop assigned may not hold the type before the loop, which is
+                    // still there where the loop is left before it ran: they are combined
                     $loop_parent_context->vars_in_scope[$var_id] = $loop_parent_context->vars_in_scope[$var_id]
                         ->hasMixed()
+                        || !$continue_context->vars_in_scope[$var_id]->isVanillaMixed()
                         ? Type::combineUnionTypes(
                             $loop_parent_context->vars_in_scope[$var_id],
                             $continue_context->vars_in_scope[$var_id],
@@ -1178,6 +1193,13 @@ final class LoopAnalyzer
             $statements_analyzer,
         );
 
+        self::keepReferencesReleasedOnEveryPath(
+            $loop_parent_context,
+            $loop_scope,
+            [...$pre_conditions, ...$post_expressions],
+            $always_enters_loop,
+        );
+
         return null;
     }
 
@@ -1243,6 +1265,39 @@ final class LoopAnalyzer
                 $loop_scope->null_array_offsets_read_at_jumps,
             );
         }
+    }
+
+    /**
+     * After the loop, a reference was released only if it was released at the end of each pass over the body, at every
+     * `break` and `continue`, and before the loop unless it is always entered
+     *
+     * @param array<PhpParser\Node\Expr> $exprs_after_the_body
+     */
+    private static function keepReferencesReleasedOnEveryPath(
+        Context $loop_parent_context,
+        LoopScope $loop_scope,
+        array $exprs_after_the_body,
+        bool $always_enters_loop,
+    ): void {
+        $released_references = $loop_scope->released_references ?? [];
+
+        // iterations that start with other references than the analysed ones may bind a released one back
+        foreach ($loop_scope->references_in_scope_at_iteration_ends as $references_in_scope) {
+            if ($references_in_scope != $loop_scope->references_in_scope_at_iteration_ends[0]) {
+                $released_references = [];
+            }
+        }
+
+        if (!$always_enters_loop) {
+            $released_references = array_intersect_key(
+                $released_references,
+                $loop_parent_context->released_references,
+            );
+        }
+
+        $loop_parent_context->keepReferencesReleasedOnEveryPath(
+            Context::withoutReferencesReboundIn($released_references, $exprs_after_the_body),
+        );
     }
 
     /**
@@ -1395,6 +1450,15 @@ final class LoopAnalyzer
                 $stmt instanceof PhpParser\Node\Stmt\For_ ? array_slice($pre_conditions, -1) : $pre_conditions,
                 $entry_vars_in_scope,
             );
+
+        if ($always_enters_loop) {
+            self::keepReferencesReleasedOnEveryPath(
+                $context,
+                $loop_scope,
+                [...$pre_conditions, ...$post_expressions],
+                true,
+            );
+        }
 
         $can_leave_loop = !$while_true
             || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true);

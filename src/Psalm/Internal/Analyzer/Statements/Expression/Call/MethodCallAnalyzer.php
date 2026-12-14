@@ -39,6 +39,7 @@ use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
@@ -48,6 +49,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -605,7 +607,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $method_names = $literal_method_names !== null
                 && ($lhs_type_part instanceof TNamedObject
                     || $lhs_type_part instanceof TTemplateParam
-                    || $lhs_type_part instanceof TObjectWithProperties)
+                    || $lhs_type_part instanceof TObjectWithProperties
+                    || $lhs_type_part instanceof TCallableObject)
                 ? $literal_method_names
                 : [$name];
 
@@ -628,7 +631,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
+        $union_receiver_assertions = UnionReceiverAssertions::startCall(
+            $stmt,
+            $context,
+            $call_count,
+            array_any($lhs_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+        );
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {

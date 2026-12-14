@@ -359,11 +359,11 @@ final class ArrayFetchAnalyzer
             if ($stmt->dim
                 && $keyed_array_var_id !== null
                 && !$context->inside_isset
-                && $stmt_var_type->hasArray()
+                && ($stmt_var_type->hasArray() || $stmt_var_type->getCallableTypes())
             ) {
                 if ($context->inside_assignment) {
                     $can_store_result = true;
-                } else {
+                } elseif ($stmt_var_type->hasArray()) {
                     $array_type = $stmt_var_type->getArray();
 
                     if ($array_type instanceof TClassStringMap) {
@@ -377,6 +377,8 @@ final class ArrayFetchAnalyzer
                     if (!$array_value_type->isMixed()) {
                         $can_store_result = true;
                     }
+                } else {
+                    $can_store_result = true;
                 }
             }
 
@@ -1067,10 +1069,11 @@ final class ArrayFetchAnalyzer
         }
 
         // an iterable is read and written as the array and the Traversable it may be, a callable as the string, the
-        // array and the object
+        // array and the object; an array-key, a numeric or a scalar (or a template bounded by one) is read as each kind
+        // of value it may be, but stays whole in the type
         $types = AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
-        foreach ($types as $type_string => $type) {
+        foreach (AtomicParts::splitKinds($types, true) as $type_string => $type) {
             $original_type_real = $type;
             $original_type = $type;
 
@@ -1964,7 +1967,9 @@ final class ArrayFetchAnalyzer
 
         if ($type instanceof TKeyedArray
             && $type->is_list
-            && ($original_type instanceof TTemplateParam
+            // a template bound to a list reads the item of a key the list surely has, any other key the union of them
+            && (($original_type instanceof TTemplateParam
+                    && ($in_assignment || !self::knowsWhichKeysTheListHas($type, $key_values)))
                 || (!(($in_assignment || $context->inside_by_ref_offset)
                         && self::knowsWhichKeysTheListHas($type, $key_values))
                     && (($in_assignment && $stmt->dim) || !$offset_type->isInt())))
@@ -2271,7 +2276,7 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            if (!IssueBuffer::isRecording()) {
+            if (!IssueBuffer::isRecordingRepeatedAnalysis()) {
                 $array_access_type = Type::getMixed(true);
             }
         }
@@ -2721,6 +2726,12 @@ final class ArrayFetchAnalyzer
                         $properties[$key_value->value],
                     );
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
+                    $has_valid_offset = $has_valid_offset || UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        new Union([$key_value]),
+                        $type->fallback_params[0],
+                    );
+
                     $offset_possibly_missing = false;
 
                     if ($codebase->config->ensure_array_string_offsets_exist) {
@@ -3083,6 +3094,43 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * What offsetGet() of the object is declared to return, with the type arguments of the object
+     */
+    public static function getDeclaredOffsetGetType(Codebase $codebase, TNamedObject $type): ?Union
+    {
+        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+
+        if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
+            return null;
+        }
+
+        $self_class = $type->value;
+        $return_type = $codebase->methods->getMethodReturnType($codebase, $get_method_id, $self_class);
+
+        if ($return_type === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
+            $codebase->classlike_storage_provider->get($type->value),
+            'offsetget',
+            $type,
+        );
+
+        if ($class_template_params === null) {
+            return $return_type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $return_type,
+            new TemplateResult([], $class_template_params),
+            $codebase,
+        );
+    }
+
+    /**
      * Unknown classlikes (traits included) are left to the method calls, which report them. The DOM collections are
      * indexable for reads only: PHP throws for a write or an unset of an offset.
      */
@@ -3317,8 +3365,12 @@ final class ArrayFetchAnalyzer
                 // an item written directly is only passed to offsetSet()
                 if ($stmt->dim && (!$in_assignment || $in_place)) {
                     // `unset($a[$k])` calls offsetUnset, `isset($a[$k])` and `$a[$k] ?? ...` call
-                    // offsetExists (the latter then offsetGet), everything else calls offsetGet
-                    if ($context->inside_unset) {
+                    // offsetExists (the latter then offsetGet), everything else calls offsetGet. Only the element
+                    // unset() removes calls offsetUnset(), the others of its chain are read
+                    $is_unset_target = $context->inside_unset
+                        && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
+
+                    if ($is_unset_target) {
                         $fake_unset_method_call = new VirtualMethodCall(
                             $stmt->var,
                             new VirtualIdentifier('offsetUnset', $stmt->var->getAttributes()),
@@ -3358,38 +3410,11 @@ final class ArrayFetchAnalyzer
                         );
                     }
 
-                    if ($context->inside_unset) {
+                    if ($is_unset_target) {
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest
-                        $call_array_access_type = Type::getMixed();
-                        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
-
-                        if ($codebase->methods->methodExists($codebase, $get_method_id)) {
-                            $self_class = $type->value;
-                            $call_array_access_type = $codebase->methods->getMethodReturnType(
-                                $codebase,
-                                $get_method_id,
-                                $self_class,
-                            ) ?? Type::getMixed();
-
-                            // with the type arguments of the object, as a call would have
-                            $class_template_params = ClassTemplateParamCollector::collect(
-                                $codebase,
-                                $codebase->methods->getClassLikeStorageForMethod($get_method_id),
-                                $codebase->classlike_storage_provider->get($type->value),
-                                'offsetget',
-                                $type,
-                            );
-
-                            if ($class_template_params !== null) {
-                                $call_array_access_type = TemplateInferredTypeReplacer::replace(
-                                    $call_array_access_type,
-                                    new TemplateResult([], $class_template_params),
-                                    $codebase,
-                                );
-                            }
-                        }
+                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type) ?? Type::getMixed();
                     } else {
                         $fake_get_method_call = new VirtualMethodCall(
                             $stmt->var,

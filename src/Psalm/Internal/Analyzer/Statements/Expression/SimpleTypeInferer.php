@@ -527,15 +527,12 @@ final class SimpleTypeInferer
             $new_types = [];
             $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                $result_types = UnaryPlusMinusAnalyzer::getResultTypes(
+                UnaryPlusMinusAnalyzer::addResultTypes(
                     $type_part,
                     $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
                     $may_overflow,
+                    $new_types,
                 );
-
-                foreach ($result_types as $result_type) {
-                    $new_types[] = $result_type;
-                }
             }
 
             // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one
