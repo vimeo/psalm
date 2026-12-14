@@ -5775,6 +5775,20 @@ final class ArrayAccessTest extends TestCase
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
                 'php_version' => '8.0',
             ],
+            'coalescedOffsetOfAnArrayKeyIsACharacterOrTheDefault' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed> $data */
+                    function f(array $data): void {
+                        foreach ($data as $key => $_) {
+                            $first = $key[0] ?? "";
+                            /** @psalm-check-type-exact $first = string */;
+
+                            if ($first === "_") {
+                                echo "private";
+                            }
+                        }
+                    }',
+            ],
             'issetOffsetNarrowsIterableToItsArray' => [
                 'code' => '<?php
                     /** @var iterable<int, int> $b */
@@ -5792,6 +5806,15 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetOffsetNarrowsAnArrayKeyToItsNonEmptyString' => [
+                'code' => '<?php
+                    /** @param array-key $k */
+                    function f($k): void {
+                        if (isset($k[0])) {
+                            /** @psalm-check-type-exact $k = non-empty-string */;
+                        }
+                    }',
             ],
             'offsetOfAStringOrANonArrayKeepsTheCharacter' => [
                 'code' => '<?php
@@ -5816,6 +5839,102 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
                 'php_version' => '8.0',
+            ],
+            'offsetOfAnArrayKeyIsACharacterOfItsString' => [
+                'code' => '<?php
+                    /** @param array<string> $headers */
+                    function fromForeach(array $headers): void {
+                        foreach ($headers as $name => $_) {
+                            $c = $name[0];
+                            /** @psalm-check-type $c = non-empty-string */;
+                        }
+                    }
+
+                    /** @param array-key|null $k */
+                    function nullable($k): void {
+                        $c = $k[0];
+                        /** @psalm-check-type $c = non-empty-string|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyNullArrayAccess'],
+            ],
+            'offsetOfATemplateOfArrayKeyIsACharacterOfItsString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param T $k
+                     */
+                    function template($k): void {
+                        $c = $k[0];
+                        /** @psalm-check-type $c = non-empty-string */;
+                    }
+
+                    /**
+                     * @template T of array
+                     * @param T $a
+                     * @param key-of<T> $k
+                     */
+                    function keyOf(array $a, $k): void {
+                        $c = $k[0];
+                        /** @psalm-check-type $c = non-empty-string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'offsetOfATemplateOfArrayKeyNextToAnArrayIsOneOfTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param T|array{foo?: int} $v
+                     */
+                    function inIsset($v): bool {
+                        return isset($v["foo"]);
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T|array{foo: int} $v
+                     */
+                    function read($v): void {
+                        echo $v["foo"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyInvalidArrayOffset'],
+            ],
+            'offsetOfTheFallbackOfAShapeOrAScalarIsNotInvalid' => [
+                'code' => '<?php
+                    /** @param array|bool|string|int|float|null $t */
+                    function writeTwice($t): void {
+                        if (!isset($t["uuid"])) {
+                            $t["uuid"] = ["class" => "A"];
+                        }
+                        if (!isset($t["ulid"])) {
+                            $t["ulid"] = ["class" => "B"];
+                        }
+                    }
+
+                    /** @param array{uuid: string, ...<array-key, mixed>}|string $t */
+                    function inIsset($t): bool {
+                        return isset($t["ulid"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment', 'PossiblyInvalidArrayOffset'],
+            ],
+            'offsetOfANumericOrAScalarIsACharacterOfItsString' => [
+                'code' => '<?php
+                    /** @param numeric $n */
+                    function numeric($n): void {
+                        $c = $n[0];
+                        /** @psalm-check-type $c = non-empty-string */;
+                    }
+
+                    /** @param scalar $s */
+                    function scalar($s): void {
+                        $c = $s[0];
+                        /** @psalm-check-type $c = non-empty-string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
             'offsetOfAnObjectShapeThatIsAnArrayAccess' => [
                 'code' => '<?php
@@ -5905,6 +6024,57 @@ final class ArrayAccessTest extends TestCase
                     /** @var iterable<int, int> $b */
                     $b[0] = 1;',
                 'assertions' => ['$b===' => 'Traversable<int, int>|array{0: 1, ...<int, int>}'],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'characterWrittenIntoAnArrayKeyKeepsItAnArrayKey' => [
+                'code' => '<?php
+                    /** @param array-key $k */
+                    function f($k, int $i): void {
+                        $k[0] = "a";
+                        /** @psalm-check-type-exact $k = array-key */;
+                        $k[$i] = "a";
+                        /** @psalm-check-type-exact $k = array-key */;
+                    }
+
+                    /**
+                     * @template T of array-key
+                     * @param T $k
+                     */
+                    function template($k, int $i): void {
+                        $k[0] = "a";
+                        /** @psalm-check-type-exact $k = T */;
+                        $k[$i] = "a";
+                        /** @psalm-check-type-exact $k = T */;
+                    }
+
+                    /** @param array-key|null $k */
+                    function nullable($k, int $i): void {
+                        $k[$i] = "a";
+                        /** @psalm-check-type-exact $k = array-key|non-empty-array<int, "a"> */;
+                    }
+
+                    /** @param scalar $s */
+                    function scalar($s, int $i): void {
+                        $s[$i] = 1;
+                        /** @psalm-check-type-exact $s = non-empty-array<int, 1>|scalar */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'offsetWrittenIntoAnArrayNextToAnArrayKeyOrAScalarKeepsThemWhole' => [
+                'code' => '<?php
+                    /** @param array-key|array<string, int> $k */
+                    function arrayKey($k): void {
+                        $k[0] = 1;
+                        /** @psalm-check-type-exact $k = array-key|array{0: 1, ...<string, int>} */;
+                    }
+
+                    /** @param scalar|array{a: int} $s */
+                    function scalar($s): void {
+                        $s[0] = 1;
+                        /** @psalm-check-type-exact $s = scalar|array{0: 1, a: int} */;
+                    }',
+                'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
             'destructuredIterableGivesItsValue' => [
@@ -6624,6 +6794,22 @@ final class ArrayAccessTest extends TestCase
                     $y = $x["a"];',
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],
+            'offsetOfTheFallbackOfAShapeOrAStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /** @param array{uuid: string, ...<array-key, mixed>}|string $t */
+                    function read($t): void {
+                        echo (string) $t["ulid"];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayOffset',
+            ],
+            'offsetOutsideTheFallbackOfAShapeOrAStringIsInvalid' => [
+                'code' => '<?php
+                    /** @param array{a: int, ...<int, string>}|string $t */
+                    function read($t): void {
+                        echo $t["foo"];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
             'possiblyInvalidArrayAccessWithNestedArray' => [
                 'code' => '<?php
                     /**
@@ -6828,6 +7014,43 @@ final class ArrayAccessTest extends TestCase
                     $a = rand(0, 10) > 5 ? 5 : ["hello"];
                     echo $a[0];',
                 'error_message' => 'PossiblyInvalidArrayAccess',
+            ],
+            'possiblyInvalidArrayAccessOnAnArrayKey' => [
+                'code' => '<?php
+                    /** @param array<string> $headers */
+                    function f(array $headers): void {
+                        foreach ($headers as $name => $_) {
+                            echo $name[0];
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:34 - Cannot access array value on non-array variable $name of type int',
+            ],
+            'possiblyInvalidArrayAccessOnATemplateOfArrayKey' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array-key
+                     * @param T $k
+                     */
+                    function f($k): string {
+                        return $k[0];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - Cannot access array value on non-array variable $k of type int',
+            ],
+            'possiblyInvalidArrayAccessOnAScalar' => [
+                'code' => '<?php
+                    /** @param scalar $s */
+                    function f($s): string {
+                        return $s[0];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Cannot access array value on non-array variable $s of type int',
+            ],
+            'possiblyInvalidArrayAssignmentOnAnArrayKey' => [
+                'code' => '<?php
+                    /** @param array-key $k */
+                    function f($k): void {
+                        $k[0] = "a";
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - Cannot access array value on non-array variable $k[0] of type int',
             ],
             'insideIssetDisabledForDim' => [
                 'code' => '<?php
