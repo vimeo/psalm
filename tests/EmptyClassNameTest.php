@@ -9,14 +9,10 @@ use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
-use RuntimeException;
 
 use function array_map;
 use function array_merge;
 use function array_values;
-use function error_reporting;
-use function restore_error_handler;
-use function set_error_handler;
 
 /**
  * Code naming a class with an empty string, which Psalm reports without reading a first character the name lacks
@@ -34,19 +30,9 @@ final class EmptyClassNameTest extends TestCase
         $this->addFile('somefile.php', $code);
 
         // a PHP warning ends the analysis, as in the command line
-        set_error_handler(static function (int $code, string $message, string $file, int $line): bool {
-            if (($code & error_reporting()) !== 0) {
-                throw new RuntimeException($message . ' in ' . $file . ':' . $line, $code);
-            }
-
-            return false;
-        });
-
-        try {
+        $this->withErrorsThrown(function (): void {
             $this->analyzeFile('somefile.php', new Context());
-        } finally {
-            restore_error_handler();
-        }
+        });
 
         $this->assertSame($expected_issues, array_map(
             static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
