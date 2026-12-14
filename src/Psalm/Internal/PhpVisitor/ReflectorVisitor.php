@@ -947,7 +947,16 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $targets = [];
 
         if ($node instanceof PhpParser\Node\Expr\AssignRef) {
-            $targets[] = $node->expr;
+            $bound = $node->var;
+
+            while ($bound instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $bound = $bound->var;
+            }
+
+            // a property bound to another one only shares its value: what is written through it later is not followed
+            if ($bound instanceof PhpParser\Node\Expr\Variable) {
+                $targets[] = $node->expr;
+            }
         } elseif ($node instanceof PhpParser\Node\ArrayItem && $node->byRef) {
             $targets[] = $node->value;
         } elseif (($node instanceof PhpParser\Node\Stmt\Foreach_
