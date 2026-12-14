@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidPropertyFetch;
@@ -30,6 +31,7 @@ use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -305,6 +307,12 @@ final class InstancePropertyFetchAnalyzer
             while ($lhs_type_part = array_shift($var_atomic_types)) {
                 if ($lhs_type_part instanceof TTemplateParam) {
                     $var_atomic_types = array_merge($var_atomic_types, $lhs_type_part->as->getAtomicTypes());
+                    continue;
+                }
+
+                // only the object a callable may be has properties
+                if ($lhs_type_part instanceof TCallable) {
+                    $var_atomic_types = array_merge($var_atomic_types, AtomicParts::splitCallable($lhs_type_part));
                     continue;
                 }
 
