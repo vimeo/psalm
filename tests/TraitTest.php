@@ -925,6 +925,72 @@ final class TraitTest extends TestCase
                         }
                     }',
             ],
+            'instanceofInterfaceInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof HasName) {
+                                $this->result = $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+            ],
+            'instanceofTwoInterfacesInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    interface HasAge {
+                        public function age(): int;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof HasName && $this instanceof HasAge) {
+                                $this->result = $this->name() . $this->age() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+            ],
+            'instanceofAnUnrelatedClassInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    class Model {
+                        public function name(): string {
+                            return "model";
+                        }
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof Model) {
+                                $this->result = $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+            ],
             'traitPropertiesTypedSelf' => [
                 'code' => '<?php
                     trait MyTrait {
