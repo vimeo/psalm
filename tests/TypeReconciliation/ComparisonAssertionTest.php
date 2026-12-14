@@ -1131,6 +1131,20 @@ final class ComparisonAssertionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'countOfAnEmptyArrayIdenticalToANonEmptyOneIsTheCountOfThatOne' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = [];
+
+                        if ($errors === ["name", "email"]) {
+                            echo count($errors);
+                            /** @psalm-check-type-exact $errors = list{"name", "email"} */;
+                        }
+                        /** @psalm-check-type-exact $errors = array<never, never> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'recursiveCountOfAListSaysNothingOfItsItems' => [
                 'code' => '<?php
                     /** @param list<list<int>> $x */
