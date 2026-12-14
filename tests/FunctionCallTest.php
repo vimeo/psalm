@@ -5294,7 +5294,8 @@ final class FunctionCallTest extends TestCase
                     preg_match("/a(b?c{0}(?i)d??)?/", $s, $sequence) || exit;
                     preg_match("/a((?:b*)+)?/", $s, $repeated) || exit;
                     preg_match("/a(?:(b*)c*)?/", $s, $nested) || exit;
-                    preg_match("/a(?<x>b*)?/", $s, $named) || exit;',
+                    preg_match("/a(?<x>b*)?/", $s, $named) || exit;
+                    preg_match("/a(b*) ? +/x", $s, $spacedPossessive) || exit;',
                 'assertions' => [
                     '$star===' => 'list{non-empty-string, string}',
                     '$range===' => 'list{non-empty-string, string}',
@@ -5305,6 +5306,7 @@ final class FunctionCallTest extends TestCase
                     '$repeated===' => 'list{non-empty-string, string}',
                     '$nested===' => 'list{non-empty-string, string}',
                     '$named===' => 'array{0: non-empty-string, 1: string, x: string}',
+                    '$spacedPossessive===' => 'list{non-empty-string, string}',
                 ],
             ],
             'pregMatchOptionalGroupThatCanBeSkipped' => [
@@ -5328,7 +5330,11 @@ final class FunctionCallTest extends TestCase
                     preg_match("/a((?=b)c*)?d/", $s, $lookahead) || exit;
                     preg_match("/a((?!d)c*)?d/", $s, $negativeLookahead) || exit;
                     preg_match("/(a*)?(?!\\\\1)b/", $s, $reference) || exit;
-                    preg_match("/a(?:b(c*))?d/", $s, $nested) || exit;',
+                    preg_match("/a(?:b(c*))?d/", $s, $nested) || exit;
+                    preg_match("/a(b*)? ?b/x", $s, $spacedLazy) || exit;
+                    preg_match("/a(b*)?(?#c)?b/", $s, $commentedLazy) || exit;
+                    preg_match("/(a? +)?ab/x", $s, $spacedPossessive) || exit;
+                    preg_match("/(a?(?#c)+)?ab/", $s, $commentedPossessive) || exit;',
                 'assertions' => [
                     '$notEmpty===' => 'list{0: non-empty-string, 1?: non-empty-string}',
                     '$notEmptySequence===' => 'list{0: non-empty-string, 1?: non-empty-string}',
@@ -5348,6 +5354,10 @@ final class FunctionCallTest extends TestCase
                     '$negativeLookahead===' => 'list{0: non-empty-string, 1?: string}',
                     '$reference===' => 'list{0: non-empty-string, 1?: string}',
                     '$nested===' => 'list{0: non-empty-string, 1?: string}',
+                    '$spacedLazy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$commentedLazy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$spacedPossessive===' => 'list{0: non-empty-string, 1?: string}',
+                    '$commentedPossessive===' => 'list{0: non-empty-string, 1?: string}',
                 ],
             ],
             'pregMatchGroupsOfAPatternPsalmCannotTell' => [

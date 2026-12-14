@@ -217,8 +217,11 @@ final class PatternGroups
             }
 
             while ($this->skipIgnored()
-                && ($quantifier = $this->read('~\G(?:[*?+]|\{[0-9]+(?:,[0-9]*)?\})[+?]?~')) !== null
+                && ($quantifier = $this->read('~\G(?:[*?+]|\{[0-9]+(?:,[0-9]*)?\})~')) !== null
             ) {
+                // whitespace and comments can come before the suffix too
+                $this->skipIgnored();
+                $quantifier .= $this->read('~\G[+?]~') ?? '';
                 $is_optional = preg_match('~^(?:[*?]|\{0+[,}])~', $quantifier) === 1;
 
                 // a greedy quantifier only skips what fails to match, and `(a*)?` never does
