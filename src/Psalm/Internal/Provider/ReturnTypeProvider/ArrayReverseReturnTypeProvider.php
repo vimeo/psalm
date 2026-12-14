@@ -159,7 +159,7 @@ final class ArrayReverseReturnTypeProvider implements FunctionReturnTypeProvider
                 $sealed_values[] = $property;
             }
 
-            if ($sealed_values) {
+            if ($sealed_values !== null && $sealed_values !== []) {
                 return new Union([TKeyedArray::make(array_reverse($sealed_values), null, null, true)]);
             }
         }
