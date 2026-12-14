@@ -2291,10 +2291,17 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
-        $intersection = Type::intersectUnionTypes($new_var_type, $existing_var_type, $codebase);
+        $intersection = Type::intersectUnionTypes(
+            $new_var_type,
+            $existing_var_type,
+            $codebase,
+            allow_float_int_equality: false,
+        );
 
         if ($intersection !== null) {
-            return $intersection;
+            return $new_var_type->hasTemplate()
+                ? $intersection
+                : self::narrowTemplateBounds($codebase, $intersection, $new_var_type);
         }
 
         // arrays that can both be empty are identical as the empty array, whatever their values are
@@ -2309,6 +2316,28 @@ final class SimpleAssertionReconciler extends Reconciler
         );
 
         return $identical_type !== null && !$identical_type->isNever() ? $identical_type : null;
+    }
+
+    /**
+     * The intersection of a template with other types is the template: what is left of its bound is narrowed here
+     */
+    private static function narrowTemplateBounds(Codebase $codebase, Union $type, Union $new_var_type): Union
+    {
+        $atomic_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTemplateParam
+                && !$atomic_type->extra_types
+                && !$atomic_type->as->isMixed()
+                && ($as = self::getTypeInArray($codebase, $atomic_type->as, $new_var_type)) !== null
+            ) {
+                $atomic_type = $atomic_type->replaceAs($as);
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $type->setTypes($atomic_types);
     }
 
     /**
@@ -2868,7 +2897,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
+        foreach (AtomicParts::splitIterablesAndCallables($existing_var_atomic_types, $codebase) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);
@@ -3334,7 +3363,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($string_atomic_type::class === TString::class) {
                 unset($types['string']);
-                $types []= new TNonFalsyString();
+                $types []= new TNonFalsyString(is_php_binary: $string_atomic_type->is_php_binary);
             } elseif ($string_atomic_type::class === TLowercaseString::class
                 || $string_atomic_type::class === TNonEmptyLowercaseString::class
             ) {
@@ -3372,7 +3401,11 @@ final class SimpleAssertionReconciler extends Reconciler
                             $types []= new TIntRange($literal_type->min_bound, -1);
                         }
                         if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
-                            $types []= new TIntRange(1, $literal_type->max_bound);
+                            $types []= new TIntRange(
+                                1,
+                                $literal_type->max_bound,
+                                dependent_list_key: $literal_type->dependent_list_key,
+                            );
                         }
                     }
                 }

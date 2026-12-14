@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Override;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\ArrayKeyExists;
+use Psalm\Storage\Assertion\HasExactCount;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsClassEqual;
 use Psalm\Storage\Assertion\IsEqualIsset;
@@ -190,7 +192,7 @@ final class Clause implements Stringable
             return '!~' . $assertion->type->getAssertionString();
         }
 
-        if (($assertion instanceof InArray || $assertion instanceof NotInArray) && $assertion->haystack !== null) {
+        if ($assertion instanceof InArray || $assertion instanceof NotInArray) {
             return (string) new ($assertion::class)($assertion->type);
         }
 
@@ -223,6 +225,11 @@ final class Clause implements Stringable
                     $comparand = $assertion->comparand;
                 } elseif ($assertion instanceof InArray || $assertion instanceof NotInArray) {
                     $comparand = $assertion->haystack;
+
+                    // `$a[$k]` is another array once `$k` changes (see Algebra::getTruthsFromFormula())
+                    if ($comparand !== null && ExpressionIdentifier::dependsOnVar($comparand, $var_id)) {
+                        return true;
+                    }
                 } else {
                     continue;
                 }
@@ -230,7 +237,8 @@ final class Clause implements Stringable
                 if ($comparand !== null
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
-                        || str_starts_with($comparand, $var_id . '->'))
+                        || str_starts_with($comparand, $var_id . '->')
+                        || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
                 }
@@ -450,6 +458,8 @@ final class Clause implements Stringable
                     || ($type instanceof IsNotIdentical && $type->comparand !== null)
                     // an object whose class is not the one compared with: only a final class is then excluded
                     || $type instanceof IsClassEqual
+                    // a count is an integer: it is not the one compared with where the comparison fails
+                    || $type instanceof HasExactCount
                     || (($inner_type = $type->getAtomicType())
                         && ($inner_type instanceof TLiteralInt
                             || $inner_type instanceof TLiteralFloat
