@@ -4505,6 +4505,7 @@ final class FunctionCallTest extends TestCase
                     '$with_empty===' => 'array{id: false|int, ids: false|list<false|int>, other: null, page: false|int|null}',
                     '$without_empty===' => 'array{id: false|int, ids: false|list<false|int>, page?: false|int}',
                     '$nothing===' => 'array<never, never>',
+                    '$no_filter===' => 'array<never, never>',
                     '$sanitized===' => 'array{a: null|string}',
                 ],
                 'ignored_issues' => [],
@@ -8846,6 +8847,11 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'filterVarArrayFlagIsRedundantForAFilterWithoutIt' => [
+                'code' => '<?php
+                    filter_var_array(["a" => "1"], ["a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_FLAG_IPV4]]);',
+                'error_message' => 'RedundantFlag',
+            ],
             'filterVarNullOnFailureWithThrowOnFailureIsAValueError' => [
                 'code' => <<<'PHP'
                     <?php
@@ -10969,6 +10975,25 @@ final class FunctionCallTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testFilterInputArrayThatAlwaysThrowsIsNullWithoutInput(): void
+    {
+        $this->testConfig->globals = ['$_GET' => 'array{a: "x"}'];
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                $input = filter_input_array(INPUT_GET, [
+                    "a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_THROW_ON_FAILURE],
+                ]);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('null', $context->vars_in_scope['$input']->getId());
     }
 
     public function testCurlGetinfoReportsFalseExceptForTheEffectiveUrl(): void
