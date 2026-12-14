@@ -36,6 +36,7 @@
 - `Psalm\Type\Union#isSingle()` and `Psalm\Type\MutableUnion#isSingle()` are deprecated: they group the literals of a kind, so `1|2` and `A::class|B::class` are single and `getSingleAtomic()` returns only their first literal. Use `isSingleAtomic()` before `getSingleAtomic()`, and `allIntLiterals()`, `allStringLiterals()` or `allFloatLiterals()` for a union of literals. They will be removed in Psalm 8.
 - `Psalm\Type\Union#getKey()` and `Psalm\Type\MutableUnion#getKey()` are deprecated: use `getId()` to identify a type, and `Psalm\Type\Atomic#getKey()` for the slot of an atomic type in a union. They will be removed in Psalm 8.
 - [BC] `Psalm\Type\Atomic#getId()` no longer defaults to `getKey()`: a type extending `Atomic` directly must override `getId()`, or it throws a `LogicException`. A type extending one of Psalm's atomic types (`TString`, `TInt`, …) and overriding only `getKey()` now has the id of that type: override `getId()` along with `getKey()`.
+- [BC] `Psalm\Type\Atomic\TTemplateIndexedAccess#$offset_param_name` (a template name) and the second constructor parameter were replaced by `Psalm\Type\Atomic\TTemplateIndexedAccess#$offset`, a `Psalm\Type\Union`: `T[K]` is `new TTemplateIndexedAccess('T', new Union([$k_template_param]), $defining_class)`, and the offset can now be any type (`T['a']`, `T[int]`, `T[Foo::A]`, `T[K|L]`). Type visitors traverse the offset. Its `getKey()` has a new format, which tells offsets apart by their exact types and does not depend on the order of a union offset: don't build or parse these keys yourself.
 - [BC] `Psalm\Plugin\EventHandler\Event\AfterAnalysisEvent#getBuildInfo()` holds the keys of one CI service, the first one Psalm recognises, instead of a merge of every matching one. Values that are not known are left out instead of being `null`, `''` or, for a Travis CI build without a pull request, `'false'`: read its keys with `??`.
 - [BC] `Psalm\Type\Union#isBool()` and `Psalm\Type\MutableUnion#isBool()` return `true` when every member of the union is a `TBool`, like `isInt()` and `isString()`: `true` and `false` alone are now `bool` (previously only the `bool` type was). Psalm now reports `RedundantCast` for `(bool)` applied to `true` or `false`.
 
@@ -138,6 +139,8 @@
 - [BC] Constant Psalm\Type\Atomic\TKeyedArray::NAME_ARRAY was removed
 
 - [BC] Constant Psalm\Type\Atomic\TKeyedArray::NAME_LIST was removed
+
+- [BC] Property Psalm\Storage\ClassLikeStorage#$potential_declaring_method_ids was removed
 
 - [BC] Psalm\Type\Atomic\TKeyedArray#__construct() was made private
 
