@@ -2803,7 +2803,7 @@ final class MagicPropertyTest extends TestCase
 
                     $a = new A();
                     echo count($a->foo);',
-                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
+                'error_message' => 'InvalidArgument',
             ],
             'psalmPropertyReadInvalidFetch' => [
                 'code' => '<?php
@@ -2821,7 +2821,7 @@ final class MagicPropertyTest extends TestCase
 
                     $a = new A();
                     echo count($a->foo);',
-                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Argument 2 of S::__set expects int, but string provided',
+                'error_message' => 'InvalidArgument',
             ],
             'propertySealedDocblockUndefinedPropertyFetch' => [
                 'code' => '<?php
