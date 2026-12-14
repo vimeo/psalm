@@ -51,13 +51,7 @@ final class StringRefinement
     public static function get(TString $type): ?int
     {
         if ($type instanceof TLiteralString) {
-            $value = $type->value;
-
-            return self::LITERAL
-                | ($value !== '' ? self::NON_EMPTY : 0)
-                | ($value !== '' && $value !== '0' ? self::NON_FALSY : 0)
-                | (strtolower($value) === $value ? self::LOWERCASE : 0)
-                | (is_numeric($value) ? self::NUMERIC : 0);
+            return self::getOfValue($type->value);
         }
 
         return match ($type::class) {
@@ -76,6 +70,20 @@ final class StringRefinement
             TNonEmptyNonspecificLiteralString::class => self::NON_EMPTY | self::LITERAL,
             default => null,
         };
+    }
+
+    /**
+     * The refinements of a literal string
+     *
+     * @psalm-pure
+     */
+    public static function getOfValue(string $value): int
+    {
+        return self::LITERAL
+            | ($value !== '' ? self::NON_EMPTY : 0)
+            | ($value !== '' && $value !== '0' ? self::NON_FALSY : 0)
+            | (strtolower($value) === $value ? self::LOWERCASE : 0)
+            | (is_numeric($value) ? self::NUMERIC : 0);
     }
 
     /**
@@ -114,7 +122,7 @@ final class StringRefinement
      *
      * @psalm-pure
      */
-    public static function intersect(TString $type_1, TString $type_2, bool $from_docblock = false): ?TString
+    public static function intersect(TString $type_1, TString $type_2): ?TString
     {
         if ($type_1 instanceof TLiteralString || $type_2 instanceof TLiteralString) {
             return null;
@@ -127,14 +135,17 @@ final class StringRefinement
             return null;
         }
 
-        return self::getType($refinements_1 | $refinements_2, $from_docblock);
+        return self::getType($refinements_1 | $refinements_2);
     }
 
     /**
-     * The string type that a string of one type being asserted to be of the other has, where neither contains the
-     * other: the intersection of the refinements, or for the name of a class, a callable or a trait (which can be
-     * lowercase and a literal, but never numeric) and a refined string, the name string, as Psalm has no type
-     * for the intersection of the two
+     * The string type that a string of the first type being asserted to be of the second has, where neither contains
+     * the other: the intersection of the refinements, or where Psalm has no type for the intersection of the two,
+     * - for a literal string and a lowercase, non-falsy or numeric string, the first type with the refinements of
+     *   the second that it can have: a literal string stays one (non-empty if the second type is), and another
+     *   string gets the refinements of the literal string except being one
+     * - for the name of a class, a callable or a trait (which can be lowercase and a literal, but never numeric) and
+     *   a refined string, the name string
      *
      * @psalm-pure
      */
@@ -148,6 +159,23 @@ final class StringRefinement
 
         if ($refined !== null) {
             return $refined;
+        }
+
+        if (!$type_1 instanceof TLiteralString && !$type_2 instanceof TLiteralString) {
+            $refinements_1 = self::get($type_1);
+            $refinements_2 = self::get($type_2);
+
+            if ($refinements_1 !== null && $refinements_2 !== null) {
+                $refinements = $refinements_1 | $refinements_2;
+
+                if (($refinements_1 & self::LITERAL) === 0) {
+                    return self::getType($refinements & ~self::LITERAL);
+                }
+
+                return ($refinements & (self::NON_EMPTY | self::NON_FALSY | self::NUMERIC)) !== 0
+                    ? new TNonEmptyNonspecificLiteralString()
+                    : new TNonspecificLiteralString();
+            }
         }
 
         if (self::isNameString($type_2)) {

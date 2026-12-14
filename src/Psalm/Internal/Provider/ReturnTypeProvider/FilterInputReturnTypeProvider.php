@@ -140,6 +140,7 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $has_range,
             $regexp,
             $default_possibly_undefined,
+            $decimal,
         ] = FilterUtils::getOptions(
             $filter_int_used,
             $flags_int_used,
@@ -274,6 +275,8 @@ final class FilterInputReturnTypeProvider implements FunctionReturnTypeProviderI
             $min_range,
             $max_range,
             $regexp,
+            false,
+            $decimal,
         );
     }
 }

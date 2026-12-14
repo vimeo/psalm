@@ -7,7 +7,6 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
@@ -66,10 +65,40 @@ final class NullsafeAnalyzer
     }
 
     /**
+     * The method calls that a chain of properties and items runs, in its offsets too. With `memoizeMethodCallResults`
+     * (or for a call that is memoizable anyway) such a chain has an id, so it is analysed as it stands, which reads it
+     * twice. PHP runs its calls once: their second analysis keeps what the first gave instead of forgetting, after a
+     * call that may change the object, what the first narrowed.
+     *
+     * @psalm-capabilities read-props
+     * @return list<PhpParser\Node\Expr\MethodCall>
+     */
+    private static function getCallsOfChain(PhpParser\Node\Expr $expr): array
+    {
+        $calls = [];
+
+        while ($expr instanceof PhpParser\Node\Expr\PropertyFetch
+            || $expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+        ) {
+            if ($expr instanceof PhpParser\Node\Expr\MethodCall) {
+                $calls[] = $expr;
+            } elseif ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch && $expr->dim !== null) {
+                $calls = [...$calls, ...self::getCallsOfChain($expr->dim)];
+            }
+
+            $expr = $expr->var;
+        }
+
+        return $calls;
+    }
+
+    /**
      * Analyzes a call that a nullsafe operator before it in the chain can short-circuit (`$a?->b->c($a->d)`): PHP
      * skips the whole chain, the arguments of the call included, when the receiver of the nullsafe operator is null,
      * so the chain is analyzed as `$a === null ? null : $a->b->c($a->d)`. Only a receiver that is a variable or a
-     * property, which reading twice doesn't change, is handled. Returns null when the call is no such chain.
+     * chain of properties, which reading twice doesn't change once its calls are analysed once, is handled. Returns
+     * null when the call is no such chain.
      *
      * @param PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\NullsafeMethodCall $stmt
      */
@@ -118,8 +147,12 @@ final class NullsafeAnalyzer
 
         $receiver_type = $context->vars_in_scope[$receiver_id] ?? null;
 
-        // a property not read yet is analysed to get its type
-        if ($receiver_type === null && !$nullsafe->var instanceof PhpParser\Node\Expr\Variable) {
+        $calls = self::getCallsOfChain($nullsafe->var);
+
+        // a property not read yet is analysed to get its type, and a chain that runs a call to get what the call leaves
+        if (($receiver_type === null || $calls !== [])
+            && !$nullsafe->var instanceof PhpParser\Node\Expr\Variable
+        ) {
             $was_inside_general_use = $context->inside_general_use;
 
             $context->inside_general_use = true;
@@ -144,8 +177,14 @@ final class NullsafeAnalyzer
             $stmt->getAttributes(),
         );
 
-        if (!ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context)) {
-            return false;
+        $statements_analyzer->node_data->markEvaluated($calls);
+
+        try {
+            if (!ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context)) {
+                return false;
+            }
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($calls);
         }
 
         $statements_analyzer->node_data->setType(
@@ -253,8 +292,11 @@ final class NullsafeAnalyzer
 
         $var_type = $receiver_id !== null ? $context->vars_in_scope[$receiver_id] ?? null : null;
 
-        // a receiver the context has no type for (a call, or a property not read yet) is analysed to get its type
-        if ($var_type === null && !$stmt->var instanceof PhpParser\Node\Expr\Variable) {
+        $calls = self::getCallsOfChain($stmt->var);
+
+        // a receiver the context has no type for (a call, or a property not read yet) is analysed to get its type, and
+        // a chain that runs a call to get what the call leaves
+        if (($var_type === null || $calls !== []) && !$stmt->var instanceof PhpParser\Node\Expr\Variable) {
             $was_inside_general_use = $context->inside_general_use;
 
             $context->inside_general_use = true;
@@ -330,18 +372,28 @@ final class NullsafeAnalyzer
 
         // checking a known receiver against null is reported, but must not make the context forget what it knows
         // of the receiver's properties
-        ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $receiver_is_known ? clone $context : $context);
+        $statements_analyzer->node_data->markEvaluated($calls);
 
-        $ternary_type = $statements_analyzer->node_data->getType($ternary);
+        try {
+            ExpressionAnalyzer::analyze(
+                $statements_analyzer,
+                $ternary,
+                $receiver_is_known ? clone $context : $context,
+            );
 
-        $call_type = $statements_analyzer->node_data->getType($ternary->else);
+            $ternary_type = $statements_analyzer->node_data->getType($ternary);
 
-        if ($receiver_is_known) {
-            $fetch = new VirtualPropertyFetch($tmp_var, $stmt->name, $stmt->getAttributes());
+            $call_type = $statements_analyzer->node_data->getType($ternary->else);
 
-            ExpressionAnalyzer::analyze($statements_analyzer, $fetch, $context);
+            if ($receiver_is_known) {
+                $fetch = new VirtualPropertyFetch($tmp_var, $stmt->name, $stmt->getAttributes());
 
-            $call_type = $statements_analyzer->node_data->getType($fetch);
+                ExpressionAnalyzer::analyze($statements_analyzer, $fetch, $context);
+
+                $call_type = $statements_analyzer->node_data->getType($fetch);
+            }
+        } finally {
+            $statements_analyzer->node_data->unmarkEvaluated($calls);
         }
 
         // what the method asserts when it returns true holds where the nullsafe call is truthy (not where it is falsy:

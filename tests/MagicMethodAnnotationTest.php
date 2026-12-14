@@ -450,6 +450,57 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOverridingAParentPseudoMethodCompatiblyOrNotPublicly' => [
+                'code' => '<?php
+                    /**
+                     * @method static int fine(string $s)
+                     * @method string wider(int $i)
+                     * @method void hidden(int $i)
+                     * @method void viaTrait(int $i)
+                     */
+                    class Base {
+                        public static function __callStatic(string $m, array $a) {}
+                        public function __call(string $m, array $a) {}
+                    }
+
+                    trait T {
+                        public function viaTrait(object $x): void {}
+                    }
+
+                    final class Child extends Base {
+                        use T { viaTrait as protected; }
+
+                        public static function fine(string $s): int {
+                            return 1;
+                        }
+
+                        /** @param int|string $i */
+                        public function wider($i): string {
+                            return "";
+                        }
+
+                        protected function hidden(array $x): void {}
+                    }',
+            ],
+            'abstractMethodRedeclaringAParentPseudoMethod' => [
+                'code' => '<?php
+                    /**
+                     * @method void create(array $a)
+                     * @method static void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $m, array $a): mixed { return null; }
+                        public static function __callStatic(string $m, array $a): mixed { return null; }
+                    }
+
+                    abstract class AbstractModel extends Model {
+                        abstract public function create(array $a): void;
+                        abstract public static function make(array $a): void;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
@@ -2861,6 +2912,102 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'staticMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static void create(array $a)
+                     */
+                    class Model {
+                        public static function __callStatic(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public static function create(object $x): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:62',
+            ],
+            'methodOverridingAParentPseudoMethodWithAnotherReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @method int count()
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public function count(): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50',
+            ],
+            'traitMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    trait T {
+                        public function make(object $x): void {}
+                    }
+
+                    final class FooModel extends Model {
+                        use T;
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
+            'methodOverridingAParentPseudoMethodWithFewerParameters' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int $days = 0, ?int $anchor_day = null)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Method MyDate::plus has fewer parameters than parent method Date::plus',
+            ],
+            'methodOverridingAGrandparentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void send(string $s)
+                     */
+                    class Base {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle {
+                        public function send(int $s): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:50',
+            ],
+            'methodOverridingAParentPseudoMethodWithANarrowerParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int|float $days = 0)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50 - Argument 1 of MyDate::plus has the more specific type \'int\', expecting \'float|int\' as defined by Date::plus',
+            ],
             'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
                     interface I1 {}

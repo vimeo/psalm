@@ -27,7 +27,9 @@ use function max;
 use function memory_get_peak_usage;
 use function memory_get_usage;
 use function memory_reset_peak_usage;
+use function microtime;
 use function preg_match;
+use function round;
 use function str_contains;
 use function str_replace;
 use function str_starts_with;
@@ -207,6 +209,9 @@ final class Collector
 
     private static int $t0 = 0;
 
+    /** The wall-clock time of $t0, in nanoseconds since the Unix epoch (with the precision of microseconds) */
+    private static int $start_unix_ns = 0;
+
     private static int $pid = 0;
 
     private static int $start_sys_us = 0;
@@ -259,6 +264,9 @@ final class Collector
 
     private static int $pool_mark_ns = 0;
 
+    /** When the last step of the pool ended */
+    private static int $pool_step_ns = 0;
+
     /** The CPU time of the terminated children of the main process when the pool started */
     private static int $pool_cpu_us = 0;
 
@@ -284,6 +292,7 @@ final class Collector
         self::$dump_path = $dump_path === null ? null : self::absolutePath($dump_path, (string) getcwd());
         self::$option_names = $option_names;
         self::$t0 = self::nowNs();
+        self::$start_unix_ns = (int) round(microtime(true) * 1e6) * 1_000;
         self::$pid = (int) getmypid();
         self::$start_sys_us = self::sysUs();
         self::$marks[] = self::mark('bootstrap');
@@ -336,6 +345,12 @@ final class Collector
     public static function optionNames(): array
     {
         return self::$option_names;
+    }
+
+    /** When the collection started: the time every `start_us` counts from, in nanoseconds since the Unix epoch */
+    public static function startUnixNs(): int
+    {
+        return self::$start_unix_ns;
     }
 
     /**
@@ -573,7 +588,7 @@ final class Collector
             'workers' => [],
         ];
         self::$pool_cpu_us = self::cpuUs(1);
-        self::$pool_mark_ns = self::nowNs();
+        self::$pool_mark_ns = self::$pool_step_ns = self::nowNs();
         self::$payload_sum = null;
         self::$payload_max = 0;
     }
@@ -582,7 +597,18 @@ final class Collector
     public static function poolStep(string $step): void
     {
         if (self::$pool !== null) {
-            self::$pool[$step] = self::sincePoolMark();
+            // the results of the workers that are done can be merged meanwhile, which moves the pool mark
+            $now_ns = self::nowNs();
+            self::$pool[$step] = intdiv($now_ns - self::$pool_step_ns, 1_000);
+            self::$pool_step_ns = self::$pool_mark_ns = $now_ns;
+        }
+    }
+
+    /** Called when the parent starts to read the result of a worker that is done, while others may still run */
+    public static function collectStart(): void
+    {
+        if (self::$pool !== null) {
+            self::$pool_mark_ns = self::nowNs();
         }
     }
 

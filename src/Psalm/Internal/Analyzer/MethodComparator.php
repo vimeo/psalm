@@ -1113,6 +1113,19 @@ final class MethodComparator
                         && (!$or_null_guide_param_signature_type
                             || strtolower($implementer_param_type->getId())
                                 !== strtolower($or_null_guide_param_signature_type->getId()))
+                        // a param may take more than the overridden method's one, from PHP 7.4 on
+                        && (!$guide_param_signature_type
+                            || $codebase->analysis_php_version_id < 7_04_00
+                            || !UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                $guide_param_signature_type,
+                                $implementer_param_type,
+                                false,
+                                false,
+                                null,
+                                false,
+                                false,
+                            ))
                     ) {
                         if ($implementer_method_storage->cased_name === '__construct') {
                             IssueBuffer::maybeAdd(
@@ -1175,9 +1188,13 @@ final class MethodComparator
             ) {
                 // even if it's just a single arg, it needs to be renamed in case it's called with a single named arg
                 if ($codebase->alter_code) {
-                    $project_analyzer = ProjectAnalyzer::getInstance();
-
-                    if ($stmt && isset($project_analyzer->getIssuesToFix()['ParamNameMismatch'])) {
+                    if ($stmt
+                        && $codebase->shouldFixIssueType(
+                            'ParamNameMismatch',
+                            $implementer_param->location->file_path,
+                            $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
+                        )
+                    ) {
                         $param_replacer = new ParamReplacementVisitor(
                             $implementer_param->name,
                             $guide_param->name,

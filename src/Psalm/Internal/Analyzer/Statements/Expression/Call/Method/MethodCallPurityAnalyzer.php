@@ -658,6 +658,8 @@ final class MethodCallPurityAnalyzer
 
     /**
      * @param array<string, array<string, Union>> $class_template_params
+     * @param bool $runs_on_mixin the method of a mixin runs on the object as the mixin, not through the __call() of
+     *     the class using it (an interface has none): what it writes is forgotten, not typed as the mixin declares it
      */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -673,6 +675,7 @@ final class MethodCallPurityAnalyzer
         AtomicMethodCallAnalysisResult $result,
         ?TemplateResult $template_result = null,
         array $class_template_params = [],
+        bool $runs_on_mixin = false,
     ): void {
         $result->analysed_receiver_classes[] = [$class_storage, $class_template_params];
 
@@ -984,6 +987,7 @@ final class MethodCallPurityAnalyzer
                     $this_property_mutations,
                     $class_storage,
                     $class_template_params,
+                    $runs_on_mixin,
                 );
             }
         } else {
@@ -1058,9 +1062,16 @@ final class MethodCallPurityAnalyzer
         array $this_property_mutations,
         ClassLikeStorage $class_storage,
         array $class_template_params,
+        bool $runs_on_mixin,
     ): void {
         foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
+
+            if ($runs_on_mixin) {
+                $context->forgetAssignedProperty($mutation_var_id);
+
+                continue;
+            }
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
 
             if (!$writes_property && $item_mutations && !isset($item_mutations[''])) {

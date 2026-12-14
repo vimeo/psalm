@@ -8,6 +8,7 @@ use Override;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Codebase\Methods;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
@@ -242,18 +243,8 @@ final class OverriddenTemplateReplacer extends MutableTypeVisitor
                 [],
                 $type->from_docblock,
             ))->setIntersectionTypes($type->extra_types),
-            $type instanceof TTemplateKeyOf => new TTemplateKeyOf(
-                $name,
-                $defining_class,
-                $bound,
-                $type->from_docblock,
-            ),
-            $type instanceof TTemplateValueOf => new TTemplateValueOf(
-                $name,
-                $defining_class,
-                $bound,
-                $type->from_docblock,
-            ),
+            $type instanceof TTemplateKeyOf || $type instanceof TTemplateValueOf
+                => TemplateKeyOrValueOf::withTemplate($type, $name, $defining_class, $bound),
             $type instanceof TTemplatePropertiesOf => new TTemplatePropertiesOf(
                 $name,
                 $defining_class,

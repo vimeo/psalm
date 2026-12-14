@@ -329,7 +329,15 @@ return array (
   array (
     -1 => 'void',
   ),
+  'amqpconnection::disabledefaultca' => 
+  array (
+    -1 => 'void',
+  ),
   'amqpconnection::disconnect' => 
+  array (
+    -1 => 'void',
+  ),
+  'amqpconnection::enabledefaultca' => 
   array (
     -1 => 'void',
   ),
@@ -413,7 +421,15 @@ return array (
   array (
     -1 => 'float',
   ),
+  'amqpconnection::io' => 
+  array (
+    -1 => 'AMQPConnectionIO',
+  ),
   'amqpconnection::isconnected' => 
+  array (
+    -1 => 'bool',
+  ),
+  'amqpconnection::isdefaultcaenabled' => 
   array (
     -1 => 'bool',
   ),
@@ -557,6 +573,24 @@ return array (
   'amqpconnectionexception::gettraceasstring' => 
   array (
     -1 => 'string',
+  ),
+  'amqpconnectionio::__construct' => 
+  array (
+    0 => 'void',
+    -2 => 'none',
+  ),
+  'amqpconnectionio::getstream' => 
+  array (
+    0 => 'mixed',
+    -2 => 'none',
+  ),
+  'amqpconnectionio::hasbufferedinput' => 
+  array (
+    -1 => 'bool',
+  ),
+  'amqpconnectionio::sendheartbeat' => 
+  array (
+    -1 => 'void',
   ),
   'amqpdecimal::__construct' => 
   array (
@@ -30910,7 +30944,7 @@ return array (
     'algo' => 'string',
     'data' => 'string',
     'binary=' => 'bool',
-    'options=' => 'array{seed: scalar}',
+    'options=' => 'array{secret?: string, seed?: int}',
   ),
   'hash_algos' => 
   array (
@@ -30935,7 +30969,7 @@ return array (
     'algo' => 'string',
     'filename' => 'string',
     'binary=' => 'bool',
-    'options=' => 'array{seed: scalar}',
+    'options=' => 'array{secret?: string, seed?: int}',
   ),
   'hash_final' => 
   array (
@@ -30983,7 +31017,7 @@ return array (
     'algo' => 'string',
     'flags=' => 'int',
     'key=' => 'string',
-    'options=' => 'array{seed: scalar}',
+    'options=' => 'array{secret?: string, seed?: int}',
   ),
   'hash_pbkdf2' => 
   array (

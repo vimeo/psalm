@@ -35,6 +35,7 @@ use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -69,6 +70,9 @@ final class CallableTypeComparator
         Atomic $container_type_part,
         ?TypeComparisonResult $atomic_comparison_result,
     ): bool {
+        // the params and the return type are compared into this result, which is not one created for them
+        $atomic_comparison_result = $atomic_comparison_result?->stopRecordingReasons();
+
         if ($container_type_part instanceof TClosure) {
             if ($input_type_part->isCallableType()
                 && !$input_type_part instanceof TCallable // it has stricter checks below
@@ -1428,7 +1432,16 @@ final class CallableTypeComparator
                         foreach (self::getIntersectionClassNames([$lhs_atomic_type]) as $intersection_class) {
                             if (self::classHasMethod($codebase, $intersection_class, $method_name)) {
                                 $class_name = $intersection_class;
-                                break;
+                                continue 2;
+                            }
+                        }
+
+                        // a method method_exists() asserts is of an unknown signature
+                        foreach ($lhs_atomic_type->extra_types as $extra_type) {
+                            if ($extra_type instanceof TObjectWithProperties
+                                && isset($extra_type->methods[strtolower($method_name)])
+                            ) {
+                                return null;
                             }
                         }
                     }

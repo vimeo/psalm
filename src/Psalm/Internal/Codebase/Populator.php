@@ -21,6 +21,7 @@ use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
+use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsTemplateExpressionVisitor;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\Issue\CircularReference;
@@ -62,6 +63,7 @@ use function explode;
 use function in_array;
 use function key;
 use function reset;
+use function serialize;
 use function strpos;
 use function strtolower;
 
@@ -201,8 +203,133 @@ final class Populator
 
         $this->progress->debug('FileStorage is populated' . "\n");
 
+        Perf\Collector::step('populate.share_types');
+
+        $this->shareEqualTypes();
+        $this->shareEqualIdTables();
+
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
+    }
+
+    /**
+     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the populated
+     * methods, functions and properties share one instance per type instead of one per declaration
+     */
+    private function shareEqualTypes(): void
+    {
+        $types = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+            foreach ($class_storage->methods as $method_storage) {
+                self::shareFunctionLikeTypes($method_storage, $types);
+
+                if ($method_storage->own_signature !== null) {
+                    self::shareFunctionLikeTypes($method_storage->own_signature, $types);
+                }
+            }
+
+            foreach ($class_storage->properties as $property_storage) {
+                $property_storage->type = self::shareType($property_storage->type, $types);
+                $property_storage->signature_type = self::shareType($property_storage->signature_type, $types);
+            }
+        }
+
+        foreach ($this->file_storage_provider->getNew() as $file_storage) {
+            foreach ($file_storage->functions as $function_storage) {
+                self::shareFunctionLikeTypes($function_storage, $types);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, Union> $types
+     */
+    private static function shareFunctionLikeTypes(FunctionLikeStorage $storage, array &$types): void
+    {
+        foreach ($storage->params as $param) {
+            $param->type = self::shareType($param->type, $types);
+            $param->signature_type = self::shareType($param->signature_type, $types);
+
+            if ($param->default_type instanceof Union) {
+                $param->default_type = self::shareType($param->default_type, $types);
+            }
+        }
+
+        $storage->return_type = self::shareType($storage->return_type, $types);
+        $storage->signature_return_type = self::shareType($storage->signature_return_type, $types);
+    }
+
+    /**
+     * @param array<string, Union> $types
+     */
+    private static function shareType(?Union $type, array &$types): ?Union
+    {
+        if ($type === null) {
+            return null;
+        }
+
+        // TypeChecker remembers on the type that it checked it without an issue, while a class name is checked again
+        // at each place: its casing next to the file's `use` imports, its deprecation, the uses it records
+        $classlike_visitor = new ContainsClassLikeVisitor();
+        $classlike_visitor->traverseArray($type->getAtomicTypes());
+
+        if ($classlike_visitor->matches()) {
+            return $type;
+        }
+
+        return $types[serialize($type)] ??= $type;
+    }
+
+    /**
+     * Classes implementing the same interfaces or extending the same classes repeat the tables of the methods and
+     * properties they inherit (one table of overridden methods per method name), so the populated class-likes share
+     * one array per table value
+     */
+    private function shareEqualIdTables(): void
+    {
+        $tables = [];
+
+        foreach ($this->classlike_storage_provider->getNew() as $storage) {
+            $overridden_method_ids = $storage->overridden_method_ids;
+
+            foreach ($overridden_method_ids as $method_name => $ids) {
+                $overridden_method_ids[$method_name] = self::shareTable($ids, $tables);
+            }
+
+            $storage->overridden_method_ids = self::shareTable($overridden_method_ids, $tables);
+
+            $overridden_property_ids = $storage->overridden_property_ids;
+
+            foreach ($overridden_property_ids as $property_name => $ids) {
+                $overridden_property_ids[$property_name] = self::shareTable($ids, $tables);
+            }
+
+            $storage->overridden_property_ids = self::shareTable($overridden_property_ids, $tables);
+            $storage->documenting_method_ids = self::shareTable($storage->documenting_method_ids, $tables);
+            $storage->inherited_method_sources = self::shareTable($storage->inherited_method_sources, $tables);
+            $storage->class_implements = self::shareTable($storage->class_implements, $tables);
+            $storage->parent_classes = self::shareTable($storage->parent_classes, $tables);
+            $storage->declaring_property_ids = self::shareTable($storage->declaring_property_ids, $tables);
+            $storage->appearing_property_ids = self::shareTable($storage->appearing_property_ids, $tables);
+            $storage->inheritable_property_ids = self::shareTable($storage->inheritable_property_ids, $tables);
+        }
+    }
+
+    /**
+     * @template T of array
+     * @param T $table
+     * @param array<string, array> $tables
+     * @return T
+     */
+    private static function shareTable(array $table, array &$tables): array
+    {
+        if ($table === []) {
+            return $table;
+        }
+
+        /** @var T */
+        return $tables[serialize($table)] ??= $table;
     }
 
     /**
@@ -885,6 +1012,8 @@ final class Populator
 
         $this->populateOverriddenMethods($storage, $storage_provider);
 
+        $this->shareMethodIdTables($storage);
+
         $this->progress->debug('Have populated ' . $storage->name . "\n");
 
         $storage->populated = true;
@@ -1035,6 +1164,35 @@ final class Populator
         foreach ($this->stale_class_storages as $dependency => $storages) {
             if (isset($storages[$from_lc])) {
                 $this->stale_class_storages[$dependency][strtolower($storage->name)] = $storage;
+            }
+        }
+    }
+
+    /**
+     * A class often holds method id tables equal to each other or to those of its parent: one array then serves them
+     */
+    private function shareMethodIdTables(ClassLikeStorage $storage): void
+    {
+        if ($storage->inheritable_method_ids === $storage->declaring_method_ids) {
+            $storage->inheritable_method_ids = $storage->declaring_method_ids;
+        }
+
+        if ($storage->appearing_method_ids === $storage->declaring_method_ids) {
+            $storage->appearing_method_ids = $storage->declaring_method_ids;
+        }
+
+        if ($storage->parent_class === null || !$this->classlike_storage_provider->has($storage->parent_class)) {
+            return;
+        }
+
+        $parent_storage = $this->classlike_storage_provider->get($storage->parent_class);
+
+
+        foreach ($storage->overridden_method_ids as $method_name => $overridden_method_ids) {
+            if (isset($parent_storage->overridden_method_ids[$method_name])
+                && $parent_storage->overridden_method_ids[$method_name] === $overridden_method_ids
+            ) {
+                $storage->overridden_method_ids[$method_name] = $parent_storage->overridden_method_ids[$method_name];
             }
         }
     }
@@ -1356,11 +1514,13 @@ final class Populator
     }
 
     /**
+     * @param array<string, array<string, Union>> $parent_extended_params
      * @psalm-mutation-free
      */
     private static function extendType(
         Union $type,
         ClassLikeStorage $storage,
+        array $parent_extended_params = [],
     ): Union {
         $extended_types = [];
 
@@ -1369,6 +1529,18 @@ final class Populator
                 $referenced_type
                     = $storage->template_extended_params[$atomic_type->defining_class][$atomic_type->param_name]
                         ?? null;
+
+                // a template of another parent of the parent (`interface C extends A, B`, both extending the
+                // same interface) whose argument isn't extended yet
+                if ($referenced_type === null
+                    && isset($parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name])
+                ) {
+                    $referenced_type = self::extendType(
+                        $parent_extended_params[$atomic_type->defining_class][$atomic_type->param_name],
+                        $storage,
+                        $parent_extended_params,
+                    );
+                }
 
                 if ($referenced_type) {
                     foreach ($referenced_type->getAtomicTypes() as $atomic_referenced_type) {
@@ -1811,6 +1983,7 @@ final class Populator
                             $storage->template_extended_params[$t_storage_class][$i] = self::extendType(
                                 $type,
                                 $storage,
+                                $parent_storage->template_extended_params,
                             );
                         }
                     }
@@ -1845,6 +2018,8 @@ final class Populator
         array $dependent_classlikes,
         string $parent_interface_lc,
     ): ?ClassLikeStorage {
+        $named_parent_interface_lc = $parent_interface_lc;
+
         try {
             $parent_interface_lc = strtolower(
                 $this->classlikes->getUnAliasedName(
@@ -1857,6 +2032,16 @@ final class Populator
 
             $storage->invalid_dependencies[$parent_interface_lc] = true;
             return null;
+        }
+
+        // The parent was named by a class_alias() that is only scanned after this interface
+        if ($named_parent_interface_lc !== $parent_interface_lc) {
+            unset(
+                $storage->parent_interfaces[$named_parent_interface_lc],
+                $storage->direct_interface_parents[$named_parent_interface_lc],
+            );
+            $storage->parent_interfaces[$parent_interface_lc] = $parent_interface_storage->name;
+            $storage->direct_interface_parents[$parent_interface_lc] = $parent_interface_storage->name;
         }
 
         $this->populateInterfaceData($storage, $parent_interface_storage, $storage_provider, $dependent_classlikes);
