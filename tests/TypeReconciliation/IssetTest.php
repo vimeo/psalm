@@ -1103,6 +1103,37 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
+            'coalesceNestedInIssetModeKeepsTheOuterIssetModeOn' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function firstCharOfEnv(): string {
+                        return ($_SERVER["NO_COLOR"] ?? getenv("NO_COLOR"))[0] ?? "";
+                    }
+
+                    function firstCharOfEnvIsSet(): bool {
+                        return isset(($_SERVER["NO_COLOR"] ?? getenv("NO_COLOR"))[0]);
+                    }
+
+                    function weightOfEither(?Obj $a, ?Obj $b): int {
+                        return ($a ?? $b)->w ?? -1;
+                    }
+
+                    function weightOfEitherIsSet(?Obj $a, ?Obj $b): bool {
+                        return isset(($a ?? $b)->w);
+                    }
+
+                    function nextOfEitherIsEmpty(?Obj $a, ?Obj $b): bool {
+                        return empty(($a ?? $b)->next);
+                    }
+
+                    function weightOfTheSetOne(?Obj $a, ?Obj $b): int {
+                        return (isset($a) ? $a : $b)->w ?? -1;
+                    }',
+            ],
             'issetInALoopOverLiteralKeysOfAnIntersectionShape' => [
                 'code' => '<?php
                     /**
@@ -6557,6 +6588,54 @@ final class IssetTest extends TestCase
                 'error_message' => 'RedundantNullsafeOperator',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'coalesceNestedInIssetModeStillReportsItsRightOperand' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): int {
+                        return ($a ?? $b->next)->w ?? -1;
+                    }',
+                'error_message' => 'possibly null variable $b',
+            ],
+            'coalesceNestedInIssetStillReportsItsRightOperand' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): bool {
+                        return isset(($a ?? $b->next)->w);
+                    }',
+                'error_message' => 'possibly null variable $b',
+            ],
+            'ternaryInIssetModeStillReportsItsBranches' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): int {
+                        return (isset($a) ? $a : $b->next)->w ?? -1;
+                    }',
+                'error_message' => 'possibly null variable $b',
+            ],
+            'shortTernaryInIssetModeStillReportsItsElse' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): int {
+                        return ($a ?: $b->next)->w ?? -1;
+                    }',
+                'error_message' => 'possibly null variable $b',
             ],
             'issetOfADocblockPropertyOfANarrowedReceiverIsStillContradictory' => [
                 'code' => '<?php

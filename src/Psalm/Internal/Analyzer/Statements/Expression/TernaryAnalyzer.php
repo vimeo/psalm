@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -39,6 +40,27 @@ use function str_contains;
 final class TernaryAnalyzer
 {
     public static function analyze(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Ternary $stmt,
+        Context $context,
+    ): bool {
+        if ($stmt instanceof VirtualTernary) {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        }
+
+        // a written ternary is only in isset mode at the root of a fetch chain (`(isset($a) ? $a : $b->c)->d ?? 1`),
+        // which PHP evaluates normally; the ternary made for a `?->` fetch keeps the mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        try {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        } finally {
+            $context->inside_isset = $was_inside_isset;
+        }
+    }
+
+    private static function analyzeTernary(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
