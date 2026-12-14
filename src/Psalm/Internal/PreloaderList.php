@@ -1195,6 +1195,8 @@ final class PreloaderList {
         \Psalm\Internal\TypeVisitor\OverriddenTemplateReplacer::class,
         \Psalm\Internal\TypeVisitor\PurityWildcardBinder::class,
         \Psalm\Internal\TypeVisitor\PurityWildcardFinder::class,
+        \Psalm\Internal\TypeVisitor\StaticConstantClassSetter::class,
+        \Psalm\Internal\TypeVisitor\StaticConstantCollector::class,
         \Psalm\Internal\TypeVisitor\TemplateBoundNarrower::class,
         \Psalm\Internal\TypeVisitor\TemplateDefaultFiller::class,
         \Psalm\Internal\TypeVisitor\TemplateTypeCollector::class,
