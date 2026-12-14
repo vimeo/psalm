@@ -167,10 +167,10 @@ final class TemplateStandinTypeReplacer
                     if (!$template_collector->getTemplateTypes()) {
                         $template_free_atomic_types[] = $original_atomic_type;
                     } elseif ($original_atomic_type instanceof TTemplateParamClass) {
-                        $templated_atomic_types[] = new TClassString(
-                            $original_atomic_type->as,
-                            $original_atomic_type->as_type,
-                        );
+                        $templated_atomic_types = [
+                            ...$templated_atomic_types,
+                            ...self::getClassStringsOfTemplateParamClass($original_atomic_type, $template_result),
+                        ];
                     } elseif (!$original_atomic_type instanceof TTemplateParam) {
                         $templated_atomic_types[] = $original_atomic_type;
                     }
@@ -209,10 +209,11 @@ final class TemplateStandinTypeReplacer
         foreach ($original_atomic_types as $original_atomic_type) {
             if ($original_atomic_type instanceof TTemplateParamClass) {
                 $class_string_atomic_types[$original_atomic_type->param_name]
-                    [$original_atomic_type->defining_class][] = new TClassString(
-                        $original_atomic_type->as,
-                        $original_atomic_type->as_type,
-                    );
+                    [$original_atomic_type->defining_class] = [
+                        ...$class_string_atomic_types[$original_atomic_type->param_name]
+                            [$original_atomic_type->defining_class] ?? [],
+                        ...self::getClassStringsOfTemplateParamClass($original_atomic_type, $template_result),
+                    ];
             }
         }
 
@@ -324,6 +325,21 @@ final class TemplateStandinTypeReplacer
         }
 
         return $union_type;
+    }
+
+    /**
+     * The class strings `class-string<T>` stands for: those of every class of the declared bound of `T`, and not only
+     * of the first class of a bound like `A|B` the atom itself keeps
+     *
+     * @return non-empty-list<TClassString>
+     * @psalm-capabilities read-props
+     */
+    private static function getClassStringsOfTemplateParamClass(
+        TTemplateParamClass $atomic_type,
+        TemplateResult $template_result,
+    ): array {
+        return self::getBoundClassStrings($atomic_type, $template_result)
+            ?? [new TClassString($atomic_type->as, $atomic_type->as_type)];
     }
 
     /**
@@ -2124,7 +2140,8 @@ final class TemplateStandinTypeReplacer
         foreach ($bound->getAtomicTypes() as $bound_atomic_type) {
             if ($bound_atomic_type instanceof TNamedObject) {
                 $classes[] = $bound_atomic_type;
-                $has_kept_class = $has_kept_class || $bound_atomic_type->getKey() === $kept_class->getKey();
+                $has_kept_class = $has_kept_class
+                    || strtolower($bound_atomic_type->value) === strtolower($kept_class->value);
             }
         }
 
