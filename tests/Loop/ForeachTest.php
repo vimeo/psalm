@@ -435,24 +435,6 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'foreachDefinesAnItemFirstWrittenInATry' => [
-                'code' => '<?php
-                    /** @param list<array{k: string}> $rows */
-                    function f(array $rows): void {
-                        $items = [];
-                        foreach ($rows as $row) {
-                            try {
-                                $items[$row["k"]]["t"] = random_int(0, 9);
-                            } catch (Exception $_) {
-                                echo "failed";
-                            }
-                            $items[$row["k"]]["y"] = 2;
-                        }
-                        foreach ($items as $item) {
-                            echo $item["y"];
-                        }
-                    }',
-            ],
             'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
                 'code' => '<?php
                     foreach ([1, 2, 3, 4] as $_b) {
@@ -2091,6 +2073,24 @@ final class ForeachTest extends TestCase
                             }
                         }
                         /** @psalm-check-type-exact $picked = string */;
+                    }',
+            ],
+            'foreachDefinesAnItemFirstWrittenInATry' => [
+                'code' => '<?php
+                    /** @param list<array{k: string}> $rows */
+                    function f(array $rows): void {
+                        $items = [];
+                        foreach ($rows as $row) {
+                            try {
+                                $items[$row["k"]]["t"] = random_int(0, 9);
+                            } catch (Exception $_) {
+                                echo "failed";
+                            }
+                            $items[$row["k"]]["y"] = 2;
+                        }
+                        foreach ($items as $item) {
+                            echo $item["y"];
+                        }
                     }',
             ],
             'superglobalReadInALoopIsDefinedAfterIt' => [
