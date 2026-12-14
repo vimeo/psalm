@@ -230,6 +230,19 @@ final class TypeVariableTracker
         $nested_resolver = new TypeVariableResolver($codebase, true);
         $nested_resolver->traverse($resolved);
 
+        // An array is a copy: adding to it doesn't add to the collection it
+        // was read from. So it holds the values the variable of a call's
+        // result has, which every function that takes an array can read.
+        if ($resolved->hasArray()) {
+            $array_resolver = new TypeVariableResolver(
+                $codebase,
+                construction_site_only: false,
+                from_call: true,
+                only_in_arrays: true,
+            );
+            $array_resolver->traverse($resolved);
+        }
+
         return $resolved;
     }
 

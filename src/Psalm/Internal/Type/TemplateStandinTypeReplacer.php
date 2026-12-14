@@ -223,6 +223,12 @@ final class TemplateStandinTypeReplacer
 
         $original_atomic_types = $union_type->getAtomicTypes();
 
+        // a bare `T` takes the variable of a `Coll<`_0>` a call returned; `Coll<T>`, `class-string<T>` and `T|null`
+        // match what that variable holds
+        if ($input_type && !($union_type->isSingle() && $union_type->hasTemplate())) {
+            $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
+        }
+
         // input atoms that share a key with a union atom are matched by that atom, so they
         // never become part of the type inferred for the other atoms, e.g. `null` for `T|null`
         $other_input_type = $input_type;
@@ -1350,9 +1356,6 @@ final class TemplateStandinTypeReplacer
         Union $input_type,
     ): array {
         $matching_atomic_types = [];
-
-        // `Coll<T>` matches what the variable of `Coll<`_0>`, which a call returned, holds
-        $input_type = TypeVariableResolver::resolveTopLevel($input_type, $codebase, from_call: true);
 
         foreach ($input_type->getAtomicTypes() as $atomic_input_type) {
             foreach (self::getIntersectionAtomics($atomic_input_type) as $part) {

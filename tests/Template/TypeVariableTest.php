@@ -3827,6 +3827,119 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callResultReadAsAnArray' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class User { public int $age = 1; }
+
+                    $n = random_int(0, 9);
+
+                    $filtered = array_filter(box($n > 3 ? $n : null)->all());
+                    $column = array_column(box(["id" => $n])->all(), "id");
+                    $ages = array_column(box(new User())->all(), "age");
+                    $merged = array_merge(...box([$n, $n])->all());
+
+                    $boxes = box(box(1))->all();
+                    $boxes[0]->add("a");',
+                'assertions' => [
+                    '$filtered' => 'array<int<0, max>, int<4, 9>>',
+                    '$column' => 'list<int<0, 9>>',
+                    '$ages' => 'list<int>',
+                    '$merged' => 'list<int<0, 9>>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callResultGivenToAParameterNamingATemplateInAClassStringOrAUnion' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+
+                        /** @param T $item */
+                        public function add(mixed $item): void { $this->items[] = $item; }
+
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection
+                        {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $item
+                     * @return Collection<T>
+                     */
+                    function box(mixed $item): Collection { return new Collection([$item]); }
+
+                    final class User {}
+
+                    /**
+                     * @template T of object
+                     * @param Collection<class-string<T>> $_classes
+                     * @return T
+                     */
+                    function make(Collection $_classes): object { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T|null> $_items
+                     * @return T
+                     */
+                    function notNull(Collection $_items): mixed { throw new Exception(); }
+
+                    /**
+                     * @template T
+                     * @param Collection<T> $_items
+                     * @return (T is array ? 1 : 2)
+                     */
+                    function kind(Collection $_items): int { throw new Exception(); }
+
+                    $user = make(box(User::class));
+                    $not_null = notNull(box(rand(0, 1) ? random_int(0, 9) : null));
+                    $kind = kind(box(random_int(0, 9)));',
+                'assertions' => [
+                    '$user' => 'User',
+                    '$not_null' => 'int<0, 9>',
+                    '$kind===' => '2',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'callResultWidenedToWhatTheCallbackTakes' => [
                 'code' => '<?php
                     class Animal {}
