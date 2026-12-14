@@ -316,9 +316,12 @@ final class ReturnAnalyzer
                 && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
                     || $stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
                     || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                    || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    || ($stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                        && !self::isNullsafeChain($stmt->expr))
                     // the result of a call keeps being a reference if the function returns one
-                    || ($stmt->expr instanceof PhpParser\Node\Expr\CallLike
+                    || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
+                            || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
+                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
                         && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
                 )
             ) {
@@ -1198,5 +1201,32 @@ final class ReturnAnalyzer
             return $parent_return_type;
         }
         return $return_type;
+    }
+
+    /**
+     * PHP can't take a reference of a nullsafe chain
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
+    {
+        while (true) {
+            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                return true;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $expr instanceof PhpParser\Node\Expr\PropertyFetch
+                || $expr instanceof PhpParser\Node\Expr\MethodCall
+            ) {
+                $expr = $expr->var;
+
+                continue;
+            }
+
+            return false;
+        }
     }
 }
