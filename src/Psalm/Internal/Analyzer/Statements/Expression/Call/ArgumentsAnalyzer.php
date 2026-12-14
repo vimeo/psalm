@@ -69,6 +69,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
@@ -900,6 +901,7 @@ final class ArgumentsAnalyzer
                 $context,
                 $arg->value,
                 $param->type,
+                $template_result->static_class_type,
             ) as [$_, $closure_type]) {
                 foreach ($closure_type->getAtomicTypes() as $atomic) {
                     if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
@@ -1057,6 +1059,7 @@ final class ArgumentsAnalyzer
     /**
      * The closure an expression is, or those an array literal holds at any depth, with the type expected of each
      *
+     * @param string|TNamedObject|null $static_class_type what `static` is in the expected type, null when not known
      * @return array<int, array{PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction, Union, bool}> by
      *     object id; the boolean is whether a docblock is written before the closure in the array
      */
@@ -1065,6 +1068,7 @@ final class ArgumentsAnalyzer
         Context $context,
         PhpParser\Node\Expr $expr,
         Union $expected_type,
+        string|TNamedObject|null $static_class_type,
     ): array {
         if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
             return [spl_object_id($expr) => [$expr, $expected_type, false]];
@@ -1082,6 +1086,7 @@ final class ArgumentsAnalyzer
             $expr,
             $key_types,
             self::getArrayTypes($expected_type),
+            $static_class_type,
         );
         $closures = [];
 
@@ -1098,6 +1103,7 @@ final class ArgumentsAnalyzer
                 $context,
                 $item->value,
                 $item_type,
+                $static_class_type,
             ) as $id => [$closure, $closure_type, $has_docblock]) {
                 $closures[$id] = [
                     $closure,
@@ -1225,6 +1231,7 @@ final class ArgumentsAnalyzer
         PhpParser\Node\Expr\Array_ $array,
         array $key_types,
         array $array_types,
+        string|TNamedObject|null $static_class_type,
     ): array {
         if (count($array_types) < 2) {
             return $array_types;
@@ -1234,7 +1241,7 @@ final class ArgumentsAnalyzer
         $accepting = $array_types;
         $seen_keys = [];
 
-        // an item after it may replace a value: the last one written for a key is the array's
+        // a later item, unpacked or at an unknown key, may replace a value, and the last one of a key is the array's
         foreach (array_reverse($array->items, true) as $i => $item) {
             $key = isset($key_types[$i]) ? self::getLiteralKey($key_types[$i]) : null;
 
@@ -1260,7 +1267,7 @@ final class ArgumentsAnalyzer
                 $accepting,
                 static function (TKeyedArray|TArray|TIterable $array_type) use (
                     $codebase,
-                    $context,
+                    $static_class_type,
                     $key,
                     $value_type,
                 ): bool {
@@ -1272,10 +1279,18 @@ final class ArgumentsAnalyzer
                     $property = TypeExpander::expandUnion(
                         $codebase,
                         $array_type->properties[$key],
-                        $context->self,
-                        $context->self,
-                        $context->parent,
+                        null,
+                        $static_class_type,
+                        null,
                     );
+
+                    // `static::A` of a class that isn't known
+                    if (array_any(
+                        $property->getAtomicTypes(),
+                        static fn(Atomic $type): bool => $type instanceof TClassConstant,
+                    )) {
+                        return true;
+                    }
 
                     return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $value_type, $property)
                         // an int is accepted for a float
@@ -1803,6 +1818,7 @@ final class ArgumentsAnalyzer
                 $context,
                 $arg->value,
                 $typed_replaced_type,
+                $static_class_type,
             );
 
         foreach (self::getClosuresWithExpectedType(
@@ -1810,6 +1826,7 @@ final class ArgumentsAnalyzer
             $context,
             $arg->value,
             $untyped_replaced_type,
+            $static_class_type,
         ) as $id => [$closure, $closure_type, $has_docblock]) {
             // the array functions give their callback the elements of their other arguments, not a closure of an array
             self::typeClosureParams(

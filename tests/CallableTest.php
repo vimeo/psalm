@@ -3434,6 +3434,64 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'closureInAnArrayOfAShapeWithAConstantOfStatic' => [
+                'code' => '<?php
+                    abstract class Base
+                    {
+                        /** @var string */
+                        public const TYPE = "a";
+
+                        /** @param array{type: static::TYPE, cb: callable(int): void}|array{type: string, n: int, cb: callable(string): void} $options */
+                        public function configure(array $options): void {}
+
+                        /** @param array{type: static::TYPE, cb: callable(int): void}|array{type: string, n: int, cb: callable(string): void} $options */
+                        public static function build(array $options): void {}
+                    }
+
+                    final class Child extends Base
+                    {
+                        /** @var string */
+                        public const TYPE = "z";
+
+                        public static function forward(): void
+                        {
+                            self::build(["type" => "z", "cb" => function (int|string $value): void {
+                                if (is_int($value)) {
+                                    echo $value + 1;
+                                }
+                            }]);
+                        }
+                    }
+
+                    (new Child())->configure(["type" => "z", "cb" => function (int|string $value): void {
+                        if (is_int($value)) {
+                            echo $value + 1;
+                        }
+                    }]);',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureInAnArrayWhoseLaterUnknownKeyMayReplaceAValueTakesTheParamsOfEachShape' => [
+                'code' => '<?php
+                    /** @param array{type: "a", cb: callable(int): void}|array{type: "b", cb: callable(string): void} $options */
+                    function configure(array $options): void {}
+
+                    /** @param "type" $key */
+                    function override(string $key): void {
+                        /** @var string $other */
+                        $other = $key;
+                        /** @psalm-suppress ArgumentTypeCoercion, InvalidArgument */
+                        configure(["type" => "a", $other => "b", "cb" => function (int|string $value): void {
+                            if (is_string($value)) {
+                                echo strlen($value);
+                            }
+                        }]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedPsalmSuppress'],
+                'php_version' => '8.0',
+            ],
             'closureInAnArrayBesideAValueALaterArgumentChangesKeepsItsPlace' => [
                 'code' => '<?php
                     final class Holder
