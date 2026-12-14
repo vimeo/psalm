@@ -3401,6 +3401,47 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
+            'firstItemOfAListWhereATypeAssertionFailedIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param list<mixed> $args */
+                    function notInt(array $args): string {
+                        if (!is_int($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "int";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notString(array $args): string {
+                        if (!is_string($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "string";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notNull(array $args): string {
+                        if (!is_null($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "null";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notEqual(array $args): string {
+                        if ($args[0] != 1) {
+                            return gettype($args[0]);
+                        }
+
+                        return "one";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueReadFromAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
                 'code' => '<?php
                     /** @param list<mixed> $a */
@@ -4056,6 +4097,156 @@ final class IssetTest extends TestCase
                         if (isset($obj->nope)) {
                             echo 1;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'issetOnUndeclaredPropertyOfAnArrayItemIsUnknown' => [
+                'code' => '<?php
+                    class Theme {}
+
+                    final class ChildTheme extends Theme {
+                        public string $base = "classy";
+                    }
+
+                    /** @param array<string, Theme> $themes */
+                    function baseOf(array $themes, string $name): string {
+                        if (isset($themes[$name]->base)) {
+                            return (string) $themes[$name]->base;
+                        }
+
+                        return "none";
+                    }
+
+                    echo baseOf(["a" => new ChildTheme()], "a");',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'issetOnUndeclaredPropertyOfANullableObjectIsUnknown' => [
+                'code' => '<?php
+                    class Theme {}
+
+                    final class ChildTheme extends Theme {
+                        public string $base = "classy";
+                    }
+
+                    function f(?Theme $theme): void {
+                        if (isset($theme->base)) {
+                            $base = $theme->base;
+                            /** @psalm-check-type-exact $base = mixed */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalesceAndEmptyOnUndeclaredPropertyOfANullableObject' => [
+                'code' => '<?php
+                    class Theme {}
+
+                    final class ChildTheme extends Theme {
+                        public string $base = "classy";
+                    }
+
+                    function f(?Theme $theme): void {
+                        $base = $theme->base ?? "none";
+                        /** @psalm-check-type-exact $base = "none"|mixed */
+                    }
+
+                    function g(?Theme $theme): void {
+                        if (!empty($theme->base)) {
+                            $base = $theme->base;
+                            /** @psalm-check-type-exact $base = non-empty-mixed */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'coalesceOnUndeclaredPropertyAfterANullsafeFetch' => [
+                'code' => '<?php
+                    class Theme {}
+
+                    final class ChildTheme extends Theme {
+                        public string $base = "classy";
+                    }
+
+                    final class Page {
+                        public function __construct(public readonly Theme $theme) {}
+                    }
+
+                    function f(?Page $page): void {
+                        $base = $page?->theme->base ?? "none";
+                        /** @psalm-check-type-exact $base = "none"|mixed */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment', 'RedundantNullsafeOperator'],
+                'php_version' => '8.1',
+            ],
+            'issetOnUndeclaredPropertyOfANullableInterfaceIsUnknown' => [
+                'code' => '<?php
+                    class Theme {}
+
+                    final class ChildTheme extends Theme {
+                        public string $base = "classy";
+                    }
+
+                    interface HasTheme {}
+
+                    function f(?HasTheme $object): void {
+                        if (isset($object->base)) {
+                            $base = $object->base;
+                            /** @psalm-check-type-exact $base = mixed */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'whileIssetOnUndeclaredPropertyOfAnArrayItem' => [
+                'code' => '<?php
+                    class Theme {}
+
+                    final class ChildTheme extends Theme {
+                        public string $base = "classy";
+                    }
+
+                    /** @param array<string, Theme> $themes */
+                    function rootOf(array $themes, string $name): string {
+                        while (isset($themes[$name]->base)) {
+                            $name = (string) $themes[$name]->base;
+                        }
+
+                        return $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
+            'declaredPropertyOfANullableObjectIsNullWhereTheObjectIs' => [
+                'code' => '<?php
+                    class A {
+                        public int $n = 0;
+                    }
+
+                    class B {}
+
+                    /** @param array<string, A> $items */
+                    function f(?A $a, A|B|null $union, array $items): void {
+                        $of_nullable = $a->n ?? "none";
+                        /** @psalm-check-type-exact $of_nullable = "none"|int */
+                        $of_union = $union->n ?? "none";
+                        /** @psalm-check-type-exact $of_union = "none"|int */
+                        $of_item = $items["a"]->n ?? "none";
+                        /** @psalm-check-type-exact $of_item = "none"|int */
+                    }
+
+                    /** @param "n" $name */
+                    function g(?A $a, string $name): void {
+                        $value = $a->{$name};
+                        /** @psalm-check-type-exact $value = int|null */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5231,6 +5422,30 @@ final class IssetTest extends TestCase
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
             ],
+            'firstItemOfAListWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a[0])) {
+                            echo gettype($a[0]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:22',
+            ],
+            'firstItemOfAListWhereEmptyIsTrueIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a): void {
+                        if (empty($a[0])) {
+                            echo gettype($a[0]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:22',
+            ],
             'listItemAtAVariableKeyReadWhereIssetIsFalseIsPossiblyUndefined' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6116,6 +6331,44 @@ final class IssetTest extends TestCase
                 'error_message' => 'RedundantCondition',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'issetOnPropertyOfANullableObjectThatIsAlwaysNullIsStillContradictory' => [
+                'code' => '<?php
+                    class A {
+                        public null $a = null;
+                    }
+
+                    function f(?A $obj): void {
+                        if (isset($obj->a)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Type null for $obj->a is never isset',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'issetOnPropertyOfANullableObjectThatNeverHasAValueIsStillContradictory' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @var T */
+                        public $value;
+
+                        /** @param T $value */
+                        public function __construct($value) {
+                            $this->value = $value;
+                        }
+                    }
+
+                    /** @param Box<never>|null $box */
+                    function f(?Box $box): void {
+                        if (isset($box->value)) {
+                            echo 1;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:29 - Docblock-defined type null for $box->value is never isset',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'issetOnPropertyOfMemberWithMagicGetterOfUnion' => [
                 'code' => '<?php

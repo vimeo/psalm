@@ -27,10 +27,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -578,10 +580,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->setAttribute('memoizable', true);
             }
 
+            // not remembered: the next call may be where the check doesn't hold
+            if (!$is_first_class_callable && $function_call_info->function_id === 'explode') {
+                $stmt_type = FunctionCallReturnTypeFetcher::getExplodedType(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $context,
+                );
+            }
+
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
 
             if ($stmt_type->isNever()) {
                 $context->has_returned = true;
+                ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
                 ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
 
@@ -695,6 +708,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $function_call_info->closure_written_var_ids,
             );
+
+            if ($statements_analyzer->node_data->getType($real_stmt)?->isNever()) {
+                ThrowAnalyzer::addThrowToTries($codebase, $context, null);
+            }
         }
 
         foreach ($function_call_info->closure_written_var_ids as $var_id => $_) {
@@ -751,10 +768,28 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            // the list says what a builtin does, its stub doesn't
+            $listed_capabilities = $function_call_info->in_call_map && $function_call_info->function_id !== null
+                ? ImpureFunctionsList::getCapabilities($function_call_info->function_id)
+                : Capabilities::NONE;
+
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
                 $statements_analyzer,
                 $context,
                 $function_call_info->function_storage,
+                $stmt->getArgs(),
+                $listed_capabilities !== Capabilities::NONE ? $listed_capabilities : null,
+            );
+        }
+
+        if ($function_call_info->in_call_map
+            && $function_call_info->function_id !== null
+            && !$stmt->isFirstClassCallable()
+        ) {
+            CallAnalyzer::forgetArgumentsWrittenByBuiltin(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_id,
                 $stmt->getArgs(),
             );
         }

@@ -155,20 +155,37 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
         $source = $statements_analyzer->getSource();
 
-        // only __invoke() is the callable: other methods of a callable object are unknown, as those of an object
-        if ($lhs_type_part instanceof TCallableObject
-            && $stmt->name instanceof PhpParser\Node\Identifier
-            && strtolower($stmt->name->name) === '__invoke'
-        ) {
-            self::handleCallableObject(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $lhs_type_part->callable,
-                $result,
-                $inferred_template_result,
-            );
-            return;
+        if ($lhs_type_part instanceof TCallable) {
+            // a string or an array has no methods, an object may have any
+            $result->invalid_method_call_types[] = (string) $lhs_type_part;
+
+            if (!$stmt->name instanceof PhpParser\Node\Identifier || $stmt->name->toLowerString() !== '__invoke') {
+                $result->has_mixed_method_call = true;
+
+                return;
+            }
+
+            $lhs_type_part = new TCallableObject($lhs_type_part->from_docblock, $lhs_type_part);
+        }
+
+        if ($lhs_type_part instanceof TCallableObject) {
+            // only __invoke() is the callable: other methods of a callable object are unknown, as those of an object
+            if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === '__invoke') {
+                self::handleCallableObject(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $lhs_type_part->callable,
+                    $result,
+                    $inferred_template_result,
+                );
+                return;
+            }
+
+            // a part of an intersection: it says nothing of its other methods, the other parts decide
+            if ($is_intersection) {
+                return;
+            }
         }
 
         // the other parts of `callable-object&Foo` have its other methods
@@ -1054,21 +1071,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $result->existent_method_ids[$method_id] = true;
         $result->has_valid_method_call_type = true;
 
-        if ($stmt->isFirstClassCallable()) {
-            return;
-        }
-
-        if ($lhs_type_part_callable === null) {
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                null,
-                null,
-                $context,
+        if ($lhs_type_part_callable !== null && !$stmt->isFirstClassCallable()) {
+            $result->return_type = Type::combineUnionTypes(
+                $lhs_type_part_callable->return_type ?? Type::getMixed(),
+                $result->return_type,
             );
-        } else {
-            $result->return_type = $lhs_type_part_callable->return_type ?? Type::getMixed();
-
             $template_result = $inferred_template_result ?? new TemplateResult([], []);
 
             ArgumentsAnalyzer::analyze(
@@ -1094,6 +1101,15 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context,
                 );
             }
+        } elseif ($lhs_type_part_callable === null && !$stmt->isFirstClassCallable()) {
+            // the object may accept anything, but the arguments are evaluated all the same
+            ArgumentsAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                null,
+                null,
+                $context,
+            );
         }
 
         // the call costs what a call of its callable type would; without one, the object may do anything
