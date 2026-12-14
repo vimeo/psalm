@@ -4293,10 +4293,7 @@ final class AssertionFinder
                 // do nothing
             } else {
                 if ($second_arg instanceof PhpParser\Node\Scalar\String_) {
-                    $fq_class_name = $second_arg->value;
-                    if (str_starts_with($fq_class_name, '\\')) {
-                        $fq_class_name = substr($fq_class_name, 1);
-                    }
+                    $fq_class_name = ltrim($second_arg->value, '\\');
 
                     if ($fq_class_name === '') {
                         return [];
