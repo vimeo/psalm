@@ -263,6 +263,28 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testOverridePdoExceptionMethodReturn(): void
+    {
+        Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @method int getCode()
+                 */
+                class MyException extends PDOException {}
+
+                function foo(MyException $e): int {
+                    return $e->getCode();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
     public function testPseudoMethodOfAStubbedParentOverridesItsInheritedMethod(): void
     {
         $this->addFile(
@@ -513,6 +535,43 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata(stdClass::class)->foo();
                         $em->getClassMetadata("hello");
                     }',
+            ],
+            'callTakesTheParamsOfAMethodTagOfTheClassUsingTheTraitOfTheMethod' => [
+                'code' => '<?php
+                    trait FindsByClass {
+                        /** @param class-string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @method string find(string $name)
+                     */
+                    final class Finder {
+                        use FindsByClass;
+                    }
+
+                    (new Finder)->find("hello");',
+            ],
+            'callTakesTheWiderParamsOfAMethodImplementingAnInterfaceWithAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(non-empty-string $name)
+                     */
+                    interface Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    final class Finder implements Finds {
+                        /** @param string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    (new Finder)->find("");',
             ],
             'callToAMethodDeclaredInAParentKeepsItsParamWhenTheMethodTagUsesATemplateOfTheClass' => [
                 'code' => '<?php
@@ -3070,6 +3129,60 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata("");
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    (new ForeignKey)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:48',
+            ],
+            'callIsCheckedAgainstTheParamsOfAParentMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    final class ForeignId extends ForeignKey {}
+
+                    (new ForeignId)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:47',
+            ],
+            'callIsCheckedAgainstTheParamsOfAnInterfaceMethodDeclaredBelowItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(string $name)
+                     */
+                    interface Finds {
+                        public function find(string $name): string;
+                    }
+
+                    interface FindsByClass extends Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    function f(FindsByClass $finder): void {
+                        $finder->find("");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:39',
+                'error_levels' => ['MoreSpecificImplementedParamType'],
             ],
             'namedArgumentOfAMethodTagThatRenamesTheParamIsNotAParamOfTheMethod' => [
                 'code' => '<?php
