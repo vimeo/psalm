@@ -2247,6 +2247,50 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The type of a param as the body is analyzed with it: the templates of a method of an ancestor whose properties
+     * are collected for a subclass (an inherited constructor) are those of the class as the subclass binds them, as
+     * for the calls on `$this` in its body, and the templates of the trait of a trait method are those of the class
+     * its `@use` gives them. `$checked_type` is the type before the trait templates are replaced.
+     */
+    private static function localizeParamType(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        ?Atomic $this_object,
+        Union $param_type,
+        ?Union &$checked_type,
+    ): Union {
+        if ($context->collect_initializations
+            && $this_object instanceof TNamedObject
+            && $context->self !== null
+            && strtolower($this_object->value) !== strtolower($context->self)
+            && $codebase->classlike_storage_provider->has($context->self)
+            && $codebase->classlike_storage_provider->has($this_object->value)
+        ) {
+            $found_generic_params = ClassTemplateParamCollector::collect(
+                $codebase,
+                $codebase->classlike_storage_provider->get($context->self),
+                $codebase->classlike_storage_provider->get($this_object->value),
+                null,
+                $this_object,
+                true,
+            );
+
+            if ($found_generic_params !== null && $found_generic_params !== []) {
+                $param_type = TemplateInferredTypeReplacer::replace(
+                    $param_type,
+                    new TemplateResult([], $found_generic_params),
+                    $codebase,
+                );
+            }
+        }
+
+        $checked_type = $param_type;
+
+        return self::localizeTraitTemplates($codebase, $storage, $context, $param_type);
+    }
+
+    /**
      * The type with the templates of the trait declaring the method replaced by the templates of the class the
      * method is analyzed in, where its `@use` gives them those
      */
@@ -2308,6 +2352,30 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * A closure has the templates of the method it is written in
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStorageOfTheMethodOfAClosure(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): FunctionLikeStorage {
+        if ($storage instanceof MethodStorage
+            || $context->calling_method_id === null
+            || strpos($context->calling_method_id, '::') === false
+        ) {
+            return $storage;
+        }
+
+        $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
+            MethodIdentifier::wrap($context->calling_method_id),
+        );
+
+        return $enclosing_method_id !== null ? $codebase->methods->getStorage($enclosing_method_id) : $storage;
+    }
+
+    /**
      * A trait method is analyzed as a method of the class using the trait, where the templates of the trait
      * are the types given to `@use`: an argument of such a template type fits the parameter of a call the
      * concrete type fits.
@@ -2318,19 +2386,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         Union $type,
     ): Union {
-        // a closure has the templates of the method it is written in
-        if (!$storage instanceof MethodStorage
-            && $context->calling_method_id !== null
-            && strpos($context->calling_method_id, '::') !== false
-        ) {
-            $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
-                MethodIdentifier::wrap($context->calling_method_id),
-            );
-
-            if ($enclosing_method_id !== null) {
-                $storage = $codebase->methods->getStorage($enclosing_method_id);
-            }
-        }
+        $storage = self::getStorageOfTheMethodOfAClosure($codebase, $storage, $context);
 
         if (!$storage instanceof MethodStorage
             || $storage->defining_fqcln === null
@@ -2727,39 +2783,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
-                // a method of an ancestor whose properties are collected for a subclass (an inherited constructor)
-                // has `$this` of the subclass: its params have the templates of the class as the subclass binds them,
-                // as for the calls on `$this` in its body
-                if ($context->collect_initializations
-                    && $this_object instanceof TNamedObject
-                    && $context->self !== null
-                    && strtolower($this_object->value) !== strtolower($context->self)
-                    && $codebase->classlike_storage_provider->has($context->self)
-                    && $codebase->classlike_storage_provider->has($this_object->value)
-                ) {
-                    $found_generic_params = ClassTemplateParamCollector::collect(
-                        $codebase,
-                        $codebase->classlike_storage_provider->get($context->self),
-                        $codebase->classlike_storage_provider->get($this_object->value),
-                        null,
-                        $this_object,
-                        true,
-                    );
-
-                    if ($found_generic_params !== null && $found_generic_params !== []) {
-                        $param_type = TemplateInferredTypeReplacer::replace(
-                            $param_type,
-                            new TemplateResult([], $found_generic_params),
-                            $codebase,
-                        );
-                    }
-                }
-
-                $checked_type = $param_type;
-
-                // the body of a trait method is analyzed as one of the class using the trait: the templates of the
-                // trait are those of the class its `@use` gives them, as in the types of `$this` and its properties
-                $param_type = self::localizeTraitTemplates($codebase, $storage, $context, $param_type);
+                $param_type = self::localizeParamType(
+                    $codebase,
+                    $storage,
+                    $context,
+                    $this_object,
+                    $param_type,
+                    $checked_type,
+                );
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
