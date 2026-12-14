@@ -6032,6 +6032,12 @@ final class ArrayAccessTest extends TestCase
                     function nullable($k, int $i): void {
                         $k[$i] = "a";
                         /** @psalm-check-type-exact $k = array-key|non-empty-array<int, "a"> */;
+                    }
+
+                    /** @param scalar $s */
+                    function scalar($s, int $i): void {
+                        $s[$i] = 1;
+                        /** @psalm-check-type-exact $s = non-empty-array<int, 1>|scalar */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],

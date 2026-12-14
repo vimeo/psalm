@@ -1345,10 +1345,17 @@ final class ArrayAssignmentAnalyzer
         $has_string = false;
 
         foreach ($root_type->getAtomicTypes() as $type) {
-            if (self::isWrittenAsAString($type)) {
-                $has_string = true;
-            } elseif (!$type instanceof TInt && !$type instanceof TFloat && !$type instanceof TTrue) {
-                return false;
+            if ($type instanceof TTemplateParam && $type->as->isSingleAtomic()) {
+                $type = $type->as->getSingleAtomic();
+            }
+
+            // a scalar or an empty-scalar may be false, which becomes an array
+            foreach (AtomicParts::getKindParts($type) ?? [$type] as $part) {
+                if ($part instanceof TString) {
+                    $has_string = true;
+                } elseif (!$part instanceof TInt && !$part instanceof TFloat && !$part instanceof TTrue) {
+                    return false;
+                }
             }
         }
 
