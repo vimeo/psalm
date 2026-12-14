@@ -3058,6 +3058,7 @@ final class ArrayAssignmentAnalyzer
             }
 
             $position = strlen($root_var_id);
+            $array_position = $position;
             $is_written_path = true;
             $is_under_written_offset = true;
 
@@ -3127,6 +3128,7 @@ final class ArrayAssignmentAnalyzer
                     $is_written_path = false;
                 }
 
+                $array_position = $position;
                 $position += strlen($key);
             }
 
@@ -3134,6 +3136,14 @@ final class ArrayAssignmentAnalyzer
                 $context->releaseKeysBoundToList($var_id);
                 $context->remove($var_id, false);
                 $context->removeVarFromConflictingClauses($var_id);
+            } elseif ($is_under_written_offset
+                && ($vars_in_scope[substr($var_id, 0, $array_position)] ?? null)?->hasObjectType()
+            ) {
+                // what offsetGet() of an object returns after its offsetSet() isn't known, but it isn't the old value
+                // anymore; unlike an unset item, it stays possibly set
+                $context->remove($var_id, false);
+                $context->removeVarFromConflictingClauses($var_id);
+                $context->vars_possibly_in_scope[$var_id] = true;
             }
         }
     }
