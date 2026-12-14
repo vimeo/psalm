@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -254,6 +255,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $context->include_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
                 $context->self = $appearing_method_class_name;
 
+                $local_this_type = $context->vars_in_scope['$this'] ?? null;
                 $local_vars_in_scope = [];
                 $local_vars_possibly_in_scope = [];
 
@@ -277,6 +279,11 @@ final class ExistingAtomicStaticCallAnalyzer
 
                     foreach ($local_vars_in_scope as $var => $type) {
                         $context->vars_in_scope[$var] = $type;
+                    }
+
+                    // what the constructor of the ancestor learns about `$this` holds only inside it
+                    if ($local_this_type !== null) {
+                        $context->vars_in_scope['$this'] = $local_this_type;
                     }
 
                     foreach ($local_vars_possibly_in_scope as $var => $type) {
@@ -308,7 +315,12 @@ final class ExistingAtomicStaticCallAnalyzer
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $declaring_method_storage = self::getMethodStorage($codebase, $declaring_method_id);
-        $static_property_mutations = $declaring_method_storage?->static_property_mutations;
+        $static_property_mutations = $declaring_method_storage === null
+            ? []
+            : ParamPropertyMutationResolver::getStaticPropertyMutations(
+                $statements_analyzer,
+                $declaring_method_storage,
+            );
 
         if ($declaring_method_storage !== null) {
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
@@ -330,7 +342,7 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($static_property_mutations !== null
+        if ($static_property_mutations !== []
             && !$context->collect_initializations
         ) {
             $appearing_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
@@ -487,6 +499,12 @@ final class ExistingAtomicStaticCallAnalyzer
                 $stmt->isFirstClassCallable() ? [] : $stmt->getArgs(),
             );
 
+            $is_fiber_suspend = ObjectHandOffAnalyzer::isFiberSuspend($method_storage);
+
+            if ($is_fiber_suspend && !$stmt->isFirstClassCallable()) {
+                ObjectHandOffAnalyzer::forgetWhatMayChangeWhileSuspended($statements_analyzer, $context);
+            }
+
             // the callee's level does not include what its purity templates are bound to here
             if ($template_capabilities !== Capabilities::NONE) {
                 $statements_analyzer->signalMutationOnlyInferred($template_capabilities);
@@ -528,6 +546,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 && !$method_storage->throws
                 && !(new AssertionsFromInheritanceResolver($codebase))->hasAny($method_storage, $class_storage)
                 && !MethodCallPurityAnalyzer::isCalledForItsTemplatesEffects($method_storage)
+                && !$is_fiber_suspend
             ) {
                 IssueBuffer::maybeAdd(
                     new UnusedMethodCall(
@@ -796,12 +815,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 ))->traverse($return_type_candidate);
             }
 
-            $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
                 $return_type_candidate,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
-                $codebase,
+                $overload,
                 $class_storage,
             );
 

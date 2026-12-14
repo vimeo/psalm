@@ -1241,6 +1241,54 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        yield 'classAliasWinsOverACachedDeclarationThatNeverRuns' => [
+            [
+                [
+                    'files' => [
+                        'src/NewName.php' => <<<'PHP'
+                            <?php
+                            final class NewName {
+                                public function get(): string
+                                {
+                                    return 'new!';
+                                }
+                            }
+                            class_alias(NewName::class, 'OldName');
+                            PHP,
+                        'src/OldName.php' => <<<'PHP'
+                            <?php
+                            if (false) {
+                                final class OldName {}
+                            }
+                            PHP,
+                        'src/use.php' => <<<'PHP'
+                            <?php
+                            echo (new OldName())->get();
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/OldName.php' => [
+                            'TypeDoesNotContainType: Operand of type false is always falsy',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/use.php' => <<<'PHP'
+                            <?php
+                            echo (new OldName())->get() . 'changed';
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/OldName.php' => [
+                            'TypeDoesNotContainType: Operand of type false is always falsy',
+                        ],
+                    ],
+                ],
+            ],
+            false,
+        ];
+
         yield 'classPropertyTypeChangeInvalidatesReferencingMethod' => [
             [
                 [
