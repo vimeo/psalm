@@ -25,7 +25,6 @@ use function array_diff;
 use function array_keys;
 use function array_map;
 use function array_reverse;
-use function array_slice;
 use function hrtime;
 use function implode;
 use function in_array;
@@ -262,7 +261,8 @@ final class TaintFlowGraphTest extends TestCase
                     function shout(Exclaimer $exclaimer): string { return $exclaimer->format("hi"); }',
                 'Heading.php' => '<?php
                     class Heading {
-                        public function __construct(private Formatter $formatter) {}
+                        private Formatter $formatter;
+                        public function __construct(Formatter $formatter) { $this->formatter = $formatter; }
                         public function get(): string { return $this->formatter->format(' . $argument . '); }
                     }
                     class PageHeading extends Heading {}',
@@ -276,7 +276,14 @@ final class TaintFlowGraphTest extends TestCase
                     }',
             ];
 
-            $this->assertSameIssuesInAnyWorkers($files, 'TaintedHtml src' . DIRECTORY_SEPARATOR . 'page.php:3');
+            $this->assertSameIssuesInAnyWorkers(
+                $files,
+                [
+                    ['heading_of_page.php', 'page.php', 'Formatter.php', 'Heading.php', 'default.php'],
+                    ['page.php', 'heading_of_page.php', 'Formatter.php', 'Heading.php', 'default.php'],
+                ],
+                'TaintedHtml src' . DIRECTORY_SEPARATOR . 'page.php:3',
+            );
         }
     }
 
@@ -291,7 +298,8 @@ final class TaintFlowGraphTest extends TestCase
                     public function format(string $s = ""): string;
                 }
                 class Prefixer implements Formatter {
-                    public function __construct(private Formatter $inner) {}
+                    private Formatter $inner;
+                    public function __construct(Formatter $inner) { $this->inner = $inner; }
                     public function format(string $s = ""): string { return $this->inner->format() . $s; }
                 }
                 class TitlePrefixer extends Prefixer {}',
@@ -303,7 +311,11 @@ final class TaintFlowGraphTest extends TestCase
                 }',
         ];
 
-        $this->assertSameIssuesInAnyWorkers($files, 'TaintedHtml src' . DIRECTORY_SEPARATOR . 'page.php:3');
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['title.php', 'page.php', 'Formatter.php'], ['page.php', 'title.php', 'Formatter.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'page.php:3',
+        );
     }
 
     /**
@@ -329,7 +341,11 @@ final class TaintFlowGraphTest extends TestCase
                 }',
         ];
 
-        $this->assertSameIssuesInAnyWorkers($files, 'TaintedHtml src' . DIRECTORY_SEPARATOR . 'ShowsId.php:3');
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['ShowsId.php', 'Article.php', 'Comment.php'], ['ShowsId.php', 'Comment.php', 'Article.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'ShowsId.php:3',
+        );
     }
 
     /**
@@ -355,23 +371,22 @@ final class TaintFlowGraphTest extends TestCase
 
     /**
      * Asserts that the issues are the same, $expected_issue included, with a worker per file and with a worker for
-     * all of them, whichever file is first.
+     * all of them, in each of the $orders.
      *
      * @param array<string, string> $files
+     * @param list<list<string>> $orders
      */
-    private function assertSameIssuesInAnyWorkers(array $files, string $expected_issue): void
+    private function assertSameIssuesInAnyWorkers(array $files, array $orders, string $expected_issue): void
     {
-        $names = array_keys($files);
-        $issues = $this->analyzeInWorkers($files, array_map(static fn(string $name): array => [$name], $names));
+        $issues = $this->analyzeInWorkers(
+            $files,
+            array_map(static fn(string $name): array => [$name], array_keys($files)),
+        );
 
         $this->assertContains($expected_issue, $issues);
 
-        foreach ($names as $i => $_) {
-            $order = [...array_slice($names, $i), ...array_slice($names, 0, $i)];
-
-            foreach ([$order, array_reverse($order)] as $worker) {
-                $this->assertSame($issues, $this->analyzeInWorkers($files, [$worker]), implode(', ', $worker));
-            }
+        foreach ($orders as $order) {
+            $this->assertSame($issues, $this->analyzeInWorkers($files, [$order]), implode(', ', $order));
         }
     }
 

@@ -835,9 +835,10 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Adds a path between two nodes from the graph of another worker (see addGraph()), which may have added
-     * one already, from another file: then a flow can take either. Whichever came first, so that the
-     * resolution doesn't depend on the order the workers' graphs are merged in. (The analysis of a file adds
+     * Adds a path between two nodes from the graph of another worker (see addGraph()), or from the analysis of a
+     * trait for another class (see analyzeTraitBody()), where there may be one already: then a flow can take
+     * either. Whichever came first, so that the resolution doesn't depend on the order the workers' graphs are
+     * merged in, or the classes using a trait are analyzed in. (The analysis of a file adds
      * a path again to replace it, e.g. with the taints a call escapes: see addPath().)
      *
      * Two paths of the same type are merged into one: a flow keeps the taints either keeps, and gets those
