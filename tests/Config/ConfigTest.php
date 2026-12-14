@@ -2047,6 +2047,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testPropertyFetchOnAMockClassOrFalseIsPossiblyInvalid(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                /** @param MyMockClass|false $a */
+                function f($a): void {
+                    $a->foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['PossiblyInvalidPropertyFetch'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAnyPropertyOfAnIntersectionWithAMockClassCanBeFetched(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {}
+                interface MyMockClass {}
+
+                /** @param A&MyMockClass $a */
+                function f($a): void {
+                    $a->foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testProtobufExtensionStubIsLoadedWhenEnabled(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2348,6 +2435,31 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'pgsql',
             '<?php
                 echo PGSQL_CONNECT_FORCE_NEW, PGSQL_ASSOC, PGSQL_DIAG_SQLSTATE, PGSQL_LIBPQ_VERSION;',
+        ];
+
+        yield 'amqp version of another build' => [
+            'amqp',
+            '<?php
+                echo AMQP_EXTENSION_VERSION === "2.1.2" ? "2.1.2" : "other";
+                echo AMQP_EXTENSION_VERSION_MAJOR === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_MINOR === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_PATCH === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_EXTRA === "" ? "stable" : "unstable";
+                echo AMQP_EXTENSION_VERSION_ID === "20102" ? "2.1.2" : "other";',
+        ];
+
+        yield 'rdkafka version of another build' => [
+            'rdkafka',
+            '<?php
+                echo RD_KAFKA_VERSION === 0x020300ff ? "2.3.0" : "other";
+                echo RD_KAFKA_BUILD_VERSION === 0x020300ff ? "2.3.0" : "other";',
+        ];
+
+        yield 'zstd version of another build' => [
+            'zstd',
+            '<?php
+                echo ZSTD_VERSION_NUMBER === 10400 ? "1.4.0" : "other";
+                echo ZSTD_VERSION_TEXT === "1.4.0" ? "1.4.0" : "other";',
         ];
 
         yield 'intl' => [
@@ -2769,6 +2881,54 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             '<?php
                 function interval(string $s): DateInterval {
                     return date_interval_create_from_date_string($s);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function providerUncheckedFalseOfCallMapFunctions(): iterable
+    {
+        yield 'a file that may be missing' => ['hash_hmac_file("sha256", $value, "key")', true];
+        yield 'a protocol that may not exist' => ['getprotobynumber((int) $value)', true];
+        yield 'an unknown image type' => ['image_type_to_extension((int) $value)', false];
+        yield 'an unknown format' => ['(string) (idate($value) - idate("Z"))', false];
+        yield 'a name in another case' => ['(string) (IDate($value) - IDate("Z"))', false];
+        yield 'the usage of the process' => ['(string) count(getrusage())', false];
+    }
+
+    #[DataProvider('providerUncheckedFalseOfCallMapFunctions')]
+    public function testUncheckedFalseOfCallMapFunctionsIsReportedUnlessItIsRare(string $call, bool $is_reported): void
+    {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="false">
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $value): string {
+                    return ' . $call . ';
                 }',
         );
 
