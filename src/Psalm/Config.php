@@ -47,6 +47,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
@@ -115,6 +116,9 @@ use function getenv;
 use function glob;
 use function hash;
 use function hash_file;
+use function hash_final;
+use function hash_init;
+use function hash_update;
 use function implode;
 use function in_array;
 use function interface_exists;
@@ -354,7 +358,7 @@ final class Config
     /**
      * @var array<string, class-string<FileScanner>>
      */
-    private array $filetype_scanners = [];
+    protected array $filetype_scanners = [];
 
     /**
      * @var array<string, class-string<FileAnalyzer>>
@@ -549,8 +553,8 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each
-     *     directory, with their class-likes and functions
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
+     *     stub files, by the hash of their paths and contents, with their class-likes and functions
      */
     private static array $library_stubs = [];
 
@@ -764,8 +768,9 @@ final class Config
     ];
 
     /**
-     * A list of php extensions described in CallMap Psalm files
-     * as opposite to stub files loaded by condition (see stubs/extensions dir).
+     * A list of php extensions described in CallMap Psalm files, by their Composer name (without `ext-`),
+     * as opposite to stub files loaded by condition (see stubs/extensions dir): those of
+     * dictionaries/autogen/CallMapExtensions_*.php, and those that declare no symbol, like mysqlnd.
      *
      * @see https://www.php.net/manual/en/extensions.membership.php
      * @var list<non-empty-string>
@@ -774,61 +779,88 @@ final class Config
     public array $php_extensions_supported_by_psalm_callmaps = [
         'apache',
         'bcmath',
-        'bzip2',
+        'bz2',
         'calendar',
+        'core',
         'ctype',
         'curl',
+        'date',
+        'dba',
         'dom',
         'enchant',
+        'ev',
+        'event',
         'exif',
+        'fileinfo',
         'filter',
+        'ftp',
         'gd',
         'gettext',
         'gmp',
+        'grpc',
         'hash',
         'ibm_db2',
         'iconv',
+        'igbinary',
         'imap',
         'intl',
         'json',
         'ldap',
         'libxml',
         'mbstring',
+        'mhash',
         'mysqli',
         'mysqlnd',
-        'mhash',
         'oci8',
+        'odbc',
         'opcache',
         'openssl',
         'pcntl',
-        'PDO',
+        'pcre',
+        'pdo',
+        'pdo_dblib',
+        'pdo_firebird',
         'pdo_mysql',
-        'pdo-sqlite',
-        'pdo-pgsql',
+        'pdo_oci',
+        'pdo_odbc',
+        'pdo_pgsql',
+        'pdo_sqlite',
         'pgsql',
-        'pspell',
         'phar',
         'phpdbg',
         'posix',
-        'redis',
+        'pspell',
         'readline',
+        'redis',
+        'reflection',
         'session',
-        'sockets',
-        'sqlite3',
+        'shmop',
         'snmp',
         'soap',
+        'sockets',
         'sodium',
-        'shmop',
+        'spl',
+        'sqlite3',
+        'ssh2',
+        'standard',
+        'swoole',
+        'sysvmsg',
         'sysvsem',
+        'sysvshm',
         'tidy',
         'tokenizer',
-        'uodbc',
+        'uri',
+        'uv',
         'xml',
         'xmlreader',
+        'xmlrpc',
         'xmlwriter',
         'xsl',
+        'zend-opcache',
         'zip',
         'zlib',
+        'zmq',
+        'zookeeper',
     ];
 
     /**
@@ -1070,7 +1102,6 @@ final class Config
 
             $old_dom_document = $dom_document;
             $old_file_contents = $old_dom_document->saveXML();
-            assert($old_file_contents !== false && $old_file_contents !== '');
             $dom_document = self::loadDomDocument($base_dir, $old_file_contents);
         }
 
@@ -3379,6 +3410,7 @@ final class Config
             ? self::getLibraryStubs(
                 $this->library_stubs_dir
                     ?? $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries',
+                $codebase->statements_provider->parser_cache_provider,
             )
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
@@ -3599,14 +3631,9 @@ final class Config
      *
      * @return array<string, array{list<string>, list<lowercase-string>}>
      */
-    private static function getLibraryStubs(string $dir): array
+    private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
-        if (array_key_exists($dir, self::$library_stubs)) {
-            return self::$library_stubs[$dir];
-        }
-
-        $parser = (new ParserFactory())->createForHostVersion();
-        $library_stubs = [];
+        $contents = [];
         // scandir() rather than glob(), which doesn't list the files of a phar
         $vendors = is_dir($dir) ? scandir($dir) : false;
         foreach ($vendors === false ? [] : $vendors as $vendor) {
@@ -3617,35 +3644,55 @@ final class Config
 
             $files = scandir($vendor_dir);
             foreach ($files === false ? [] : $files as $file) {
-                if (!str_ends_with($file, '.phpstub')) {
-                    continue;
-                }
-
-                $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
-                $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+                if (str_ends_with($file, '.phpstub')) {
+                    $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
                     // without the lock safeFileGetContents() takes, which a file of a phar can't be given
-                    $parser->parse((string) file_get_contents($path)) ?? [],
-                );
-
-                $classlikes = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
-                    if ($classlike->namespacedName !== null) {
-                        $classlikes[] = $classlike->namespacedName->toString();
-                    }
+                    $contents[$path] = (string) file_get_contents($path);
                 }
-
-                $functions = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
-                    if ($function->namespacedName !== null) {
-                        $functions[] = strtolower($function->namespacedName->toString());
-                    }
-                }
-
-                $library_stubs[$path] = [$classlikes, $functions];
             }
         }
 
-        return self::$library_stubs[$dir] = $library_stubs;
+        // parsing them takes ~6 % of a warm run on a small project: the index of the same files is read from the cache
+        $hash = hash_init('xxh128');
+        foreach ($contents as $path => $file_contents) {
+            hash_update($hash, $path . "\0" . strlen($file_contents) . "\0" . $file_contents);
+        }
+        $hash = hash_final($hash);
+
+        if (array_key_exists($hash, self::$library_stubs)) {
+            return self::$library_stubs[$hash];
+        }
+
+        $cached = $parser_cache_provider?->loadLibraryStubIndex($dir, $hash);
+        if ($cached !== null) {
+            return self::$library_stubs[$hash] = $cached;
+        }
+
+        $parser = (new ParserFactory())->createForHostVersion();
+        $library_stubs = [];
+        foreach ($contents as $path => $file_contents) {
+            $stmts = (new NodeTraverser(new NameResolver()))->traverse($parser->parse($file_contents) ?? []);
+
+            $classlikes = [];
+            foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+                if ($classlike->namespacedName !== null) {
+                    $classlikes[] = $classlike->namespacedName->toString();
+                }
+            }
+
+            $functions = [];
+            foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
+                if ($function->namespacedName !== null) {
+                    $functions[] = strtolower($function->namespacedName->toString());
+                }
+            }
+
+            $library_stubs[$path] = [$classlikes, $functions];
+        }
+
+        $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
+
+        return self::$library_stubs[$hash] = $library_stubs;
     }
 
     /**
