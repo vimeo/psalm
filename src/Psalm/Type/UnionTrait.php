@@ -185,6 +185,10 @@ trait UnionTrait
             $properties['possibly_missing_offset'] = true;
         }
 
+        if ($this->only_narrows_mixed) {
+            $properties['only_narrows_mixed'] = true;
+        }
+
         if (!$this->initialized) {
             $properties['initialized'] = false;
         }

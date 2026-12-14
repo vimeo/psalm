@@ -1696,6 +1696,29 @@ final class UnusedCodeTest extends TestCase
                     $test->other = 1;',
                 'ignored_issues' => ['UndefinedMagicPropertyFetch', 'UndefinedMagicPropertyAssignment', 'MixedArgument'],
             ],
+            'membersUsedOnAMixedItemCheckedInAnIf' => [
+                'code' => '<?php
+                    final class A {
+                        public int $property = 1;
+
+                        public function method(): int {
+                            return 1;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if ($c["i"] instanceof A) {
+                            echo 1;
+                        }
+
+                        echo $c["i"]->method();
+                        echo $c["i"]->property;
+                    }
+
+                    f(["i" => new A()]);',
+                'ignored_issues' => ['MixedMethodCall', 'MixedPropertyFetch', 'MixedArgument'],
+            ],
             'unusedVariableSuppressedOnItsStatement' => [
                 'code' => '<?php
                     /** @psalm-api */

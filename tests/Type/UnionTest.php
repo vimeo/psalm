@@ -23,6 +23,7 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 use ReflectionClass;
@@ -339,6 +340,24 @@ final class UnionTest extends TestCase
         $expected = $flag === 'checked' ? false : $value;
         self::assertSame($expected, $builder->{$flag});
         self::assertSame($expected, $frozen->{$flag});
+    }
+
+    public function testMixedIsNoLongerOnlyNarrowedOnceATypeIsAdded(): void
+    {
+        $union = (new Union([new TMixed(), new TInt()]))->setProperties(['only_narrows_mixed' => true]);
+        self::assertTrue($union->isMixedOnlyNarrowed());
+
+        $narrowed = $union->getBuilder();
+        $narrowed->removeType('int');
+        self::assertTrue($narrowed->freeze()->isMixedOnlyNarrowed());
+
+        $not_mixed = $union->getBuilder();
+        $not_mixed->removeType('mixed');
+        self::assertFalse($not_mixed->freeze()->isMixedOnlyNarrowed());
+
+        self::assertFalse($union->getBuilder()->addType(new TString())->freeze()->isMixedOnlyNarrowed());
+        self::assertFalse($union->getBuilder()->setTypes([new TMixed(), new TString()])->freeze()->isMixedOnlyNarrowed());
+        self::assertFalse(Type::combineUnionTypes($union, Type::getString())->isMixedOnlyNarrowed());
     }
 
     public function testBuilderAndFreezeDeriveTheFlagsOfTheTypes(): void

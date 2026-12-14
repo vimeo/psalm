@@ -247,7 +247,6 @@ final class CloneAnalyzer
         PhpParser\Node $stmt,
     ): ?Union {
         $codebase = $statements_analyzer->getCodebase();
-        $clone_type = $clone_type->forgetNarrowingsOfMixed();
 
         $immutable_cloned = false;
         // whether the __clone of a class of the object may keep a reference to the copy
@@ -363,7 +362,7 @@ final class CloneAnalyzer
             );
         }
 
-        if ($invalid_clones) {
+        if ($invalid_clones && !$clone_type->isMixedOnlyNarrowed()) {
             if ($possibly_valid) {
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidClone(

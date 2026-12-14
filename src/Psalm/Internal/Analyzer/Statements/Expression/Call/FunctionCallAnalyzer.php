@@ -2596,7 +2596,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $invalid_function_call_types = [];
             $has_valid_function_call_type = false;
 
-            $var_atomic_types = $stmt_name_type->forgetNarrowingsOfMixed()->getAtomicTypes();
+            $var_atomic_types = $stmt_name_type->getAtomicTypes();
 
             while ($var_atomic_types) {
                 $var_type_part = array_shift($var_atomic_types);
@@ -2753,7 +2753,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 }
             }
 
-            if ($invalid_function_call_types) {
+            if ($invalid_function_call_types && !$stmt_name_type->isMixedOnlyNarrowed()) {
                 $var_type_part = reset($invalid_function_call_types);
 
                 if ($has_valid_function_call_type) {

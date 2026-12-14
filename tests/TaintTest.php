@@ -29338,6 +29338,75 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'mixedItemCheckedInIfKeepsTheTaintsReadFromAProperty' => [
+                'code' => '<?php
+                    final class Holder {
+                        public string $name = "";
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function render(array $c): void {
+                        if ($c["i"] instanceof Holder) {
+                            $c["i"]->name = (string) $_GET["name"];
+                        }
+
+                        /** @psalm-suppress MixedPropertyFetch, MixedArgument */
+                        echo $c["i"]->name;
+                    }
+
+                    render([]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'mixedItemCheckedInIfKeepsTheTaintsReturnedByAMethod' => [
+                'code' => '<?php
+                    final class Holder {
+                        public string $name = "";
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function render(array $c): void {
+                        if ($c["i"] instanceof Holder) {
+                            $c["i"]->name = (string) $_GET["name"];
+                        }
+
+                        /** @psalm-suppress MixedMethodCall, MixedArgument */
+                        echo $c["i"]->get();
+                    }
+
+                    render([]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'mixedItemCheckedInIfKeepsTheTaintsOfAClone' => [
+                'code' => '<?php
+                    final class Holder {
+                        public string $name = "";
+
+                        public function get(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @param array<string, mixed> $c */
+                    function render(array $c): void {
+                        if ($c["i"] instanceof Holder) {
+                            $c["i"]->name = (string) $_GET["name"];
+                        }
+
+                        /** @psalm-suppress MixedClone, MixedPropertyFetch, MixedArgument */
+                        echo (clone $c["i"])->name;
+                    }
+
+                    render([]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintPropertySetInSpecializedCallAndReadInAnother' => [
                 'code' => '<?php
                     final class Holder {

@@ -118,7 +118,7 @@ final class Union implements TypeNode
 
     /**
      * Whether what this union holds beside mixed was only checked in some branches of a statement, not assigned: the
-     * value is just mixed, see forgetNarrowingsOfMixed(). Combining the union with another type loses it
+     * value is just mixed, see isMixedOnlyNarrowed(). Adding a type to the union or combining it with another loses it
      */
     public bool $only_narrows_mixed = false;
 
@@ -337,14 +337,24 @@ final class Union implements TypeNode
     }
 
     /**
-     * The type to check where the value is used: `mixed` for the `mixed|string` left after `if (is_string($a['k']))`,
-     * as the string is one of the values the mixed may hold, not one that the code gave
+     * Whether this is the `mixed|string` left after `if (is_string($a['k']))`: the string is one of the values the
+     * mixed may hold, not one that the code gave, so a use that takes no string isn't an error
+     *
+     * @internal
+     */
+    public function isMixedOnlyNarrowed(): bool
+    {
+        return $this->only_narrows_mixed && $this->hasMixed();
+    }
+
+    /**
+     * Just the mixed of a union that only narrows it, see isMixedOnlyNarrowed()
      *
      * @internal
      */
     public function forgetNarrowingsOfMixed(): self
     {
-        if (!$this->only_narrows_mixed) {
+        if (!$this->isMixedOnlyNarrowed()) {
             return $this;
         }
 

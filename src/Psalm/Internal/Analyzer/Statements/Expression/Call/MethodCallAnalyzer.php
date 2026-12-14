@@ -184,7 +184,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             : null;
 
         if ($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var)) {
-            $class_type = $stmt_var_type->forgetNarrowingsOfMixed();
+            $class_type = $stmt_var_type;
         } elseif (!$class_type) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
@@ -355,7 +355,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($result->invalid_method_call_types) {
+        if ($result->invalid_method_call_types && !$class_type->isMixedOnlyNarrowed()) {
             $invalid_class_type = $result->invalid_method_call_types[0];
 
             if ($result->has_valid_method_call_type || $result->has_mixed_method_call) {

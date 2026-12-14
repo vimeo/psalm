@@ -7849,6 +7849,23 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedReturnStatement'],
             ],
+            'mixedItemCheckedInIfIsOnlyMixedAfterAnIfThatLeaves' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): array {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (is_int($c["i"])) {
+                            return [];
+                        }
+
+                        return $c["i"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+            ],
             'mixedItemCheckedInANestedIfIsOnlyMixed' => [
                 'code' => '<?php
                     /** @param array<string, mixed> $c */
@@ -7983,6 +8000,12 @@ final class ConditionalTest extends TestCase
                         }
                         echo $c["property"]->name;
 
+                        if (is_string($c["nullsafe"])) {
+                            echo 1;
+                        }
+                        $c["nullsafe"]?->method();
+                        echo $c["nullsafe"]?->name;
+
                         if (is_string($c["list"])) {
                             echo 1;
                         }
@@ -8022,6 +8045,7 @@ final class ConditionalTest extends TestCase
                     'MixedClone',
                     'MixedReturnTypeCoercion',
                 ],
+                'php_version' => '8.0',
             ],
             'mixedItemReadAtAnOffsetInIfIsNotReportedAgain' => [
                 'code' => '<?php
@@ -10338,6 +10362,20 @@ final class ConditionalTest extends TestCase
                         return "";
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'mixedItemCheckedInIfThenNarrowedIsOfTheNarrowedType' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $c */
+                    function f(array $c): void {
+                        if (is_string($c["i"])) {
+                            echo 1;
+                        }
+
+                        if (is_string($c["i"])) {
+                            $c["i"]->method();
+                        }
+                    }',
+                'error_message' => 'InvalidMethodCall',
             ],
             'mixedItemAssignedInIf' => [
                 'code' => '<?php

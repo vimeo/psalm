@@ -176,7 +176,7 @@ final class InstancePropertyFetchAnalyzer
         // fetched on that object rather than being rejected as a non-object, as
         // MethodCallAnalyzer does for method-call receivers. Only top-level
         // variables resolve: one nested in a generic object stays live.
-        $stmt_var_type = TypeVariableResolver::resolveTopLevel($stmt_var_type->forgetNarrowingsOfMixed(), $codebase);
+        $stmt_var_type = TypeVariableResolver::resolveTopLevel($stmt_var_type, $codebase);
         $stmt_var_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_var_type);
 
         if ($stmt_var_type->isNull()) {
@@ -404,7 +404,7 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
         }
 
-        if ($invalid_fetch_types) {
+        if ($invalid_fetch_types && !$stmt_var_type->isMixedOnlyNarrowed()) {
             $lhs_type_part = $invalid_fetch_types[0];
 
             if ($has_valid_fetch_type) {

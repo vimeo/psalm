@@ -90,6 +90,11 @@ final class MutableUnion implements TypeNode
     public bool $possibly_missing_offset = false;
 
     /**
+     * Whether what this union holds beside mixed was only checked in some branches of a statement, not assigned
+     */
+    public bool $only_narrows_mixed = false;
+
+    /**
      * Whether the property that this type has been derived from has been initialized in a constructor
      */
     public bool $initialized = true;
@@ -216,6 +221,7 @@ final class MutableUnion implements TypeNode
         $this->literal_string_types = [];
         $this->typed_class_strings = [];
         $this->checked = false;
+        $this->only_narrows_mixed = false;
         $this->bustCache();
 
         $from_docblock = false;
@@ -262,6 +268,7 @@ final class MutableUnion implements TypeNode
     {
         $type_key = $type->getKey();
         $this->types[$type_key] = $type;
+        $this->only_narrows_mixed = false;
 
         if ($type instanceof TLiteralString) {
             $this->literal_string_types[$type_key] = $type;
@@ -470,6 +477,8 @@ final class MutableUnion implements TypeNode
         }
 
         if ($new_type) {
+            $this->only_narrows_mixed = false;
+
             foreach ($new_type->types as $key => $new_type_part) {
                 if (!isset($this->types[$key])
                     || ($new_type_part instanceof Scalar

@@ -233,7 +233,7 @@ final class ForeachAnalyzer
         if ($stmt_expr_type = $statements_analyzer->node_data->getType($stmt->expr)) {
             $iterator_type = TypeExpander::expandTemplateKeyOfAndValueOf(
                 $codebase,
-                TypeVariableResolver::resolveTopLevel($stmt_expr_type->forgetNarrowingsOfMixed(), $codebase),
+                TypeVariableResolver::resolveTopLevel($stmt_expr_type, $codebase),
             );
         } elseif ($var_id && $context->hasVariable($var_id)) {
             $iterator_type = $context->vars_in_scope[$var_id];
@@ -1954,7 +1954,7 @@ final class ForeachAnalyzer
             }
         }
 
-        if ($raw_object_types) {
+        if ($raw_object_types && !$iterator_type->isMixedOnlyNarrowed()) {
             if ($has_valid_iterator) {
                 IssueBuffer::maybeAdd(
                     new PossibleRawObjectIteration(
@@ -1974,7 +1974,7 @@ final class ForeachAnalyzer
             }
         }
 
-        if ($invalid_iterator_messages) {
+        if ($invalid_iterator_messages && !$iterator_type->isMixedOnlyNarrowed()) {
             $message = $invalid_iterator_messages[0];
 
             if ($has_valid_iterator) {
