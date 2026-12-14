@@ -3658,7 +3658,8 @@ final class ArrayAssignmentAnalyzer
 
         if (($child_stmt->dim instanceof PhpParser\Node\Expr\BinaryOp
                 || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryMinus
-                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus)
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                || $child_stmt->dim instanceof PhpParser\Node\Expr\Cast)
             && ($arithmetic_key = ExpressionIdentifier::getArithmeticOffsetKey($child_stmt->dim)) !== null
         ) {
             if ($child_stmt_dim_type->isSingleIntLiteral()) {
