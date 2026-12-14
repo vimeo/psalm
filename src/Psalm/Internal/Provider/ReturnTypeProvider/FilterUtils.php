@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
@@ -30,6 +31,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
@@ -37,8 +39,11 @@ use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -100,6 +105,11 @@ use const FILTER_VALIDATE_IP;
 use const FILTER_VALIDATE_MAC;
 use const FILTER_VALIDATE_REGEXP;
 use const FILTER_VALIDATE_URL;
+use const INPUT_COOKIE;
+use const INPUT_ENV;
+use const INPUT_GET;
+use const INPUT_POST;
+use const INPUT_SERVER;
 
 /**
  * @internal
@@ -118,6 +128,15 @@ final class FilterUtils
      * Psalm runs on may hold the value it had up to PHP 8.4.
      */
     public const FILTER_FLAG_GLOBAL_RANGE_SINCE_PHP_85 = 0x20000000;
+
+    /** The superglobals filter_input() and filter_input_array() read, by their type argument */
+    public const INPUT_GLOBALS = [
+        INPUT_GET => '$_GET',
+        INPUT_POST => '$_POST',
+        INPUT_COOKIE => '$_COOKIE',
+        INPUT_SERVER => '$_SERVER',
+        INPUT_ENV => '$_ENV',
+    ];
 
     /**
      * @psalm-mutation-free
@@ -756,6 +775,178 @@ final class FilterUtils
     }
 
     /**
+     * The input as the scalars the filters know: an array-key is an int or a string, a template is what its bound
+     * allows, and an object with __toString() is converted to a string, as an object that may have it may be
+     */
+    private static function getFilteredInputType(Union $input_type, Codebase $codebase): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TArrayKey) {
+                $atomic_types[] = new TInt($atomic_type->from_docblock);
+                $atomic_types[] = new TString($atomic_type->from_docblock);
+            } elseif ($atomic_type instanceof TTemplateParam) {
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    if ($extra_type instanceof TNamedObject && self::isStringable($extra_type, $codebase) === true) {
+                        $atomic_types[] = new TString($atomic_type->from_docblock);
+                        $changed = true;
+                        continue 2;
+                    }
+                }
+
+                foreach (self::getFilteredInputType($atomic_type->as, $codebase)->getAtomicTypes() as $bound_type) {
+                    $atomic_types[] = $bound_type;
+                }
+            } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TObject) {
+                $stringable = self::isStringable($atomic_type, $codebase);
+
+                if ($stringable === false) {
+                    $atomic_types[] = $atomic_type;
+                    continue;
+                }
+
+                $atomic_types[] = new TString($atomic_type->from_docblock);
+
+                if ($stringable === null) {
+                    $atomic_types[] = $atomic_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+                continue;
+            }
+
+            $changed = true;
+        }
+
+        return $changed
+            ? $input_type->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
+            : $input_type;
+    }
+
+    /**
+     * Whether the object has __toString(): true when it has, null when it may have (an object of another class, or a
+     * subclass), false when it can't have
+     */
+    private static function isStringable(TNamedObject|TObject $atomic_type, Codebase $codebase): ?bool
+    {
+        if (!$atomic_type instanceof TNamedObject) {
+            return $atomic_type instanceof TObjectWithProperties && isset($atomic_type->methods['__tostring'])
+                ? true
+                : null;
+        }
+
+        $may_be_stringable = false;
+
+        foreach ([$atomic_type, ...$atomic_type->extra_types] as $type) {
+            if (!$type instanceof TNamedObject) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($type->value)) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if ($codebase->methodExists(new MethodIdentifier($type->value, '__tostring'))) {
+                return true;
+            }
+
+            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->final;
+        }
+
+        return $may_be_stringable ? null : false;
+    }
+
+    /**
+     * What filter_var() returns for $input_type, null if that type isn't known
+     */
+    public static function getFilterVarReturnType(
+        int $filter_int_used,
+        int $flags_int_used,
+        ?TKeyedArray $options,
+        ?Union $input_type,
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $code_location,
+        Codebase $codebase,
+        string $function_id,
+    ): ?Union {
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+            $decimal,
+        ] = self::getOptions(
+            $filter_int_used,
+            $flags_int_used,
+            $options,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+        );
+
+        $throws_on_failure = self::throwsOnFailure($codebase, $flags_int_used);
+
+        [$fails_type] = self::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
+
+        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
+            if ($codebase->analysis_php_version_id >= 8_00_00) {
+                // throws
+                return Type::getNever();
+            }
+
+            // any "array" flags are ignored by this filter!
+            return $fails_type;
+        }
+
+        // only return now, as we still want to report errors above
+        if (!$input_type) {
+            return null;
+        }
+
+        $redundant_error_return_type = self::checkRedundantFlags(
+            $filter_int_used,
+            $flags_int_used,
+            $fails_type,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+        );
+        if ($redundant_error_return_type !== null) {
+            return $redundant_error_return_type;
+        }
+
+        return self::getReturnType(
+            $filter_int_used,
+            $flags_int_used,
+            $input_type,
+            $fails_type,
+            null,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+            $has_range,
+            $min_range,
+            $max_range,
+            $regexp,
+            false,
+            $decimal,
+        );
+    }
+
+    /**
      * can't split this because the switch is complex since there are too many possibilities
      *
      * @psalm-suppress ComplexMethod
@@ -785,6 +976,8 @@ final class FilterUtils
         if ($in_array_recursion && $input_type->isNever()) {
             return $input_type;
         }
+
+        $input_type = self::getFilteredInputType($input_type, $codebase);
 
         $from_array = [];
         // will only handle arrays correctly if either flag is set, otherwise always error
