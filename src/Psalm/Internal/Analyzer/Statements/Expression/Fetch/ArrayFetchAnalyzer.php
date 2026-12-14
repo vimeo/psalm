@@ -1069,12 +1069,11 @@ final class ArrayFetchAnalyzer
         }
 
         // an iterable is read and written as the array and the Traversable it may be, a callable as the string, the
-        // array and the object, an array-key, a numeric or a scalar as each kind of value it may be
-        $types = AtomicParts::splitKinds(
-            AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase),
-        );
+        // array and the object; an array-key, a numeric or a scalar is read as each kind of value it may be, but stays
+        // whole in the type
+        $types = AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
-        foreach ($types as $type_string => $type) {
+        foreach (AtomicParts::splitKinds($types) as $type_string => $type) {
             $original_type_real = $type;
             $original_type = $type;
 
