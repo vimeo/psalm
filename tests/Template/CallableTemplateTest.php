@@ -261,7 +261,7 @@ final class CallableTemplateTest extends TestCase
                     '$wrapped===' => 'list{list<1|2>, list<1|2>}',
                     '$mapped===' => 'list<int>',
                     '$c===' => 'Collection<`_1:1|2>',
-                    '$all===' => 'list<`_1:1|2>',
+                    '$all===' => 'list<1|2>',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
