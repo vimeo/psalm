@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -78,6 +79,7 @@ use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
@@ -285,6 +287,18 @@ class Reconciler
 
             foreach ($new_type_parts as $new_type_part_parts) {
                 foreach ($new_type_part_parts as $new_type_part_part) {
+                    if ($new_type_part_part instanceof IsIdentical
+                        && $new_type_part_part->comparand !== null
+                        && count($new_type_part_parts) === 1
+                        && ($contained_id = ExpressionIdentifier::getContainedId(
+                            $key,
+                            $new_type_part_part->comparand,
+                        )) !== null
+                    ) {
+                        $existing_types[$contained_id] = Type::getInt(false, Context::getLatestRemovalStamp());
+                        $changed_var_ids[$contained_id] = true;
+                    }
+
                     $asserts_offset_exists = $asserts_offset_exists
                         || (count($new_type_part_parts) === 1
                             && ($new_type_part_part instanceof IsIsset
@@ -820,6 +834,16 @@ class Reconciler
                         }
 
                         $parent_nodes = $narrowed_parent_nodes;
+                    }
+
+                    if ($before_adjustment
+                        && FunctionCallAnalyzer::isOnlyObjects($result_type)
+                        && !FunctionCallAnalyzer::isOnlyObjects($before_adjustment)
+                    ) {
+                        $parent_nodes = $statements_analyzer->taint_flow_graph->narrowParametersToObjects(
+                            $graph,
+                            $parent_nodes,
+                        );
                     }
                 }
 
@@ -1871,7 +1895,6 @@ class Reconciler
             || $after === null
             || !str_starts_with($property_var_id, $object_id . '->')
             || !preg_match('/\G(\w+)(?=$|->|\[)/', $property_var_id, $match, 0, strlen($object_id) + 2)
-            || !isset($match[1])
         ) {
             return false;
         }
@@ -2320,7 +2343,7 @@ class Reconciler
                     $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
                         || $existing_keys[$base_key]->possibly_missing_offset;
 
-                    $atomic_types = AtomicParts::splitIterables(
+                    $atomic_types = AtomicParts::splitIterablesAndCallables(
                         $existing_keys[$base_key]->getAtomicTypes(),
                         $codebase,
                     );
@@ -2335,7 +2358,10 @@ class Reconciler
                         if ($existing_key_type_part instanceof TTemplateParam) {
                             $atomic_types = array_merge(
                                 $atomic_types,
-                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
+                                AtomicParts::splitIterablesAndCallables(
+                                    $existing_key_type_part->as->getAtomicTypes(),
+                                    $codebase,
+                                ),
                             );
                             continue;
                         }
@@ -2401,6 +2427,14 @@ class Reconciler
                             return Type::getMixed($inside_loop);
                         } elseif ($existing_key_type_part instanceof TString) {
                             $new_base_type_candidate = Type::getString();
+                        } elseif ($existing_key_type_part instanceof TCallableObject
+                            && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
+                        ) {
+                            $has_object_array_access = true;
+
+                            unset($existing_keys[$new_base_key]);
+
+                            return null;
                         } elseif ($existing_key_type_part instanceof TNamedObject
                             && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
                         ) {
@@ -2447,16 +2481,25 @@ class Reconciler
 
                             // the offset is possibly undefined only if an assertion is about it: as the array of a
                             // nested offset, it is what a read of it gives, like the offset of a generic array
-                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(
-                                isset($new_assertions[$new_base_key]),
-                            );
+                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            $new_base_type_candidate = (isset($existing_keys[$lookup_key])
+                                ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
+                                    $existing_key_type_part,
+                                    $existing_keys[$lookup_key],
+                                    $possibly_undefined,
+                                )
+                                : null) ?? $existing_key_type_part->getValueTypeOfUnknownKey($possibly_undefined);
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
                             $reads_fallback = false;
-                            // a read of the first offset of a list<T> doesn't report it possibly undefined either
-                            $reads_first_list_offset_as_fallback = !isset($new_assertions[$new_base_key])
+                            // a read of the first offset of a list<T> doesn't report it possibly undefined either,
+                            // and only an assertion about whether the offset is set asks if it is
+                            $reads_first_list_offset_as_fallback = !(
+                                    isset($new_assertions[$new_base_key])
+                                    && ($has_isset || $has_inverted_isset || $has_inverted_key_exists || $has_empty)
+                                )
                                 && !$codebase->config->ensure_array_int_offsets_exist
                                 && AtomicTypeComparator::isLegacyTListLike($existing_key_type_part);
 
@@ -4331,5 +4374,29 @@ class Reconciler
     public static function clearCache(): void
     {
         self::$broken_paths = [];
+    }
+
+    /**
+     * Whether the code is the one of a trait, or of an ancestor whose constructor is followed for a child
+     */
+    protected static function isAnalysedForAnotherClass(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+    ): bool {
+        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer) {
+            return true;
+        }
+
+        $code_class = $statements_analyzer->getFQCLN();
+
+        foreach ($this_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && ($code_class === null || strtolower($atomic_type->value) !== strtolower($code_class))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
