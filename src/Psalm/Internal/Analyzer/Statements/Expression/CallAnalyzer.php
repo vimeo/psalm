@@ -117,6 +117,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-import-type CapabilitySet from Capabilities
  */
 abstract class CallAnalyzer
 {
@@ -371,14 +372,16 @@ abstract class CallAnalyzer
      * passes them to (see ParamPropertyMutationResolver)
      *
      * @param list<PhpParser\Node\Arg> $args
+     * @param CapabilitySet|null $capabilities those of $function_storage if null
      */
     public static function forgetArgumentPropertiesWrittenByCallee(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         FunctionLikeStorage $function_storage,
         array $args,
+        ?int $capabilities = null,
     ): void {
-        if (($function_storage->capabilities & Capabilities::WRITE_PROPS) !== 0) {
+        if ((($capabilities ?? $function_storage->capabilities) & Capabilities::WRITE_PROPS) !== 0) {
             foreach ($args as $arg) {
                 $arg_var_id = ExpressionIdentifier::getExtendedVarId(
                     $arg->value,

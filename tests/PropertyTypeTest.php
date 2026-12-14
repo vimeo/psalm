@@ -2408,6 +2408,16 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyExistsGuardsTheReadOfAnUndeclaredPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->zz);
+                        }
+                    }',
+            ],
             'propertyExistsGuardsTheAssignmentAfterATryWhoseCatchLeaves' => [
                 'code' => '<?php
                     final class B {
@@ -2552,6 +2562,45 @@ final class PropertyTypeTest extends TestCase
                      */
                     function f(object $o) {
                         return property_exists($o, "zz") ? $o->zz : null;
+                    }',
+            ],
+            'propertyExistsGuardsTheReadOnceTheObjectIsPassedToABuiltinThatWritesNoProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ForbiddenCode */
+                            var_dump($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function g(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ImplicitToStringCast */
+                            $path = realpath($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $path, $b->zz;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function nothing(B $_b): int {
+                        return 1;
+                    }
+
+                    function h(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            forward_static_call("nothing", $b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
                     }',
             ],
             'propertyExistsGuardsTheAssignmentsOfAnUndeclaredPropertyInAClassWithAMagicSetter' => [
@@ -11671,6 +11720,47 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
             ],
+            'issetDoesNotGuardTheAssignmentOnceABuiltinCallsAFunctionThatUnsetsThePropertyOfTheObject' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function forget(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        unset($b->zz);
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            call_user_func("forget", $b);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceArrayReducePassesTheObjectToAClosureThatUnsetsTheProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            array_reduce(
+                                [1],
+                                function (B $c, int $_i): B {
+                                    /** @psalm-suppress UndefinedPropertyFetch */
+                                    unset($c->zz);
+                                    return $c;
+                                },
+                                $b,
+                            );
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - Instance property B::$zz is not defined',
+            ],
             'issetDoesNotGuardTheAssignmentOnceAPropertyOfAnyNameIsUnset' => [
                 'code' => '<?php
                     class B {
@@ -11749,6 +11839,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnotherPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->yy);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAPropertyOfAnotherInterfaceObject' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i, I $j): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($j->zz);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnInterfacePropertyOutsideTheCheckedBranch' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo 1;
+                        }
+
+                        echo gettype($i->zz);
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Interfaces cannot have properties',
             ],
             'propertyExistsDoesNotGuardTheReadOfAPropertyOfAMixedValue' => [
                 'code' => '<?php

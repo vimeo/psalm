@@ -1006,6 +1006,177 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => ['UnusedProperty'],
                 'php_version' => '8.0',
             ],
+            'objectBuiltEmptyThenFilled' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param array<T> $items */
+                        public function __construct(array $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->items[0]; }
+
+                        /** @return array<T> */
+                        public function all(): array { return $this->items; }
+
+                        /** @return array<T|null> */
+                        public function allOrNull(): array { return $this->items; }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void { array_map($callback, $this->items); }
+                    }
+
+                    $default = new Bag();
+                    $still_empty = $default->first();
+                    $default->push("hello");
+                    $first = $default->first();
+                    $get = $default->get();
+                    $all = $default->all();
+                    $all_or_null = $default->allOrNull();
+                    echo $first === null ? "empty" : strlen($first);
+
+                    $given = new Bag([]);
+                    $given->push("hello");
+                    $first_of_given = $given->first();
+                    $given->each(static function (string $item): void { echo $item; });',
+                'assertions' => [
+                    '$still_empty' => 'null',
+                    '$first===' => '\'hello\'|null',
+                    '$get===' => '\'hello\'',
+                    '$all' => 'array<array-key, string>',
+                    '$all_or_null' => 'array<array-key, null|string>',
+                    '$first_of_given===' => '\'hello\'|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectBuiltEmptyFromAnIterableThenFilled' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param iterable<T> $items */
+                        public function __construct(iterable $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    $bag = new Bag();
+                    foreach ([1, 2] as $number) {
+                        $bag->push($number);
+                    }
+                    $first = $bag->first();',
+                'assertions' => [
+                    '$first===' => '1|2|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsBuiltEmptyFilledOnOneBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param array<T> $items */
+                        public function __construct(array $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+
+                        /** @return T */
+                        public function get(): mixed { return $this->items[0]; }
+                    }
+
+                    $filled = new Bag();
+                    $filled->push("hello");
+                    $empty = new Bag();
+                    if (rand(0, 1)) {
+                        $either = $empty;
+                    } else {
+                        $either = $filled;
+                    }
+                    $get = $either->get();
+                    $either->push(5);
+                    $first = $either->first();
+                    $first_of_empty = $empty->first();',
+                'assertions' => [
+                    '$get===' => '\'hello\'',
+                    '$first===' => '\'hello\'|5|null',
+                    '$first_of_empty===' => '5|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'objectsBuiltEmptyMergedIntoEachOther' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @var array<T> */
+                        private array $items = [];
+
+                        /** @param array<T> $items */
+                        public function __construct(array $items = []) {
+                            foreach ($items as $item) {
+                                $this->items[] = $item;
+                            }
+                        }
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @param Bag<T> $other */
+                        public function merge(Bag $other): void { $this->items = [...$this->items, ...$other->items]; }
+
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                    }
+
+                    $left = new Bag();
+                    $right = new Bag();
+                    $left->merge($right);
+                    $right->merge($left);
+                    $first_of_empty = $left->first();
+                    $right->push(5);
+                    $first = $right->first();',
+                'assertions' => [
+                    '$first_of_empty===' => 'null',
+                    '$first===' => '5|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'possiblyEmptyArray' => [
                 'code' => '<?php
                     /**
@@ -4860,6 +5031,50 @@ final class TypeVariableTest extends TestCase
                     }',
                 'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:8:34 - Type array{1: 2} should be a subtype of array<int',
+            ],
+            'writeThenArgumentRequirementOfAnObjectBuiltEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+                    }
+
+                    /** @param Bag<int> $bag */
+                    function takes(Bag $bag): void {}
+
+                    $bag = new Bag();
+                    $bag->push("hello");
+                    takes($bag);',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:16:27 - Type \'hello\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'writeThenNarrowerCallbackOfAnObjectBuiltEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Bag {
+                        /** @param array<T> $items */
+                        public function __construct(private array $items = []) {}
+
+                        /** @param T $item */
+                        public function push(mixed $item): void { $this->items[] = $item; }
+
+                        /** @param callable(T): void $callback */
+                        public function each(callable $callback): void { array_map($callback, $this->items); }
+                    }
+
+                    $bag = new Bag();
+                    $bag->push("hello");
+                    $bag->each(static function (int $item): void { echo $item; });',
+                'error_message' => 'IncompatibleTypeParameters - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:16:32 - Type \'hello\' should be a subtype of int',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'unionAlternativesAllViolated' => [
                 // what every alternative of the declared union requires is

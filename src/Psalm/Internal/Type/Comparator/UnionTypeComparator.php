@@ -8,8 +8,10 @@ use Psalm\Codebase;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
+use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -1572,7 +1574,8 @@ final class UnionTypeComparator
 
     /**
      * Whether a value of the atomic type is of the type a conditional checks, as the conditional resolves it: an object
-     * only castable to a string is not of a string condition, and an int is never of a float one
+     * only castable to a string is not of a string condition, an int is never of a float one, and a type that may be
+     * falsy is not of a `non-empty-mixed` one
      */
     public static function isOfConditionalType(
         Codebase $codebase,
@@ -1581,10 +1584,31 @@ final class UnionTypeComparator
         ?TypeComparisonResult $comparison_result = null,
     ): bool {
         $comparison_result ??= new TypeComparisonResult();
+        $candidate_type = new Union([$candidate]);
+
+        if (!$candidate->isTruthy()
+            && ($conditional_type->getAtomicTypes()['mixed'] ?? null) instanceof TNonEmptyMixed
+        ) {
+            $other_types = $conditional_type->getBuilder();
+            $other_types->removeType('mixed');
+
+            if ($other_types->isUnionEmpty()) {
+                return false;
+            }
+
+            $conditional_type = $other_types->freeze();
+
+            // only the falsy values have to be of the other types, e.g. a bool is of `non-empty-mixed|false`
+            $candidate_type = SimpleNegatedAssertionReconciler::reconcile(
+                $codebase,
+                new Falsy(),
+                $candidate instanceof TTemplateParam ? $candidate->as : $candidate_type,
+            ) ?? $candidate_type;
+        }
 
         return self::isContainedBy(
             $codebase,
-            new Union([$candidate]),
+            $candidate_type,
             $conditional_type,
             false,
             false,

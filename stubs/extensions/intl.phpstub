@@ -39,7 +39,6 @@ class NumberFormatter
     public const DURATION = 7;
     public const PATTERN_RULEBASED = 9;
     public const IGNORE = 0;
-    /** @php-from 7.4.1 */
     public const CURRENCY_ACCOUNTING = 12;
     public const DEFAULT_STYLE = 1;
     public const ROUND_CEILING = 0;
