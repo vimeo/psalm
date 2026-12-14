@@ -2609,17 +2609,34 @@ final class ReturnTypeTest extends TestCase
                             return $this->getRange();
                         }
 
-                        public function &viaNullsafe(?Query $query): array {
-                            return $query?->getRange();
-                        }
-
                         public function &viaFunction(): array {
                             return free();
                         }
                     }
                     PHP,
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyNullReference', 'NullableReturnStatement', 'InvalidNullableReturnType'],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceOfAnItemOfAVariableRoot' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param array<string, int> $arr
+                     */
+                    function &item(array &$arr, string $k): int {
+                        return $arr[$k];
+                    }
+
+                    /**
+                     * @param array<string, array<string, int>> $arr
+                     */
+                    function &nestedItem(array &$arr, string $k): int {
+                        return $arr[$k]['x'];
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
             'returnedReferenceAssignmentExpressionHasType' => [
@@ -4733,6 +4750,44 @@ final class ReturnTypeTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'NonVariableReferenceReturn',
+            ],
+            'returnByReferenceCallThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        private array $range = ['start' => 1];
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &viaNullsafe(?Query $query): ?array {
+                        return $query?->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceItemThroughANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Holder {
+                        /** @var array<string, int> */
+                        public array $items = [];
+
+                        public function &viaNullsafe(?Holder $holder): ?int {
+                            return $holder?->items['x'];
+                        }
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:16',
+                'error_levels' => [],
+                'php_version' => '8.3',
             ],
             'returnByReferenceNonVariableInFunction' => [
                 'code' => <<<'PHP'
