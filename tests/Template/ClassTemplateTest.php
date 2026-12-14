@@ -51,6 +51,42 @@ final class ClassTemplateTest extends TestCase
         );
     }
 
+    public function testPossiblyNullReturnedForATemplateBoundedByObjectIsReportedLikeForAClass(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T of object */
+                final class Registry {
+                    /** @param array<string, T> $services */
+                    public function __construct(private array $services) {}
+
+                    /** @return T */
+                    public function get(string $name) {
+                        return $this->services[$name] ?? null;
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                ['NullableReturnStatement', 9],
+                ['InvalidNullableReturnType', 7],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->type, $issue->line_from],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testImportAliasNamedLikeClassTemplateInDocblockMethodParamDefault(): void
     {
         Config::getInstance()->add_param_default_to_docblock_type = true;
@@ -3649,10 +3685,10 @@ final class ClassTemplateTest extends TestCase
                     }
 
                     $labelled = (new Box(1))->label();
-                    $mapped = (new Box(1))->map(fn(int $i): string => str_repeat("a", $i));',
+                    $mapped = (new Box(rand(1, 9)))->map(fn(int $i): string => str_repeat("a", $i));',
                 'assertions' => [
                     '$labelled===' => 'Box<string>',
-                    '$mapped===' => 'Box<non-empty-string>',
+                    '$mapped===' => 'Box<`_2:non-empty-string>',
                 ],
                 'ignored_issues' => ['InvalidClass'],
                 'php_version' => '8.0',
@@ -6006,25 +6042,45 @@ final class ClassTemplateTest extends TestCase
 
                     takesInts(new SomeCollection([1, 2, 3]));',
             ],
-            'nullReturnAgainstTemplatedTypeSilent' => [
+            'nullReturnedForATemplateThatTakesNull' => [
                 'code' => '<?php
-                    /** @template T as array|object|string */
-                    class Cache9 {
-                        /** @var T|null */
-                        private $item = null;
-
+                    /**
+                     * @template T
+                     * @template TNullable of ?stdClass
+                     * @template TNested of T
+                     * @template TNestedNullable of TNullable
+                     */
+                    final class Cache {
                         /** @return T */
-                        public function getItem(bool $flag): array|object|string|null
-                        {
-                            if ($flag) {
-                                return null;
-                            }
-                            return $this->item;
+                        public function unbounded() {
+                            return null;
+                        }
+
+                        /** @return TNullable */
+                        public function nullable() {
+                            return null;
+                        }
+
+                        /** @return TNested */
+                        public function nested() {
+                            return null;
+                        }
+
+                        /** @return TNestedNullable */
+                        public function nestedNullable() {
+                            return null;
+                        }
+
+                        /** @return stdClass|T */
+                        public function inAUnion() {
+                            return null;
+                        }
+
+                        /** @return T&TNested */
+                        public function intersected() {
+                            return null;
                         }
                     }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'partialGenericTypeFillsTemplateDefaults' => [
                 'code' => '<?php
@@ -6260,6 +6316,19 @@ final class ClassTemplateTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'templateBoundedByItselfWithADefault' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @template T of Comparable<T> = Version */
+                    abstract class Repository {}
+
+                    function f(Repository $repository): void {}',
             ],
             'classTemplateDefaultUsingKeyOfAnEarlierTemplate' => [
                 'code' => '<?php
@@ -8450,6 +8519,42 @@ final class ClassTemplateTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:20:34 - Argument 1 of type expects string, but callable[impure](State):(T:AlmostFooMap as mixed)&Foo provided',
             ],
+            'nullReturnedForATemplateWithANullableNativeReturnType' => [
+                'code' => '<?php
+                    /** @template T as array|object|string */
+                    class Cache9 {
+                        /** @var T|null */
+                        private $item = null;
+
+                        /** @return T */
+                        public function getItem(bool $flag): array|object|string|null
+                        {
+                            if ($flag) {
+                                return null;
+                            }
+                            return $this->item;
+                        }
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:40',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundedByObjectNotReturnedOnEveryPath' => [
+                'code' => '<?php
+                    /** @template T of object */
+                    final class Registry {
+                        /** @var T|null */
+                        private $service = null;
+
+                        /** @return T */
+                        public function get() {
+                            if ($this->service !== null) {
+                                return $this->service;
+                            }
+                        }
+                    }',
+                'error_message' => 'InvalidNullableReturnType',
+            ],
             'templateWithNoReturn' => [
                 'code' => '<?php
                     /**
@@ -9248,6 +9353,21 @@ final class ClassTemplateTest extends TestCase
                      */
                     abstract class Bad {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:24 - The default string of template T is not within its bound int',
+            ],
+            'classTemplateDefaultOutsideItsOwnBound' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Version implements Comparable {}
+
+                    /** @implements Comparable<Version> */
+                    final class Other implements Comparable {}
+
+                    /** @template T of Comparable<T> = Other */
+                    abstract class Repository {}',
+                'error_message' => 'The default Other of template T is not within its bound Comparable<Other',
             ],
             'classTemplateDefaultUsingLaterTemplate' => [
                 'code' => '<?php
