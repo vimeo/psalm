@@ -1018,7 +1018,7 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TTemplateParam && $this->as->isAlwaysTruthy()) {
-            return true;
+            return !$this->isObjectThatMayBeFalsy();
         }
 
         // `T&Foo` and `iterable&Countable` are objects
@@ -1036,9 +1036,10 @@ abstract class Atomic implements TypeNode, Stringable
     /**
      * Whether the type is, or is intersected with, one of the classes whose objects may be cast to false
      *
+     * @internal
      * @psalm-mutation-free
      */
-    private function isObjectThatMayBeFalsy(): bool
+    public function isObjectThatMayBeFalsy(): bool
     {
         if ($this instanceof TNamedObject
             && ($this->value === 'SimpleXMLElement'
