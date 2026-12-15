@@ -1131,6 +1131,40 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadReturningAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        final class Clock {
+                            /**
+                             * @psalm-overload (int $value): \DateTime
+                             * @psalm-overload (string $value): DateTime
+                             */
+                            public function at(int|string $value): \DateTime|DateTime {
+                                if (is_int($value)) {
+                                    return (new \DateTime())->setTimestamp($value);
+                                }
+
+                                return new DateTime();
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->at(1700000000);
+                        $imported = $clock->at("now");
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentsOfACallWithSeveralTargetsAreEvaluatedOnce' => [
                 'code' => '<?php
                     final class A {
@@ -1162,6 +1196,41 @@ final class MethodCallTest extends TestCase
                 'assertions' => [
                     '$i===' => '1',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+
+            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+                        $foo?->cancel($id);
+
+                        $name = $foo?->name;
+                        $foo?->cancel($name);
+
+                        if ($foo !== null) {
+                            echo strlen($id);
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1440,40 +1509,6 @@ final class MethodCallTest extends TestCase
                     function some(A|C $t, int|string $x): void {
                         if ($t->check($x)) {
                             /** @psalm-check-type-exact $x = int|string */;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
-                'code' => '<?php
-                    final class Foo {
-                        public ?Foo $next = null;
-                        public string $name = "n";
-
-                        public function start(): string {
-                            return "test";
-                        }
-
-                        public function maybe(): ?string {
-                            return null;
-                        }
-
-                        public function cancel(string $id): void {
-                            echo $id;
-                        }
-                    }
-
-                    function f(?Foo $foo): void {
-                        $id = $foo?->start();
-                        $foo?->cancel($id);
-
-                        $name = $foo?->name;
-                        $foo?->cancel($name);
-
-                        if ($foo !== null) {
-                            echo strlen($id);
                         }
                     }',
                 'assertions' => [],
@@ -5551,6 +5586,51 @@ final class MethodCallTest extends TestCase
                     '$t===' => 'Translatable',
                 ],
             ],
+            'staticOfPureMethodIsTheReceiverThatExtendsTheDeclaringInterface' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+                    abstract class Base implements Factory {}
+                    abstract class Child extends Base {}
+
+                    /** @var Widget $widget */
+                    $from_object = $widget::make();
+                    $from_instance_call = $widget->make();
+                    /** @var class-string<Widget> $class */
+                    $from_class_string = $class::make();
+                    /** @var Child $child */
+                    $from_subclass = $child::make();',
+                'assertions' => [
+                    '$from_object===' => 'Widget',
+                    '$from_instance_call===' => 'Widget',
+                    '$from_class_string===' => 'Widget',
+                    '$from_subclass===' => 'Child',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallThroughAnEnumCaseIsTheEnum' => [
+                'code' => '<?php
+                    enum State {
+                        case Off;
+                        case On;
+
+                        public static function turnOn(): static {
+                            return self::On;
+                        }
+                    }
+
+                    $state = State::Off;
+                    $made = $state::turnOn();',
+                'assertions' => [
+                    '$made===' => 'State',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticOfCallOnObjectIsTheReceiverClassInCovariantPositions' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -7042,6 +7122,26 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfPureMethodIsTheTemplateBoundByAnInterfaceThatExtendsTheDeclaringOne' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+
+                    /**
+                     * @template T of Widget
+                     * @param T $widget
+                     */
+                    function build(Widget $widget): void {
+                        $made = $widget::make();
+                        /** @psalm-trace $made */;
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:50 - $made: T:fn-build as Widget',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
