@@ -763,12 +763,13 @@ final class ArgumentAnalyzer
             return $array->getGenericValueType();
         }
 
-        if ($codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])) {
-            return $array->properties[$function_param->name];
-        }
+        $property = $codebase->analysis_php_version_id >= 8_00_00 && isset($array->properties[$function_param->name])
+            ? $array->properties[$function_param->name]
+            : ($array->is_list ? $array->properties[$unpacked_argument_offset] ?? null : null);
 
-        if ($array->is_list && isset($array->properties[$unpacked_argument_offset])) {
-            return $array->properties[$unpacked_argument_offset];
+        if ($property !== null) {
+            // an array that may hold more than its known keys is of any length, as array<int, T> is
+            return $array->fallback_params !== null ? $property->setPossiblyUndefined(false) : $property;
         }
 
         if ($array->fallback_params) {
@@ -1025,7 +1026,7 @@ final class ArgumentAnalyzer
                 $is_param_itself
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
-                        ?? $template_type->as,
+                        ?? self::getBound($template_result, $template_type),
             );
             $fallback_bound->from_constraint_fallback = true;
             $fallback_bound->from_template_free_argument
@@ -1035,6 +1036,25 @@ final class ArgumentAnalyzer
                 $fallback_bound,
             ];
         }
+    }
+
+    /**
+     * The bound of a template, with every class of a bound a class-string<T> named
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getBound(TemplateResult $template_result, TTemplateParam $template_type): Union
+    {
+        $kept_class = $template_type->as->isSingleAtomic() ? $template_type->as->getSingleAtomic() : null;
+
+        if (!$kept_class instanceof TNamedObject) {
+            return $template_type->as;
+        }
+
+        return TemplateStandinTypeReplacer::getClassesOfBound(
+            $template_result->template_types[$template_type->param_name][$template_type->defining_class] ?? null,
+            $kept_class,
+        ) ?? $template_type->as;
     }
 
     /**
@@ -3295,14 +3315,23 @@ final class ArgumentAnalyzer
      */
     public static function mayTakeObjectsAndOthers(FunctionLikeParameter $param): bool
     {
-        return $param->type === null
-            || (!$param->type->holdsNoObject() && array_any(
-                $param->type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
-                    && !$atomic instanceof TObject
-                    && !$atomic instanceof TNull
-                    && !$atomic instanceof TBool,
-            ));
+        return $param->type === null || self::mayBeObjectOrOther($param->type);
+    }
+
+    /**
+     * Whether a value of type $type may be an object, and may also be another value that can be tainted
+     *
+     * @psalm-pure
+     */
+    public static function mayBeObjectOrOther(Union $type): bool
+    {
+        return !$type->holdsNoObject() && array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
+                && !$atomic instanceof TObject
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TBool,
+        );
     }
 
     /**
