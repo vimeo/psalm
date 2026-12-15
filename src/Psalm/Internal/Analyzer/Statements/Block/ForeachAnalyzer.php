@@ -322,6 +322,8 @@ final class ForeachAnalyzer
             unset($foreach_context->references_possibly_from_confusing_scope['$' . $stmt->valueVar->name]);
 
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $foreach_context, '$' . $stmt->valueVar->name);
+            // the item may be a reference to any of them
+            $foreach_context->forgetReleasedReferencesOf('$' . $stmt->valueVar->name);
         }
 
         self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);

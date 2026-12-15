@@ -163,7 +163,7 @@ final class CallableTypeComparator
             && (count($container_type_part->params) > count($input_type_part->params)
                 || end($container_type_part->params)->is_variadic)
             && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
-            && InternalCallMapHandler::inCallMap($input_type_part->callable_id)
+            && self::shouldCheckBuiltinArity($codebase, $input_type_part->callable_id)
         ) {
             return false;
         }
@@ -276,6 +276,30 @@ final class CallableTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function shouldCheckBuiltinArity(Codebase $codebase, string $callable_id): bool
+    {
+        if (!InternalCallMapHandler::inCallMap($callable_id)) {
+            return false;
+        }
+
+        if (!str_contains($callable_id, '::')) {
+            return true;
+        }
+
+        // An instance method may dispatch to a user implementation of the declared method.
+        $method = MethodIdentifier::fromMethodIdReference($callable_id);
+        if (!$codebase->classlike_storage_provider->has($method->fq_class_name)) {
+            return false;
+        }
+
+        $class = $codebase->classlike_storage_provider->get($method->fq_class_name);
+        $storage = $class->methods[$method->method_name] ?? null;
+        return $class->final || ($storage !== null && ($storage->final || $storage->is_static));
     }
 
     /**
