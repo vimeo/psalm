@@ -16178,6 +16178,15 @@ final class TaintTest extends TestCase
                     call_user_func_array([$printer, "show"], [(string) $_GET["x"]]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedVariableACallableMayLeaveAsItWasAfterCallUserFuncArrayPassesItByReference' => [
+                'code' => '<?php
+                    function show(callable $cb): void {
+                        $s = (string) $_GET["s"];
+                        call_user_func_array($cb, [&$s]);
+                        echo $s;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedArgumentOfACallableArray' => [
                 'code' => '<?php
                     final class Printer {
