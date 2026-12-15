@@ -38,6 +38,7 @@
  - [DuplicateMethod](issues/DuplicateMethod.md)
  - [DuplicateParam](issues/DuplicateParam.md)
  - [DuplicateProperty](issues/DuplicateProperty.md)
+ - [DynamicPropertyAssignment](issues/DynamicPropertyAssignment.md)
  - [EmptyArrayAccess](issues/EmptyArrayAccess.md)
  - [ExtensionRequirementViolation](issues/ExtensionRequirementViolation.md)
  - [FalsableReturnStatement](issues/FalsableReturnStatement.md)

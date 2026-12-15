@@ -118,6 +118,7 @@ These issues have very low false-positive rates and indicate definite problems. 
 
 At the default level (2), these are reported as info. Set `errorLevel="1"` to treat them as errors.
 
+ - [DynamicPropertyAssignment](issues/DynamicPropertyAssignment.md)
  - [ImmutableDependency](issues/ImmutableDependency.md)
  - [IncompatibleTypeParameters](issues/IncompatibleTypeParameters.md)
  - [IntMaskComparison](issues/IntMaskComparison.md)

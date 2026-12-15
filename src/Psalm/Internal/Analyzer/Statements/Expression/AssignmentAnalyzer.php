@@ -4067,6 +4067,11 @@ final class AssignmentAnalyzer
                     $assign_value_type,
                     $context,
                 );
+            } elseif (!$assign_var->name instanceof PhpParser\Node\Identifier) {
+                InstancePropertyAssignmentAnalyzer::checkAssignmentUnderUnknownName(
+                    $statements_analyzer,
+                    $assign_var,
+                );
             }
 
             if (!$assign_var->name instanceof PhpParser\Node\Identifier

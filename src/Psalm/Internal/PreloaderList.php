@@ -1331,6 +1331,7 @@ final class PreloaderList {
         \Psalm\Issue\DuplicateMethod::class,
         \Psalm\Issue\DuplicateParam::class,
         \Psalm\Issue\DuplicateProperty::class,
+        \Psalm\Issue\DynamicPropertyAssignment::class,
         \Psalm\Issue\EmptyArrayAccess::class,
         \Psalm\Issue\ExtensionRequirementViolation::class,
         \Psalm\Issue\FalsableReturnStatement::class,
