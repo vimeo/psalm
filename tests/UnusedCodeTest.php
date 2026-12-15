@@ -1496,6 +1496,25 @@ final class UnusedCodeTest extends TestCase
                     iterator_to_array(load());',
                 'ignored_issues' => [],
             ],
+            'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
+                'code' => '<?php
+                    function write(): void {
+                        /** @var int $x */
+                        global $x;
+                        $x = 2;
+                    }
+
+                    function read(): void {
+                        /** @var int $x */
+                        global $x;
+                        write();
+                        write();
+                        echo $x;
+                    }
+
+                    read();',
+                'ignored_issues' => [],
+            ],
             'resultOfARecursiveCallUsedOutsideOfTheReturnValue' => [
                 'code' => '<?php
                     final class Factorials {
@@ -4294,6 +4313,23 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'globalBoundBeforeACallThatWritesItIsUnusedWithoutAReadAfterTheCall' => [
+                'code' => '<?php
+                    function write(): void {
+                        /** @var int $x */
+                        global $x;
+                        $x = 2;
+                    }
+
+                    function read(): void {
+                        /** @var int $x */
+                        global $x;
+                        write();
+                    }
+
+                    read();',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
             'unusedPrivateConstructorWithABody' => [ // #10075
                 'code' => '<?php
                     final class Events {
