@@ -632,9 +632,11 @@ final class MethodCallPurityAnalyzer
         ?TemplateResult $template_result,
     ): bool {
         // a method without a docblock return type returns what the method documenting it declares
-        if (!$storage->has_docblock_return_type) {
-            $documenting_method_id = $codebase->classlike_storage_provider->get($method_id->fq_class_name)
-                ->documenting_method_ids[$method_id->method_name] ?? null;
+        if (!$storage->has_docblock_return_type
+            && ($appearing_method_id = $codebase->methods->getAppearingMethodId($method_id)) !== null
+        ) {
+            $documenting_method_id = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                ->documenting_method_ids[$appearing_method_id->method_name] ?? null;
 
             if ($documenting_method_id !== null) {
                 $storage = $codebase->methods->getStorage($documenting_method_id);
