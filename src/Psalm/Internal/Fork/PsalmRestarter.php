@@ -7,6 +7,7 @@ namespace Psalm\Internal\Fork;
 use Composer\XdebugHandler\XdebugHandler;
 use Override;
 
+use function addcslashes;
 use function array_merge;
 use function array_splice;
 use function assert;
@@ -24,6 +25,7 @@ use function is_int;
 use function is_writable;
 use function max;
 use function mkdir;
+use function preg_quote;
 use function preg_replace;
 use function putenv;
 use function strlen;
@@ -31,6 +33,7 @@ use function strtolower;
 use function trim;
 use function uniqid;
 
+use const PHP_EOL;
 use const PHP_OS_FAMILY;
 
 /**
@@ -97,6 +100,11 @@ final class PsalmRestarter extends XdebugHandler
     private array $disabled_extensions = [];
 
     /**
+     * @var array<string, ?string>
+     */
+    private array $ini_settings_to_restore = [];
+
+    /**
      * @psalm-external-mutation-free
      */
     public function disableExtension(string $disabled_extension): void
@@ -111,6 +119,17 @@ final class PsalmRestarter extends XdebugHandler
     public function disableExtensions(array $disable_extensions): void
     {
         $this->disabled_extensions = array_merge($this->disabled_extensions, $disable_extensions);
+    }
+
+    /**
+     * The restarted process runs the autoloaders again, so it has to start with the ini settings they found
+     *
+     * @param array<string, ?string> $ini_settings
+     * @psalm-external-mutation-free
+     */
+    public function restoreIniSettings(array $ini_settings): void
+    {
+        $this->ini_settings_to_restore = $ini_settings;
     }
 
     /**
@@ -188,12 +207,24 @@ final class PsalmRestarter extends XdebugHandler
     #[Override]
     protected function restart($command): void
     {
-        if ($this->required && $this->tmpIni) {
-            $regex = '/^\s*((?:zend_)?extension\s*=.*(' . implode('|', $this->disabled_extensions) . ').*)$/mi';
+        if ($this->tmpIni) {
             $content = file_get_contents($this->tmpIni);
             assert($content !== false);
 
-            $content = (string) preg_replace($regex, ';$1', $content);
+            if ($this->required) {
+                $regex = '/^\s*((?:zend_)?extension\s*=.*(' . implode('|', $this->disabled_extensions) . ').*)$/mi';
+                $content = (string) preg_replace($regex, ';$1', $content);
+            }
+
+            // the temporary ini ends with the settings changed at runtime, so these come after them
+            foreach ($this->ini_settings_to_restore as $name => $value) {
+                if ($value === null) {
+                    // an ini file can't leave a setting without a value, so only the runtime change set it
+                    $content = (string) preg_replace('/^' . preg_quote($name, '/') . '=.*$/m', ';$0', $content);
+                } else {
+                    $content .= $name . '="' . addcslashes($value, '\\"') . '"' . PHP_EOL;
+                }
+            }
 
             file_put_contents($this->tmpIni, $content);
         }

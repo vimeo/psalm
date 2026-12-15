@@ -806,7 +806,10 @@ abstract class Atomic implements TypeNode, Stringable
     }
 
     /**
-     * @return list<string>
+     * @return list<'as'|'as_type'|'as_unknown_type'|'callable'|'classlike_type'|'conditional_type'|'disjoint_shapes'
+     *     |'disjoint_shapes_beside_empty'|'else_type'|'extra_types'|'fallback_params'|'if_type'|'offset'|'params'
+     *     |'properties'|'purity'|'return_type'|'subject_type'|'templates'|'type'|'type_params'|'types'|'value'
+     *     |'value_param'|'values'>
      * @psalm-pure
      */
     protected function getChildNodeKeys(): array
@@ -1018,7 +1021,8 @@ abstract class Atomic implements TypeNode, Stringable
         }
 
         if ($this instanceof TTemplateParam && $this->as->isAlwaysTruthy()) {
-            return true;
+            // An always-truthy mixed bound is non-empty-mixed, which explicitly excludes falsy objects.
+            return $this->as->isMixed() || !$this->isObjectThatMayBeFalsy();
         }
 
         // `T&Foo` and `iterable&Countable` are objects
@@ -1036,9 +1040,10 @@ abstract class Atomic implements TypeNode, Stringable
     /**
      * Whether the type is, or is intersected with, one of the classes whose objects may be cast to false
      *
+     * @internal
      * @psalm-mutation-free
      */
-    private function isObjectThatMayBeFalsy(): bool
+    public function isObjectThatMayBeFalsy(): bool
     {
         if ($this instanceof TNamedObject
             && ($this->value === 'SimpleXMLElement'
