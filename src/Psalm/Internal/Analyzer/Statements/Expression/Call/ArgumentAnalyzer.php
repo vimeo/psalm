@@ -854,7 +854,7 @@ final class ArgumentAnalyzer
         }
 
         if ($input_type->isNever()) {
-            if (!IssueBuffer::accepts(
+            if (!IssueBuffer::acceptsOrRecords(
                 new NoValue(
                     'All possible types for this argument were invalidated - This may be dead code',
                     $arg_location,

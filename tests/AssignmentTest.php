@@ -5,13 +5,60 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 final class AssignmentTest extends TestCase
 {
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
+
+    public function testRecordedNoValuePreservesUnreachableCodeInLoops(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function stop(): never {
+                    throw new RuntimeException();
+                }
+
+                function straightLine(): void {
+                    $value = stop();
+                    echo $value;
+                }
+
+                /** @param list<int> $items */
+                function assignmentInLoop(array $items): void {
+                    foreach ($items as $_) {
+                        $value = stop();
+                        echo $value;
+                    }
+                }
+
+                /** @param list<int> $items */
+                function argumentInLoop(array $items): void {
+                    foreach ($items as $_) {
+                        strlen(stop());
+                        $value = 1;
+                        echo $undefined;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['NoValue', 'NoValue', 'NoValue'],
+            array_map(static fn(IssueData $issue): string => $issue->type, IssueBuffer::getIssuesDataForFile($file_path)),
+        );
+    }
 
     #[Override]
     public function providerValidCodeParse(): iterable
