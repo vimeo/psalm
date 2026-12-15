@@ -323,73 +323,6 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'falseBranchOfARefinedTypeGuardKeepsTheRestOfTheType' => [
-                'code' => '<?php
-                    /** @psalm-assert-if-true non-empty-array $value */
-                    function isNonEmptyArray(mixed $value): bool {
-                        return is_array($value) && $value !== [];
-                    }
-
-                    /** @psalm-assert-if-true object{id: int} $value */
-                    function hasId(mixed $value): bool {
-                        return is_object($value) && isset($value->id) && is_int($value->id);
-                    }
-
-                    /** @psalm-assert-if-true callable-object $value */
-                    function isInvokable(mixed $value): bool {
-                        return is_object($value) && is_callable($value);
-                    }
-
-                    /** @psalm-assert-if-true non-empty-scalar $value */
-                    function isNonEmptyScalar(mixed $value): bool {
-                        return is_scalar($value) && (bool) $value;
-                    }
-
-                    /** @psalm-assert-if-true empty-scalar $value */
-                    function isEmptyScalar(mixed $value): bool {
-                        return is_scalar($value) && !$value;
-                    }
-
-                    /** @psalm-assert-if-true array $value */
-                    function isArray(mixed $value): bool {
-                        return is_array($value);
-                    }
-
-                    /** @psalm-assert-if-true 1.5 $value */
-                    function isOneAndAHalf(mixed $value): bool {
-                        return $value === 1.5;
-                    }
-
-                    function g(float|int $n): void {
-                        if (!isOneAndAHalf($n)) {
-                            /** @psalm-check-type-exact $n = float|int */;
-                        }
-                    }
-
-                    function f(array|int $a, stdClass|string $o, stdClass|int $c, int|null $s): void {
-                        if (!isNonEmptyArray($a)) {
-                            /** @psalm-check-type-exact $a = array<array-key, mixed>|int */;
-                        }
-                        if (!hasId($o)) {
-                            /** @psalm-check-type-exact $o = stdClass|string */;
-                        }
-                        if (!isInvokable($c)) {
-                            /** @psalm-check-type-exact $c = stdClass|int */;
-                        }
-                        if (!isNonEmptyScalar($s)) {
-                            /** @psalm-check-type-exact $s = int|null */;
-                        }
-                        if (!isEmptyScalar($s)) {
-                            /** @psalm-check-type-exact $s = int|null */;
-                        }
-                        if (!isArray($a)) {
-                            /** @psalm-check-type-exact $a = int */;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'assertionOfOnlySomeTargetsOfACallDoesNotNarrow' => [
                 'code' => '<?php
                     final class Plain {
@@ -1591,6 +1524,111 @@ final class AssertAnnotationTest extends TestCase
                     '$b===' => 'object{a:int, b:string}',
                 ],
                 'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'falseBranchOfARefinedTypeGuardKeepsTheRestOfTheType' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true non-empty-array $value */
+                    function isNonEmptyArray(mixed $value): bool {
+                        return is_array($value) && $value !== [];
+                    }
+
+                    /** @psalm-assert-if-true object{id: int} $value */
+                    function hasId(mixed $value): bool {
+                        return is_object($value) && isset($value->id) && is_int($value->id);
+                    }
+
+                    /** @psalm-assert-if-true callable-object $value */
+                    function isInvokable(mixed $value): bool {
+                        return is_object($value) && is_callable($value);
+                    }
+
+                    /** @psalm-assert-if-true non-empty-scalar $value */
+                    function isNonEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && (bool) $value;
+                    }
+
+                    /** @psalm-assert-if-true empty-scalar $value */
+                    function isEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && !$value;
+                    }
+
+                    /** @psalm-assert-if-true array $value */
+                    function isArray(mixed $value): bool {
+                        return is_array($value);
+                    }
+
+                    /** @psalm-assert-if-true 1.5 $value */
+                    function isOneAndAHalf(mixed $value): bool {
+                        return $value === 1.5;
+                    }
+
+                    function g(float|int $n): void {
+                        if (!isOneAndAHalf($n)) {
+                            /** @psalm-check-type-exact $n = float|int */;
+                        }
+                    }
+
+                    function f(array|int $a, stdClass|string $o, stdClass|int $c, int|null $s): void {
+                        if (!isNonEmptyArray($a)) {
+                            /** @psalm-check-type-exact $a = array<array-key, mixed>|int */;
+                        }
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = stdClass|string */;
+                        }
+                        if (!isInvokable($c)) {
+                            /** @psalm-check-type-exact $c = stdClass|int */;
+                        }
+                        if (!isNonEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = int|null */;
+                        }
+                        if (!isEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = int|null */;
+                        }
+                        if (!isArray($a)) {
+                            /** @psalm-check-type-exact $a = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'falseBranchOfAnObjectShapeGuardKeepsTheShapesItDoesNotHoldWhole' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true object{id: int} $value */
+                    function hasId(mixed $value): bool {
+                        return is_object($value) && isset($value->id) && is_int($value->id);
+                    }
+
+                    /** @param object{id: int|string} $o */
+                    function wider(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = object{id:int|string} */;
+                        }
+                    }
+
+                    /** @param object{name: string}|stdClass $o */
+                    function unrelated(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = object{name:string}|stdClass */;
+                        }
+                    }
+
+                    /** @param object{id: int, name: string}|stdClass $o */
+                    function narrower(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = stdClass */;
+                        }
+                    }
+
+                    /** @param object{id: int} $o */
+                    function same(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = never */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NoValue', 'RedundantCondition', 'TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'negatedArrayAssertionKeepsTheExistingArrayType' => [

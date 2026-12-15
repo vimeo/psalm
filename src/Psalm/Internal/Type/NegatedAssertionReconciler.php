@@ -43,6 +43,7 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -329,7 +330,8 @@ final class NegatedAssertionReconciler extends Reconciler
                     || ($same_key_type::class === $assertion_type::class
                         && !$assertion_type instanceof TArray
                         && !$assertion_type instanceof TKeyedArray
-                        && !$assertion_type instanceof TIterable)
+                        && !$assertion_type instanceof TIterable
+                        && !$assertion_type instanceof TObjectWithProperties)
                     || AtomicTypeComparator::isContainedBy($codebase, $same_key_type, $assertion_type))
                 && (!$late_static_assertion || self::isLateStatic($same_key_type))
                 && $existing_var_type->removeType($assertion_type->getKey());
