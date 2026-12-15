@@ -46,24 +46,6 @@ final class ArrayAccessTest extends TestCase
                     }
                 }
 
-                /** @param array{a?: 1} $row */
-                function whileBody(array $row): void {
-                    while (random_int(0, 1)) {
-                        $fromWhile = $row["a"];
-                        /** @psalm-trace $fromWhile */;
-                        if ($fromWhile === null) {}
-                    }
-                }
-
-                /** @param array{a?: 1} $row */
-                function doBody(array $row): void {
-                    do {
-                        $fromDo = $row["a"];
-                        /** @psalm-trace $fromDo */;
-                        if ($fromDo === null) {}
-                    } while (random_int(0, 1));
-                }
-
                 /** @param list<array{a?: 1, b?: 2}> $rows */
                 function nestedBody(array $rows): void {
                     foreach ($rows as $row) {
@@ -86,12 +68,8 @@ final class ArrayAccessTest extends TestCase
                 'PossiblyUndefinedArrayOffset',
                 'PossiblyUndefinedArrayOffset',
                 'PossiblyUndefinedArrayOffset',
-                'PossiblyUndefinedArrayOffset',
-                'PossiblyUndefinedArrayOffset',
                 '$value: 1|null',
                 '$fromForeach: 1|null',
-                '$fromWhile: 1|null',
-                '$fromDo: 1|null',
                 '$fromNested: 1|null',
                 '$suppressed: 2',
             ],

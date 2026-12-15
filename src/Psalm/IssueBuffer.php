@@ -48,13 +48,13 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_search;
-use function array_slice;
 use function array_splice;
 use function array_sum;
 use function array_values;
 use function count;
 use function debug_print_backtrace;
 use function dirname;
+use function end;
 use function explode;
 use function file_put_contents;
 use function fwrite;
@@ -146,28 +146,27 @@ final class IssueBuffer
     /**
      * Like accepts(), but also true for an error recorded for later emission.
      *
+     * @internal
      * @param string[] $suppressed_issues
      */
     public static function acceptsOrRecords(CodeIssue $e, array $suppressed_issues = []): bool
     {
-        $recorded_count = self::$recording_level > 0 ? count(self::$recorded_issues[self::$recording_level]) : null;
-
         if (self::accepts($e, $suppressed_issues)) {
             return true;
         }
 
-        // A plugin may report other issues while this one is checked.
-        if ($recorded_count === null
-            || !in_array($e, array_slice(self::$recorded_issues[self::$recording_level], $recorded_count), true)
-        ) {
+        if (self::$recording_level === 0) {
             return false;
         }
 
-        $project_analyzer = ProjectAnalyzer::getInstance();
+        $recorded_issues = self::$recorded_issues[self::$recording_level];
 
-        return $project_analyzer->show_issues
-            && (!$project_analyzer->getCodebase()->taint_flow_graph || str_starts_with($e::getIssueType(), 'Tainted'))
-            && Config::getInstance()->getReportingLevelForIssue($e) === Config::REPORT_ERROR;
+        return end($recorded_issues) === $e
+            && self::getEmissionLevel(
+                $e,
+                Config::getInstance(),
+                str_starts_with($e::getIssueType(), 'Tainted'),
+            ) === Config::REPORT_ERROR;
     }
 
     /**
@@ -275,6 +274,17 @@ final class IssueBuffer
         return false;
     }
 
+    private static function getEmissionLevel(CodeIssue $e, Config $config, bool $is_tainted): string
+    {
+        $project_analyzer = ProjectAnalyzer::getInstance();
+
+        if (!$project_analyzer->show_issues || ($project_analyzer->getCodebase()->taint_flow_graph && !$is_tainted)) {
+            return Config::REPORT_SUPPRESS;
+        }
+
+        return $config->getReportingLevelForIssue($e);
+    }
+
     /**
      * Add an issue to be emitted. This method should normally not be used! Use IssueBuffer::maybeAdd instead.
      *
@@ -285,23 +295,11 @@ final class IssueBuffer
     public static function add(CodeIssue $e, bool $is_fixable = false): bool
     {
         $config = Config::getInstance();
-        $project_analyzer = ProjectAnalyzer::getInstance();
-        $codebase = $project_analyzer->getCodebase();
-
         $fqcn_parts = explode('\\', $e::class);
         $issue_type = array_pop($fqcn_parts);
 
-        if (!$project_analyzer->show_issues) {
-            return false;
-        }
-
         $is_tainted = str_starts_with($issue_type, 'Tainted');
-
-        if ($codebase->taint_flow_graph && !$is_tainted) {
-            return false;
-        }
-
-        $reporting_level = $config->getReportingLevelForIssue($e);
+        $reporting_level = self::getEmissionLevel($e, $config, $is_tainted);
 
         if ($reporting_level === Config::REPORT_SUPPRESS) {
             return false;
