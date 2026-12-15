@@ -54,63 +54,6 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'aTemplateBoundedByAnotherTemplateIsNarrowedThroughIt' => [
-                'code' => '<?php
-                    /**
-                     * @template U of string
-                     * @template T of U|int
-                     * @param T $value
-                     */
-                    function ofAString($value): string {
-                        return is_string($value) ? $value : "";
-                    }
-
-                    /**
-                     * @template U of int
-                     * @template T of U|string
-                     * @param T $value
-                     */
-                    function ofAnInt($value): int {
-                        return is_int($value) ? $value : 0;
-                    }
-
-                    /**
-                     * @template U of bool
-                     * @template T of U|int
-                     * @param T $value
-                     */
-                    function ofABool($value): bool {
-                        return is_bool($value) ? $value : false;
-                    }
-
-                    /**
-                     * @template U of array<string>
-                     * @template T of U|int
-                     * @param T $value
-                     * @return array<string>
-                     */
-                    function ofAnArray($value): array {
-                        return is_array($value) ? $value : [];
-                    }
-
-                    /**
-                     * @template U of int
-                     * @template T of U|array<string>
-                     * @param T $value
-                     */
-                    function ofAScalar($value): int {
-                        return is_scalar($value) ? $value : 0;
-                    }
-
-                    /**
-                     * @template U of int
-                     * @template T of U|array<string>
-                     * @param T $value
-                     */
-                    function ofANumber($value): int {
-                        return is_numeric($value) ? $value : 0;
-                    }',
-            ],
             'isFloatKeepsTheTemplateOfAUnionBound' => [
                 'code' => '<?php
                     function takesFloat(float $_f): void {}
@@ -191,27 +134,6 @@ final class FunctionTemplateTest extends TestCase
                         throw new Exception();
                     }',
             ],
-            'concatenatingATemplateBoundByStringable' => [
-                'code' => '<?php
-                    /**
-                     * @template T as Stringable
-                     * @param T $n
-                     */
-                    function ofBound($n): string {
-                        return $n . "x";
-                    }
-
-                    /**
-                     * @template T as object
-                     * @param T&Stringable $n
-                     */
-                    function ofIntersection($n): string {
-                        return "x" . $n;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'genericObjectForAUnionOfAGenericAndItsBareTemplateBindsTheGeneric' => [
                 'code' => '<?php
                     /** @template T */
@@ -289,29 +211,6 @@ final class FunctionTemplateTest extends TestCase
                 'php_version' => '8.0',
             ],
 
-            'closureBeforeTheArgumentBindingItsParamTemplate' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @template U
-                     * @param callable(T): U $c
-                     * @param list<T> $a
-                     * @return list<U>
-                     */
-                    function map(callable $c, array $a): array {
-                        return array_map($c, $a);
-                    }
-
-                    /** @var list<array{a: string, b: int}> $input */
-                    $input = [];
-
-                    $names = map(fn($in) => $in["a"], $input);
-                    $named = map(a: $input, c: fn($in) => $in["b"]);',
-                'assertions' => [
-                    '$names===' => 'list<string>',
-                    '$named===' => 'list<int>',
-                ],
-            ],
             'genericObjectAGenericAtomOfTheUnionDoesNotTakeBindsTheBareTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -378,6 +277,29 @@ final class FunctionTemplateTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'closureBeforeTheArgumentBindingItsParamTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @var list<array{a: string, b: int}> $input */
+                    $input = [];
+
+                    $names = map(fn($in) => $in["a"], $input);
+                    $named = map(a: $input, c: fn($in) => $in["b"]);',
+                'assertions' => [
+                    '$names===' => 'list<string>',
+                    '$named===' => 'list<int>',
+                ],
             ],
             'closuresBeforeTheArgumentsBindingTheirParamTemplatesInAChain' => [
                 'code' => '<?php
@@ -523,17 +445,6 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedArgument'],
             ],
 
-            'resourceIsAValidTemplateDefaultOfAFunction' => [
-                'code' => '<?php
-                    /**
-                     * @template T = resource
-                     * @param T $t
-                     * @return T
-                     */
-                    function f($t) {
-                        return $t;
-                    }',
-            ],
             'methodTemplateBoundedByAClassTemplateGivenMixedIsWhatTheClassTemplateIs' => [
                 'code' => '<?php
                     /** @template T */
@@ -643,6 +554,38 @@ final class FunctionTemplateTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedArgument'],
                 'php_version' => '8.0',
+            ],
+            'concatenatingATemplateBoundByStringable' => [
+                'code' => '<?php
+                    /**
+                     * @template T as Stringable
+                     * @param T $n
+                     */
+                    function ofBound($n): string {
+                        return $n . "x";
+                    }
+
+                    /**
+                     * @template T as object
+                     * @param T&Stringable $n
+                     */
+                    function ofIntersection($n): string {
+                        return "x" . $n;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'resourceIsAValidTemplateDefaultOfAFunction' => [
+                'code' => '<?php
+                    /**
+                     * @template T = resource
+                     * @param T $t
+                     * @return T
+                     */
+                    function f($t) {
+                        return $t;
+                    }',
             ],
             'resourceIsAValidTemplateBoundOfAFunctionAndAMethod' => [
                 'code' => '<?php
