@@ -64,14 +64,17 @@ final class TaintFlowGraphTest extends TestCase
 {
     /**
      * Analyzes each file into its own partial taint graph (as a worker would),
-     * merges them in the given order, resolves and returns a stable, fully
+     * merges them in the given order, serialized as by a worker if $serialize, resolves and returns a stable, fully
      * descriptive fingerprint of every taint issue produced.
      *
      * @param array<string, string> $files
      * @return list<string>
      */
-    private function analyzeWithMergeOrder(array $files, bool $reverse_merge_order): array
-    {
+    private function analyzeWithMergeOrder(
+        array $files,
+        bool $reverse_merge_order,
+        bool $serialize = false,
+    ): array {
         IssueBuffer::clear();
 
         $this->project_analyzer->trackTaintedInputs();
@@ -106,6 +109,8 @@ final class TaintFlowGraphTest extends TestCase
             );
             $file_analyzer->analyze(new Context());
 
+            /** @var TaintFlowGraph $partial */
+            $partial = $serialize ? unserialize(serialize($partial)) : $partial;
             $partials[] = $partial;
         }
 
@@ -398,7 +403,7 @@ final class TaintFlowGraphTest extends TestCase
         $files = [
             'hashes.php' => '<?php
                 final class Hashes {
-                    public static function sign(string $data): string { return hash_hmac("sha256", $data, "key"); }
+                    public static function sign(string $data): string { return hash_hmac("sha256", $data, (string) phpversion()); }
                     public static function checksum(string $data): string { return md5($data); }
                 }',
             'compared.php' => '<?php
@@ -412,6 +417,38 @@ final class TaintFlowGraphTest extends TestCase
 
         $this->assertCount(3, $forward);
         $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+    }
+
+    /**
+     * The keys written in the code are found in the merged graph of the files, whatever the order it was merged in, also
+     * from the graphs serialized by the workers
+     */
+    public function testHardcodedSecretsAreMerged(): void
+    {
+        $files = [
+            'signer.php' => '<?php
+                final class Signer {
+                    public const KEY = "key of the class";
+                    /** @param array{key: string, mode: string} $options */
+                    public static function sign(string $key, array $options): void {
+                        hash_hmac("sha256", "data", $key);
+                        hash_hmac("sha256", "data", $options["key"]);
+                    }
+                }',
+            'first.php' => '<?php
+                Signer::sign("first", ["key" => "key of the first", "mode" => "strict"]);
+                Signer::sign(Signer::KEY, ["key" => (string) getenv("KEY"), "mode" => "strict"]);',
+            'second.php' => '<?php
+                Signer::sign("second", ["key" => (string) getenv("KEY"), "mode" => "strict"]);',
+        ];
+
+        $forward = $this->analyzeWithMergeOrder($files, false);
+
+        // the three keys of the calls, and the one in an array
+        $this->assertCount(4, $forward);
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, false, true));
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true, true));
     }
 
     /**
