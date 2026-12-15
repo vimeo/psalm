@@ -138,6 +138,21 @@ final class MissingClassConstTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'no type; >= PHP 8.3; but constant is private' => [ // #11026
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        private const B = 0;
+
+                        public function get(): int {
+                            return self::B;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'no type; < PHP 8.3' => [
                 'code' => <<<'PHP'
                     <?php
@@ -192,6 +207,17 @@ final class MissingClassConstTypeTest extends TestCase
                     <?php
                     class A {
                         public const B = 0;
+                    }
+                    PHP,
+                'error_message' => MissingClassConstType::getIssueType(),
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'no type; >= PHP 8.3; protected constant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        protected const B = 0;
                     }
                     PHP,
                 'error_message' => MissingClassConstType::getIssueType(),
