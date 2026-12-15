@@ -940,6 +940,20 @@ final class NativeSymbolAvailabilityTest extends TestCase
             'php_version' => '8.5',
         ];
 
+        // on a runtime older than PHP 8.4, which doesn't define them
+        yield 'php84DomConstantsAreDefined' => [
+            'code' => '<?php
+                $ns = Dom\HTML_NO_DEFAULT_NS;
+                $err = \Dom\INDEX_SIZE_ERR;
+            ',
+            'assertions' => [
+                '$ns===' => '2147483648',
+                '$err===' => '1',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
+
         yield 'stubConstantWithAVarDocblockHasTheDocblockType' => [
             'code' => '<?php
                 $icuVersion = INTL_ICU_VERSION;
@@ -1156,6 +1170,17 @@ final class NativeSymbolAvailabilityTest extends TestCase
                 . ' the analysed PHP version',
             'error_levels' => [],
             'php_version' => '8.1',
+        ];
+
+        yield 'namespacedConstantBelowItsVersion' => [
+            'code' => '<?php
+                $ns = Dom\HTML_NO_DEFAULT_NS;
+            ',
+            'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:23 - Constant'
+                . ' Dom\HTML_NO_DEFAULT_NS is not defined for the analysed PHP version 8.3 (it was introduced in PHP'
+                . ' 8.4',
+            'error_levels' => [],
+            'php_version' => '8.3',
         ];
 
         yield 'docblockClassBelowItsVersion' => [
