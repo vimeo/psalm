@@ -447,7 +447,9 @@ final class AlgebraAnalyzer
 
             $operand_implication = self::findImplication($operand_formula_1, $negated_operand_formula);
 
-            if ($operand_implication !== null) {
+            if ($operand_implication !== null
+                && !self::isImpossibleByTypes($statements_analyzer, $operand)
+            ) {
                 self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
             }
 
@@ -455,6 +457,30 @@ final class AlgebraAnalyzer
                 ? []
                 : [...$false_operands_formula, ...$negated_operand_formula];
         }
+    }
+
+    /**
+     * Whether the types of the two sides of an identity comparison, where the operand is evaluated, have no value in
+     * common: the comparison is then reported as impossible already
+     */
+    private static function isImpossibleByTypes(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $operand,
+    ): bool {
+        if (!$operand instanceof PhpParser\Node\Expr\BinaryOp\Identical) {
+            return false;
+        }
+
+        $left_type = $statements_analyzer->node_data->getType($operand->left);
+        $right_type = $statements_analyzer->node_data->getType($operand->right);
+
+        return $left_type
+            && $right_type
+            && !UnionTypeComparator::canExpressionTypesBeIdentical(
+                $statements_analyzer->getCodebase(),
+                $left_type,
+                $right_type,
+            );
     }
 
     /**
