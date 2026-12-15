@@ -384,6 +384,37 @@ final class ClassStringMapTest extends TestCase
                         }
                     }',
             ],
+            'foreachOverClassStringMapWithItsTemplateIntersectedWithTypesThatMayBeNoObjects' => [
+                'code' => '<?php
+                    function takesObject(object $_o): void {}
+
+                    /**
+                     * @template U
+                     * @param class-string-map<T, iterable<int, string>&T> $iterableFirst
+                     * @param class-string-map<T, T&iterable<int, string>> $iterableLast
+                     * @param class-string-map<T, U&T> $templateFirst
+                     * @param class-string-map<T, T&U> $templateLast
+                     */
+                    function f(
+                        array $iterableFirst,
+                        array $iterableLast,
+                        array $templateFirst,
+                        array $templateLast
+                    ): void {
+                        foreach ($iterableFirst as $v) {
+                            takesObject($v);
+                        }
+                        foreach ($iterableLast as $v) {
+                            takesObject($v);
+                        }
+                        foreach ($templateFirst as $v) {
+                            takesObject($v);
+                        }
+                        foreach ($templateLast as $v) {
+                            takesObject($v);
+                        }
+                    }',
+            ],
             'classStringMapWithItsTemplateLastInAnIntersectionCombinedWithAnotherArray' => [
                 'code' => '<?php
                     interface Mock {}
