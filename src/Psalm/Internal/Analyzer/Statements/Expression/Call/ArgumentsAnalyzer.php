@@ -12,14 +12,19 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayCreationInfo;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
@@ -33,6 +38,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Provider\ReturnTypeProvider\ArrayMapReturnTypeProvider;
 use Psalm\Internal\Stubs\Generator\StubsGenerator;
 use Psalm\Internal\Type\ArrayType;
@@ -63,8 +69,10 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
+use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
@@ -77,6 +85,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
@@ -99,12 +108,15 @@ use function max;
 use function min;
 use function preg_match;
 use function reset;
+use function spl_object_id;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strtolower;
 use function strtoupper;
 use function substr;
+
+use const PHP_INT_MAX;
 
 /**
  * @internal
@@ -163,6 +175,15 @@ final class ArgumentsAnalyzer
     ];
 
     /**
+     * The internal functions whose by-reference arguments are passed by value when they aren't variables
+     * (`ZEND_SEND_PREFER_REF`)
+     */
+    private const PREFER_REF_FUNCTIONS = [
+        'extract' => true,
+        'array_multisort' => true,
+    ];
+
+    /**
      * @see self::getByRefFlowInputs()
      * @var array<lowercase-string, array<string, array<int|string, string>>>|null
      */
@@ -175,6 +196,49 @@ final class ArgumentsAnalyzer
         'array_any',
         'array_all',
     ];
+
+    /**
+     * The array_diff() and array_intersect() variants comparing keys or values with a callback
+     */
+    public const ARRAY_USER_COMPARE = [
+        'array_diff_uassoc',
+        'array_diff_ukey',
+        'array_intersect_uassoc',
+        'array_intersect_ukey',
+        'array_udiff',
+        'array_udiff_assoc',
+        'array_udiff_uassoc',
+        'array_uintersect',
+        'array_uintersect_assoc',
+        'array_uintersect_uassoc',
+    ];
+
+    /**
+     * Since PHP 8.1 `$GLOBALS` is read-only as a whole: passing it by reference throws an Error, and appending to it
+     * doesn't compile
+     */
+    private static function checkGlobalsByReference(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $arg_value,
+        int $argument_offset,
+        ?string $method_id,
+    ): void {
+        AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $arg_value, null);
+
+        if ($statements_analyzer->getCodebase()->analysis_php_version_id >= 8_01_00
+            && AssignmentAnalyzer::isGlobals($arg_value)
+            && !isset(self::PREFER_REF_FUNCTIONS[strtolower((string) $method_id)])
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidPassByReference(
+                    'Parameter ' . ($argument_offset + 1) . ($method_id !== null ? ' of ' . $method_id : '')
+                        . ' is passed by reference, which $GLOBALS can\'t be since PHP 8.1',
+                    new CodeLocation($statements_analyzer->getSource(), $arg_value),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
 
     /**
      * @param   list<PhpParser\Node\Arg>          $args
@@ -198,6 +262,9 @@ final class ArgumentsAnalyzer
         $was_inside_assert = $context->inside_assert;
         $context->inside_assert = $was_inside_assert && $method_id === 'assert';
 
+        $union_receiver_assertions = UnionReceiverAssertions::forArguments($args, $context);
+        $union_receiver_assertions?->startArguments($statements_analyzer);
+
         try {
             $result = self::analyzeArguments(
                 $statements_analyzer,
@@ -210,6 +277,7 @@ final class ArgumentsAnalyzer
         } finally {
             $context->inside_negation = $was_inside_negation;
             $context->inside_assert = $was_inside_assert;
+            $union_receiver_assertions?->endArguments($statements_analyzer);
         }
 
         // the callee may call a closure it is given, which may write properties of what the closure captured, and what
@@ -239,31 +307,86 @@ final class ArgumentsAnalyzer
     }
 
     /**
-     * @param   list<PhpParser\Node\Arg>          $args
-     * @param   array<int, FunctionLikeParameter>|null  $function_params
-     * @return  false|null
+     * @return bool|null false when the analysis failed, true when the argument is analysed, null when it is a value
+     *                   that is not a variable and is analysed as any argument
      */
-    private static function analyzeArguments(
+    private static function analyzeByRefArgument(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $method_id,
+        int $argument_offset,
+        PhpParser\Node\Arg $arg,
+        Context $context,
+    ): ?bool {
+        AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
+        self::checkGlobalsByReference($statements_analyzer, $arg->value, $argument_offset, $method_id);
+
+        if (self::isNeverPassedByReference($arg->value)) {
+            return null;
+        }
+
+        return self::handleByRefFunctionArg(
+            $statements_analyzer,
+            $method_id,
+            $argument_offset,
+            $arg,
+            $context,
+        ) !== false;
+    }
+
+    private static function markArgumentExpression(
+        StatementsAnalyzer $statements_analyzer,
+        ?string $method_id,
+        int $argument_offset,
+        Context $context,
+        ?TemplateResult $template_result,
+        PhpParser\Node\Arg $arg,
+        ?FunctionLikeParameter $param,
+    ): void {
+        if ($arg->value instanceof PhpParser\Node\Expr\Closure
+            || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+        ) {
+            if ($param && $param->closure_this_type) {
+                self::applyParamClosureThisHint(
+                    $statements_analyzer,
+                    $method_id,
+                    $context,
+                    $template_result ?? new TemplateResult([], []),
+                    $arg,
+                    $param,
+                );
+            }
+
+            if ($param
+                && $param->name === 'initializer'
+                && isset(self::LAZY_GHOST_METHODS[strtolower((string) $method_id)])
+            ) {
+                $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
+            }
+        }
+
+        if (($arg->value instanceof PhpParser\Node\Expr\MethodCall
+                || $arg->value instanceof PhpParser\Node\Expr\StaticCall)
+            && $arg->value->isFirstClassCallable()
+            && $method_id === 'array_map'
+            && $argument_offset === 0
+        ) {
+            $arg->value->setAttribute(MethodCallReturnTypeFetcher::CALL_ARGUMENT_ATTRIBUTE, true);
+        }
+    }
+
+    /**
+     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter>|null $function_params
+     * @return bool|null false when the analysis failed, null when it is done, true when the function is not one that
+     *                   modifies an array by what the further arguments hold
+     */
+    private static function analyzeArrayModifyingFunction(
         StatementsAnalyzer $statements_analyzer,
         array $args,
         ?array $function_params,
         ?string $method_id,
         Context $context,
-        ?TemplateResult $template_result = null,
     ): ?bool {
-        $last_param = $function_params
-            ? $function_params[count($function_params) - 1]
-            : null;
-
-        foreach ($args as $arg) {
-            // PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed
-            $arg_docblock = $arg->getDocComment();
-
-            if ($arg_docblock !== null) {
-                $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
-            }
-        }
-
         // if this modifies the array type based on further args
         if (in_array($method_id, ['array_push', 'array_unshift'], true)
             && $function_params
@@ -271,6 +394,7 @@ final class ArgumentsAnalyzer
             && isset($args[1])
         ) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            self::checkGlobalsByReference($statements_analyzer, $args[0]->value, 0, $method_id);
 
             if (ArrayFunctionArgumentsAnalyzer::handleAddition(
                 $statements_analyzer,
@@ -287,6 +411,7 @@ final class ArgumentsAnalyzer
 
         if ($method_id === 'array_splice' && $function_params && count($args) > 1) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $args[0]->value);
+            self::checkGlobalsByReference($statements_analyzer, $args[0]->value, 0, $method_id);
 
             if (ArrayFunctionArgumentsAnalyzer::handleSplice($statements_analyzer, $args, $context) === false) {
                 return false;
@@ -295,8 +420,91 @@ final class ArgumentsAnalyzer
             return null;
         }
 
+        return true;
+    }
+
+    /**
+     * Whether the argument is an expression that is not a variable, so that it is not passed by reference
+     *
+     * @psalm-pure
+     */
+    private static function isNeverPassedByReference(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Expr\Closure
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            || $expr instanceof PhpParser\Node\Expr\FuncCall
+            || $expr instanceof PhpParser\Node\Expr\MethodCall
+            || $expr instanceof PhpParser\Node\Expr\StaticCall
+            || $expr instanceof PhpParser\Node\Expr\New_
+            || $expr instanceof PhpParser\Node\Expr\Assign
+            || $expr instanceof PhpParser\Node\Expr\Array_
+            || $expr instanceof PhpParser\Node\Expr\Ternary
+            || $expr instanceof PhpParser\Node\Expr\BinaryOp
+            || $expr instanceof VirtualPipeValue;
+    }
+
+    /**
+     * PhpParser attaches the docblock in front of an argument to the argument, the expression is analysed. Only the
+     * docblocks that suppress issues are passed.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function passArgumentDocblocksToTheirExpressions(array $args): void
+    {
+        foreach ($args as $arg) {
+            $arg_docblock = $arg->getDocComment();
+
+            if ($arg_docblock !== null && str_contains($arg_docblock->getText(), 'psalm-suppress')) {
+                $arg->value->setAttribute(ExpressionAnalyzer::ARGUMENT_DOCBLOCK_ATTRIBUTE, $arg_docblock);
+                ExpressionAnalyzer::$has_argument_docblocks = true;
+            }
+        }
+    }
+
+    /**
+     * @param   list<PhpParser\Node\Arg>          $args
+     * @param   array<int, FunctionLikeParameter>|null  $function_params
+     * @return  false|null
+     */
+    private static function analyzeArguments(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        ?array $function_params,
+        ?string $method_id,
+        Context $context,
+        ?TemplateResult $template_result = null,
+    ): ?bool {
+        $last_param = $function_params
+            ? $function_params[count($function_params) - 1]
+            : null;
+
+        self::passArgumentDocblocksToTheirExpressions($args);
+
+        // false when the analysis failed, null when an array modifying function is analysed, else true
+        $analyzed_as_array_modifier = self::analyzeArrayModifyingFunction(
+            $statements_analyzer,
+            $args,
+            $function_params,
+            $method_id,
+            $context,
+        );
+
+        if ($analyzed_as_array_modifier !== true) {
+            return $analyzed_as_array_modifier;
+        }
+
         if ($method_id === 'array_map') {
             $args = array_reverse($args, true);
+        } elseif ($function_params !== null && $template_result !== null && $template_result->template_types !== []) {
+            $args = self::withClosuresAfterTheArgumentsBindingTheirParams(
+                $statements_analyzer,
+                $context,
+                $args,
+                $function_params,
+                $last_param,
+                $template_result,
+            );
         }
 
         foreach ($args as $argument_offset => $arg) {
@@ -342,43 +550,22 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            $by_ref = $param && $param->by_ref;
-
-            $by_ref_type = null;
-
-            if ($by_ref) {
-                $by_ref_type = $param->type ?: Type::getMixed();
-
-                AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $arg->value);
-            }
-
-            if ($by_ref
-                && $by_ref_type
-                && !($arg->value instanceof PhpParser\Node\Expr\Closure
-                    || $arg->value instanceof PhpParser\Node\Expr\ConstFetch
-                    || $arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
-                    || $arg->value instanceof PhpParser\Node\Expr\FuncCall
-                    || $arg->value instanceof PhpParser\Node\Expr\MethodCall
-                    || $arg->value instanceof PhpParser\Node\Expr\StaticCall
-                    || $arg->value instanceof PhpParser\Node\Expr\New_
-                    || $arg->value instanceof PhpParser\Node\Expr\Assign
-                    || $arg->value instanceof PhpParser\Node\Expr\Array_
-                    || $arg->value instanceof PhpParser\Node\Expr\Ternary
-                    || $arg->value instanceof PhpParser\Node\Expr\BinaryOp
-                    || $arg->value instanceof VirtualPipeValue
-                )
-            ) {
-                if (self::handleByRefFunctionArg(
+            if ($param && $param->by_ref) {
+                $by_ref_result = self::analyzeByRefArgument(
                     $statements_analyzer,
                     $method_id,
                     $argument_offset,
                     $arg,
                     $context,
-                ) === false) {
+                );
+
+                if ($by_ref_result === false) {
                     return false;
                 }
 
-                continue;
+                if ($by_ref_result === true) {
+                    continue;
+                }
             }
 
             $toggled_class_exists = false;
@@ -405,7 +592,10 @@ final class ArgumentsAnalyzer
                     $param->type ?? Type::getMixed(),
                 );
             } elseif (($arg->value instanceof PhpParser\Node\Expr\Closure
-                    || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction)
+                    || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
+                    || $arg->value instanceof PhpParser\Node\Expr\Array_
+                        && !$arg->unpack
+                        && self::holdsClosure($arg->value))
                 && $param
                 && !$arg->value->getDocComment()
             ) {
@@ -429,36 +619,15 @@ final class ArgumentsAnalyzer
                 );
             }
 
-            if ($arg->value instanceof PhpParser\Node\Expr\Closure
-                || $arg->value instanceof PhpParser\Node\Expr\ArrowFunction
-            ) {
-                if ($param && $param->closure_this_type) {
-                    self::applyParamClosureThisHint(
-                        $statements_analyzer,
-                        $method_id,
-                        $context,
-                        $template_result ?? new TemplateResult([], []),
-                        $arg,
-                        $param,
-                    );
-                }
-
-                if ($param
-                    && $param->name === 'initializer'
-                    && isset(self::LAZY_GHOST_METHODS[strtolower((string) $method_id)])
-                ) {
-                    $arg->value->setAttribute(ClosureAnalyzer::LAZY_GHOST_INITIALIZER_ATTRIBUTE, true);
-                }
-            }
-
-            if (($arg->value instanceof PhpParser\Node\Expr\MethodCall
-                    || $arg->value instanceof PhpParser\Node\Expr\StaticCall)
-                && $arg->value->isFirstClassCallable()
-                && $method_id === 'array_map'
-                && $argument_offset === 0
-            ) {
-                $arg->value->setAttribute(MethodCallReturnTypeFetcher::CALL_ARGUMENT_ATTRIBUTE, true);
-            }
+            self::markArgumentExpression(
+                $statements_analyzer,
+                $method_id,
+                $argument_offset,
+                $context,
+                $template_result,
+                $arg,
+                $param,
+            );
 
             $was_inside_call = $context->inside_call;
             $context->inside_call = true;
@@ -633,11 +802,15 @@ final class ArgumentsAnalyzer
      * has elements. Null for what is not known.
      *
      * @return array{list<int|string>|null, int|null}
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
     {
         $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+
+        if ($unpacked_type) {
+            $unpacked_type = ArrayAnalyzer::getUnpackedType($statements_analyzer->getCodebase(), $unpacked_type);
+        }
 
         if (!$unpacked_type
             || !$unpacked_type->isSingleAtomic()
@@ -697,6 +870,553 @@ final class ArgumentsAnalyzer
         }
 
         return $last_param && $last_param->is_variadic ? $last_param : null;
+    }
+
+    /**
+     * A closure whose parameters are typed by templates that only a later argument binds is analysed after that
+     * argument (`map(fn($x) => ..., $list)`), unless analysing the arguments in between first can change what the
+     * closure sees.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     * @return array<int, PhpParser\Node\Arg>
+     */
+    private static function withClosuresAfterTheArgumentsBindingTheirParams(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        array $args,
+        array $function_params,
+        ?FunctionLikeParameter $last_param,
+        TemplateResult $template_result,
+    ): array {
+        $bound_templates = [];
+        $needed_templates = [];
+
+        foreach ($args as $offset => $arg) {
+            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $bound_templates[$offset] = $param && $param->type ? self::getTemplateKeys($param->type) : [];
+
+            if (!$param || !$param->type || $arg->unpack || !self::mayBeAnalyzedAfterOtherArguments($arg->value)) {
+                continue;
+            }
+
+            foreach (self::getClosuresWithExpectedType(
+                $statements_analyzer,
+                $context,
+                $arg->value,
+                $param->type,
+                $template_result->static_class_type,
+            ) as [$_, $closure_type]) {
+                foreach ($closure_type->getAtomicTypes() as $atomic) {
+                    if ($atomic instanceof TCallable || $atomic instanceof TClosure) {
+                        $returned_templates = $atomic->return_type
+                            ? self::getTemplateKeys($atomic->return_type)
+                            : [];
+
+                        foreach ($atomic->params ?? [] as $callable_param) {
+                            if (!$callable_param->type) {
+                                continue;
+                            }
+
+                            $callable_param_templates = self::getTemplateKeys($callable_param->type);
+
+                            // a parameter typed by what the closure returns (the carry of
+                            // `reduce(fn($carry, $x) => ..., $init)`) is widened by the closure, so the later argument
+                            // must not fix it first
+                            if (!array_intersect_key($callable_param_templates, $returned_templates)) {
+                                $needed_templates[$offset] = ($needed_templates[$offset] ?? [])
+                                    + $callable_param_templates;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        $known = [];
+        foreach ($template_result->lower_bounds as $template_name => $bounds) {
+            foreach ($bounds as $defining_entity => $_) {
+                $known[$template_name . ':' . $defining_entity] = true;
+            }
+        }
+
+        // the templates each closure waits for: those only a later argument binds
+        $waits_for = [];
+        $bound_before = $known;
+        foreach ($args as $offset => $_) {
+            if (isset($needed_templates[$offset])) {
+                $bound_later = [];
+                foreach ($bound_templates as $later_offset => $later_templates) {
+                    if ($later_offset > $offset) {
+                        $bound_later += $later_templates;
+                    }
+                }
+
+                $missing = array_diff_key(array_intersect_key($needed_templates[$offset], $bound_later), $bound_before);
+
+                if ($missing) {
+                    $waits_for[$offset] = $missing;
+                }
+            }
+
+            $bound_before += $bound_templates[$offset];
+        }
+
+        if (!$waits_for) {
+            return $args;
+        }
+
+        /** @var array<int, PhpParser\Node\Arg> $ordered */
+        $ordered = [];
+        /** @var array<int, true> $waiting */
+        $waiting = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $flush = static function () use (&$ordered, &$waiting, &$known, $waits_for, $bound_templates, $args): void {
+            do {
+                $emitted = false;
+                foreach ($waiting as $waiting_offset => $_) {
+                    if (!array_diff_key($waits_for[$waiting_offset], $known)) {
+                        $ordered[$waiting_offset] = $args[$waiting_offset];
+                        $known += $bound_templates[$waiting_offset];
+                        unset($waiting[$waiting_offset]);
+                        $emitted = true;
+                    }
+                }
+            } while ($emitted);
+        };
+
+        foreach ($args as $offset => $arg) {
+            if (isset($waits_for[$offset]) && array_diff_key($waits_for[$offset], $known)) {
+                $waiting[$offset] = true;
+                continue;
+            }
+
+            // the closure would see what an argument analysed before it assigns
+            if ($waiting && self::mayChangeTheScope($arg, $function_params, $last_param, $offset)) {
+                return $args;
+            }
+
+            $ordered[$offset] = $arg;
+            $known += $bound_templates[$offset];
+            $flush();
+        }
+
+        foreach ($waiting as $waiting_offset => $_) {
+            $ordered[$waiting_offset] = $args[$waiting_offset];
+        }
+
+        return $ordered;
+    }
+
+    /**
+     * Whether the argument is a closure, or an array literal of closures and constants, that can be analysed after the
+     * arguments written after it. Building a closure that captures by reference defines the variable (`use (&$n)`),
+     * which a later argument may read, and a later argument may change what another item reads: they keep their place.
+     */
+    private static function mayBeAnalyzedAfterOtherArguments(PhpParser\Node\Expr $expr): bool
+    {
+        if ($expr instanceof PhpParser\Node\Expr\Closure) {
+            return !$expr->getDocComment()
+                && !array_any($expr->uses, static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            return !$expr->getDocComment();
+        }
+
+        return $expr instanceof PhpParser\Node\Expr\Array_
+            && array_all(
+                $expr->items,
+                static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                    && ($item->key === null || self::isConstant($item->key))
+                    && (self::isConstant($item->value) || self::mayBeAnalyzedAfterOtherArguments($item->value)),
+            );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isConstant(PhpParser\Node\Expr $expr): bool
+    {
+        return $expr instanceof PhpParser\Node\Scalar\String_
+            || $expr instanceof PhpParser\Node\Scalar\Int_
+            || $expr instanceof PhpParser\Node\Scalar\Float_
+            || $expr instanceof PhpParser\Node\Expr\ConstFetch
+            || $expr instanceof PhpParser\Node\Expr\ClassConstFetch
+                && $expr->class instanceof PhpParser\Node\Name
+                && $expr->name instanceof PhpParser\Node\Identifier;
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function holdsClosure(PhpParser\Node\Expr\Array_ $array): bool
+    {
+        return array_any(
+            $array->items,
+            static fn(PhpParser\Node\ArrayItem $item): bool => $item->value instanceof PhpParser\Node\Expr\Closure
+                || $item->value instanceof PhpParser\Node\Expr\ArrowFunction
+                || $item->value instanceof PhpParser\Node\Expr\Array_ && self::holdsClosure($item->value),
+        );
+    }
+
+    /**
+     * The closure an expression is, or those an array literal holds at any depth, with the type expected of each
+     *
+     * @param string|TNamedObject|null $static_class_type what `static` is in the expected type, null when not known
+     * @return array<int, array{PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction, Union, bool}> by
+     *     object id; the boolean is whether a docblock is written before the closure in the array
+     */
+    private static function getClosuresWithExpectedType(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+        Union $expected_type,
+        string|TNamedObject|null $static_class_type,
+    ): array {
+        if ($expr instanceof PhpParser\Node\Expr\Closure || $expr instanceof PhpParser\Node\Expr\ArrowFunction) {
+            return [spl_object_id($expr) => [$expr, $expected_type, false]];
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Array_ || !self::holdsClosure($expr)) {
+            return [];
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $key_types = self::getItemKeyTypes($statements_analyzer, $context, $expr);
+        $array_types = self::getArrayTypesAccepting(
+            $statements_analyzer,
+            $context,
+            $expr,
+            $key_types,
+            self::getArrayTypes($expected_type),
+            $static_class_type,
+        );
+        $closures = [];
+
+        foreach ($key_types as $i => $key_type) {
+            $item = $expr->items[$i];
+            $item_type = self::getExpectedItemType($codebase, $array_types, $key_type);
+
+            if ($item_type === null) {
+                continue;
+            }
+
+            foreach (self::getClosuresWithExpectedType(
+                $statements_analyzer,
+                $context,
+                $item->value,
+                $item_type,
+                $static_class_type,
+            ) as $id => [$closure, $closure_type, $has_docblock]) {
+                $closures[$id] = [
+                    $closure,
+                    $closure_type,
+                    $has_docblock || $closure === $item->value && $item->getDocComment() !== null,
+                ];
+            }
+        }
+
+        return $closures;
+    }
+
+    /**
+     * The type of the key of each item of an array literal that is not analysed yet, except the unpacked items
+     *
+     * @return array<int, Union>
+     */
+    private static function getItemKeyTypes(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Array_ $array,
+    ): array {
+        $codebase = $statements_analyzer->getCodebase();
+        $offsets = new ArrayCreationInfo();
+        $key_types = [];
+
+        foreach ($array->items as $i => $item) {
+            if ($item->unpack) {
+                $offsets->int_offset_known = false;
+            } elseif ($item->key !== null) {
+                $key_type = self::inferTypeBeforeAnalysis($statements_analyzer, $context, $item->key);
+                $key_type = $key_type === null || $key_type->hasMixed()
+                    ? Type::getArrayKey()
+                    : ArrayAnalyzer::castArrayKeyType($key_type);
+
+                if ($key_type->isSingleIntLiteral()) {
+                    $offsets->addExplicitIntKey(
+                        $key_type->getSingleIntLiteral()->value,
+                        $codebase->analysis_php_version_id >= 8_00_00,
+                    );
+                } elseif (UnionTypeComparator::canExpressionTypesBeIdentical($codebase, Type::getInt(), $key_type)) {
+                    $offsets->int_offset_known = false;
+                }
+
+                $key_types[$i] = $key_type;
+            } elseif (!$offsets->int_offset_known) {
+                $key_types[$i] = Type::getInt();
+            } elseif ($offsets->int_offset !== PHP_INT_MAX) {
+                $offsets->int_key_seen = true;
+                $key_types[$i] = Type::getInt(false, ++$offsets->int_offset);
+            }
+        }
+
+        return $key_types;
+    }
+
+    /**
+     * The type of a constant expression or a variable of an argument that is not analysed yet
+     */
+    private static function inferTypeBeforeAnalysis(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $expr,
+    ): ?Union {
+        if ($expr instanceof PhpParser\Node\Expr\Variable) {
+            return is_string($expr->name) ? $context->vars_in_scope['$' . $expr->name] ?? null : null;
+        }
+
+        $type = SimpleTypeInferer::infer(
+            $statements_analyzer->getCodebase(),
+            new NodeDataProvider(),
+            $expr,
+            $statements_analyzer->getAliases(),
+            $statements_analyzer,
+            null,
+            $context->self,
+        );
+
+        if ($type === null && $expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            return ConstFetchAnalyzer::getConstType(
+                $statements_analyzer,
+                $expr->name->toString(),
+                $expr->name instanceof PhpParser\Node\Name\FullyQualified,
+                $context,
+            );
+        }
+
+        return $type;
+    }
+
+    /**
+     * The array types of a union, with the shapes it has kept apart
+     *
+     * @return list<TKeyedArray|TArray|TIterable>
+     * @psalm-pure
+     */
+    private static function getArrayTypes(Union $type): array
+    {
+        $array_types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray) {
+                $array_types = [...$array_types, ...$atomic_type->getDisjointMembers()];
+            } elseif ($atomic_type instanceof TArray || $atomic_type instanceof TIterable) {
+                $array_types[] = $atomic_type;
+            } elseif ($atomic_type instanceof TTemplateParam) {
+                $array_types = [...$array_types, ...self::getArrayTypes($atomic_type->as)];
+            }
+        }
+
+        return $array_types;
+    }
+
+    /**
+     * Without the shapes the array can't be one of, given the values known before it is analysed:
+     * `['type' => 'b', 'cb' => fn($x) => ...]` is not an `array{type: 'a', cb: callable(int): void}`
+     *
+     * @param array<int, Union> $key_types
+     * @param list<TKeyedArray|TArray|TIterable> $array_types
+     * @return list<TKeyedArray|TArray|TIterable>
+     */
+    private static function getArrayTypesAccepting(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\Array_ $array,
+        array $key_types,
+        array $array_types,
+        string|TNamedObject|null $static_class_type,
+    ): array {
+        if (count($array_types) < 2) {
+            return $array_types;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $accepting = $array_types;
+        $seen_keys = [];
+
+        // a later item, unpacked or at an unknown key, may replace a value, and the last one of a key is the array's
+        foreach (array_reverse($array->items, true) as $i => $item) {
+            $key = isset($key_types[$i]) ? self::getLiteralKey($key_types[$i]) : null;
+
+            if ($key === null) {
+                break;
+            }
+
+            if (isset($seen_keys[$key])) {
+                continue;
+            }
+
+            $seen_keys[$key] = true;
+
+            $value_type = $item->value instanceof PhpParser\Node\Expr\Array_
+                ? null
+                : self::inferTypeBeforeAnalysis($statements_analyzer, $context, $item->value);
+
+            if ($value_type === null || $value_type->hasMixed()) {
+                continue;
+            }
+
+            $accepting = array_values(array_filter(
+                $accepting,
+                static function (TKeyedArray|TArray|TIterable $array_type) use (
+                    $codebase,
+                    $static_class_type,
+                    $key,
+                    $value_type,
+                ): bool {
+                    if (!$array_type instanceof TKeyedArray || !isset($array_type->properties[$key])) {
+                        return true;
+                    }
+
+                    // `value-of<...>` is compared as the values it stands for
+                    $property = TypeExpander::expandUnion(
+                        $codebase,
+                        $array_type->properties[$key],
+                        null,
+                        $static_class_type,
+                        null,
+                    );
+
+                    // `static::A` of a class that isn't known
+                    if (array_any(
+                        $property->getAtomicTypes(),
+                        static fn(Atomic $type): bool => $type instanceof TClassConstant,
+                    )) {
+                        return true;
+                    }
+
+                    return UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $value_type, $property)
+                        // an int is accepted for a float
+                        || UnionTypeComparator::isContainedBy($codebase, $value_type, $property);
+                },
+            ));
+        }
+
+        return $accepting;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getLiteralKey(Union $key_type): int|string|null
+    {
+        if ($key_type->isSingleIntLiteral()) {
+            return $key_type->getSingleIntLiteral()->value;
+        }
+
+        return $key_type->isSingleStringLiteral() ? $key_type->getSingleStringLiteral()->value : null;
+    }
+
+    /**
+     * The type the arrays have at a key, null when they have none there or when it may be anything
+     *
+     * @param list<TKeyedArray|TArray|TIterable> $array_types
+     */
+    private static function getExpectedItemType(Codebase $codebase, array $array_types, Union $key_type): ?Union
+    {
+        $key = self::getLiteralKey($key_type);
+        $item_type = null;
+
+        foreach ($array_types as $array_type) {
+            $properties = [];
+            $generic_params = $array_type instanceof TKeyedArray
+                ? $array_type->fallback_params
+                : $array_type->type_params;
+
+            if ($array_type instanceof TKeyedArray) {
+                if ($key !== null && isset($array_type->properties[$key])) {
+                    $properties = [$array_type->properties[$key]];
+                    $generic_params = null;
+                } elseif ($key === null) {
+                    foreach ($array_type->properties as $property_key => $property) {
+                        $property_key_type = is_int($property_key)
+                            ? Type::getInt(false, $property_key)
+                            : Type::getString($property_key);
+
+                        if (UnionTypeComparator::canExpressionTypesBeIdentical(
+                            $codebase,
+                            $key_type,
+                            $property_key_type,
+                        )) {
+                            $properties[] = $property;
+                        }
+                    }
+                }
+            }
+
+            if ($generic_params !== null
+                && UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $key_type, $generic_params[0])
+            ) {
+                $properties[] = $generic_params[1];
+            }
+
+            foreach ($properties as $property) {
+                if ($property->hasMixed()) {
+                    return null;
+                }
+
+                $item_type = Type::combineUnionTypes($item_type, $property, $codebase);
+            }
+        }
+
+        return $item_type;
+    }
+
+    /**
+     * @return array<string, true>
+     * @psalm-pure
+     */
+    private static function getTemplateKeys(Union $type): array
+    {
+        $keys = [];
+
+        foreach ($type->getTemplateTypes() as $template_type) {
+            $keys[$template_type->param_name . ':' . $template_type->defining_class] = true;
+        }
+
+        return $keys;
+    }
+
+    /**
+     * Whether analysing the argument may change what a closure written before it sees: an assignment, a by-reference
+     * argument, or a closure of its own, which keeps the written order too (`map(fn($x) => ...,
+     * array_map(fn($y) => ..., $l))` types `$x` as before)
+     *
+     * @param array<int, FunctionLikeParameter> $function_params
+     */
+    private static function mayChangeTheScope(
+        PhpParser\Node\Arg $arg,
+        array $function_params,
+        ?FunctionLikeParameter $last_param,
+        int $offset,
+    ): bool {
+        if ($arg->byRef || self::getParamOfArg($function_params, $last_param, $arg, $offset)?->by_ref) {
+            return true;
+        }
+
+        return (new PhpParser\NodeFinder())->findFirst(
+            $arg->value,
+            static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\Assign
+                || $node instanceof PhpParser\Node\Expr\AssignOp
+                || $node instanceof PhpParser\Node\Expr\AssignRef
+                || $node instanceof PhpParser\Node\Expr\PreInc
+                || $node instanceof PhpParser\Node\Expr\PreDec
+                || $node instanceof PhpParser\Node\Expr\PostInc
+                || $node instanceof PhpParser\Node\Expr\PostDec
+                || $node instanceof PhpParser\Node\Expr\Closure
+                || $node instanceof PhpParser\Node\Expr\ArrowFunction,
+        ) !== null;
     }
 
     /**
@@ -914,7 +1634,7 @@ final class ArgumentsAnalyzer
             ];
 
             // a variadic parameter also takes the extra argument: give no type from it on
-            foreach (array_values($callback_params) as $offset => $callback_param) {
+            foreach ($callback_params as $offset => $callback_param) {
                 if ($callback_param->variadic) {
                     $element_params = array_slice($element_params, 0, $offset);
                     break;
@@ -1077,9 +1797,81 @@ final class ArgumentsAnalyzer
         $untyped_replaced_type ??= $replaced_type;
         $typed_replaced_type ??= $replaced_type;
 
+        if (!$arg->value instanceof PhpParser\Node\Expr\Array_) {
+            self::typeClosureParams(
+                $statements_analyzer,
+                $args,
+                $method_id,
+                $context,
+                $template_result,
+                $argument_offset,
+                $arg->value,
+                $arg->getDocComment() !== null,
+                $untyped_replaced_type,
+                $typed_replaced_type,
+            );
+
+            return;
+        }
+
+        // both are the same unless `static` is in the type
+        $typed_closures = $typed_replaced_type === $untyped_replaced_type
+            ? []
+            : self::getClosuresWithExpectedType(
+                $statements_analyzer,
+                $context,
+                $arg->value,
+                $typed_replaced_type,
+                $static_class_type,
+            );
+
+        foreach (self::getClosuresWithExpectedType(
+            $statements_analyzer,
+            $context,
+            $arg->value,
+            $untyped_replaced_type,
+            $static_class_type,
+        ) as $id => [$closure, $closure_type, $has_docblock]) {
+            // the array functions give their callback the elements of their other arguments, not a closure of an array
+            self::typeClosureParams(
+                $statements_analyzer,
+                [],
+                null,
+                $context,
+                $template_result,
+                $argument_offset,
+                $closure,
+                $has_docblock,
+                $closure_type,
+                $typed_closures[$id][1] ?? $closure_type,
+            );
+        }
+    }
+
+    /**
+     * Gives the parameters of a closure the types the callable expected of it has
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param Union $untyped_replaced_type the type expected, for the parameters that declare no type
+     * @param Union $typed_replaced_type the type expected, for those that declare one
+     */
+    private static function typeClosureParams(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        ?string $method_id,
+        Context $context,
+        TemplateResult $template_result,
+        int $argument_offset,
+        PhpParser\Node\Expr $closure,
+        bool $has_docblock,
+        Union $untyped_replaced_type,
+        Union $typed_replaced_type,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
         $closure_id = strtolower($statements_analyzer->getFilePath())
-            . ':' . $arg->value->getLine()
-            . ':' . (int)$arg->value->getAttribute('startFilePos')
+            . ':' . $closure->getLine()
+            . ':' . (int)$closure->getAttribute('startFilePos')
             . ':-:closure';
 
         try {
@@ -1092,7 +1884,7 @@ final class ArgumentsAnalyzer
         }
 
         // a closure with a docblock is typed by it
-        if ($arg->getDocComment() === null && $arg->value->getDocComment() === null) {
+        if (!$has_docblock && $closure->getDocComment() === null) {
             self::typeClosureByGenericCallable(
                 $statements_analyzer,
                 $closure_storage,
@@ -2145,17 +2937,16 @@ final class ArgumentsAnalyzer
                     $specialize_taint,
                     $args,
                 ) === false) {
-                    return;
+                    continue;
                 }
             }
 
             $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
 
             // the docblock in front of the argument also covers what the check of the argument reports
-            $argument_suppressed_issues = ExpressionAnalyzer::addDocblockSuppressions(
-                $statements_analyzer,
-                $arg->value,
-            );
+            $argument_suppressed_issues = ExpressionAnalyzer::$has_argument_docblocks
+                ? ExpressionAnalyzer::addDocblockSuppressions($statements_analyzer, $arg->value)
+                : [];
 
             foreach ($arg_function_params[$argument_offset] as $param_offset => $function_param) {
                 ArgumentAnalyzer::checkArgumentMatches(
@@ -2201,7 +2992,7 @@ final class ArgumentsAnalyzer
 
         // the type of these by-ref params names templates that later arguments bind: handled once they are bound
         foreach ($postponed_by_ref_offsets as $argument_offset => $_) {
-            if (self::handlePossiblyMatchingByRefParam(
+            self::handlePossiblyMatchingByRefParam(
                 $statements_analyzer,
                 $codebase,
                 (string) $method_id,
@@ -2218,9 +3009,7 @@ final class ArgumentsAnalyzer
                 $code_location,
                 $specialize_taint,
                 $args,
-            ) === false) {
-                return;
-            }
+            );
         }
 
         if ($statements_analyzer->taint_flow_graph
@@ -2720,24 +3509,20 @@ final class ArgumentsAnalyzer
                 ? TypeExpander::expandUnion($codebase, $by_ref_out_type, $self_fq_class_name, $static_class, null)
                 : $by_ref_type;
 
-            if ($argument_offset === 0
-                && ($method_id === 'array_walk' || $method_id === 'array_walk_recursive')
-                && ($array_type = $statements_analyzer->node_data->getType($arg->value))
-                && isset($function_params[1])
-                && ($callback_arg = self::getArgForParam($args, $function_params, $function_params[1]->name))
-                && ($callback_type = $statements_analyzer->node_data->getType($callback_arg->value))
-            ) {
-                $by_ref_out_type = ArrayFunctionArgumentsAnalyzer::getArrayWalkOutType(
+            $out_type_given_args = $argument_offset === 0
+                ? self::getOutTypeGivenSecondArg(
                     $statements_analyzer,
                     $context,
-                    $array_type,
-                    $callback_type,
-                    $method_id === 'array_walk_recursive',
-                ) ?? $by_ref_out_type;
-            }
+                    strtolower($method_id),
+                    $arg,
+                    $args,
+                    $function_params,
+                )
+                : null;
+            $by_ref_out_type = $out_type_given_args ?? $by_ref_out_type;
 
             // what the function-like leaves in the parameter (see FunctionLikeAnalyzer::taintByRefParamsOut())
-            $out_type_holds_value = false;
+            $out_type_holds_value = $out_type_given_args !== null && strtolower($method_id) === 'settype';
             if ($function_storage !== null
                 && $function_param !== null
                 && ($graph = $statements_analyzer->getTaintFlowGraphWithSuppressed())
@@ -2810,10 +3595,71 @@ final class ArgumentsAnalyzer
                 $method_id && (str_contains($method_id, '::') || !InternalCallMapHandler::inCallMap($method_id)),
                 $check_null_ref,
                 $out_type_holds_value,
+                $function_param !== null && $function_param->may_keep_reference,
             );
         }
 
         return null;
+    }
+
+    /**
+     * The type a call of array_walk(), array_walk_recursive() or settype() leaves in its first argument $arg, when it
+     * is known from the second one, or null
+     *
+     * @param lowercase-string $function_id
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     */
+    private static function getOutTypeGivenSecondArg(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $function_id,
+        PhpParser\Node\Arg $arg,
+        array $args,
+        array $function_params,
+    ): ?Union {
+        if (($function_id !== 'array_walk' && $function_id !== 'array_walk_recursive' && $function_id !== 'settype')
+            || !isset($function_params[1])
+            || !($second_arg = self::getArgForParam($args, $function_params, $function_params[1]->name))
+            || !($second_type = $statements_analyzer->node_data->getType($second_arg->value))
+        ) {
+            return null;
+        }
+
+        $type = $statements_analyzer->node_data->getType($arg->value);
+
+        if ($function_id !== 'settype') {
+            return $type
+                ? ArrayFunctionArgumentsAnalyzer::getArrayWalkOutType(
+                    $statements_analyzer,
+                    $context,
+                    $type,
+                    $second_type,
+                    $function_id === 'array_walk_recursive',
+                )
+                : null;
+        }
+
+        if (!$second_type->isSingleStringLiteral()) {
+            return null;
+        }
+
+        // the second argument may have assigned the variable
+        $type_in_scope = $arg->value instanceof PhpParser\Node\Expr\Variable && is_string($arg->value->name)
+            ? $context->vars_in_scope['$' . $arg->value->name] ?? null
+            : null;
+
+        if ($type_in_scope !== null && !$type_in_scope->possibly_undefined) {
+            $type = $type_in_scope;
+        }
+
+        return CastAnalyzer::getSettypeOutType(
+            $statements_analyzer,
+            $context,
+            $type ?? Type::getMixed(),
+            $arg->value,
+            $second_type->getSingleStringLiteral()->value,
+        );
     }
 
     /**
@@ -3677,6 +4523,10 @@ final class ArgumentsAnalyzer
                     // if we're unpacking, we try to unset the exact number of params, if we can't we give up and return
                     if ($arg->unpack) {
                         $arg_value_type = $statements_analyzer->node_data->getType($arg->value);
+
+                        if ($arg_value_type) {
+                            $arg_value_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_value_type);
+                        }
 
                         if (!$arg_value_type || !$arg_value_type->hasArray()) {
                             $may_be_passed = true;
