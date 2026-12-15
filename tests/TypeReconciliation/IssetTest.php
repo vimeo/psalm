@@ -1467,6 +1467,49 @@ final class IssetTest extends TestCase
                         return "";
                     }',
             ],
+            'coalescedOffsetsAfterAnAssertionOfASiblingAreNoMixedAccess' => [
+                'code' => '<?php
+                    function viaIdentity(array $v): bool {
+                        return true === ($v["ca"]["tls"] ?? null) || true === ($v["ca"]["self"] ?? null);
+                    }
+
+                    function viaDefaultFalse(array $v): bool {
+                        return true === ($v["ca"]["tls"] ?? false) || true === ($v["ca"]["self"] ?? false);
+                    }
+
+                    function viaTypeCheck(array $v): bool {
+                        return is_string($v["ca"]["tls"] ?? 0) || is_string($v["ca"]["self"] ?? 0);
+                    }
+
+                    function afterIsset(array $v): mixed {
+                        if (isset($v["ca"]["tls"])) {
+                            return 1;
+                        }
+
+                        return $v["ca"]["self"] ?? null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedReturnStatement'],
+                'php_version' => '8.1',
+            ],
+            'isTypeCheckOfACoalesceToADefaultThatPassesItWhereNoSetValueCanPassIsNotSet' => [
+                'code' => '<?php
+                    function negated(?int $x): string {
+                        if (!is_string($x ?? "")) {
+                            return (string) $x;
+                        }
+
+                        return "unset";
+                    }
+
+                    function positive(?int $x): int {
+                        if (is_string($x ?? "")) {
+                            return 0;
+                        }
+
+                        return $x;
+                    }',
+            ],
             'instanceofCheckOfACoalesceToADefaultThatPassesItNarrowsTheVariableWhereItFails' => [
                 'code' => '<?php
                     class A {}

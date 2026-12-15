@@ -44,6 +44,11 @@ final class CoalesceAnalyzer
     private static array $operand_names = [];
 
     /**
+     * Set on the offsets of the left side of a `??`
+     */
+    public const COALESCED_OFFSET_ATTRIBUTE = 'coalescedOffset';
+
+    /**
      * The code of the operand on one line; the pretty printer has no method for the nodes Psalm makes up (a partial
      * application), which are named by the operand's position only
      */
@@ -84,6 +89,12 @@ final class CoalesceAnalyzer
         Context $context,
     ): bool {
         $left_expr = $stmt->left;
+
+        // the offsets of the left side have isset() semantics wherever the left side is read: where an earlier
+        // assertion made one of them a tracked mixed value, the read is not a mixed access
+        for ($chain = $left_expr; $chain instanceof PhpParser\Node\Expr\ArrayDimFetch; $chain = $chain->var) {
+            $chain->setAttribute(self::COALESCED_OFFSET_ATTRIBUTE, true);
+        }
 
         $root_expr = $left_expr;
 

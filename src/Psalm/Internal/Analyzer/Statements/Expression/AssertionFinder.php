@@ -2994,7 +2994,19 @@ final class AssertionFinder
             && self::alwaysPassesCheck($codebase, $set_type, $checked_type);
 
         if (self::alwaysPassesCheck($codebase, $default_type, $checked_type)) {
-            return $set_type_passes ? null : [$var_id, [[new IsNotIsset(), ...$assertions]]];
+            if ($set_type_passes) {
+                return null;
+            }
+
+            // no value that is set passes, so the check is true only where the default is taken
+            if ($set_type !== null
+                && !$set_type->hasMixed()
+                && !UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $set_type, $checked_type)
+            ) {
+                return [$var_id, [[new IsNotIsset()]]];
+            }
+
+            return [$var_id, [[new IsNotIsset(), ...$assertions]]];
         }
 
         if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $default_type, $checked_type)) {
