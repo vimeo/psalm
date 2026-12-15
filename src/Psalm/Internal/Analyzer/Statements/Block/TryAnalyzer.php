@@ -549,21 +549,7 @@ final class TryAnalyzer
             }
 
             if ($catches_all && $try_context->finally_scope) {
-                // an exception thrown in the catch enters the finally, after the assignments that can't throw it
-                // starts with
-                $assigned_first = self::getVarsAssignedFirst($catch->stmts);
-
-                foreach ($catch_context->vars_in_scope as $var_id => $type) {
-                    if (isset($assigned_first[$var_id])) {
-                        continue;
-                    }
-
-                    if (!isset($old_context->vars_in_scope[$var_id]) && !self::isProperty($var_id)) {
-                        $type = $type->setPossiblyUndefined(true, true);
-                    }
-
-                    self::addToFinallyScope($try_context->finally_scope, $var_id, $type, $codebase);
-                }
+                self::addVarsOfCatchToFinally($try_context->finally_scope, $catch, $catch_context, $old_context, $codebase);
             }
 
             $old_catch_assigned_var_ids = $catch_context->assigned_var_ids;
@@ -1041,6 +1027,31 @@ final class TryAnalyzer
             } else {
                 $other_nodes[] = $stmt;
             }
+        }
+    }
+
+    /**
+     * An exception thrown in a catch enters the finally, after the assignments that can't throw it starts with
+     */
+    private static function addVarsOfCatchToFinally(
+        FinallyScope $finally_scope,
+        PhpParser\Node\Stmt\Catch_ $catch,
+        Context $catch_context,
+        Context $old_context,
+        Codebase $codebase,
+    ): void {
+        $assigned_first = self::getVarsAssignedFirst($catch->stmts);
+
+        foreach ($catch_context->vars_in_scope as $var_id => $type) {
+            if (isset($assigned_first[$var_id])) {
+                continue;
+            }
+
+            if (!isset($old_context->vars_in_scope[$var_id]) && !self::isProperty($var_id)) {
+                $type = $type->setPossiblyUndefined(true, true);
+            }
+
+            self::addToFinallyScope($finally_scope, $var_id, $type, $codebase);
         }
     }
 
