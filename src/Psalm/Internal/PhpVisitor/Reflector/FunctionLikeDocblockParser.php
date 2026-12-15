@@ -22,9 +22,10 @@ use Psalm\Storage\CapabilitiesParseException;
 use Psalm\Storage\TemplateVariance;
 use RuntimeException;
 
+use function array_filter;
 use function array_keys;
 use function array_shift;
-use function array_unique;
+use function array_values;
 use function count;
 use function explode;
 use function implode;
@@ -73,10 +74,15 @@ final class FunctionLikeDocblockParser
 
         $info = new FunctionDocblockComment();
 
-        self::checkDuplicatedTags($parsed_docblock);
         self::checkUnexpectedTags($parsed_docblock, $info, $comment);
 
-        if (isset($parsed_docblock->combined_tags['return'])) {
+        // which of the duplicated tags is meant is not known: the type of the signature stands
+        if (self::hasDuplicatedReturn($parsed_docblock)) {
+            $info->docblock_issues[] = new InvalidDocblock(
+                'Found duplicated @return or prefixed @return tag in docblock for ' . $cased_function_id,
+                $code_location,
+            );
+        } elseif (isset($parsed_docblock->combined_tags['return'])) {
             self::extractReturnType(
                 $comment,
                 $parsed_docblock->combined_tags['return'],
@@ -95,7 +101,7 @@ final class FunctionLikeDocblockParser
                 $cased_function_id,
             );
 
-            self::checkDuplicatedParams($parsed_docblock, $info);
+            self::dropDuplicatedParams($parsed_docblock, $info, $code_location, $cased_function_id);
         }
 
         foreach (['param-out', 'param-closure-this'] as $tag) {
@@ -845,41 +851,67 @@ final class FunctionLikeDocblockParser
     }
 
     /**
-     * @throws DocblockParseException if a duplicate is found
      * @psalm-mutation-free
      */
-    private static function checkDuplicatedTags(ParsedDocblock $parsed_docblock): void
+    private static function hasDuplicatedReturn(ParsedDocblock $parsed_docblock): bool
     {
-        if (count($parsed_docblock->tags['return'] ?? []) > 1
+        return count($parsed_docblock->tags['return'] ?? []) > 1
             || count($parsed_docblock->tags['psalm-return'] ?? []) > 1
-            || count($parsed_docblock->tags['phpstan-return'] ?? []) > 1
-        ) {
-            throw new DocblockParseException('Found duplicated @return or prefixed @return tag');
-        }
+            || count($parsed_docblock->tags['phpstan-return'] ?? []) > 1;
     }
 
     /**
-     * The same name may be documented once per tag kind (`@param` and `@psalm-param`)
-     *
-     * @throws DocblockParseException if a duplicate is found
-     * @psalm-mutation-free
+     * The same name may be documented once per tag kind (`@param` and `@psalm-param`). Which of the duplicated tags
+     * is meant is not known, so the parameter keeps the type of the signature; the other parameters keep theirs.
      */
-    private static function checkDuplicatedParams(ParsedDocblock $parsed_docblock, FunctionDocblockComment $info): void
-    {
+    private static function dropDuplicatedParams(
+        ParsedDocblock $parsed_docblock,
+        FunctionDocblockComment $info,
+        CodeLocation $code_location,
+        string $cased_function_id,
+    ): void {
+        $duplicated_names = [];
+
         foreach (['param', 'psalm-param', 'phpstan-param'] as $tag) {
             $offsets = $parsed_docblock->tags[$tag] ?? [];
             $names = [];
 
             foreach ($info->params as $param) {
-                if (isset($offsets[$param['start']])) {
-                    $names[] = str_starts_with($param['name'], '...') ? substr($param['name'], 3) : $param['name'];
+                if (!isset($offsets[$param['start']])) {
+                    continue;
                 }
-            }
 
-            if (count($names) !== count(array_unique($names))) {
-                throw new DocblockParseException('Found duplicated @param or prefixed @param tag');
+                $name = self::getDocumentedParamName($param['name']);
+
+                if (isset($names[$name])) {
+                    $duplicated_names[$name] = true;
+                }
+
+                $names[$name] = true;
             }
         }
+
+        if ($duplicated_names === []) {
+            return;
+        }
+
+        $info->docblock_issues[] = new InvalidDocblock(
+            'Found duplicated @param or prefixed @param tag in docblock for ' . $cased_function_id,
+            $code_location,
+        );
+
+        $info->params = array_values(array_filter(
+            $info->params,
+            static fn(array $param): bool => !isset($duplicated_names[self::getDocumentedParamName($param['name'])]),
+        ));
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getDocumentedParamName(string $name): string
+    {
+        return str_starts_with($name, '...') ? substr($name, 3) : $name;
     }
 
     private static function checkUnexpectedTags(

@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\CallableTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\LiteralCast;
@@ -18,6 +19,7 @@ use Psalm\Issue\InvalidArgument;
 use Psalm\Issue\RedundantFlag;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TBool;
@@ -30,6 +32,7 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
@@ -37,8 +40,11 @@ use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
+use Psalm\Type\Atomic\TObject;
+use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -100,6 +106,11 @@ use const FILTER_VALIDATE_IP;
 use const FILTER_VALIDATE_MAC;
 use const FILTER_VALIDATE_REGEXP;
 use const FILTER_VALIDATE_URL;
+use const INPUT_COOKIE;
+use const INPUT_ENV;
+use const INPUT_GET;
+use const INPUT_POST;
+use const INPUT_SERVER;
 
 /**
  * @internal
@@ -118,6 +129,15 @@ final class FilterUtils
      * Psalm runs on may hold the value it had up to PHP 8.4.
      */
     public const FILTER_FLAG_GLOBAL_RANGE_SINCE_PHP_85 = 0x20000000;
+
+    /** The superglobals filter_input() and filter_input_array() read, by their type argument */
+    public const INPUT_GLOBALS = [
+        INPUT_GET => '$_GET',
+        INPUT_POST => '$_POST',
+        INPUT_COOKIE => '$_COOKIE',
+        INPUT_SERVER => '$_SERVER',
+        INPUT_ENV => '$_ENV',
+    ];
 
     /**
      * @psalm-mutation-free
@@ -191,12 +211,6 @@ final class FilterUtils
         }
 
         if ($options_arg_type->isArray()) {
-            $return_null = false;
-            $defaults = array(
-                'flags_int_used' => FILTER_FLAG_NONE,
-                'options' => null,
-            );
-
             $atomic_type = $options_arg_type->getArray();
             if ($atomic_type instanceof TKeyedArray) {
                 $redundant_keys = array_diff(array_keys($atomic_type->properties), array('flags', 'options'));
@@ -212,6 +226,12 @@ final class FilterUtils
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
+
+                $return_null = false;
+                $defaults = array(
+                    'flags_int_used' => FILTER_FLAG_NONE,
+                    'options' => null,
+                );
 
                 if (isset($atomic_type->properties['options'])) {
                     $options_type = $atomic_type->properties['options'];
@@ -259,7 +279,10 @@ final class FilterUtils
                         );
                     }
 
-                    if (! $options_type->isArray()) {
+                    if ($options_type->possibly_undefined && $options_type->isArray()) {
+                        // the key may be absent, cannot infer a 100% correct specific return type
+                        $return_null = true;
+                    } elseif (! $options_type->isArray()) {
                         // silently ignored by the function, but this usually indicates a bug
                         IssueBuffer::maybeAdd(
                             new InvalidArgument(
@@ -278,7 +301,12 @@ final class FilterUtils
                 }
 
                 if (isset($atomic_type->properties['flags'])) {
-                    if ($atomic_type->properties['flags']->isSingleIntLiteral()) {
+                    if ($atomic_type->properties['flags']->possibly_undefined
+                        && $atomic_type->properties['flags']->isInt()
+                    ) {
+                        // the key may be absent, cannot infer a 100% correct specific return type
+                        $return_null = true;
+                    } elseif ($atomic_type->properties['flags']->isSingleIntLiteral()) {
                         $defaults['flags_int_used'] = $atomic_type->properties['flags']->getSingleIntLiteral()->value;
                     } elseif ($atomic_type->properties['flags']->isInt()) {
                         // cannot infer a 100% correct specific return type
@@ -418,6 +446,39 @@ final class FilterUtils
     }
 
     /**
+     * The types of getFailsNotSetType(), taking the "default" option into account
+     *
+     * @return array{Union, Union, Union}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public static function getFailsNotSetTypeWithDefault(
+        int $flags_int_used,
+        bool $throws_on_failure,
+        ?Union $default,
+        bool $default_possibly_undefined,
+    ): array {
+        [$fails_type, $not_set_type, $fails_or_not_set_type] = self::getFailsNotSetType(
+            $flags_int_used,
+            $throws_on_failure,
+        );
+
+        if (!$default || $throws_on_failure) {
+            return [$fails_type, $not_set_type, $fails_or_not_set_type];
+        }
+
+        if (!$default_possibly_undefined) {
+            return [$default, $default, $default];
+        }
+
+        // when the key is absent, the value without a default is returned instead
+        return [
+            Type::combineUnionTypes($default, $fails_type),
+            Type::combineUnionTypes($default, $not_set_type),
+            Type::combineUnionTypes($default, $fails_or_not_set_type),
+        ];
+    }
+
+    /**
      * Whether the flags make a failure throw
      *
      * @psalm-mutation-free
@@ -499,23 +560,6 @@ final class FilterUtils
             );
         }
 
-        if ($filter_int_used === FILTER_VALIDATE_REGEXP
-            && (
-                self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)
-                || self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY)
-                || self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR))
-        ) {
-            IssueBuffer::maybeAdd(
-                new RedundantFlag(
-                    'FILTER_VALIDATE_REGEXP will ignore ' .
-                    'FILTER_REQUIRE_ARRAY/FILTER_FORCE_ARRAY/FILTER_REQUIRE_SCALAR ' .
-                    'as it only works on scalar types',
-                    $code_location,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
         if (self::hasFlag($flags_int_used, FILTER_FLAG_STRIP_LOW)
             && self::hasFlag($flags_int_used, FILTER_FLAG_ENCODE_LOW)) {
             IssueBuffer::maybeAdd(
@@ -548,17 +592,29 @@ final class FilterUtils
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            // FILTER_REQUIRE_ARRAY will make PHP ignore FILTER_FORCE_ARRAY
+            // no value has both shapes
             return $fails_type;
         }
 
         return null;
     }
 
-    /** @return array{Union|null, float|int|null, float|int|null, bool, non-falsy-string|true|null} */
+    /**
+     * The sixth element tells whether the "default" key may be absent
+     * The last element is the "decimal" option: true when it's set to a value that isn't known
+     *
+     * @return array{
+     *     Union|null,
+     *     float|int|null,
+     *     float|int|null,
+     *     bool,
+     *     non-falsy-string|true|null,
+     *     bool,
+     *     '.'|','|true|null,
+     * }
+     */
     public static function getOptions(
         int $filter_int_used,
-        int $flags_int_used,
         ?TKeyedArray $options,
         StatementsAnalyzer $statements_analyzer,
         CodeLocation $code_location,
@@ -566,18 +622,23 @@ final class FilterUtils
         string $function_id,
     ): array {
         $default = null;
+        $default_possibly_undefined = false;
         $min_range = null;
         $max_range = null;
         $has_range = false;
-        $has_unrepresentable_bound = false;
+        $has_unknown_bound = false;
         $regexp = null;
+        $decimal = null;
 
         if (!$options) {
-            return [$default, $min_range, $max_range, $has_range, $regexp];
+            return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined, $decimal];
         }
 
         $all_filters = self::getFilters($codebase);
         foreach ($options->properties as $option => $option_value) {
+            $option_possibly_undefined = $option_value->possibly_undefined;
+            $option_value = $option_value->setPossiblyUndefined(false);
+
             if (! isset($all_filters[ $filter_int_used ]['options'][ $option ])) {
                 IssueBuffer::maybeAdd(
                     new RedundantFlag(
@@ -614,16 +675,7 @@ final class FilterUtils
 
             if ($option === 'default') {
                 $default = $option_value;
-
-                if (self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)) {
-                    IssueBuffer::maybeAdd(
-                        new RedundantFlag(
-                            'Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
-                            $code_location,
-                        ),
-                        $statements_analyzer->getSuppressedIssues(),
-                    );
-                }
+                $default_possibly_undefined = $option_possibly_undefined;
 
                 continue;
             }
@@ -633,7 +685,7 @@ final class FilterUtils
             if ($option === 'min_range' && $option_value->isSingleLiteral()) {
                 if ($filter_int_used === FILTER_VALIDATE_INT) {
                     $min_range = LiteralCast::toInt($option_value->getSingleLiteral()->value);
-                    $has_unrepresentable_bound = $has_unrepresentable_bound || $min_range === null;
+                    $has_unknown_bound = $has_unknown_bound || $min_range === null;
                 } elseif ($filter_int_used === FILTER_VALIDATE_FLOAT) {
                     $min_range = (float) $option_value->getSingleLiteral()->value;
                 }
@@ -642,7 +694,7 @@ final class FilterUtils
             if ($option === 'max_range' && $option_value->isSingleLiteral()) {
                 if ($filter_int_used === FILTER_VALIDATE_INT) {
                     $max_range = LiteralCast::toInt($option_value->getSingleLiteral()->value);
-                    $has_unrepresentable_bound = $has_unrepresentable_bound || $max_range === null;
+                    $has_unknown_bound = $has_unknown_bound || $max_range === null;
                 } elseif ($filter_int_used === FILTER_VALIDATE_FLOAT) {
                     $max_range = (float) $option_value->getSingleLiteral()->value;
                 }
@@ -652,6 +704,17 @@ final class FilterUtils
                 && ($option === 'min_range' || $option === 'max_range')
             ) {
                 $has_range = true;
+                $has_unknown_bound = $has_unknown_bound || $option_possibly_undefined;
+            }
+
+            if ($filter_int_used === FILTER_VALIDATE_FLOAT && $option === 'decimal') {
+                $decimal = true;
+                if (!$option_possibly_undefined && $option_value->isSingleStringLiteral()) {
+                    $decimal_value = $option_value->getSingleStringLiteral()->value;
+                    if ($decimal_value === '.' || $decimal_value === ',') {
+                        $decimal = $decimal_value;
+                    }
+                }
             }
 
             if ($filter_int_used === FILTER_VALIDATE_REGEXP
@@ -669,13 +732,13 @@ final class FilterUtils
             }
         }
 
-        if ($has_unrepresentable_bound) {
-            // what PHP makes of a bound that is not an int's value is undefined,
+        if ($has_unknown_bound) {
+            // the bound may be absent, or is not an int's value (what PHP makes of it is undefined),
             // so any value might be out of the range
-            return [$default, null, null, true, $regexp];
+            return [$default, null, null, true, $regexp, $default_possibly_undefined, $decimal];
         }
 
-        return [$default, $min_range, $max_range, $has_range, $regexp];
+        return [$default, $min_range, $max_range, $has_range, $regexp, $default_possibly_undefined, $decimal];
     }
 
     protected static function isRangeValid(
@@ -702,11 +765,193 @@ final class FilterUtils
     }
 
     /**
+     * The input as the scalars the filters know: an array-key is an int or a string, a template is what its bound
+     * allows, and an object with __toString() is converted to a string, as an object that may have it may be
+     */
+    private static function getFilteredInputType(Union $input_type, Codebase $codebase): Union
+    {
+        $atomic_types = [];
+        $changed = false;
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TArrayKey) {
+                $atomic_types[] = new TInt($atomic_type->from_docblock);
+                $atomic_types[] = new TString($atomic_type->from_docblock);
+            } elseif ($atomic_type instanceof TTemplateParam) {
+                foreach ($atomic_type->extra_types as $extra_type) {
+                    if ($extra_type instanceof TNamedObject && self::isStringable($extra_type, $codebase) === true) {
+                        $atomic_types[] = new TString($atomic_type->from_docblock);
+                        $changed = true;
+                        continue 2;
+                    }
+                }
+
+                foreach (self::getFilteredInputType($atomic_type->as, $codebase)->getAtomicTypes() as $bound_type) {
+                    $atomic_types[] = $bound_type;
+                }
+            } elseif ($atomic_type instanceof TNamedObject || $atomic_type instanceof TObject) {
+                $stringable = self::isStringable($atomic_type, $codebase);
+
+                if ($stringable === false) {
+                    $atomic_types[] = $atomic_type;
+                    continue;
+                }
+
+                $atomic_types[] = new TString($atomic_type->from_docblock);
+
+                if ($stringable === null) {
+                    $atomic_types[] = $atomic_type;
+                }
+            } else {
+                $atomic_types[] = $atomic_type;
+                continue;
+            }
+
+            $changed = true;
+        }
+
+        return $changed
+            ? $input_type->setTypes(TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes())
+            : $input_type;
+    }
+
+    /**
+     * Whether the object has __toString(): true when it has, null when it may have (an object of another class, or a
+     * subclass), false when it can't have
+     */
+    private static function isStringable(TNamedObject|TObject $atomic_type, Codebase $codebase): ?bool
+    {
+        if (!$atomic_type instanceof TNamedObject) {
+            return $atomic_type instanceof TObjectWithProperties && isset($atomic_type->methods['__tostring'])
+                ? true
+                : null;
+        }
+
+        $may_be_stringable = false;
+
+        foreach ([$atomic_type, ...$atomic_type->extra_types] as $type) {
+            if (!$type instanceof TNamedObject) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($type->value)) {
+                $may_be_stringable = true;
+                continue;
+            }
+
+            if ($codebase->methodExists(new MethodIdentifier($type->value, '__tostring'))) {
+                return true;
+            }
+
+            $may_be_stringable = $may_be_stringable || !$codebase->classlike_storage_provider->get($type->value)->final;
+        }
+
+        return $may_be_stringable ? null : false;
+    }
+
+    /**
+     * What filter_var() returns for $input_type, null if that type isn't known
+     */
+    public static function getFilterVarReturnType(
+        int $filter_int_used,
+        int $flags_int_used,
+        ?TKeyedArray $options,
+        ?Union $input_type,
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $code_location,
+        Codebase $codebase,
+        string $function_id,
+    ): ?Union {
+        [
+            $default,
+            $min_range,
+            $max_range,
+            $has_range,
+            $regexp,
+            $default_possibly_undefined,
+            $decimal,
+        ] = self::getOptions(
+            $filter_int_used,
+            $options,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+        );
+
+        $throws_on_failure = self::throwsOnFailure($codebase, $flags_int_used);
+
+        [$fails_type] = self::getFailsNotSetTypeWithDefault(
+            $flags_int_used,
+            $throws_on_failure,
+            $default,
+            $default_possibly_undefined,
+        );
+
+        if ($filter_int_used === FILTER_VALIDATE_REGEXP && $regexp === null) {
+            if ($codebase->analysis_php_version_id >= 8_00_00) {
+                // throws
+                return Type::getNever();
+            }
+
+            // any "array" flags are ignored by this filter!
+            return $fails_type;
+        }
+
+        // only return now, as we still want to report errors above
+        if (!$input_type) {
+            return null;
+        }
+
+        self::reportRedundantNullOnFailure(
+            $flags_int_used,
+            $default,
+            $default_possibly_undefined,
+            $input_type,
+            $statements_analyzer,
+            $code_location,
+        );
+
+        $redundant_error_return_type = self::checkRedundantFlags(
+            $filter_int_used,
+            $flags_int_used,
+            // the "default" option isn't used for a value of the wrong shape
+            self::getFailsNotSetType($flags_int_used, $throws_on_failure)[0],
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+        );
+        if ($redundant_error_return_type !== null) {
+            return $redundant_error_return_type;
+        }
+
+        return self::getReturnType(
+            $filter_int_used,
+            $flags_int_used,
+            $input_type,
+            $fails_type,
+            null,
+            $statements_analyzer,
+            $code_location,
+            $codebase,
+            $function_id,
+            $has_range,
+            $min_range,
+            $max_range,
+            $regexp,
+            false,
+            $decimal,
+        );
+    }
+
+    /**
      * can't split this because the switch is complex since there are too many possibilities
      *
      * @psalm-suppress ComplexMethod
      * @param Union|null $not_set_type null if undefined filtered variable will return $fails_type
      * @param non-falsy-string|true|null $regexp
+     * @param '.'|','|true|null $decimal the "decimal" option, true when it's set to a value that isn't known
      */
     public static function getReturnType(
         int $filter_int_used,
@@ -723,6 +968,7 @@ final class FilterUtils
         float|int|null $max_range,
         string|bool|null $regexp,
         bool $in_array_recursion = false,
+        string|bool|null $decimal = null,
     ): Union {
         // if we are inside a recursion of e.g. array<never, never>
         // it will never fail or change the type, so we can immediately return
@@ -730,11 +976,12 @@ final class FilterUtils
             return $input_type;
         }
 
+        $has_the_wrong_shape = $in_array_recursion ? null : self::hasTheWrongShape($flags_int_used, $input_type);
+        $input_type = self::getFilteredInputType($input_type, $codebase);
+
         $from_array = [];
         // will only handle arrays correctly if either flag is set, otherwise always error
-        // regexp doesn't work on arrays
         if ((self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY) || self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY))
-            && $filter_int_used !== FILTER_VALIDATE_REGEXP
             && !self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR)
         ) {
             foreach ($input_type->getAtomicTypes() as $key => $atomic_type) {
@@ -766,6 +1013,7 @@ final class FilterUtils
                             $max_range,
                             $regexp,
                             true,
+                            $decimal,
                         );
                     }
 
@@ -793,6 +1041,7 @@ final class FilterUtils
                             $max_range,
                             $regexp,
                             true,
+                            $decimal,
                         );
                         $fallback_params = [$keys_union, $values_union];
                     }
@@ -829,6 +1078,7 @@ final class FilterUtils
                         $max_range,
                         $regexp,
                         true,
+                        $decimal,
                     );
 
                     if ($atomic_type instanceof TNonEmptyArray) {
@@ -867,7 +1117,30 @@ final class FilterUtils
                     break;
                 }
 
+                $float_options = ['flags' => $flags_int_used & FILTER_FLAG_ALLOW_THOUSAND];
+                if ($decimal === '.' || $decimal === ',') {
+                    $float_options['options'] = ['decimal' => $decimal];
+                }
+
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
+                    // a float is cast to a string, which has "." as its decimal point
+                    if ($decimal !== null && $decimal !== '.' && $atomic_type instanceof TFloat) {
+                        if ($decimal === true || !$atomic_type instanceof TLiteralFloat) {
+                            $filter_types[] = new TFloat();
+                            $can_fail = true;
+                            continue;
+                        }
+
+                        if (filter_var(
+                            LiteralCast::toString($atomic_type->value),
+                            FILTER_VALIDATE_FLOAT,
+                            $float_options,
+                        ) === false) {
+                            $can_fail = true;
+                            continue;
+                        }
+                    }
+
                     if ($atomic_type instanceof TLiteralFloat) {
                         if ($min_range !== null && $min_range > $atomic_type->value) {
                             $can_fail = true;
@@ -926,7 +1199,15 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralString) {
-                        if (($string_to_float = filter_var($atomic_type->value, FILTER_VALIDATE_FLOAT)) === false) {
+                        if ($decimal === true) {
+                            $filter_types[] = new TFloat();
+                            $can_fail = true;
+                            continue;
+                        }
+
+                        /** @var float|false $string_to_float */
+                        $string_to_float = filter_var($atomic_type->value, FILTER_VALIDATE_FLOAT, $float_options);
+                        if ($string_to_float === false) {
                             $can_fail = true;
                             continue;
                         }
@@ -1125,7 +1406,13 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralString) {
-                        if (($string_to_int = filter_var($atomic_type->value, FILTER_VALIDATE_INT)) === false) {
+                        /** @var int|false $string_to_int */
+                        $string_to_int = filter_var(
+                            $atomic_type->value,
+                            FILTER_VALIDATE_INT,
+                            $flags_int_used & (FILTER_FLAG_ALLOW_OCTAL | FILTER_FLAG_ALLOW_HEX),
+                        );
+                        if ($string_to_int === false) {
                             $can_fail = true;
                             continue;
                         }
@@ -1421,6 +1708,12 @@ final class FilterUtils
                         continue;
                     }
 
+                    // an invalid UTF-8 string becomes ''
+                    if ($filter_int_used === FILTER_SANITIZE_FULL_SPECIAL_CHARS && $atomic_type instanceof TString) {
+                        $filter_types[] = new TString();
+                        continue;
+                    }
+
                     if ($atomic_type instanceof TNonFalsyString) {
                         $filter_types[] = new TNonFalsyString();
                         continue;
@@ -1523,13 +1816,24 @@ final class FilterUtils
                 break;
             case FILTER_SANITIZE_NUMBER_INT:
             case FILTER_SANITIZE_NUMBER_FLOAT:
+                $sanitize_flags = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
+                    ? FILTER_FLAG_ALLOW_FRACTION | FILTER_FLAG_ALLOW_THOUSAND | FILTER_FLAG_ALLOW_SCIENTIFIC
+                    : FILTER_FLAG_NONE;
+                // without the exponent marker, a sign stays inside the number: '1.5e-3' becomes '15-3'
+                $keeps_numbers = $filter_int_used === FILTER_SANITIZE_NUMBER_FLOAT
+                    && self::hasFlag($flags_int_used, FILTER_FLAG_ALLOW_SCIENTIFIC);
+
                 foreach ($input_type->getAtomicTypes() as $atomic_type) {
                     if ($atomic_type instanceof TLiteralString
                         || $atomic_type instanceof TLiteralInt
                         || $atomic_type instanceof TLiteralFloat
                     ) {
                         /** @var string|false $literal */
-                        $literal = filter_var(LiteralCast::toString($atomic_type->value), $filter_int_used);
+                        $literal = filter_var(
+                            LiteralCast::toString($atomic_type->value),
+                            $filter_int_used,
+                            $flags_int_used & $sanitize_flags,
+                        );
                         if ($literal === false) {
                             $can_fail = true;
                         } else {
@@ -1539,19 +1843,24 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TFloat
-                        || $atomic_type instanceof TNumericString
-                        || $atomic_type instanceof TInt
-                        || $atomic_type instanceof TNumeric) {
+                    if ($atomic_type instanceof TInt) {
                         $filter_types[] = new TNumericString();
                         continue;
                     }
 
+                    if ($atomic_type instanceof TNumericString) {
+                        $filter_types[] = $keeps_numbers ? new TNumericString() : new TNonEmptyString();
+                        continue;
+                    }
+
+                    if ($atomic_type instanceof TFloat || $atomic_type instanceof TNumeric) {
+                        // whatever the flags, INF becomes '' and -INF '-'
+                        $filter_types[] = new TString();
+                        continue;
+                    }
+
                     if ($atomic_type instanceof TString) {
-                        $filter_types[] = new TNumericString();
-                        // for numeric-string it won't collapse since https://github.com/vimeo/psalm/pull/10459
-                        // therefore we can add both
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                        $filter_types[] = new TString();
                         continue;
                     }
 
@@ -1572,8 +1881,7 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TMixed || $atomic_type instanceof TScalar) {
-                        $filter_types[] = new TNumericString();
-                        $filter_types[] = Type::getAtomicStringFromLiteral('');
+                        $filter_types[] = new TString();
                     }
 
                     $can_fail = true;
@@ -1588,11 +1896,15 @@ final class FilterUtils
         }
 
         // if an array is required, ignore all types we created from non-array on first level
-        if (!$in_array_recursion && self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY)) {
+        $array_required = !$in_array_recursion && self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY);
+        if ($array_required) {
             $filter_types = array();
         }
 
-        $return_type = $fails_type;
+        // a value of the first level that isn't an array fails by its shape, which $has_the_wrong_shape adds
+        $return_type = $array_required && $has_the_wrong_shape !== true && $from_array !== array()
+            ? Type::getNever()
+            : $fails_type;
         if ($filter_types !== array()
             && ($can_fail === true ||
                 (!$in_array_recursion && !$not_set_type && $input_type->possibly_undefined)
@@ -1627,6 +1939,18 @@ final class FilterUtils
             );
         }
 
+        if ($has_the_wrong_shape !== null) {
+            // the "default" option isn't used for a value of the wrong shape
+            $shape_fails_type = self::getFailsNotSetType(
+                $flags_int_used,
+                self::throwsOnFailure($codebase, $flags_int_used),
+            )[0];
+
+            $return_type = $has_the_wrong_shape
+                ? $shape_fails_type
+                : Type::combineUnionTypes($return_type, $shape_fails_type, $codebase);
+        }
+
         if ($in_array_recursion && $input_type->possibly_undefined) {
             $return_type = $return_type->setPossiblyUndefined(true);
         } elseif (!$in_array_recursion && $not_set_type && $input_type->possibly_undefined) {
@@ -1654,6 +1978,72 @@ final class FilterUtils
     }
 
     /**
+     * FILTER_NULL_ON_FAILURE gives null instead of false for a value of the wrong shape, which the "default" option
+     * isn't used for
+     */
+    public static function reportRedundantNullOnFailure(
+        int $flags_int_used,
+        ?Union $default,
+        bool $default_possibly_undefined,
+        Union $input_type,
+        StatementsAnalyzer $statements_analyzer,
+        CodeLocation $code_location,
+    ): void {
+        if ($default !== null
+            && !$default_possibly_undefined
+            && self::hasFlag($flags_int_used, FILTER_NULL_ON_FAILURE)
+            && self::hasTheWrongShape($flags_int_used, $input_type) === null
+        ) {
+            IssueBuffer::maybeAdd(
+                new RedundantFlag(
+                    'Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
+                    $code_location,
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+    }
+
+    /**
+     * Whether the value is an array where the flags want a scalar, or a scalar where they want an array: true when
+     * it always is, false when it can be, null when it never is
+     *
+     * @psalm-pure
+     */
+    private static function hasTheWrongShape(int $flags_int_used, Union $input_type): ?bool
+    {
+        $array_required = self::hasFlag($flags_int_used, FILTER_REQUIRE_ARRAY);
+
+        if (!$array_required
+            && self::hasFlag($flags_int_used, FILTER_FORCE_ARRAY)
+            && !self::hasFlag($flags_int_used, FILTER_REQUIRE_SCALAR)
+        ) {
+            return null;
+        }
+
+        $can_be_wrong = false;
+        $always_wrong = true;
+
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            $is_array = $atomic_type instanceof TArray || $atomic_type instanceof TKeyedArray;
+
+            if ($atomic_type instanceof TMixed || $array_required !== $is_array) {
+                $can_be_wrong = true;
+            }
+
+            if ($array_required ? !$atomic_type instanceof Scalar && !$atomic_type instanceof TNull : !$is_array) {
+                $always_wrong = false;
+            }
+        }
+
+        if (!$can_be_wrong) {
+            return null;
+        }
+
+        return $always_wrong;
+    }
+
+    /**
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function addReturnTaint(
@@ -1664,7 +2054,6 @@ final class FilterUtils
     ): Union {
         if ($statements_analyzer->data_flow_graph) {
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );

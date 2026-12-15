@@ -25,9 +25,11 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\AtomicKind;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\ParadoxicalCondition;
+use Psalm\Issue\RedundantCondition;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualBooleanOr;
 use Psalm\Node\Expr\BinaryOp\VirtualEqual;
@@ -46,16 +48,12 @@ use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
 use Psalm\Type\Atomic\TDependentGetType;
-use Psalm\Type\Atomic\TEnumCase;
-use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
-use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Reconciler;
 
 use function array_diff_key;
@@ -292,6 +290,29 @@ final class SwitchCaseAnalyzer
             }
         }
 
+        $label_key = null;
+        $repeats_fall_through_label = false;
+
+        if ($case->cond && $case_equality_expr !== $case->cond) {
+            $label_type = $statements_analyzer->node_data->getType($case->cond);
+            $label_atomic_type = $label_type && $label_type->isSingleAtomic() ? $label_type->getSingleAtomic() : null;
+            $label_key = $label_atomic_type ? self::getLiteralKey($label_atomic_type) : null;
+
+            // a label repeated among the cases falling through to this one adds nothing to their condition
+            if ($label_atomic_type && $label_key !== null && isset($switch_scope->fall_through_labels[$label_key])) {
+                $repeats_fall_through_label = true;
+
+                IssueBuffer::maybeAdd(
+                    new RedundantCondition(
+                        'Case ' . $label_atomic_type->getId() . ' repeats a case that falls through to it',
+                        new CodeLocation($statements_analyzer->getSource(), $case->cond),
+                        'case ' . $label_atomic_type->getId(),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
+
         $continue_case_equality_expr = false;
 
         if ($case->stmts) {
@@ -302,11 +323,15 @@ final class SwitchCaseAnalyzer
         }
 
         if (!$has_leaving_statements && !$is_last) {
+            if ($label_key !== null) {
+                $switch_scope->fall_through_labels[$label_key] = true;
+            }
+
             self::addFallThroughCase(
                 $statements_analyzer,
                 $switch_scope,
                 $case,
-                $case_equality_expr,
+                $repeats_fall_through_label ? $switch_scope->leftover_case_equality_expr : $case_equality_expr,
                 $case_stmts,
                 $continue_case_equality_expr,
                 $context,
@@ -320,7 +345,16 @@ final class SwitchCaseAnalyzer
 
         $last_label_expr = $case_equality_expr;
 
-        if ($switch_scope->leftover_case_equality_expr) {
+        if ($repeats_fall_through_label) {
+            $case_equality_expr = $switch_scope->leftover_case_equality_expr;
+            $fall_through_stmt = $case_stmts[0] ?? null;
+
+            // the statements of the cases falling through to this one run whenever it does
+            if ($fall_through_stmt instanceof VirtualIf && $fall_through_stmt->getAttribute('switchFallthrough')) {
+                $case_stmts = [...$fall_through_stmt->stmts, ...array_slice($case_stmts, 1)];
+                $switch_scope->leftover_statements = [];
+            }
+        } elseif ($switch_scope->leftover_case_equality_expr) {
             $case_or_default_equality_expr = $case_equality_expr;
 
             if (!$case_or_default_equality_expr) {
@@ -367,6 +401,7 @@ final class SwitchCaseAnalyzer
 
         $switch_scope->leftover_statements = [];
         $switch_scope->leftover_case_equality_expr = null;
+        $switch_scope->fall_through_labels = [];
 
         self::addCaseClauses(
             $statements_analyzer,
@@ -429,6 +464,11 @@ final class SwitchCaseAnalyzer
     ): ?bool {
         $statements_analyzer->analyze($case_stmts, $case_context);
 
+        if ($case_context->isUnreachableForThis()) {
+            $case_exit_type = 'return_throw';
+            $case_context->has_returned = true;
+        }
+
         foreach ($case_scope->references_in_scope_at_breaks as $references_in_scope_at_break) {
             $context->detachReferencesReboundWhere($references_in_scope_at_break, $statements_analyzer, $case->stmts);
         }
@@ -443,6 +483,16 @@ final class SwitchCaseAnalyzer
                         [ScopeAnalyzer::ACTION_END, ScopeAnalyzer::ACTION_BREAK, ScopeAnalyzer::ACTION_CONTINUE],
                         $case_actions,
                     ))));
+
+        if ($case_exit_type !== 'return_throw') {
+            $paths = $ends_unless_breaking ? [] : [[$case_context->parent_remove_vars, $case_context->vars_in_scope]];
+
+            if ($case_scope->break_vars !== null) {
+                $paths[] = [$case_scope->parent_remove_vars_at_breaks, $case_scope->break_vars];
+            }
+
+            $context->releaseKeysReleasedOn($case_context->list_key_bound_lists, $paths);
+        }
 
         // a case left only through its breaks forgets what they changed, not what its unreachable end did
         if ($ends_unless_breaking) {
@@ -489,7 +539,14 @@ final class SwitchCaseAnalyzer
         }
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
-            $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+            $switch_scope->addWayOut(
+                $case_scope->null_array_offsets_read_at_breaks,
+                $case_scope->mixed_assignment_offsets_at_breaks,
+            );
+        }
+
+        if ($case_scope->released_references_at_breaks !== null) {
+            $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
@@ -642,14 +699,7 @@ final class SwitchCaseAnalyzer
         }
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if (!$atomic instanceof TLiteralString
-                && !$atomic instanceof TLiteralInt
-                && !$atomic instanceof TLiteralFloat
-                && !$atomic instanceof TTrue
-                && !$atomic instanceof TFalse
-                && !$atomic instanceof TNull
-                && !$atomic instanceof TEnumCase
-            ) {
+            if (!AtomicKind::isSingleValue($atomic)) {
                 return false;
             }
         }
@@ -879,7 +929,10 @@ final class SwitchCaseAnalyzer
         bool $continue_case_equality_expr,
         Context $context,
     ): void {
-        if ($case->cond && $case_equality_expr) {
+        $repeats_label = $case_equality_expr !== null
+            && $case_equality_expr === $switch_scope->leftover_case_equality_expr;
+
+        if ($case->cond && $case_equality_expr && !$repeats_label) {
             self::addFallThroughNegation($statements_analyzer, $switch_scope, $case_equality_expr, $context);
         }
 
@@ -887,7 +940,7 @@ final class SwitchCaseAnalyzer
             $case_equality_expr = self::getDefaultCaseCondition($case);
         }
 
-        $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr
+        $switch_scope->leftover_case_equality_expr = $switch_scope->leftover_case_equality_expr && !$repeats_label
             ? new VirtualBooleanOr(
                 $switch_scope->leftover_case_equality_expr,
                 $case_equality_expr,
@@ -1110,6 +1163,15 @@ final class SwitchCaseAnalyzer
             ...$switch_scope->new_vars_possibly_in_scope,
         ];
 
+        foreach ($case_scope->break_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id]) && isset($case_context->assigned_var_ids[$var_id])) {
+                $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $switch_scope->partial_new_vars[$var_id] ?? null,
+                );
+            }
+        }
+
         if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
             $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
         } elseif ($switch_scope->new_vars_in_scope !== null) {
@@ -1216,6 +1278,7 @@ final class SwitchCaseAnalyzer
             $statements_analyzer->getCodebase(),
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
+        $switch_scope->keepReleasedReferences($case_context->released_references);
 
         if (!$case->cond
             && $switch_var_id
@@ -1252,7 +1315,10 @@ final class SwitchCaseAnalyzer
                 ];
             }
         } else {
-            $switch_scope->addWayOut($case_context->null_array_offsets_read);
+            $switch_scope->addWayOut(
+                $case_context->null_array_offsets_read,
+                StatementsAnalyzer::getMixedAssignmentOffsets($case_context),
+            );
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 
@@ -1293,6 +1359,16 @@ final class SwitchCaseAnalyzer
             }
 
             $context_new_vars = array_diff_key($case_context->vars_in_scope, $context->vars_in_scope);
+
+            // the case leaves the switch through its end
+            foreach ($context_new_vars as $var_id => $type) {
+                if (isset($case_context->assigned_var_ids[$var_id])) {
+                    $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->partial_new_vars[$var_id] ?? null,
+                    );
+                }
+            }
 
             if ($switch_scope->new_vars_in_scope === null) {
                 $switch_scope->new_vars_in_scope = $context_new_vars;

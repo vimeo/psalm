@@ -19,10 +19,14 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\InvalidCodeAnalysisWithIssuesTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_count_values;
 use function array_filter;
 use function array_map;
 use function array_values;
 use function dirname;
+use function getcwd;
+use function spl_autoload_register;
+use function spl_autoload_unregister;
 use function str_ends_with;
 
 use const DIRECTORY_SEPARATOR;
@@ -32,6 +36,53 @@ final class MethodSignatureTest extends TestCase
     use InvalidCodeAnalysisWithIssuesTestTrait;
     use ValidCodeAnalysisTestTrait;
     use InvalidCodeAnalysisTestTrait;
+
+    /**
+     * A class a stub declares is not internal, and the check of a parameter against the builtin one doesn't run the
+     * autoloader to find that out: both parents are loaded alike, whether or not the child overrides a method
+     */
+    public function testNativeParamTypeOfAStubbedClassDoesNotRunTheAutoloader(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+
+        $autoloaded = [];
+        /** @psalm-capabilities read-props|write-this-props|write-refs */
+        $autoloader = static function (string $class_name) use (&$autoloaded): void {
+            $autoloaded[] = $class_name;
+        };
+
+        $this->addStubFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'stubbed.phpstub',
+            '<?php
+                class StubbedParentOfAnOverride { public function m(object $o): void {} }
+                class StubbedParentOfNoOverride { public function m(object $o): void {} }',
+        );
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class ChildOverriding extends StubbedParentOfAnOverride {
+                    public function m(object $o): void {}
+                }
+
+                final class ChildNotOverriding extends StubbedParentOfNoOverride {}',
+        );
+
+        spl_autoload_register($autoloader);
+
+        try {
+            $this->analyzeFile($file_path, new Context());
+        } finally {
+            spl_autoload_unregister($autoloader);
+        }
+
+        $loaded = array_count_values($autoloaded);
+
+        self::assertSame($loaded['StubbedParentOfNoOverride'] ?? 0, $loaded['StubbedParentOfAnOverride'] ?? 0);
+    }
 
     public function testStubNativeReturnWithoutGeneratedMetadata(): void
     {
@@ -877,6 +928,63 @@ final class MethodSignatureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'builtinMethodParamKeptOrWidenedByAnOverride' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet($offset): mixed { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class H extends SplObjectStorage {
+                        public function attach(object $object, mixed $info = null): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class W extends SplObjectStorage {
+                        public function attach(mixed $object, mixed $info = null): void {}
+                    }
+
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class V extends SplObjectStorage {
+                        public function attach(mixed ...$objects): void {}
+                    }
+
+                    final class F extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                        public function flock(int $operation, mixed &$wouldBlock = null): bool { return true; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'widenedParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string|int $id): bool { return true; }
+                        public function gc(int|float $max_lifetime): int|false { return 0; }
+                        public function open(mixed $path, ?string $name): bool { return true; }
+                        public function read(Stringable|string $id): string|false { return ""; }
+                        public function write(string $id, array|string $data): bool { return true; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'paramTypeAddedWhereTheOverriddenMethodIsNotCompared' => [ // #11689
                 'code' => '<?php
                     class A {
@@ -2291,6 +2399,29 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.1',
             ],
+            'nativeMethodOfALaterPhpVersionImposesNoSignatureOnAnOverride' => [
+                'code' => '<?php
+                    /** @extends ReflectionClass<object> */
+                    final class Ref extends ReflectionClass {
+                        public function isEnum(): int {
+                            return 1;
+                        }
+
+                        private function isReadOnly(): bool {
+                            return false;
+                        }
+                    }
+
+                    /** @extends ReflectionClass<object> */
+                    final class Untyped extends ReflectionClass {
+                        public function isEnum() {
+                            return 5;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType'],
+                'php_version' => '8.0',
+            ],
             'consistentConstructor' => [
                 'code' => '<?php
                     /**
@@ -2476,6 +2607,49 @@ final class MethodSignatureTest extends TestCase
                         public function __destruct() {}
                     }
                 ',
+            ],
+            'cloneWithVoidReturnTypePhp80' => [
+                'code' => '<?php
+                    final class A {
+                        public int $x = 1;
+                        public function __clone(): void {
+                            $this->x = 2;
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithVoidReturnTypeInInterfaceAndSubclassPhp80' => [
+                'code' => '<?php
+                    interface I {
+                        public function __clone(): void;
+                    }
+
+                    class Base {
+                        public function __clone() {}
+                    }
+
+                    class Child extends Base implements I {
+                        public function __clone(): void {}
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithNeverReturnTypePhp81' => [
+                'code' => '<?php
+                    final class A {
+                        public function __clone(): never {
+                            throw new RuntimeException();
+                        }
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'allowByRefReturn' => [
                 'code' => '<?php
@@ -2696,6 +2870,41 @@ final class MethodSignatureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'docblockCallableForTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        /** @param callable $c */
+                        public function foo($c): void {}
+
+                        /** @return string|array|object */
+                        public function bar() { return ""; }
+                    }
+
+                    class B extends A {
+                        /** @param string|array|object $c */
+                        public function foo($c): void {}
+
+                        /** @return callable */
+                        public function bar() { return "strlen"; }
+                    }',
+            ],
+            'nativeCallableForMixedAndForAUnionWithCallable' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                        public function bar(callable $c): void {}
+                        public function baz(): mixed { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(mixed $c): void {}
+                        public function bar(callable|int $c): void {}
+                        public function baz(): callable { return "strlen"; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'toStringObjectReturnForUnionWithItsClass' => [
                 'code' => '<?php
                     final class Foo {
@@ -2773,6 +2982,127 @@ final class MethodSignatureTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'arrayAccessOffsetGetNarrowedFromMixed' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string> */
+                    final class A implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool { return true; }
+                        public function offsetGet(int $offset): mixed { return ""; }
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+                        public function offsetUnset(mixed $offset): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:55 - Argument 1 of A::offsetGet has wrong type \'int\', expecting \'mixed\' as defined by ArrayAccess::offsetGet',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'splObjectStorageAttachNarrowedFromObject' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class E extends SplObjectStorage {
+                        public function attach(stdClass $object, mixed $info = null): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:57 - Argument 1 of E::attach has wrong type \'stdClass\', expecting \'object\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'splObjectStorageAttachCoveredByAVariadicOfTheTypeOfItsFirstParam' => [
+                'code' => '<?php
+                    /**
+                     * @extends SplObjectStorage<object, mixed>
+                     * @psalm-capabilities read-props|write-this-props
+                     */
+                    final class V extends SplObjectStorage {
+                        public function attach(object ...$objects): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:58 - Argument 1 of V::attach has wrong type \'object\', expecting \'mixed\' as defined by SplObjectStorage::attach',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'untypedParamOfABuiltinMethodNarrowed' => [
+                'code' => '<?php
+                    final class F extends SplFileObject {
+                        /** @psalm-capabilities read-props|write-this-props|write-refs|io */
+                        public function flock(int $operation, ?bool &$wouldBlock = null): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:70 - Argument 2 of F::flock has wrong type \'bool|null\', expecting \'mixed\' as defined by SplFileObject::flock',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'coercibleIterablePartOfAParamDoesNotHideAPartTheImplementerLacks' => [
+                'code' => '<?php
+                    interface I {
+                        /** @param string|iterable<int> $values */
+                        public function combine($values): void;
+                    }
+
+                    final class C implements I {
+                        /** @param list<int>|Traversable<int>|bool $values */
+                        public function combine($values): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
+            'floatParamForAnIntParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(float $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Other implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(int $id): bool { return true; }
+                        public function gc(int $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, string $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:53'
+                    . ' - Argument 1 of Other::destroy has wrong type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'narrowedSecondParamOfAMethodOfABuiltinInterface' => [
+                'code' => '<?php
+                    final class Handler implements SessionHandlerInterface
+                    {
+                        public function close(): bool { return true; }
+                        public function destroy(string $id): bool { return true; }
+                        public function gc(int $max_lifetime): int|false { return 0; }
+                        public function open(string $path, string $name): bool { return true; }
+                        public function read(string $id): string|false { return ""; }
+                        public function write(string $id, array $data): bool { return true; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:65'
+                    . ' - Argument 2 of Handler::write has wrong type',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'widenedParamOfAMethodOfABuiltinClassBeforePhp74' => [
+                'code' => '<?php
+                    final class IterableReflectionClass extends ReflectionClass
+                    {
+                        /** @return object */
+                        public function newInstanceArgs(iterable $args = []) { return new stdClass(); }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:66'
+                    . ' - Argument 1 of IterableReflectionClass::newInstanceArgs has wrong type',
+                'error_levels' => ['MissingTemplateParam'],
+                'php_version' => '7.3',
+            ],
             'mismatchOfNativeParamTypesIsReportedWithTheTypesAsDeclared' => [
                 'code' => '<?php
                     abstract class X {
@@ -3430,6 +3760,56 @@ final class MethodSignatureTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMustOmitReturnType',
             ],
+            'destructMustOmitReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __destruct(): void
+                        {
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithVoidReturnTypePhp74' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): void
+                        {
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'cloneWithNonVoidReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): int
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'cloneWithNeverReturnTypePhp80' => [
+                'code' => '<?php
+                    class A
+                    {
+                        public function __clone(): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMustOmitReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'requireParam' => [
                 'code' => '<?php
                     interface I {
@@ -3607,6 +3987,32 @@ final class MethodSignatureTest extends TestCase
                         public function foo($s) : void {}
                     }',
                 'error_message' => 'MoreSpecificImplementedParamType',
+            ],
+            'nativeCallableParamIsNotWidenedToTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(callable $c): void {}
+                    }
+
+                    class B extends A {
+                        public function foo(string|array|object $c): void {}
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nativeCallableReturnDoesNotNarrowTheUnionOfItsForms' => [
+                'code' => '<?php
+                    class A {
+                        public function foo(): string|array|object { return ""; }
+                    }
+
+                    class B extends A {
+                        public function foo(): callable { return "strlen"; }
+                    }',
+                'error_message' => 'MethodSignatureMismatch',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'preventImplementingSerializableWithWrongDocblockType' => [
                 'code' => '<?php
@@ -4009,15 +4415,13 @@ final class MethodSignatureTest extends TestCase
             ],
             'narrowerParamOfAStubbedNativeMethodMissingFromTheCallmap' => [
                 'code' => '<?php
-                    final class Property extends ReflectionProperty {
-                        /** @psalm-capabilities read-props */
-                        public function isReadable(int $scope, ?object $object = null): bool {
-                            return true;
-                        }
+                    final class Connection extends Pdo\Sqlite {
+                        /** @psalm-capabilities read-props|io */
+                        public function loadExtension(int $name): void {}
                     }',
                 'error_message' => 'MethodSignatureMismatch',
                 'error_levels' => [],
-                'php_version' => '8.5',
+                'php_version' => '8.4',
             ],
             'floatParamOverridingIntParam' => [
                 'code' => '<?php

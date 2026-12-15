@@ -260,7 +260,7 @@ final class CallableTemplateTest extends TestCase
                 'assertions' => [
                     '$wrapped===' => 'list{list<1|2>, list<1|2>}',
                     '$mapped===' => 'list<int>',
-                    '$c===' => 'Collection<1|2>',
+                    '$c===' => 'Collection<`_1:1|2>',
                     '$all===' => 'list<1|2>',
                 ],
                 'ignored_issues' => [],
@@ -1330,6 +1330,12 @@ final class CallableTemplateTest extends TestCase
                     /** @param callable<covariant T>(T): T $f */
                     function f(callable $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, covariant is not allowed',
+            ],
+            'invariantKeywordOnACallableTemplate' => [
+                'code' => '<?php
+                    /** @param callable<invariant T>(T): T $f */
+                    function f(callable $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - The template of a callable type has no variance, invariant is not allowed',
             ],
             'templatesOfANonCallableType' => [
                 'code' => '<?php

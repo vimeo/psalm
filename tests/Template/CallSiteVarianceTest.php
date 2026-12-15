@@ -581,6 +581,33 @@ final class CallSiteVarianceTest extends TestCase
                         takeAny($contravariant);
                     }',
             ],
+            'invariantArgumentIsThePlainArgument' => [
+                'code' => self::BOX . '
+                    /** @param Box<Node> $box */
+                    function takePlain(Box $box): void {}
+
+                    /** @param Box<invariant Node> $box */
+                    function takeInvariant(Box $box): void {}
+
+                    /**
+                     * @param Box<Node> $plain
+                     * @param Box<invariant Node> $invariant
+                     */
+                    function f(Box $plain, Box $invariant): void {
+                        takePlain($invariant);
+                        takeInvariant($plain);
+                    }
+
+                    /** @return Box<invariant Node> */
+                    function box(): Box {
+                        return new Box(new LeafNode());
+                    }
+
+                    $box = box();',
+                'assertions' => [
+                    '$box===' => 'Box<Node>',
+                ],
+            ],
             'covariantArgumentReadsTheTypeItHolds' => [
                 'code' => self::BOX . '
                     /** @return Box<covariant Node> */

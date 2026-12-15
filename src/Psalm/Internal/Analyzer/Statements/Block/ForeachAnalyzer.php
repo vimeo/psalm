@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
@@ -85,6 +86,8 @@ use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
@@ -113,8 +116,11 @@ use function end;
 use function implode;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function reset;
 use function str_contains;
+use function str_ends_with;
+use function strlen;
 use function strtolower;
 use function substr;
 
@@ -169,38 +175,7 @@ final class ForeachAnalyzer
             $var_comments = AssignmentAnalyzer::getVarComments($statements_analyzer, $doc_comment, $stmt->valueVar);
         }
 
-        $safe_var_ids = [];
-
-        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
-            $safe_var_ids['$' . $stmt->keyVar->name] = true;
-        }
-
-        if ($stmt->valueVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->valueVar->name)) {
-            $safe_var_ids['$' . $stmt->valueVar->name] = true;
-            $statements_analyzer->foreach_var_locations['$' . $stmt->valueVar->name][] = new CodeLocation(
-                $statements_analyzer,
-                $stmt->valueVar,
-            );
-        } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
-            $safe_var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
-
-            $list_stack = [$stmt->valueVar];
-
-            while ($list = array_pop($list_stack)) {
-                foreach ($list->items as $list_item) {
-                    $list_item_key = $list_item?->key;
-                    $list_item_value = $list_item?->value;
-
-                    if ($list_item_value instanceof PhpParser\Node\Expr\List_) {
-                        $list_stack[] = $list_item_value;
-                    }
-
-                    if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
-                        $safe_var_ids['$' . $list_item_key->name] = true;
-                    }
-                }
-            }
-        }
+        $safe_var_ids = self::getAssignedVarIds($statements_analyzer, $stmt);
 
         foreach ($var_comments as $var_comment) {
             if (!$var_comment->var_id || !$var_comment->type) {
@@ -347,6 +322,8 @@ final class ForeachAnalyzer
             unset($foreach_context->references_possibly_from_confusing_scope['$' . $stmt->valueVar->name]);
 
             FunctionLikeAnalyzer::unbindByRefParam($codebase, $foreach_context, '$' . $stmt->valueVar->name);
+            // the item may be a reference to any of them
+            $foreach_context->forgetReleasedReferencesOf('$' . $stmt->valueVar->name);
         }
 
         self::markDestructuredKeysChangedByLoop($statements_analyzer, $stmt, $foreach_context);
@@ -393,6 +370,7 @@ final class ForeachAnalyzer
                     $item_type,
                     false,
                     ['an item of ' . $iterated_var_id],
+                    $item_type,
                 );
             }
         }
@@ -441,6 +419,8 @@ final class ForeachAnalyzer
 
         $loop_scope = new LoopScope($foreach_context, $context);
         $loop_scope->body_start = ($stmt->keyVar ?? $stmt->valueVar)->getStartFilePos();
+        $loop_scope->iteration_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
 
         $loop_scope->protected_var_ids = $context->protected_var_ids;
 
@@ -493,6 +473,8 @@ final class ForeachAnalyzer
             );
         }
 
+        self::addOffsetsOfEveryItem($statements_analyzer, $stmt, $inner_loop_context, $loop_scope);
+
         $foreach_context->loop_scope = null;
 
         $context->vars_possibly_in_scope = [
@@ -513,6 +495,51 @@ final class ForeachAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The variables the loop assigns its key and value to
+     *
+     * @return array<string, true>
+     */
+    private static function getAssignedVarIds(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+    ): array {
+        $safe_var_ids = [];
+
+        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
+            $safe_var_ids['$' . $stmt->keyVar->name] = true;
+        }
+
+        if ($stmt->valueVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->valueVar->name)) {
+            $safe_var_ids['$' . $stmt->valueVar->name] = true;
+            $statements_analyzer->foreach_var_locations['$' . $stmt->valueVar->name][] = new CodeLocation(
+                $statements_analyzer,
+                $stmt->valueVar,
+            );
+        } elseif ($stmt->valueVar instanceof PhpParser\Node\Expr\List_) {
+            $safe_var_ids += AssignmentAnalyzer::getDestructuredVarIds($stmt->valueVar);
+
+            $list_stack = [$stmt->valueVar];
+
+            while ($list = array_pop($list_stack)) {
+                foreach ($list->items as $list_item) {
+                    $list_item_key = $list_item?->key;
+                    $list_item_value = $list_item?->value;
+
+                    if ($list_item_value instanceof PhpParser\Node\Expr\List_) {
+                        $list_stack[] = $list_item_value;
+                    }
+
+                    if ($list_item_key instanceof PhpParser\Node\Expr\Variable && is_string($list_item_key->name)) {
+                        $safe_var_ids['$' . $list_item_key->name] = true;
+                    }
+                }
+            }
+        }
+
+        return $safe_var_ids;
     }
 
     /**
@@ -568,6 +595,164 @@ final class ForeachAnalyzer
                 AssignmentAnalyzer::CHANGED_BY_LOOP_ATTRIBUTE,
                 $finder->findFirst($item->key, $is_changeable) !== null,
             );
+        }
+    }
+
+    /**
+     * A loop over a literal array that is not left early runs its body with each of its keys and values: what every
+     * iteration leaves in the offset of an array at the key or value variable, it leaves at each literal offset. After
+     * `foreach (['a', 'b'] as $k)` whose iterations end with `$data[$k]` a string, `$data['a']` and `$data['b']` are.
+     */
+    private static function addOffsetsOfEveryItem(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Stmt\Foreach_ $stmt,
+        Context $inner_loop_context,
+        LoopScope $loop_scope,
+    ): void {
+        $iterator_type = $statements_analyzer->node_data->getType($stmt->expr);
+
+        if ($iterator_type === null
+            || !$iterator_type->isSingleAtomic()
+            || in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+        ) {
+            return;
+        }
+
+        $array = $iterator_type->getSingleAtomic();
+
+        if (!$array instanceof TKeyedArray
+            || $array->fallback_params !== null
+            || array_any($array->properties, static fn(Union $property): bool => $property->possibly_undefined)
+        ) {
+            return;
+        }
+
+        /** @var array<string, list<int|string>> */
+        $offsets_by_var_id = [];
+
+        if ($stmt->keyVar instanceof PhpParser\Node\Expr\Variable && is_string($stmt->keyVar->name)) {
+            $offsets_by_var_id['$' . $stmt->keyVar->name] = array_map(
+                static fn(int|string $key): int|string => is_string($key)
+                    ? ExpressionIdentifier::quoteOffset($key)
+                    : $key,
+                array_keys($array->properties),
+            );
+        }
+
+        // the key is assigned after the value, so a value variable of the same name ends with the key
+        if ($stmt->valueVar instanceof PhpParser\Node\Expr\Variable
+            && is_string($stmt->valueVar->name)
+            && !isset($offsets_by_var_id['$' . $stmt->valueVar->name])
+        ) {
+            $offsets = [];
+
+            foreach ($array->properties as $property) {
+                $value = $property->isSingleAtomic() ? $property->getSingleAtomic() : null;
+
+                if ($value instanceof TLiteralInt) {
+                    $offsets[] = $value->value;
+                } elseif ($value instanceof TLiteralString) {
+                    $int_key = ArrayAnalyzer::getLiteralArrayKeyInt($value->value);
+                    $offsets[] = $int_key === false ? ExpressionIdentifier::quoteOffset($value->value) : $int_key;
+                } else {
+                    $offsets = null;
+                    break;
+                }
+            }
+
+            if ($offsets !== null) {
+                $offsets_by_var_id['$' . $stmt->valueVar->name] = $offsets;
+            }
+        }
+
+        // the offsets of a plain variable at the key or value variable where an iteration ends
+        $offset_types = [];
+
+        foreach ($offsets_by_var_id as $offset_var_id => $_) {
+            $suffix = '[' . $offset_var_id . ']';
+
+            foreach ($inner_loop_context->vars_in_scope as $var_id => $type) {
+                $array_var_id = substr($var_id, 0, -strlen($suffix));
+
+                if (str_ends_with($var_id, $suffix)
+                    && preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $array_var_id) === 1
+                ) {
+                    $offset_types[$offset_var_id][$array_var_id] = $type;
+                }
+            }
+        }
+
+        $finder = new NodeFinder();
+
+        // a goto may leave the loop early
+        if ($offset_types === []
+            || $finder->findFirstInstanceOf($stmt->stmts, PhpParser\Node\Stmt\Goto_::class) !== null
+        ) {
+            return;
+        }
+
+        $assignment_mapper = new AssignmentMapVisitor($statements_analyzer->getFQCLN());
+        $traverser = new PhpParser\NodeTraverser();
+        $traverser->addVisitor($assignment_mapper);
+        $traverser->traverse($stmt->stmts);
+
+        // what the body may write, calls included
+        $assigned_var_ids = $assignment_mapper->getAssignedVarIds();
+        $written_var_ids = $assignment_mapper->getWrittenVarIds();
+
+        // the targets of the loop change on every iteration
+        $target_var_ids = AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->valueVar)
+            + ($stmt->keyVar ? AssignmentAnalyzer::getTargetVarIds($statements_analyzer, $stmt->keyVar) : []);
+
+        $context = $loop_scope->loop_parent_context;
+
+        // what the body writes, what a reference shares or a call may take by reference
+        $may_change = static fn(string $var_id): bool => isset($written_var_ids[$var_id])
+            || $statements_analyzer->isCapturedByReference($var_id)
+            || isset($context->references_in_scope[$var_id])
+            || isset($context->references_to_external_scope[$var_id])
+            || ($context->referenced_counts[$var_id] ?? 0) > 0
+            || (isset($assigned_var_ids[$var_id]) && $finder->findFirst(
+                $stmt->stmts,
+                static function (PhpParser\Node $node) use ($statements_analyzer, $var_id): bool {
+                    if (!$node instanceof PhpParser\Node\Expr\CallLike) {
+                        return false;
+                    }
+
+                    foreach ($node->getRawArgs() as $position => $arg) {
+                        if ($arg instanceof PhpParser\Node\Arg
+                            && '$' . self::getRootVariableName($arg->value) === $var_id
+                            && self::mayPassByReference($statements_analyzer, $node, $position, $arg)
+                        ) {
+                            return true;
+                        }
+                    }
+
+                    return false;
+                },
+            ) !== null);
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($offset_types as $offset_var_id => $types) {
+            if ($may_change($offset_var_id)) {
+                continue;
+            }
+
+            foreach ($types as $array_var_id => $type) {
+                if (isset($target_var_ids[$array_var_id]) || $may_change($array_var_id)) {
+                    continue;
+                }
+
+                foreach ($offsets_by_var_id[$offset_var_id] as $offset) {
+                    $item_var_id = $array_var_id . '[' . $offset . ']';
+                    $known_type = $context->vars_in_scope[$item_var_id] ?? null;
+
+                    if ($known_type === null || !UnionTypeComparator::isContainedBy($codebase, $known_type, $type)) {
+                        $context->vars_in_scope[$item_var_id] = $type;
+                    }
+                }
+            }
         }
     }
 
@@ -973,14 +1158,7 @@ final class ForeachAnalyzer
                     return false;
                 }
 
-                if ($node instanceof PhpParser\Node\Expr\Assign
-                    || $node instanceof PhpParser\Node\Expr\AssignOp
-                    || $node instanceof PhpParser\Node\Expr\AssignRef
-                    || $node instanceof PhpParser\Node\Expr\PreInc
-                    || $node instanceof PhpParser\Node\Expr\PreDec
-                    || $node instanceof PhpParser\Node\Expr\PostInc
-                    || $node instanceof PhpParser\Node\Expr\PostDec
-                ) {
+                if (ExpressionIdentifier::isVarWrite($node)) {
                     return $writes($node->var);
                 }
 
@@ -1539,7 +1717,12 @@ final class ForeachAnalyzer
                     }
 
                     $iterated_var_id = ExpressionIdentifier::getExtendedVarId(
-                        $expr,
+                        // the keys of `$list ?? []` are those of $list
+                        $expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                            && $expr->right instanceof PhpParser\Node\Expr\Array_
+                            && $expr->right->items === []
+                            ? $expr->left
+                            : $expr,
                         $statements_analyzer->getFQCLN(),
                         $statements_analyzer,
                     );
@@ -2224,10 +2407,11 @@ final class ForeachAnalyzer
                     $iterator_atomic_type->value,
                     'Traversable',
                 )
-                || $codebase->interfaceExtends(
-                    $iterator_atomic_type->value,
-                    'Traversable',
-                )
+                || ($codebase->classlike_storage_provider->has($iterator_atomic_type->value)
+                    && $codebase->interfaceExtends(
+                        $iterator_atomic_type->value,
+                        'Traversable',
+                    ))
             )
         ) {
             $generic_storage = $codebase->classlike_storage_provider->get(

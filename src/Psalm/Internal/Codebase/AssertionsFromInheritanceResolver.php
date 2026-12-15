@@ -9,8 +9,6 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 
-use function array_filter;
-use function array_values;
 use function strtolower;
 
 /**
@@ -19,6 +17,13 @@ use function strtolower;
  */
 final class AssertionsFromInheritanceResolver
 {
+    /**
+     * Ancestor methods, by called class and method name
+     *
+     * @var array<string, list<MethodStorage>>
+     */
+    private array $ancestor_methods = [];
+
     /**
      * @psalm-mutation-free
      */
@@ -91,29 +96,48 @@ final class AssertionsFromInheritanceResolver
         };
 
         $assertions = $pick($method_storage);
-        $inherited_classes_and_interfaces = array_values(array_filter([
-            ...$called_class->parent_classes,
-            ...$called_class->class_implements,
-        ], fn(string $classOrInterface) => $this->codebase->classOrInterfaceOrEnumExists($classOrInterface)));
 
-        foreach ($inherited_classes_and_interfaces as $potential_assertion_providing_class) {
-            $potential_assertion_providing_classlike_storage = $this->codebase->classlike_storage_provider->get(
-                $this->codebase->classlikes->getUnAliasedName($potential_assertion_providing_class),
-            );
-            if (!isset($potential_assertion_providing_classlike_storage->methods[$method_name_lc])) {
-                continue;
-            }
-
-            $potential_assertion_providing_method_storage = $potential_assertion_providing_classlike_storage
-                ->methods[$method_name_lc];
-
-            /**
-             * Since the inheritance does not provide its own assertions, we have to detect those
-             * from inherited classes
-             */
-            $assertions += $pick($potential_assertion_providing_method_storage);
+        /**
+         * Since the inheritance does not provide its own assertions, we have to detect those
+         * from inherited classes
+         */
+        foreach ($this->getAncestorMethods($called_class, $method_name_lc) as $ancestor_method_storage) {
+            $assertions += $pick($ancestor_method_storage);
         }
 
         return $assertions;
+    }
+
+    /**
+     * The method of each parent class and interface that declares it, in that order
+     *
+     * @return list<MethodStorage>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getAncestorMethods(ClassLikeStorage $called_class, string $method_name_lc): array
+    {
+        $key = $called_class->name . '::' . $method_name_lc;
+
+        if (isset($this->ancestor_methods[$key])) {
+            return $this->ancestor_methods[$key];
+        }
+
+        $ancestor_methods = [];
+
+        foreach ([...$called_class->parent_classes, ...$called_class->class_implements] as $ancestor) {
+            if (!$this->codebase->classOrInterfaceOrEnumExists($ancestor)) {
+                continue;
+            }
+
+            $ancestor_storage = $this->codebase->classlike_storage_provider->get(
+                $this->codebase->classlikes->getUnAliasedName($ancestor),
+            );
+
+            if (isset($ancestor_storage->methods[$method_name_lc])) {
+                $ancestor_methods[] = $ancestor_storage->methods[$method_name_lc];
+            }
+        }
+
+        return $this->ancestor_methods[$key] = $ancestor_methods;
     }
 }
