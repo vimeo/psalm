@@ -184,7 +184,7 @@ final class LiteralCallEvaluatorTest extends TestCase
                 $other = ucfirst("\xe9abc");',
             'assertions' => [
                 '$ascii===' => "'Abc'",
-                '$other===' => 'string',
+                '$other===' => 'non-falsy-string',
             ],
             'ignored_issues' => [],
             'php_version' => '8.1',
@@ -250,7 +250,7 @@ final class LiteralCallEvaluatorTest extends TestCase
                     }
                 }',
             'assertions' => [
-                '$reversed===' => 'string',
+                '$reversed===' => 'non-falsy-string',
                 '$repeated===' => 'non-empty-string',
                 '$n===' => 'int',
             ],
