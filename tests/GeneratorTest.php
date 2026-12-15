@@ -517,6 +517,80 @@ final class GeneratorTest extends TestCase
                 }',
             [],
         ];
+        yield 'yield forgets a global bound in the function' => [
+            '<?php
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield 1;
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'yield from forgets a global bound in the function' => [
+            '<?php
+                /** @return Generator<int, int, mixed, void> */
+                function load(): Generator {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    yield from [1];
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() forgets a global bound in the function' => [
+            '<?php
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    Fiber::suspend();
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            [],
+        ];
+        yield 'Fiber::suspend() may leave null in a global bound in the function' => [
+            '<?php
+                function load(): string {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last === null) {
+                        return "";
+                    }
+                    Fiber::suspend();
+                    return $last;
+                }',
+            ['NullableReturnStatement', 'InvalidNullableReturnType'],
+        ];
+        yield 'a global bound in the function keeps its narrowing without a suspension' => [
+            '<?php
+                function load(): void {
+                    /** @var ?string $last */
+                    global $last;
+                    if ($last !== null) {
+                        return;
+                    }
+                    if ($last !== null) {
+                        echo $last;
+                    }
+                }',
+            ['TypeDoesNotContainType', 'NoValue'],
+        ];
         yield 'another call in a loop waiting for a property' => [
             '<?php
                 function tick(): void { echo "tick"; }
