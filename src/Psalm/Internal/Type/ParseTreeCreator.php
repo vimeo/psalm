@@ -925,18 +925,18 @@ final class ParseTreeCreator
         }
 
         do {
-            if ($this->current_leaf->parent === null) {
-                break;
-            }
-
-            $this->current_leaf = $this->current_leaf->parent;
-
             // the round bracket can't close a generic or a shape still open inside it
             if (($this->current_leaf instanceof GenericTree || $this->current_leaf instanceof KeyedArrayTree)
                 && !$this->current_leaf->terminated
             ) {
                 throw new TypeParseTreeException('Unterminated bracket');
             }
+
+            if ($this->current_leaf->parent === null) {
+                break;
+            }
+
+            $this->current_leaf = $this->current_leaf->parent;
         } while (!$this->current_leaf instanceof EncapsulationTree
             && !$this->current_leaf instanceof CallableTree
             && !$this->current_leaf instanceof MethodTree);
