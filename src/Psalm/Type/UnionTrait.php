@@ -943,14 +943,13 @@ trait UnionTrait
      */
     public function hasString(): bool
     {
-        return isset($this->types['string'])
-            || isset($this->types['class-string'])
-            || isset($this->types['trait-string'])
-            || isset($this->types['numeric-string'])
-            || isset($this->types['callable-string'])
-            || isset($this->types['array-key'])
-            || $this->literal_string_types
-            || $this->typed_class_strings;
+        foreach ($this->types as $type) {
+            if ($type instanceof TString || $type instanceof TArrayKey) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -2061,8 +2060,9 @@ trait UnionTrait
             return $input_taints;
         }
 
-        // an int the code capped (min($seconds, 5)) can't make a call wait for as long as the client chooses either
-        if ($atomic instanceof TIntRange && $atomic->max_bound !== null) {
+        // an int the code capped to a delay (min($seconds, 5)) can't make a call wait for as long as the client chooses
+        // either: a range with a larger bound, or one that arithmetic left (`& 0xFFFF`), is not such a cap
+        if ($atomic instanceof TIntRange && $atomic->max_bound !== null && $atomic->max_bound <= 60) {
             return $input_taints;
         }
 

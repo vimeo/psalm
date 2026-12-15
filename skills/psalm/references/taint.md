@@ -21,7 +21,7 @@ SECURITY: TaintedHtml - src/a.php:4:1 - Detected tainted HTML
   call to echo - src/a.php:4:6
 ```
 
-In a JSON report the same path is in `taint_trace`.
+In a JSON report the same path is in `taint_trace`, and the `github` format adds it to the annotation on the sink.
 
 ## Fixing
 
@@ -40,6 +40,7 @@ Fix the flow at the sink, for the kind of sink:
 | `TaintedHeader`, `TaintedCookie` | validate the value against the expected format |
 | `TaintedSSRF` | check the URL's host against an allow-list |
 | `TaintedTimingComparison` | compare with `hash_equals($secret, $input)` instead of `===` or `strcmp()` |
+| `TaintedHardcodedSecret` | load keys from the configuration, the environment or a secret store, and private keys from files (`file://` and a path); generate IVs, nonces and salts with `random_bytes()` for each message or password |
 | `TaintedStackTrace` | mark the parameter that takes the secret `#[\SensitiveParameter]` |
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']` carries no SQL or HTML, and after

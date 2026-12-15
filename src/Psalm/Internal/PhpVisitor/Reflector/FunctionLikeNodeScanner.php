@@ -266,97 +266,7 @@ final class FunctionLikeNodeScanner
             } elseif (str_starts_with($stmt->name->name, 'assert')
                 && $stmt->stmts
             ) {
-                $var_assertions = [];
-
-                // from where a condition assigns a parameter, what is said of it is no longer about the argument; what
-                // is said of a property of $this still holds for the caller
-                $assigned_var_ids = [];
-
-                foreach ($stmt->stmts as $function_stmt) {
-                    if ($function_stmt instanceof PhpParser\Node\Stmt\If_) {
-                        $final_actions = ScopeAnalyzer::getControlActions(
-                            $function_stmt->stmts,
-                            null,
-                            [],
-                            false,
-                        );
-
-                        if ($final_actions !== [ScopeAnalyzer::ACTION_END]) {
-                            $var_assertions = [];
-                            break;
-                        }
-
-                        $cond_id = spl_object_id($function_stmt->cond);
-
-                        $if_clauses = FormulaGenerator::getFormula(
-                            $cond_id,
-                            $cond_id,
-                            $function_stmt->cond,
-                            $this->classlike_storage->name ?? null,
-                            $this->file_scanner,
-                            null,
-                        );
-
-                        $assigned_var_ids += FormulaGenerator::getAssignedVarIds(
-                            $function_stmt->cond,
-                            $this->classlike_storage->name ?? null,
-                            null,
-                        );
-
-                        try {
-                            $negated_formula = FormulaGenerator::getNegatedFormula(
-                                $if_clauses,
-                                $function_stmt->cond,
-                                $cond_id,
-                                $this->classlike_storage->name ?? null,
-                                $this->file_scanner,
-                                null,
-                            );
-                        } catch (ComplicatedExpressionException) {
-                            $var_assertions = [];
-                            break;
-                        }
-
-                        $rules = Algebra::getTruthsFromFormula($negated_formula);
-
-                        if (!$rules) {
-                            $var_assertions = [];
-                            break;
-                        }
-
-                        foreach ($rules as $var_id => $rule) {
-                            if (isset($existing_params[$var_id], $assigned_var_ids[$var_id])) {
-                                continue;
-                            }
-
-                            foreach ($rule as $rule_part) {
-                                if (count($rule_part) > 1) {
-                                    $var_assertions = [];
-                                    continue 2;
-                                }
-
-                                if (isset($existing_params[$var_id])) {
-                                    $param_offset = $existing_params[$var_id];
-
-                                    $var_assertions[] = new Possibilities(
-                                        $param_offset,
-                                        $rule_part,
-                                    );
-                                } elseif (str_starts_with($var_id, '$this->')) {
-                                    $var_assertions[] = new Possibilities(
-                                        $var_id,
-                                        $rule_part,
-                                    );
-                                }
-                            }
-                        }
-                    } else {
-                        $var_assertions = [];
-                        break;
-                    }
-                }
-
-                $storage->assertions = $var_assertions;
+                $storage->assertions = $this->inferAssertions($stmt->stmts, $existing_params);
             }
 
             if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
@@ -1090,6 +1000,104 @@ final class FunctionLikeNodeScanner
         );
     }
 
+    /**
+     * What an `assert*` function made only of `if (...) { throw ...; }` statements proves once it returns
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<string, int> $existing_params the offsets of the parameters by variable id
+     * @return list<Possibilities>
+     */
+    private function inferAssertions(array $stmts, array $existing_params): array
+    {
+        $var_assertions = [];
+
+        // from where a condition assigns a parameter, what is said of it is no longer about the argument; what
+        // is said of a property of $this still holds for the caller
+        $assigned_var_ids = [];
+
+        foreach ($stmts as $function_stmt) {
+            if ($function_stmt instanceof PhpParser\Node\Stmt\If_) {
+                $final_actions = ScopeAnalyzer::getControlActions(
+                    $function_stmt->stmts,
+                    null,
+                    [],
+                    false,
+                );
+
+                if ($final_actions !== [ScopeAnalyzer::ACTION_END]) {
+                    return [];
+                }
+
+                $cond_id = spl_object_id($function_stmt->cond);
+
+                $if_clauses = FormulaGenerator::getFormula(
+                    $cond_id,
+                    $cond_id,
+                    $function_stmt->cond,
+                    $this->classlike_storage->name ?? null,
+                    $this->file_scanner,
+                    null,
+                );
+
+                $assigned_var_ids += FormulaGenerator::getAssignedVarIds(
+                    $function_stmt->cond,
+                    $this->classlike_storage->name ?? null,
+                    null,
+                );
+
+                try {
+                    $negated_formula = FormulaGenerator::getNegatedFormula(
+                        $if_clauses,
+                        $function_stmt->cond,
+                        $cond_id,
+                        $this->classlike_storage->name ?? null,
+                        $this->file_scanner,
+                        null,
+                    );
+                } catch (ComplicatedExpressionException) {
+                    return [];
+                }
+
+                $rules = Algebra::getTruthsFromFormula($negated_formula);
+
+                if (!$rules) {
+                    return [];
+                }
+
+                foreach ($rules as $var_id => $rule) {
+                    if (isset($existing_params[$var_id], $assigned_var_ids[$var_id])) {
+                        continue;
+                    }
+
+                    foreach ($rule as $rule_part) {
+                        if (count($rule_part) > 1) {
+                            $var_assertions = [];
+                            continue 2;
+                        }
+
+                        if (isset($existing_params[$var_id])) {
+                            $param_offset = $existing_params[$var_id];
+
+                            $var_assertions[] = new Possibilities(
+                                $param_offset,
+                                $rule_part,
+                            );
+                        } elseif (str_starts_with($var_id, '$this->')) {
+                            $var_assertions[] = new Possibilities(
+                                $var_id,
+                                $rule_part,
+                            );
+                        }
+                    }
+                }
+            } else {
+                return [];
+            }
+        }
+
+        return $var_assertions;
+    }
+
     private function inferPropertyTypeFromConstructor(
         PhpParser\Node\Stmt\ClassMethod $stmt,
         MethodStorage $storage,
@@ -1171,7 +1179,7 @@ final class FunctionLikeNodeScanner
         $param_type = null;
 
         $is_nullable = $param->default instanceof PhpParser\Node\Expr\ConstFetch &&
-            strtolower($param->default->name->getFirst()) === 'null';
+            $param->default->name->toLowerString() === 'null';
 
         $param_typehint = $param->type;
 
