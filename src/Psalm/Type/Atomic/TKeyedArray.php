@@ -123,6 +123,18 @@ final class TKeyedArray extends Atomic
     }
 
     /**
+     * This shape, rebuilt from the keys of `$shape`, with what those keys don't say taken from `$shape`
+     *
+     * @internal
+     */
+    public function keepFlagsOf(self $shape): self
+    {
+        $kept = $this->setIsCallable($shape->is_callable)->setRefinesNativeArray($shape->refines_native_array);
+
+        return $shape->is_non_empty ? $kept->setNonEmpty() : $kept;
+    }
+
+    /**
      * @param list<TKeyedArray> $disjoint_shapes
      */
     public function setDisjointShapes(array $disjoint_shapes): self

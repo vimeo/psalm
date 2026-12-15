@@ -709,6 +709,93 @@ final class IntersectionTypeTest extends TestCase
                         $value->__invoke();
                     }',
             ],
+            'invokeOfACallableObjectWithOptionalOrVariadicParams' => [
+                'code' => '<?php
+                    /** @param callable(int, int=):void $c */
+                    function f(callable $c): void {
+                        if (is_object($c)) {
+                            $c->__invoke(1);
+                            $c(1);
+                        }
+                    }
+
+                    /** @param callable(int...):void $c */
+                    function g(callable $c): void {
+                        if (is_object($c)) {
+                            $c->__invoke(1, 2, 3);
+                            $c(1, 2, 3);
+                        }
+                    }',
+            ],
+            'invokeOfACallableObjectByAVariableNameResolvesTheName' => [
+                'code' => '<?php
+                    /** @param callable(int):string $c */
+                    function f(callable $c): string {
+                        if (is_object($c)) {
+                            $name = "__invoke";
+                            return $c->$name(1);
+                        }
+
+                        return "";
+                    }',
+            ],
+            'argumentsOfAnInvokeCallAreEvaluatedOnce' => [
+                'code' => '<?php
+                    final class Inv {
+                        public function __invoke(int $x): int {
+                            return $x;
+                        }
+                    }
+
+                    function invokable(Inv $o): void {
+                        $i = 0;
+                        $o($i++);
+                        /** @psalm-check-type-exact $i = 1 */
+                    }
+
+                    /** @param callable-object $c */
+                    function unsigned(object $c): void {
+                        $i = 0;
+                        $c($i++);
+                        $j = 0;
+                        $c->__invoke($j++);
+                        /** @psalm-check-type-exact $i = 1 */
+                        /** @psalm-check-type-exact $j = 1 */
+                    }
+
+                    /** @param callable(int):string $c */
+                    function signed(callable $c): void {
+                        if (is_object($c)) {
+                            $i = 0;
+                            $c($i++);
+                            /** @psalm-check-type-exact $i = 1 */
+                        }
+                    }',
+            ],
+            'methodOfAClassIntersectedWithACallableObject' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param callable-object&Tag $c */
+                    function f(object $c): string {
+                        $c->__invoke();
+                        return $c->tag();
+                    }',
+            ],
+            'methodOfAnInterfaceIntersectedWithACallable' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param (callable(int): int)&Tag $f */
+                    function f(Tag $f): string {
+                        $_x = $f(5);
+                        return $f->tag();
+                    }',
+            ],
             'objectShapeAndClassOfAnIntersectionGiveThePropertiesOfAShape' => [
                 'code' => '<?php
                     class Card {
@@ -1371,6 +1458,46 @@ final class IntersectionTypeTest extends TestCase
                     }
                 ',
                 'error_message' => 'TooFewArguments',
+            ],
+            'otherMethodOfACallableObjectIsUnknown' => [
+                'code' => '<?php
+                    /** @param callable(int):string $c */
+                    function f(callable $c): void {
+                        if (is_object($c)) {
+                            $c->notAMethod(1);
+                        }
+                    }',
+                'error_message' => 'MixedMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Cannot determine the methods of $c (callable-object(int):string) when calling method notAMethod',
+            ],
+            'argumentsOfTheInvokeOfACallableObjectWithoutASignatureAreAnalyzed' => [
+                'code' => '<?php
+                    /** @param callable-object $c */
+                    function f($c): void {
+                        $c->__invoke(undefined_function());
+                    }',
+                'error_message' => 'UndefinedFunction',
+            ],
+            'methodOfNeitherPartOfAnIntersectionWithACallableIsUndefined' => [
+                'code' => '<?php
+                    interface Tag {
+                        public function tag(): string;
+                    }
+
+                    /** @param (callable(int): int)&Tag $f */
+                    function f(Tag $f): void {
+                        $f->nope();
+                    }',
+                'error_message' => 'UndefinedInterfaceMethod',
+            ],
+            'tooFewArgumentsForTheInvokeOfACallableObjectWithAnOptionalParam' => [
+                'code' => '<?php
+                    /** @param callable(int, int=):void $c */
+                    function f(callable $c): void {
+                        if (is_object($c)) {
+                            $c->__invoke();
+                        }
+                    }',
+                'error_message' => 'TooFewArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:33 - Too few arguments for object::__invoke - expecting parameter #1 to be passed',
             ],
             'classStringOfCallableObjectWithMissingRequiredStringArgument' => [
                 'code' => '<?php
