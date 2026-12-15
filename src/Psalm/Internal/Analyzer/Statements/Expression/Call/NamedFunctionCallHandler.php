@@ -1122,7 +1122,7 @@ final class NamedFunctionCallHandler
         if ($arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
             && $arg->value->class instanceof PhpParser\Node\Name
             && $arg->value->name instanceof PhpParser\Node\Identifier
-            && $arg->value->name->name === 'class'
+            && $arg->value->name->toLowerString() === 'class'
         ) {
             return (string) $arg->value->class->getAttribute('resolvedName');
         }
