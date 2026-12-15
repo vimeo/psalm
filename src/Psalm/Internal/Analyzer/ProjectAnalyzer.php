@@ -41,6 +41,7 @@ use Psalm\Issue\MissingParamType;
 use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\MissingReturnType;
 use Psalm\Issue\ParamNameMismatch;
+use Psalm\Issue\PluginIssue;
 use Psalm\Issue\PossiblyUndefinedGlobalVariable;
 use Psalm\Issue\PossiblyUndefinedVariable;
 use Psalm\Issue\PossiblyUnusedMethod;
@@ -511,7 +512,8 @@ final class ProjectAnalyzer
             || $this->codebase->collect_locations;
 
         Perf\Collector::step('reference_cache.load');
-        $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
+        // without a diff, every file is analysed again, which replaces what the cache holds about the previous run
+        $reference_cache = $is_diff && $this->file_reference_provider->loadReferenceCache(true);
 
         $this->codebase->diff_methods = $is_diff;
 
@@ -1703,6 +1705,22 @@ final class ProjectAnalyzer
         $file_analyzer->conditional_class_analyzers = [];
 
         return $function_analyzer;
+    }
+
+    /**
+     * Whether psalter can fix the issue: a plugin knows whether it fixes its own
+     *
+     * @psalm-pure
+     */
+    public static function canFixIssue(CodeIssue $issue): bool
+    {
+        return $issue instanceof PluginIssue
+            || !str_starts_with($issue::class, 'Psalm\\Issue\\')
+            || in_array(
+                $issue::getIssueType(),
+                [...self::getSupportedIssuesToFix(), ...self::NAMED_ISSUES_TO_FIX],
+                true,
+            );
     }
 
     /**
