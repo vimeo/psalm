@@ -1117,8 +1117,10 @@ final class ArrayFetchAnalyzer
                 && !$type->as->isMixed()
                 && (!$type->as->isSingleAtomic() || $type->as->hasIterable() || $type->as->getCallableTypes())
             ) {
-                // next to a type with offsets, a bound without any is read like the plain type: `T of int` like `int`
+                // next to a type with offsets, a bound without any is read like the plain type: `T of int` like `int`.
+                // A null in the bound is read from the bound itself
                 if (!AtomicParts::boundMayHaveOffsets($codebase, $type, true)
+                    && !$type->as->isNullable()
                     && array_any(
                         $types,
                         static fn(Atomic $other): bool => $other !== $type
