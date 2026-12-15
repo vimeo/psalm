@@ -1501,10 +1501,7 @@ final class Config
         foreach ($booleanAttributes as $xmlName => $internalName) {
             if (isset($config_xml[$xmlName])) {
                 $attribute_text = (string) $config_xml[$xmlName];
-                $config->setBooleanAttribute(
-                    $internalName,
-                    $attribute_text === 'true' || $attribute_text === '1',
-                );
+                $config->$internalName = $attribute_text === 'true' || $attribute_text === '1';
             }
         }
 
@@ -4463,14 +4460,6 @@ final class Config
     public function getPhpVersionFromConfig(): ?string
     {
         return $this->configured_php_version;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    private function setBooleanAttribute(string $name, bool $value): void
-    {
-        $this->$name = $value;
     }
 
     /**
