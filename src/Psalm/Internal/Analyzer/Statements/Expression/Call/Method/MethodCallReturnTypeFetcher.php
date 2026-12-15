@@ -431,7 +431,7 @@ final class MethodCallReturnTypeFetcher
     /**
      * Whether the receiver is an intersection with a PDOException or one of its children
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isIntersectedWithPdoException(Codebase $codebase, ?Atomic $static_type): bool
     {
@@ -442,7 +442,8 @@ final class MethodCallReturnTypeFetcher
         foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
             if ($part instanceof TNamedObject
                 && (strtolower($part->value) === strtolower(PDOException::class)
-                    || $codebase->classExtends($part->value, PDOException::class))
+                    || ($codebase->classlike_storage_provider->has($part->value)
+                        && $codebase->classExtends($part->value, PDOException::class)))
             ) {
                 return true;
             }
@@ -455,7 +456,7 @@ final class MethodCallReturnTypeFetcher
      * Whether the call is of getCode() on exceptions with an int code: those of `Exception` and `RuntimeException`
      * themselves, of `PDOException` and its children, and of an intersection with one of them, can have another
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isGetCodeOfIntCode(
         Codebase $codebase,
