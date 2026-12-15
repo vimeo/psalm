@@ -40,7 +40,9 @@ use function max;
 use function mb_strimwidth;
 use function min;
 use function preg_match;
+use function preg_match_all;
 use function preg_replace;
+use function preg_replace_callback;
 use function sort;
 use function str_contains;
 use function str_ends_with;
@@ -67,6 +69,10 @@ use const SORT_STRING;
  * function-like through the arguments of all its calls. What all the calls share, such as a property, is searched in 0
  * too. The graph only tells the calls apart of the function-likes it specializes: those of the others, and of the
  * dispatches of virtual calls, are found in the code (see getCallGiving()), and all followed if they can't be.
+ *
+ * The key of a MAC computed with a plain hash (`md5(SECRET . $data)`) is a part of what is hashed: the search for one
+ * goes back from the comparison checking the MAC to the hash, and from there looks for a string written in the code
+ * joined into the data (see findKeyOfMac()).
  *
  * @psalm-import-type WrittenCall from WrittenCode
  * @internal
@@ -106,6 +112,10 @@ final class HardcodedSecretSearch
      * fetched: only the same loop over another array has the item under it
      */
     private const UNKNOWN_KEY = '?';
+    /** A part of the value: a string written in the code joined with others into it is the key of a MAC */
+    private const PART = '+';
+    /** The value a hash, searched back from its comparison to the node of the hash (see findKeyOfMac()) */
+    private const HASHED = '=';
     private const NO_KEYS = [self::WHOLE, self::ANY_KEY, self::SERIALIZED];
     /** What the ids of the nodes the virtual calls of a method share start with (see DataFlowNode::getForDispatch()) */
     private const DISPATCH = 'dispatch of ';
@@ -116,6 +126,32 @@ final class HardcodedSecretSearch
     private const OUTER_KEYS = '~';
     /** A property, followed by its name. The other keys are those of arrays, quoted. */
     private const PROPERTY = '->';
+
+    /**
+     * The letters and digits a string needs to be a part of a key: fewer are a separator, a delimiter or a short prefix
+     * (`|`, `, `, `id`, `v2`) joined into most of what is hashed, while a key, even a poor one, has more
+     */
+    private const MIN_PART_LETTERS = 3;
+
+    private const FORMAT_SPECIFIER = '%(?:\d+\$)?[-+ 0\'#]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[bcdeEfFgGhHosuxX%]';
+
+    /**
+     * The name of a field and its `=`, labelling the value put right after it in the data hashed: where nothing but the
+     * start of the string or a character base64 doesn't use is before it (see BASE64_KEY_END)
+     */
+    private const FIELD_LABEL = '(?<![A-Za-z0-9+\/])[\p{L}_][\p{L}\p{N}_.\-\[\]]*\s*=\s*';
+
+    /**
+     * What the end of a key encoded in base64 (padded with one `=`) can look like rather than a field's label: at least
+     * 11 letters and digits, with an upper case letter or a digit, padded to a multiple of 4
+     */
+    private const BASE64_KEY_END = '/\A(?=.*[A-Z0-9])(?:[A-Za-z0-9]{4})*[A-Za-z0-9]{11}=\z/';
+
+    /**
+     * The keyed hashes => the offset of the parameter taking the data: the strings in the data don't key the MAC
+     * (`hash_hmac('sha256', 'payment', $key)`)
+     */
+    private const MAC_DATA_PARAMS = ['hash_hmac' => 1];
 
     private readonly WrittenCode $code;
 
@@ -189,6 +225,9 @@ final class HardcodedSecretSearch
     /** How many literals were read, whether found already or not */
     private int $read_literals = 0;
 
+    /** The node of the hash the search for the key of a MAC goes back to, and from there to what it hashes */
+    private ?string $hash_id = null;
+
     /**
      * @param array<string, array<string, Path>> $edges
      * @param array<string, string|DataFlowNode> $nodes
@@ -233,11 +272,80 @@ final class HardcodedSecretSearch
      */
     public function find(string $sink_id, array $keys): array
     {
+        $this->reset();
+        $this->reach(0, $sink_id, $keys, -1);
+        $this->search();
+
+        ksort($this->found, SORT_STRING);
+        $found = [];
+        foreach ($this->found as [$label, $location, $state]) {
+            $found[] = [$label, $location, $this->getTrail($state)];
+        }
+
+        return $found;
+    }
+
+    /**
+     * A string written in the code joined into what a plain hash compared with something is computed from, the key of
+     * a MAC: its label, its location and the ids of the nodes from it to the comparison, null if there is none.
+     *
+     * The search goes back from the operand $operand_id of the comparison, at $location, to the node $hash_id of the
+     * hash, entering the calls returning it on the way: from what the hash is computed from, it leaves the
+     * function-likes it entered only to those calls.
+     *
+     * @param list<string> $origin_ids the nodes flowing into the operand
+     * @return array{string, CodeLocation, list<string>}|null
+     */
+    public function findKeyOfMac(
+        string $hash_id,
+        string $operand_id,
+        CodeLocation $location,
+        array $origin_ids,
+    ): ?array {
+        $this->hash_id = $hash_id;
+
+        $this->reset();
+        $this->reach(0, $operand_id, [self::HASHED], -1);
+        $place = ['', $location->file_path, $location->raw_file_start, $location->raw_file_end];
+        foreach ($origin_ids as $origin_id) {
+            // what a function-like that isn't specialized returns goes to the operand: the call is the one there
+            $call = $this->getCallGiving($operand_id, $place, $origin_id);
+            if ($call !== null) {
+                $this->enterCall(0, $origin_id, $call, [self::HASHED]);
+            } else {
+                $this->reach(0, $origin_id, [self::HASHED], 0);
+            }
+        }
+        $this->search();
+
+        $this->hash_id = null;
+
+        ksort($this->found, SORT_STRING);
+        $first = array_key_first($this->found);
+        if ($first === null) {
+            return null;
+        }
+
+        [$label, $location, $state] = $this->found[$first];
+
+        return [$label, $location, $this->getTrail($state)];
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function reset(): void
+    {
         $this->states = $this->known_states = $this->known_contexts = $this->found = $this->outer_keys = [];
         $this->defaults = $this->dispatched_defaults = [];
         $this->contexts = [[[], [], []]];
-        $this->reach(0, $sink_id, $keys, -1);
+    }
 
+    /**
+     * Visits the states reached, adding what it finds to $found
+     */
+    private function search(): void
+    {
         for ($visited = 0; $visited < count($this->states);) {
             // the states reached in as many steps, file by file, so that few files are parsed again
             $step = [];
@@ -255,14 +363,6 @@ final class HardcodedSecretSearch
                 $visited++;
             }
         }
-
-        ksort($this->found, SORT_STRING);
-        $found = [];
-        foreach ($this->found as [$label, $location, $state]) {
-            $found[] = [$label, $location, $this->getTrail($state)];
-        }
-
-        return $found;
     }
 
     /**
@@ -294,6 +394,12 @@ final class HardcodedSecretSearch
     /** @param list<string> $keys */
     private function reach(int $context, string $id, array $keys, int $next, int $call = -1): void
     {
+        // what the code writes to a property or a global variable, such as the default value of an option, isn't
+        // joined into the data of a MAC by the code hashing it
+        if (($keys[0] ?? '') === self::PART && DataFlowNode::isPropertyOrGlobal($id)) {
+            return;
+        }
+
         $keys = $this->shorten($keys);
         $key = $context . "\0" . $id . "\0" . implode("\0", $keys);
 
@@ -386,6 +492,13 @@ final class HardcodedSecretSearch
     private function visit(int $state): void
     {
         [$context, $id, $keys] = $this->states[$state];
+
+        if ($id === $this->hash_id && $keys === [self::HASHED]) {
+            $this->readHashed($state, $id);
+
+            return;
+        }
+
         $pos = strpos($id, TaintFlowGraph::SPECIALIZATION_SEPARATOR);
         $base_id = $pos === false ? $id : substr($id, 0, $pos);
         $call = $pos === false ? null : substr($id, $pos + strlen(TaintFlowGraph::SPECIALIZATION_SEPARATOR));
@@ -505,6 +618,20 @@ final class HardcodedSecretSearch
     }
 
     /**
+     * Reads what the hash of the node $hash_id, at $state, is computed from, for a part of the key of a MAC
+     */
+    private function readHashed(int $state, string $hash_id): void
+    {
+        [, $file_path, $start, $end] = $this->getPlace($hash_id);
+        $around = $file_path === null ? [] : $this->code->getNodesAround($file_path, $start, $end);
+        $call = $around[count($around) - 1] ?? null;
+
+        if ($file_path !== null && $call instanceof Expr\FuncCall) {
+            $this->readCall($state, new WrittenExpr($call, $file_path, WrittenCode::getClass($around)), [self::PART]);
+        }
+    }
+
+    /**
      * Whether what the node $base_id of label $label holds may have the innermost key $top, or be a string if it is '':
      * a string has no items, and a number, a boolean or null isn't one
      */
@@ -512,6 +639,10 @@ final class HardcodedSecretSearch
     {
         if ($top === self::WHOLE) {
             return true;
+        }
+
+        if ($top === self::PART || $top === self::HASHED) {
+            $top = '';
         }
 
         $is_item = $top !== '' && $top !== self::SERIALIZED;
@@ -1154,6 +1285,12 @@ final class HardcodedSecretSearch
         }
 
         if ($parent instanceof Expr\AssignOp && $parent->var === $node) {
+            if ($parent instanceof Expr\AssignOp\Concat && $keys === [self::PART]) {
+                $this->readParts($state, WrittenCode::getJoinedParts($value->with($parent->expr)));
+
+                return $origins;
+            }
+
             return $parent instanceof Expr\AssignOp\Concat && $this->code->isWritten($value->with($parent->expr))
                 ? $origins
                 : [];
@@ -1178,6 +1315,14 @@ final class HardcodedSecretSearch
         if ($parent instanceof Node\ArrayItem && $parent->value === $node) {
             $this->readDestructured($state, $around, $value, $keys);
 
+            return $origins;
+        }
+
+        // the parts of a string joined into another are read with those of the other, which says what follows them
+        if ($keys === [self::PART]
+            && $parent instanceof Expr\BinaryOp\Concat
+            && ($node instanceof Expr\BinaryOp\Concat || $node instanceof Scalar\InterpolatedString)
+        ) {
             return $origins;
         }
 
@@ -1258,6 +1403,11 @@ final class HardcodedSecretSearch
      */
     private function read(int $state, WrittenExpr $value, array $keys): bool
     {
+        // the hash is searched on the paths to its comparison only
+        if ($keys === [self::HASHED]) {
+            return true;
+        }
+
         if (self::areOuterKeys($keys)) {
             $this->withOuterKeys($keys, fn(array $outer_keys): bool => $this->read($state, $value, $outer_keys));
 
@@ -1266,18 +1416,21 @@ final class HardcodedSecretSearch
 
         $expr = $value->expr;
         $is_whole = $keys === [] || $keys === [self::WHOLE];
+        $is_part = $keys === [self::PART];
 
         if ($expr instanceof Scalar\String_) {
-            if ($is_whole && $expr->value !== '' && !str_starts_with($expr->value, self::FILE_SCHEME)) {
-                $this->addFound($state, $value, "'" . mb_strimwidth($expr->value, 0, 32, '...') . "'");
-            } else {
-                $this->read_literals++;
-            }
+            $this->readString($state, $value, $expr, $is_whole, $is_part && self::isPart($expr->value, false));
 
             return false;
         }
 
         if ($expr instanceof Scalar\InterpolatedString || $expr instanceof Expr\BinaryOp\Concat) {
+            if ($is_part) {
+                $this->readParts($state, WrittenCode::getJoinedParts($value));
+
+                return true;
+            }
+
             return $is_whole && $this->readJoined($state, $value, WrittenCode::getJoinedParts($value));
         }
 
@@ -1369,6 +1522,61 @@ final class HardcodedSecretSearch
             $constant,
             fn(WrittenExpr $constant_value): bool => $this->read($state, $constant_value, $keys),
         ) ?? true);
+    }
+
+    private function readString(
+        int $state,
+        WrittenExpr $value,
+        Scalar\String_ $string,
+        bool $is_whole,
+        bool $is_part,
+    ): void {
+        if (($is_whole && $string->value !== '' && !str_starts_with($string->value, self::FILE_SCHEME)) || $is_part) {
+            $this->addFound($state, $value, "'" . mb_strimwidth($string->value, 0, 32, '...') . "'");
+        } else {
+            $this->read_literals++;
+        }
+    }
+
+    /**
+     * Reads the parts of a string joined from $parts, each of which may be a part of a key (see isPart())
+     *
+     * @param list<WrittenExpr> $parts
+     */
+    private function readParts(int $state, array $parts): void
+    {
+        $last = count($parts) - 1;
+        foreach ($parts as $offset => $part) {
+            if ($part->expr instanceof Scalar\String_) {
+                // the parts in between are followed by the values joined with them
+                $this->readString($state, $part, $part->expr, false, self::isPart($part->expr->value, $offset < $last));
+            } else {
+                $this->read($state, $part, [self::PART]);
+            }
+        }
+    }
+
+    /**
+     * Whether a string has the letters or digits of a part of a key (see MIN_PART_LETTERS), without the specifiers of
+     * a format and the labels of the values put at them, or after the string if $is_followed (see FIELD_LABEL)
+     *
+     * @psalm-pure
+     */
+    private static function isPart(string $value, bool $is_followed): bool
+    {
+        $value = (string) preg_replace_callback(
+            '/' . self::FIELD_LABEL . '(?=' . self::FORMAT_SPECIFIER . ($is_followed ? '|\z' : '') . ')/u',
+            static function (array $matches): string {
+                $label = $matches[0] ?? '';
+
+                return preg_match(self::BASE64_KEY_END, $label) === 1 ? $label : '';
+            },
+            $value,
+        );
+
+        $value = (string) preg_replace('/' . self::FORMAT_SPECIFIER . '/', '', $value);
+
+        return preg_match_all('/[\p{L}\p{N}]/u', $value) >= self::MIN_PART_LETTERS;
     }
 
     /**
@@ -1582,6 +1790,7 @@ final class HardcodedSecretSearch
         $call = $value->expr;
         $function_id = (string) $this->code->getBuiltinFunction($call);
         $is_whole = $keys === [] || $keys === [self::WHOLE];
+        $is_part = $keys === [self::PART];
         $args = $call->getArgs();
 
         [$flows, $params] = $this->getFlows($function_id);
@@ -1609,6 +1818,17 @@ final class HardcodedSecretSearch
             $is_variadic = $offset > $last && ($params[$last] ?? null)?->is_variadic === true;
             $flow = $flows[$is_variadic ? $last : $offset] ?? null;
             $sinks = InternalCallMapHandler::getParamTaintSinks($function_id, $offset) & TaintKind::HARDCODED_SECRET;
+
+            if ($is_part && $flow !== null) {
+                if ((self::MAC_DATA_PARAMS[strtolower($function_id)] ?? null) === $offset) {
+                    continue;
+                }
+                // a string written in the code has no node, nor has one interpolated into another
+                $this->read($state, $value->with($arg->value), $keys);
+                if ($this->code->isWritten($value->with($arg->value))) {
+                    continue;
+                }
+            }
 
             if ($is_whole && ($flow !== null || $sinks !== 0) && !$this->code->isWritten($value->with($arg->value))) {
                 if ($sinks !== 0) {
