@@ -799,6 +799,7 @@ final class TaintTest extends TestCase
             ',
         );
 
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->addFile($file_path, '<?php
@@ -5409,6 +5410,18 @@ final class TaintTest extends TestCase
                     }
 
                     $dirty = proxy((string) $_GET["input"]); echo proxy("safe");',
+            ],
+            'unaryMinusOfATemplateTypedValueIsANumber' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     */
+                    function negate($t): void {
+                        echo -$t;
+                    }
+
+                    negate($_GET["x"]);',
             ],
             'taintFlowProxyUsesTheDefaultForAnOmittedArgument' => [
                 'code' => '<?php
