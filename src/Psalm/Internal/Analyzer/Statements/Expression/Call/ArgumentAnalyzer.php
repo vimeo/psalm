@@ -1450,6 +1450,9 @@ final class ArgumentAnalyzer
             $param_type = self::resolveTypeVariablesInCallables($param_type, $input_type, $codebase);
         }
 
+        // the callable form of an argument is only used to check it: the variable keeps its own type
+        $variable_input_type = $input_type;
+
         if ($param_type->hasCallableType() && $param_type->isSingleAtomic()) {
             // we do this replacement early because later we don't have access to the
             // $statements_analyzer, which is necessary to understand string function names
@@ -1561,6 +1564,7 @@ final class ArgumentAnalyzer
                 )
             ) {
                 $input_type = $original_input_type;
+                $variable_input_type = $original_input_type;
                 $union_comparison_results = new TypeComparisonResult();
                 $type_match_found = true;
             }
@@ -1798,7 +1802,7 @@ final class ArgumentAnalyzer
             // the variable keeps its type in the trait's terms, only the check uses the bound one
             self::coerceValueAfterGatekeeperArgument(
                 $statements_analyzer,
-                $input_type_is_bound && !$replace_input_type ? $unbound_input_type : $input_type,
+                $replace_input_type ? $input_type : ($input_type_is_bound ? $unbound_input_type : $variable_input_type),
                 $replace_input_type,
                 $input_expr,
                 $param_type,
