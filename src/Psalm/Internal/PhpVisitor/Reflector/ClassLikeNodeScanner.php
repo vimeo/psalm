@@ -2468,7 +2468,7 @@ final class ClassLikeNodeScanner
             }
 
             PropertyVisibilityResolver::resolve(
-                $this->codebase,
+                TypeHintResolver::getPhpVersionIdOfHints($this->codebase, $this->file_path),
                 $storage,
                 $property_storage,
                 $stmt->flags,
