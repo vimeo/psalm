@@ -780,6 +780,7 @@ abstract class CallAnalyzer
                 $template_result,
                 $code_location,
                 strtolower((string) $method_id),
+                $context,
             );
         }
 
@@ -1125,7 +1126,9 @@ abstract class CallAnalyzer
         }
 
         if ($class_arg instanceof PhpParser\Node\Scalar\String_) {
-            return [preg_replace('/^\\\/', '', $class_arg->value, 1) . '::' . $method_name_arg->value];
+            $class_name = (string) preg_replace('/^\\\/', '', $class_arg->value, 1);
+
+            return $class_name === '' ? [] : [$class_name . '::' . $method_name_arg->value];
         }
 
         if ($class_arg instanceof PhpParser\Node\Expr\ClassConstFetch
@@ -2509,6 +2512,7 @@ abstract class CallAnalyzer
         TemplateResult $template_result,
         CodeLocation $code_location,
         ?string $function_id,
+        Context $context,
     ): void {
         if ($template_result->lower_bounds && $template_result->upper_bounds) {
             foreach ($template_result->upper_bounds as $template_name => $defining_map) {
@@ -2536,6 +2540,42 @@ abstract class CallAnalyzer
                             false,
                             $union_comparison_result,
                         );
+
+                        $source = $statements_analyzer->getSource();
+
+                        if (!$is_contained_by && $source instanceof FunctionLikeAnalyzer) {
+                            // a callable of a trait method takes, and the value given for its template is, what the
+                            // `@use` of the class gives the template
+                            $storage = $source->getFunctionLikeStorage($statements_analyzer);
+                            $bound_upper_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                                $statements_analyzer->getCodebase(),
+                                $storage,
+                                $context,
+                                $upper_bound_type,
+                            );
+                            $bound_lower_bound_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+                                $statements_analyzer->getCodebase(),
+                                $storage,
+                                $context,
+                                $lower_bound_type,
+                            );
+
+                            if ($bound_upper_bound_type !== $upper_bound_type
+                                || $bound_lower_bound_type !== $lower_bound_type
+                            ) {
+                                $upper_bound_type = $bound_upper_bound_type;
+                                $lower_bound_type = $bound_lower_bound_type;
+                                $union_comparison_result = new TypeComparisonResult();
+                                $is_contained_by = UnionTypeComparator::isContainedBy(
+                                    $statements_analyzer->getCodebase(),
+                                    $lower_bound_type,
+                                    $upper_bound_type,
+                                    false,
+                                    false,
+                                    $union_comparison_result,
+                                );
+                            }
+                        }
 
                         if ($is_contained_by
                             && ($union_comparison_result->type_variable_lower_bounds
