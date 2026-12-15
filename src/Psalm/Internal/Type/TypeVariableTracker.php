@@ -120,11 +120,7 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->addLowerBound($bound);
-
-                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
-                    $this->addBoundsBetween($bound->type, $upper_bound->type, $pos, $suppressed_issues);
-                }
+                $this->record($name, $bound, true);
             }
         }
 
@@ -133,10 +129,31 @@ final class TypeVariableTracker
                 $bound->pos = $pos;
                 $bound->suppressed_issues = $suppressed_issues;
                 $bound->recorded_order = $recorded_order;
-                $this->bounds[$name]->upper_bounds[] = $bound;
+                $this->record($name, $bound, false);
+            }
+        }
+    }
 
-                foreach ($this->bounds[$name]->lower_bounds as $lower_bound) {
-                    $this->addBoundsBetween($lower_bound->type, $bound->type, $pos, $suppressed_issues);
+    private function record(string $name, TemplateBound $bound, bool $is_lower): void
+    {
+        if ($is_lower) {
+            $this->bounds[$name]->addLowerBound($bound);
+
+            if ($this->hasTypeVariable($bound)) {
+                foreach ($this->bounds[$name]->upper_bounds as $upper_bound) {
+                    $this->addBoundsBetween($bound, $upper_bound);
+                }
+            }
+
+            return;
+        }
+
+        $this->bounds[$name]->upper_bounds[] = $bound;
+
+        if (!$this->hasTypeVariable($bound)) {
+            foreach ($this->bounds[$name]->lower_bounds as $lower_bound) {
+                if ($this->hasTypeVariable($lower_bound)) {
+                    $this->addBoundsBetween($lower_bound, $bound);
                 }
             }
         }
@@ -144,38 +161,55 @@ final class TypeVariableTracker
 
     /**
      * A type variable stands between what flows into it and what it flows to, so what flows in has to be what it
-     * flows to. Where one side is concrete, the variables of the other are bound by it now rather than only once the
-     * bounds are reconciled, so that a read before then resolves them (a `new WeakMap()` stored in a `new WeakMap()`
-     * that a typed property holds).
+     * flows to. When the value has type variables and what it flows to is concrete, its variables are bound now
+     * rather than only once the bounds are reconciled, so that a read before then resolves them (a `new WeakMap()`
+     * stored in a `new WeakMap()` that a typed property holds).
      *
-     * @param array<string> $suppressed_issues
+     * The bounds are stamped as reconciliation stamps them, with where the value was given, so the one
+     * reconciliation derives again for the same pair is the same bound.
      */
-    private function addBoundsBetween(Union $lower, Union $upper, ?CodeLocation $pos, array $suppressed_issues): void
+    private function addBoundsBetween(TemplateBound $lower, TemplateBound $upper): void
     {
-        $upper_visitor = new ContainsTypeVariableVisitor();
-        $upper_visitor->traverseArray([$upper]);
-
-        if ($upper_visitor->matches()) {
-            return;
-        }
-
-        $lower_visitor = new ContainsTypeVariableVisitor();
-        $lower_visitor->traverseArray([$lower]);
-
-        if (!$lower_visitor->matches()) {
-            return;
-        }
-
         $comparison_result = new TypeComparisonResult();
 
-        if (UnionTypeComparator::isContainedBy($this->codebase, $lower, $upper, false, false, $comparison_result)) {
-            $this->addBounds(
-                $comparison_result->type_variable_lower_bounds,
-                $comparison_result->type_variable_upper_bounds,
-                $pos,
-                $suppressed_issues,
-            );
+        if (!UnionTypeComparator::isContainedBy(
+            $this->codebase,
+            $lower->type,
+            $upper->type,
+            false,
+            false,
+            $comparison_result,
+        )) {
+            return;
         }
+
+        foreach ([
+            [true, $comparison_result->type_variable_lower_bounds],
+            [false, $comparison_result->type_variable_upper_bounds],
+        ] as [$is_lower, $recorded_bounds]) {
+            foreach ($recorded_bounds as [$nested_name, $nested_bound]) {
+                if (!isset($this->bounds[$nested_name])) {
+                    continue;
+                }
+
+                $nested_bound->pos = $lower->pos;
+                $nested_bound->suppressed_issues = $lower->suppressed_issues;
+                $nested_bound->recorded_order = $lower->recorded_order;
+
+                $this->record($nested_name, $nested_bound, $is_lower);
+            }
+        }
+    }
+
+    private function hasTypeVariable(TemplateBound $bound): bool
+    {
+        if ($bound->has_type_variable === null) {
+            $visitor = new ContainsTypeVariableVisitor();
+            $visitor->traverseArray([$bound->type]);
+            $bound->has_type_variable = $visitor->matches();
+        }
+
+        return $bound->has_type_variable;
     }
 
     /**
@@ -368,10 +402,10 @@ final class TypeVariableTracker
      * @param array<string> $suppressed_issues
      */
     public function reconcile(
-        Codebase $codebase,
         CodeLocation $fallback_location,
         array $suppressed_issues,
     ): void {
+        $codebase = $this->codebase;
         $all_bounds = $this->bounds;
         $this->bounds = [];
         $this->position_orders = [];

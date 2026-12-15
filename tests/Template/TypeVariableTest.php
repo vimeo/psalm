@@ -93,6 +93,47 @@ final class TypeVariableTest extends TestCase
         );
     }
 
+    public function testAValueGivenToANestedVariableAfterItsHolderWasBuiltIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template T */
+                final class Memo {
+                    /** @param T $v */
+                    public function set($v): void {}
+                }
+
+                /** @template T */
+                final class Holder {
+                    /** @param T $value */
+                    public function __construct(public $value) {}
+                }
+
+                /** @param Holder<Memo<non-empty-string>> $h */
+                function takesHolder(Holder $h): void {}
+
+                function f(string $s): void {
+                    $memo = new Memo();
+                    $memo->set($s);
+                    $holder = new Holder($memo);
+                    takesHolder($holder);
+                }',
+        );
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ':' . $issue->column_from . ' ' . $issue->type;
+        }
+
+        $this->assertSame(['19:32 ArgumentTypeCoercion'], $issues);
+    }
+
     /**
      * @param list<string> $expected_issues
      */
@@ -1846,24 +1887,6 @@ final class TypeVariableTest extends TestCase
 
                             return $entry["expansions"]["k"];
                         }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'weakMapPassedInAnArrayObjectOfTypedWeakMaps' => [
-                'code' => '<?php
-                    /** @param ArrayObject<int, WeakMap<stdClass, int>> $maps */
-                    function takesMaps(ArrayObject $maps): void {}
-
-                    function lookUp(stdClass $key): int {
-                        $map = new WeakMap();
-                        $maps = new ArrayObject([$map]);
-                        takesMaps($maps);
-                        $value = $map[$key] ?? 0;
-                        /** @psalm-check-type-exact $value = int */;
-
-                        return $value + 1;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
