@@ -103,6 +103,8 @@ Fix in this order and rerun the preview between the steps: each step removes iss
 4. `RedundantNullsafeOperator` (level 1): replace the `?->` of a property fetch in `isset()`, `empty()` or the left side
    of `??` with `->` (`$a?->b ?? 1` becomes `$a->b ?? 1`). Keep it on method calls and on a chain whose offset or
    property name has side effects: the `?->` is what skips them for a null `$a`.
+5. `DynamicPropertyAssignment` (level 1): make the type of the name a union of the property names (`"id"|"name"`), or
+   assign each property by its name.
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 
