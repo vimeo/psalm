@@ -15,6 +15,7 @@ use Psalm\Exception\ScopeAnalysisException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\AlgebraAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -331,7 +332,7 @@ final class IfConditionalAnalyzer
             $newish_var_ids[$name] = true;
         }
 
-        self::handleParadoxicalCondition($statements_analyzer, $cond, true);
+        self::handleParadoxicalCondition($statements_analyzer, $cond, $if_conditional_context, true);
 
         // get all the var ids that were referenced in the conditional, but not assigned in it
         $cond_referenced_var_ids = array_diff_key($cond_referenced_var_ids, $assigned_in_conditional_var_ids);
@@ -682,8 +683,20 @@ final class IfConditionalAnalyzer
     public static function handleParadoxicalCondition(
         StatementsAnalyzer  $statements_analyzer,
         PhpParser\Node\Expr $stmt,
+        ?Context $context = null,
         bool $emit_redundant_with_assignation = false,
     ): void {
+        $compared_stmt = $stmt;
+
+        while ($compared_stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+            $compared_stmt = $compared_stmt->expr;
+        }
+
+        // what a comparison asserts of its operands is checked where they are reconciled
+        if (BinaryOpAnalyzer::isComparison($compared_stmt)) {
+            return;
+        }
+
         $type = $statements_analyzer->node_data->getType($stmt);
 
         if ($type !== null) {
@@ -729,10 +742,8 @@ final class IfConditionalAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (!($stmt instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical)
-                && !($stmt instanceof PhpParser\Node\Expr\BinaryOp\Identical)
-                && !($stmt instanceof PhpParser\Node\Expr\BooleanNot)) {
-                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt);
+            } elseif (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
             }
         }
     }
