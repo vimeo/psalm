@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
@@ -216,6 +217,23 @@ final class TemplateResult
     public function isStarInput(string $template_name, string $defining_class): bool
     {
         return $this->star_input && isset($this->star_bindings[$template_name][$defining_class]);
+    }
+
+    /**
+     * Whether the receiver bound a template to a type argument that is not known
+     *
+     * @param bool $with_contravariant whether a `contravariant` argument counts
+     * @psalm-mutation-free
+     */
+    public function isBoundToUnknownType(TTemplateParam $template, bool $with_contravariant): bool
+    {
+        $binding = $this->star_bindings[$template->param_name][$template->defining_class] ?? null;
+
+        // a template standing for a type that wraps one has input bounds too
+        return $binding !== null
+            && ($with_contravariant
+                || $binding !== true
+                || !isset($this->star_input_bounds[$template->param_name][$template->defining_class]));
     }
 
     /**

@@ -48,6 +48,7 @@ use Psalm\Issue\DeprecatedClass;
 use Psalm\Issue\DeprecatedInterface;
 use Psalm\Issue\DeprecatedTrait;
 use Psalm\Issue\DuplicateEnumCaseValue;
+use Psalm\Issue\DuplicateProperty;
 use Psalm\Issue\ExtensionRequirementViolation;
 use Psalm\Issue\ImmutableDependency;
 use Psalm\Issue\ImplementationRequirementViolation;
@@ -104,6 +105,7 @@ use Psalm\Storage\TemplateVariance;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
+use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
@@ -115,10 +117,12 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_filter;
+use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_pop;
 use function array_shift;
+use function array_unique;
 use function array_values;
 use function assert;
 use function count;
@@ -127,14 +131,18 @@ use function implode;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function preg_quote;
 use function preg_replace;
 use function reset;
+use function sort;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
 use function substr_count;
+use function var_export;
 
 /**
  * @internal
@@ -232,11 +240,22 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $fq_class_name;
     }
 
+    /**
+     * @param bool $declared_in_cli_only_code whether the code declaring an anonymous class only runs from the command
+     *     line
+     */
     public function analyze(
         ?Context $class_context = null,
         ?Context $global_context = null,
+        bool $declared_in_cli_only_code = false,
     ): void {
         $class_context ??= $this->createClassLikeContext($global_context);
+
+        // the methods of an anonymous class, imported trait methods included, run in the process of the code declaring
+        // it
+        if ($declared_in_cli_only_code) {
+            $class_context->in_cli_only_anonymous_class = true;
+        }
 
         // an anonymous class using a trait whose method creates it again is analysed while it already is
         if (!$this->class instanceof PhpParser\Node\Stmt\Class_ || $this->class->name !== null) {
@@ -256,39 +275,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         } finally {
             unset(self::$anonymous_classes_in_analysis[$this->fq_class_name]);
         }
-    }
-
-    /**
-     * Reports a class or an enum named after a type or a keyword, and returns false if it can't be analysed
-     */
-    private function checkClassName(
-        PhpParser\Node\Stmt\Class_|PhpParser\Node\Stmt\Enum_ $class,
-        PhpParser\Node\Identifier $name,
-        string $fq_class_name,
-    ): bool {
-        $suppressed_issues = $this->storage->suppressed_issues + $this->getSuppressedIssues();
-
-        if (self::isReservedClassName($fq_class_name)) {
-            IssueBuffer::maybeAdd(
-                new ReservedWord(
-                    $name->name . ' is a reserved word',
-                    new CodeLocation($this, $name, null, true),
-                    $name->name,
-                ),
-                $suppressed_issues,
-            );
-
-            return false;
-        }
-
-        self::checkDeprecatedName(
-            $this,
-            $class instanceof PhpParser\Node\Stmt\Enum_ ? 'an enum' : 'a class',
-            $name,
-            $suppressed_issues,
-        );
-
-        return true;
     }
 
     private function analyzeClass(
@@ -311,7 +297,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
-        if ($class->name && !$this->checkClassName($class, $class->name, $fq_class_name)) {
+        if ($class->name
+            && !self::checkClassLikeName(
+                $this,
+                $class instanceof PhpParser\Node\Stmt\Enum_ ? 'an enum' : 'a class',
+                $class->name,
+                $fq_class_name,
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            )
+        ) {
             return;
         }
 
@@ -469,6 +463,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $storage->suppressed_issues + $this->getSuppressedIssues(),
         );
 
+        $this->checkOwnPropertiesOfUsedTraits();
+
         self::addContextProperties(
             $this,
             $storage,
@@ -495,15 +491,29 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     $constructor_analyzer = $method_analyzer;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\TraitUse) {
-                if ($this->analyzeTraitUse(
-                    $this->source->getAliases(),
+                $analyze_trait_use = function () use (
                     $stmt,
                     $project_analyzer,
                     $storage,
                     $class_context,
                     $global_context,
-                    $constructor_analyzer,
-                ) === false) {
+                    &$constructor_analyzer,
+                ): ?bool {
+                    return $this->analyzeTraitUse(
+                        $this->source->getAliases(),
+                        $stmt,
+                        $project_analyzer,
+                        $storage,
+                        $class_context,
+                        $global_context,
+                        $constructor_analyzer,
+                    );
+                };
+
+                if (($codebase->taint_flow_graph
+                    ? $codebase->taint_flow_graph->analyzeTraitBody($analyze_trait_use)
+                    : $analyze_trait_use()) === false
+                ) {
                     return;
                 }
             } elseif ($stmt instanceof PhpParser\Node\Stmt\Property) {
@@ -663,8 +673,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $this->fq_class_name,
                     );
 
-                    $fq_trait_name_lc = strtolower($fq_trait_name);
-
                     $this->checkTemplateParams(
                         $codebase,
                         $storage,
@@ -673,7 +681,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $this,
                             $trait,
                         ),
-                        $storage->template_type_uses_count[$fq_trait_name_lc] ?? 0,
+                        $storage->template_type_uses_count[strtolower($trait_storage->name)] ?? 0,
                     );
 
                     foreach ($trait_node->stmts as $trait_stmt) {
@@ -763,6 +771,231 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 new FileManipulation($idx, $idx, "#[\\Override]\n", true),
             ]);
         }
+    }
+
+    private function checkOwnPropertiesOfUsedTraits(): void
+    {
+        self::checkPropertiesOfUsedTraits($this, $this->storage);
+    }
+
+    /**
+     * PHP refuses a class that declares a property one of its traits declares too, or that uses two traits declaring
+     * the same property, unless the declarations are the same. Before PHP 8.5 this holds for an inherited property
+     * a trait declares too; from 8.5 the trait overrides it as the class would, with a default value of its own
+     */
+    public static function checkPropertiesOfUsedTraits(StatementsSource $source, ClassLikeStorage $storage): void
+    {
+        if (!$storage->user_defined || !$storage->used_traits || !$storage->location) {
+            return;
+        }
+
+        $codebase = $source->getCodebase();
+        $declarations = [];
+
+        foreach ($storage->properties as $property_name => $property_storage) {
+            if (strtolower($storage->declaring_property_ids[$property_name] ?? '') === strtolower($storage->name)) {
+                $declarations[$property_name][$storage->name] = $property_storage;
+            }
+        }
+
+        foreach ($storage->used_traits as $trait_name) {
+            $trait_storage = $codebase->classlikes->getStorageFor($trait_name);
+
+            foreach ($trait_storage->declaring_property_ids ?? [] as $property_name => $declaring_trait_name) {
+                $declaring_trait_storage = $codebase->classlikes->getStorageFor($declaring_trait_name);
+
+                if ($declaring_trait_storage?->is_trait
+                    && isset($declaring_trait_storage->properties[$property_name])
+                ) {
+                    $declarations[$property_name][$declaring_trait_storage->name]
+                        ??= $declaring_trait_storage->properties[$property_name];
+                }
+            }
+        }
+
+        $parent_storage = $storage->parent_class !== null && $codebase->analysis_php_version_id < 8_05_00
+            ? $codebase->classlikes->getStorageFor($storage->parent_class)
+            : null;
+
+        $self_class_names = [];
+        // Psalm takes the types and default values of a builtin class from stubs, which don't match its declarations
+        $builtin_declarations = [];
+
+        // before PHP 8.5, a trait's property the class doesn't declare must also be the same as an inherited one
+        foreach ($parent_storage ? $declarations : [] as $property_name => $property_declarations) {
+            $declaring_class_name = $parent_storage->declaring_property_ids[$property_name] ?? null;
+            $declaring_storage = $declaring_class_name !== null
+                ? $codebase->classlikes->getStorageFor($declaring_class_name)
+                : null;
+            $inherited = $declaring_storage->properties[$property_name] ?? null;
+
+            if ($declaring_storage !== null
+                && $inherited !== null
+                && $inherited->visibility !== self::VISIBILITY_PRIVATE
+                && !isset($property_declarations[$storage->name])
+            ) {
+                $declarations[$property_name] = [$declaring_storage->name => $inherited] + $property_declarations;
+                // Psalm keeps no `self` of a class, and PHP takes two `self` for the same type: either name may be one
+                $self_class_names[$property_name] = $declaring_storage->name;
+                $builtin_declarations[$property_name] = !$declaring_storage->user_defined;
+            }
+        }
+
+        foreach ($declarations as $property_name => $property_declarations) {
+            $first_name = array_key_first($property_declarations);
+            $first_declaration = $property_declarations[$first_name];
+            unset($property_declarations[$first_name]);
+            $self_names = isset($self_class_names[$property_name])
+                ? [$storage->name, $self_class_names[$property_name]]
+                : [$storage->name];
+
+            foreach ($property_declarations as $other_name => $other_declaration) {
+                $difference = self::getPropertyDeclarationDifference(
+                    $first_declaration,
+                    $other_declaration,
+                    $self_names,
+                    !($builtin_declarations[$property_name] ?? false),
+                );
+
+                if ($difference === null) {
+                    continue;
+                }
+
+                IssueBuffer::maybeAdd(
+                    new DuplicateProperty(
+                        $first_name . ' and ' . $other_name . ' define the same property ($' . $property_name
+                            . ') in the composition of ' . $storage->name . ', with a different ' . $difference,
+                        $first_name === $storage->name && $first_declaration->location
+                            ? $first_declaration->location
+                            : $storage->location,
+                        $storage->name . '::$' . $property_name,
+                    ),
+                    $storage->suppressed_issues + $source->getSuppressedIssues(),
+                );
+
+                break;
+            }
+        }
+    }
+
+    /**
+     * What makes two declarations of a property differ for PHP, when a class is composed of both
+     *
+     * @param non-empty-list<string> $self_class_names the composing class, and the class `self` may stand for in an
+     *                                                 inherited declaration
+     * @param bool $compare_type_and_default whether the type and the default value of the declarations are known
+     * @psalm-mutation-free
+     */
+    private static function getPropertyDeclarationDifference(
+        PropertyStorage $first,
+        PropertyStorage $second,
+        array $self_class_names,
+        bool $compare_type_and_default,
+    ): ?string {
+        if ((bool) $first->is_static !== (bool) $second->is_static) {
+            return 'static modifier';
+        }
+
+        if ($first->visibility !== $second->visibility) {
+            return 'visibility';
+        }
+
+        if ($first->native_readonly !== $second->native_readonly) {
+            return 'readonly modifier';
+        }
+
+        if (!$compare_type_and_default) {
+            return null;
+        }
+
+        if (($first->signature_type === null) !== ($second->signature_type === null)) {
+            return 'type';
+        }
+
+        // `self` stands for the class composed of the declarations, whichever of them names it
+        if ($first->signature_type !== null
+            && $second->signature_type !== null
+            && self::getSignatureTypeIdsWithSelf($first->signature_type, $self_class_names)
+                !== self::getSignatureTypeIdsWithSelf($second->signature_type, $self_class_names)
+        ) {
+            return 'type';
+        }
+
+        if ($first->signature_type !== null
+            && ($first->has_default && !$first->is_promoted) !== ($second->has_default && !$second->is_promoted)
+        ) {
+            return 'default value';
+        }
+
+        $first_default = self::getLiteralPropertyDefault($first);
+        $second_default = self::getLiteralPropertyDefault($second);
+
+        return $first_default !== null && $second_default !== null && $first_default !== $second_default
+            ? 'default value'
+            : null;
+    }
+
+    /**
+     * The default value of a property when it is a literal: any other expression is not evaluated
+     *
+     * @psalm-mutation-free
+     */
+    private static function getLiteralPropertyDefault(PropertyStorage $property_storage): ?string
+    {
+        // a promoted property has no default value of its own: the one of the param is not compared
+        if ($property_storage->is_promoted || !$property_storage->has_default) {
+            // declaring no default value for a property without a type is declaring null
+            return $property_storage->signature_type === null ? 'null' : null;
+        }
+
+        $default = $property_storage->literal_default;
+
+        // PHP converts an int default to float only when the type accepts float but not int
+        if ($default !== null
+            && str_starts_with($default, 'i:')
+            && $property_storage->signature_type
+            && $property_storage->signature_type->hasFloat()
+            && !$property_storage->signature_type->hasInt()
+            && !$property_storage->signature_type->hasMixed()
+        ) {
+            return 'f:' . var_export((float) substr($default, 2), true);
+        }
+
+        return $default;
+    }
+
+    /**
+     * @param non-empty-list<string> $class_names
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function getSignatureTypeIdsWithSelf(Union $type, array $class_names): array
+    {
+        $ids = [];
+        $names_pattern = implode(
+            '|',
+            array_map(static fn(string $name): string => preg_quote($name, '/'), $class_names),
+        );
+
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            // PHP takes `iterable` for `Traversable|array`
+            if ($atomic_type instanceof TIterable) {
+                $ids[] = strtolower(Type::getArrayAtomic()->getId());
+                $ids[] = 'traversable';
+                continue;
+            }
+
+            $ids[] = strtolower((string) preg_replace(
+                '/(?<![\\\\\w])(?:' . $names_pattern . ')(?![\\\\\w])/i',
+                'self',
+                $atomic_type->getId(),
+            ));
+        }
+
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+
+        return $ids;
     }
 
     public static function addContextProperties(
@@ -1257,7 +1490,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $signature_classes = array_filter(
                             $property_storage->signature_type->getAtomicTypes(),
                             static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                                && !self::isReservedClassName($atomic->value),
+                                && !self::isReservedClassName($atomic->value, $codebase),
                         );
 
                         if ($signature_classes) {
@@ -2063,7 +2296,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             $trait_storage->trait_used = true;
 
-            if ($trait_storage->deprecated) {
+            if ($trait_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_trait_name)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedTrait(
                         'Trait ' . $fq_trait_name . ' is deprecated'
@@ -2617,8 +2850,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
         }
 
+        // recorded issues may be discarded, as for the constructor
         if (!$method_already_analyzed
             && !$class_context->collect_initializations
+            && !IssueBuffer::isRecording()
         ) {
             $codebase->analyzer->setAnalyzedMethod($included_file_path, $trait_safe_method_id);
         }
@@ -2948,8 +3183,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $this->source->getAliases(),
             );
 
-            $fq_interface_name_lc = strtolower($fq_interface_name);
-
             if ($codebase->store_node_types) {
                 $codebase->analyzer->addNodeReference(
                     $this->getFilePath(),
@@ -2997,7 +3230,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             );
 
             try {
-                $interface_storage = $classlike_storage_provider->get($fq_interface_name);
+                $interface_storage = $classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_interface_name),
+                );
             } catch (InvalidArgumentException) {
                 return false;
             }
@@ -3025,13 +3260,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $storage,
                 $interface_storage,
                 $code_location,
-                $storage->template_type_implements_count[$fq_interface_name_lc] ?? 0,
+                $storage->template_type_implements_count[strtolower($interface_storage->name)] ?? 0,
             );
         }
 
         foreach ($storage->class_implements as $fq_interface_name_lc => $fq_interface_name) {
             try {
-                $interface_storage = $classlike_storage_provider->get($fq_interface_name_lc);
+                $interface_storage = $classlike_storage_provider->get(
+                    $codebase->classlikes->getUnAliasedName($fq_interface_name_lc),
+                );
             } catch (InvalidArgumentException) {
                 return false;
             }
@@ -3090,7 +3327,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($interface_storage->deprecated) {
+            if ($interface_storage->deprecated || $codebase->classlikes->isDeprecatedAlias($fq_interface_name)) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedInterface(
                         $fq_interface_name . ' is marked deprecated',
@@ -3299,7 +3536,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         }
 
         try {
-            $parent_class_storage = $codebase->classlike_storage_provider->get($parent_fq_class_name);
+            $parent_class_storage = $codebase->classlike_storage_provider->get(
+                $codebase->classlikes->getUnAliasedName($parent_fq_class_name),
+            );
 
             $code_location = new CodeLocation(
                 $this,
@@ -3342,7 +3581,9 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 );
             }
 
-            if ($parent_class_storage->deprecated) {
+            if ($parent_class_storage->deprecated
+                || $codebase->classlikes->isDeprecatedAlias($parent_fq_class_name)
+            ) {
                 IssueBuffer::maybeAdd(
                     new DeprecatedClass(
                         'Class ' . $parent_fq_class_name . ' is marked as deprecated',
@@ -3429,7 +3670,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $storage,
                 $parent_class_storage,
                 $code_location,
-                $storage->template_type_extends_count[strtolower($parent_fq_class_name)] ?? 0,
+                $storage->template_type_extends_count[strtolower($parent_class_storage->name)] ?? 0,
             );
         } catch (InvalidArgumentException) {
             // do nothing
