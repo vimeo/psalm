@@ -1228,7 +1228,6 @@ final class ArgumentsAnalyzer
                     $closure_param_offset,
                     $param_storage,
                     $newly_inferred_type,
-                    $param_type_inferred,
                 );
             }
 
@@ -4304,7 +4303,6 @@ final class ArgumentsAnalyzer
         int $param_offset,
         FunctionLikeParameter $param_storage,
         Union $element_type,
-        bool $param_type_inferred,
     ): ?Union {
         if (self::takesElementsOfSeveralArrays($args, $param_offset, $param_storage)) {
             $element_type = self::getElementTypeOfSeveralArrays(
@@ -4319,7 +4317,7 @@ final class ArgumentsAnalyzer
         // a param declared nullable is not narrowed to the elements
         if ($element_type
             && (count($args) > 2 || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack))
-            && ($param_storage->signature_type ?? ($param_type_inferred ? null : $param_storage->type))?->isNullable()
+            && $param_storage->signature_type?->isNullable()
             && !$element_type->isNullable()
             && !$element_type->hasMixed()
         ) {
