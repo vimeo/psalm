@@ -19,6 +19,8 @@ use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\ReturnTypeMismatchReporter;
@@ -217,6 +219,10 @@ final class ReturnAnalyzer
                 }
 
                 $context->vars_in_scope[$var_comment->var_id] = $comment_type;
+
+                if ($var_comment->var_id === '$this') {
+                    AssignmentAnalyzer::scopeToDocblockThis($statements_analyzer, $comment_type, $context);
+                }
             }
         }
 
@@ -282,6 +288,8 @@ final class ReturnAnalyzer
         }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
+
+        $context->try_scope?->addChanges($context->parent_remove_vars);
 
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
@@ -1098,6 +1106,10 @@ final class ReturnAnalyzer
                 | $inferred_type->getTaintsToRemove($codebase->getInputTaints())
                 | ($storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
 
+            // a generator holds what its body returns, whatever it is
+            $may_return_object_or_other = !$storage->has_yield
+                && ($storage->return_type === null || ArgumentAnalyzer::mayBeObjectOrOther($storage->return_type));
+
             foreach ($inferred_type->parent_nodes as $parent_node) {
                 $statements_analyzer->taint_flow_graph->addPath(
                     $parent_node,
@@ -1106,6 +1118,14 @@ final class ReturnAnalyzer
                     $storage->added_taints,
                     $removed_taints,
                 );
+
+                if ($may_return_object_or_other) {
+                    $statements_analyzer->taint_flow_graph->addReturnedValue(
+                        $parent_node,
+                        $method_node,
+                        ArgumentAnalyzer::mayBeObject($inferred_type),
+                    );
+                }
             }
         }
     }
