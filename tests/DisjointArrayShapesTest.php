@@ -248,6 +248,29 @@ final class DisjointArrayShapesTest extends TestCase
                     '$x===' => 'non-empty-array{a?: int, b?: int}',
                 ],
             ],
+            'nonEmptyShapeHoldingStaticGivenInExtendsStaysNonEmpty' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Doc {
+                        /** @return T */
+                        public function get() { throw new RuntimeException(); }
+                    }
+
+                    /** @extends Doc<non-empty-array{a?: static, b?: int}> */
+                    final class MyDoc extends Doc {}
+
+                    /**
+                     * @template T
+                     * @param Doc<T> $doc
+                     * @return T
+                     */
+                    function run(Doc $doc) { return $doc->get(); }
+
+                    $x = run(new MyDoc());',
+                'assertions' => [
+                    '$x===' => 'non-empty-array{a?: MyDoc, b?: int}',
+                ],
+            ],
             'shapesBesideTheEmptyArrayAreKeptApart' => [
                 'code' => '<?php
                     /** @return array<never, never>|array{b: 1, t: "b"}|array{c: 1, t: "c"} */
@@ -394,7 +417,7 @@ final class DisjointArrayShapesTest extends TestCase
                     $l = [];
                     $m = array_merge($l, $l);',
                 'assertions' => [
-                    '$m===' => 'list<array{a?: int, b?: string}>',
+                    '$m===' => 'list<array<never, never>|array{a: int, b: string}>',
                 ],
             ],
             'arraysOfAShapeBesideTheEmptyArrayAreAccepted' => [

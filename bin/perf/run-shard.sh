@@ -126,6 +126,9 @@ fetch_and_install() {
     git -C "$PROJ" -c advice.detachedHead=false checkout -q FETCH_HEAD || return 1
     if [ -n "$before_install" ]; then (cd "$PROJ" && bash -c "$before_install") || return 1; fi
     if [ "$composer" = true ] && [ -f "$PROJ/composer.json" ]; then
+        # --no-dev still resolves require-dev: a security advisory on a package never installed here fails the install.
+        (cd "$PROJ" && jq 'del(."require-dev")' composer.json > composer.json.tmp && mv composer.json.tmp composer.json) \
+            || return 1
         # Some projects require self.version; a checkout has no tag.
         (cd "$PROJ" && COMPOSER_ROOT_VERSION="${tag#v}" composer update --no-dev --no-scripts --no-plugins \
             --ignore-platform-reqs --no-interaction --no-progress) || return 1
