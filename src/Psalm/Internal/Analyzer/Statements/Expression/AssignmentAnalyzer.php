@@ -2569,6 +2569,65 @@ final class AssignmentAnalyzer
         $context->removeVarFromConflictingClauses($root_id, $array_type, $statements_analyzer);
     }
 
+    /**
+     * The array holds what a call leaves in one of its items passed by reference, as if it was assigned to it
+     */
+    public static function assignArrayItemByRef(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Union $by_ref_out_type,
+        Context $context,
+    ): void {
+        // the array holds what the call leaves in the item, as if it was assigned to it; the argument
+        // itself keeps the type it was passed with, and its keys are not evaluated again
+        $node_data = $statements_analyzer->node_data;
+        $arg_type = $node_data->getType($stmt);
+        $operands = ArrayAssignmentAnalyzer::getOperands($stmt);
+        $node_data->markEvaluated($operands);
+
+        try {
+            ArrayAssignmentAnalyzer::analyze(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                null,
+                $by_ref_out_type,
+                true,
+            );
+        } finally {
+            $node_data->unmarkEvaluated($operands);
+        }
+
+        if ($arg_type !== null) {
+            $statements_analyzer->node_data->setType($stmt, $arg_type);
+        }
+
+        // and the call may read the item: the array is used
+        $root_var = $stmt->var;
+        while ($root_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $root_var = $root_var->var;
+        }
+
+        $root_var_id = ExpressionIdentifier::getExtendedVarId(
+            $root_var,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($root_var_id !== null
+            && isset($context->vars_in_scope[$root_var_id])
+            && ($variable_use_graph = $statements_analyzer->variable_use_graph)
+        ) {
+            foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
+                $variable_use_graph->addPath(
+                    $parent_node,
+                    DataFlowNode::getForVariableUse(),
+                    'variable-use',
+                );
+            }
+        }
+    }
+
     public static function assignByRefParam(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
@@ -2708,54 +2767,7 @@ final class AssignmentAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            // the array holds what the call leaves in the item, as if it was assigned to it; the argument
-            // itself keeps the type it was passed with, and its keys are not evaluated again
-            $node_data = $statements_analyzer->node_data;
-            $arg_type = $node_data->getType($stmt);
-            $operands = ArrayAssignmentAnalyzer::getOperands($stmt);
-            $node_data->markEvaluated($operands);
-
-            try {
-                ArrayAssignmentAnalyzer::analyze(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    null,
-                    $by_ref_out_type,
-                    true,
-                );
-            } finally {
-                $node_data->unmarkEvaluated($operands);
-            }
-
-            if ($arg_type !== null) {
-                $statements_analyzer->node_data->setType($stmt, $arg_type);
-            }
-
-            // and the call may read the item: the array is used
-            $root_var = $stmt->var;
-            while ($root_var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                $root_var = $root_var->var;
-            }
-
-            $root_var_id = ExpressionIdentifier::getExtendedVarId(
-                $root_var,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            );
-
-            if ($root_var_id !== null
-                && isset($context->vars_in_scope[$root_var_id])
-                && ($variable_use_graph = $statements_analyzer->variable_use_graph)
-            ) {
-                foreach ($context->vars_in_scope[$root_var_id]->parent_nodes as $parent_node) {
-                    $variable_use_graph->addPath(
-                        $parent_node,
-                        DataFlowNode::getForVariableUse(),
-                        'variable-use',
-                    );
-                }
-            }
+            self::assignArrayItemByRef($statements_analyzer, $stmt, $by_ref_out_type, $context);
         }
 
         if ($var_id) {
