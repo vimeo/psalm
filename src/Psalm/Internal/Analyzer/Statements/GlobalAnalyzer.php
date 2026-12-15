@@ -326,10 +326,7 @@ final class GlobalAnalyzer
             // the callee may not write the global, and the variable may not reference it on every path: keep what it
             // held (vanilla mixed already contains it)
             $type = isset($context->vars_in_scope[$var_id]) && !$declared_type->isVanillaMixed()
-                ? Type::combineUnionTypes(
-                    $context->vars_in_scope[$var_id]->setProperties(['parent_nodes' => []]),
-                    $declared_type,
-                )
+                ? Type::combineUnionTypes($context->vars_in_scope[$var_id], $declared_type)
                 : $declared_type;
 
             // the global may hold another object or array now: what is known of its properties and items is gone

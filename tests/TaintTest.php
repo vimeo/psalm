@@ -22358,6 +22358,20 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintGlobalVariableReadAfterACallThatWritesIt' => [
+                'code' => '<?php
+                    function stash(): void {
+                        global $value;
+                        $value = (string) $_GET["a"];
+                    }
+
+                    function show(): void {
+                        global $value;
+                        stash();
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintGlobalVariableSetThroughGlobalsAndReadAsGlobal' => [
                 'code' => '<?php
                     function stash(): void {
