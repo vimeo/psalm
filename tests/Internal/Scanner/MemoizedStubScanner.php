@@ -479,16 +479,14 @@ final class MemoizedStubScanner extends FileScanner
         [$files, $classes, $deep_classes] = $scanner->takeQueue();
         [$queued_files, $queued_classes, $queued_deep_classes] = $earlier_queue;
         $queue = [];
-        foreach ($classes as $name_lc => $name) {
-            $store_failure = $scanner_data[4][$name] ?? true;
-            $queue[] = [$name, isset($deep_classes[$name_lc]), $store_failure];
-
-            // as Scanner::queueClassLikeForScanning() does
-            if (!isset($queued_classes[$name_lc]) || $store_failure) {
-                $queued_classes[$name_lc] = $name;
-            }
+        foreach ($classes as $name) {
+            $queue[] = [$name, isset($deep_classes[strtolower($name)]), $scanner_data[4][$name] ?? true];
         }
-        $scanner->restoreQueue([$queued_files + $files, $queued_classes, $queued_deep_classes + $deep_classes]);
+        $scanner->restoreQueue([
+            $queued_files + $files,
+            $queued_classes + $classes,
+            $queued_deep_classes + $deep_classes,
+        ]);
 
         // a string start resolved from the `new` of every class scanned so far
         $starts = self::takeConstructorArgumentStarts($codebase);

@@ -48,6 +48,11 @@ final class ArraySpliceReturnTypeProvider implements FunctionReturnTypeProviderI
         ? $array_atomic_type
         : null;
 
+        if (isset($first_arg_type) && $first_arg_type->isNever()) {
+            // reached in the first pass over a loop, whose other passes give the argument a type
+            return Type::getEmptyArray();
+        }
+
         if (!$array_type) {
             return Type::getArray();
         }

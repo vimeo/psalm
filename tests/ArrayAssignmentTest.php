@@ -1626,6 +1626,56 @@ final class ArrayAssignmentTest extends TestCase
                     $a = [];
                     Bag::of($a)["k"] = "bar";',
             ],
+            'assignToTheItemOfAnArrayAMethodOfAMixedReceiverReturns' => [
+                'code' => '<?php
+                    final class Query
+                    {
+                        /** @var array<string, array<string, string>> */
+                        private array $tables = [];
+
+                        /** @return array<string, array<string, string>> */
+                        public function &getTables(): array
+                        {
+                            return $this->tables;
+                        }
+
+                        /** @var array<string, int> */
+                        private static array $shared = [];
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array
+                        {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @psalm-suppress MixedMethodCall, MixedArrayAssignment, MixedArrayAccess */
+                    function nested(mixed $query, string $alias): void
+                    {
+                        $query->getTables()[$alias]["condition"] = "a = b";
+                    }
+
+                    /** @psalm-suppress MixedMethodCall, MixedArrayAssignment */
+                    function oneLevel(mixed $query, string $alias): void
+                    {
+                        $query->getTables()[$alias] = ["condition" => "a = b"];
+                    }
+
+                    /** @psalm-suppress MixedMethodCall */
+                    function ofAStaticCall(mixed $class, string $alias): void
+                    {
+                        $class::shared()[$alias] = 1;
+                    }
+
+                    /** @psalm-suppress MixedFunctionCall, MixedArrayAssignment */
+                    function ofAClosure(mixed $callback, string $alias): void
+                    {
+                        $callback()[$alias] = 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'coalesceAssignmentAddsAKeyMissingFromASealedShape' => [
                 'code' => '<?php
                     $e = ["a" => 1];
@@ -8413,6 +8463,28 @@ final class ArrayAssignmentTest extends TestCase
                         return $a["9223372036854775808"];
                     }',
                 'error_message' => 'InvalidReturnStatement',
+            ],
+            'assignToTheItemOfAnArrayAMethodOfAKnownReceiverReturnsByValue' => [
+                'code' => '<?php
+                    final class Query
+                    {
+                        /** @var array<string, array<string, string>> */
+                        private array $tables = [];
+
+                        /** @return array<string, array<string, string>> */
+                        public function getTables(): array
+                        {
+                            return $this->tables;
+                        }
+                    }
+
+                    function alter(Query $query, string $alias): void
+                    {
+                        $query->getTables()[$alias]["condition"] = "a = b";
+                    }',
+                'error_message' => 'InvalidArrayAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:25',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'objectAssignment' => [
                 'code' => '<?php

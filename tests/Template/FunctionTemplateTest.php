@@ -644,6 +644,39 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'destructuringATemplateBoundedByAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{int, string}
+                     * @param T $m
+                     */
+                    function fromList(array $m): void {
+                        [$a, $b] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                        /** @psalm-check-type-exact $b = string */;
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $m
+                     */
+                    function fromKeys(array $m): void {
+                        ["x" => $a] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                    }
+
+                    /**
+                     * @template T of array{0: int}|array{0: string}
+                     * @param T $m
+                     */
+                    function fromUnion(array $m): void {
+                        [$a] = $m;
+                        /** @psalm-check-type-exact $a = int|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'indexedAccessOfATemplateShapeByAUnionOfKeys' => [
                 'code' => '<?php
                     /**
@@ -1122,6 +1155,47 @@ final class FunctionTemplateTest extends TestCase
                     {
                         return $again ? recursive($a, false) : $a;
                     }',
+            ],
+            'functionTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /**
+                     * @template Q of Model<Q>
+                     * @param Q $model
+                     * @return Q
+                     */
+                    function same(Model $model): Model
+                    {
+                        return $model;
+                    }',
+            ],
+            'methodTemplateBoundedByAClassWhoseTemplateHasTheSameSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /** @extends Model<User> */
+                    final class User extends Model {}
+
+                    final class Repository
+                    {
+                        /**
+                         * @template Q of Model<Q>
+                         * @param Q $model
+                         * @return Q
+                         */
+                        public function same(Model $model): Model
+                        {
+                            return $model;
+                        }
+                    }
+
+                    $user = (new Repository())->same(new User());',
+                'assertions' => [
+                    '$user===' => 'User',
+                ],
             ],
             'intOffsetOfATemplateBoundToAListShapeReadsTheItemAtThatOffset' => [
                 'code' => '<?php
@@ -5493,6 +5567,110 @@ final class FunctionTemplateTest extends TestCase
                         return $t;
                     }',
             ],
+            'templateNarrowedWithinABoundHoldingAnotherTemplateIsStillTheTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of float
+                     * @template T of U|int
+                     * @param T $i
+                     * @return T
+                     */
+                    function notFloat($i) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     * @template V of string
+                     * @template T of U|V
+                     * @param T $i
+                     * @return T
+                     */
+                    function twoTemplates($i) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }
+
+                    /**
+                     * @template U of float
+                     */
+                    final class Box {
+                        /**
+                         * @template T of U|int
+                         * @param T $i
+                         * @return T
+                         */
+                        public function notFloat($i) {
+                            if (is_float($i)) {
+                                throw new RuntimeException();
+                            }
+
+                            return $i;
+                        }
+                    }',
+            ],
+            'templateIntersectedWithAnInterfaceIsStillTheTemplate' => [
+                'code' => '<?php
+                    interface Left {}
+                    interface Right {}
+                    interface Marker {}
+
+                    /**
+                     * @template U of Left
+                     * @template T of U|Right
+                     */
+                    final class C {
+                        /**
+                         * @param T&Marker $x
+                         * @return T
+                         */
+                        public function f($x) {
+                            return $x;
+                        }
+                    }',
+            ],
+            'templateOfAParamTypedAsAUnionOfTemplatesMatchesTheConditionalReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template-covariant TValue
+                     * @template-covariant TReason
+                     */
+                    interface PromiseInterface {}
+
+                    /**
+                     * @template-covariant TValue
+                     * @template-covariant TReason
+                     * @implements PromiseInterface<TValue, TReason>
+                     */
+                    final class FulfilledPromise implements PromiseInterface {
+                        /** @param TValue $value */
+                        public function __construct(public readonly mixed $value) {}
+                    }
+
+                    /**
+                     * @template TValue
+                     * @template TPromise of PromiseInterface<mixed, mixed> = PromiseInterface<mixed, mixed>
+                     * @param TValue|TPromise $value
+                     * @return ($value is PromiseInterface ? TPromise : FulfilledPromise<TValue, never>)
+                     */
+                    function promiseFor($value): PromiseInterface {
+                        if ($value instanceof PromiseInterface) {
+                            return $value;
+                        }
+
+                        return new FulfilledPromise($value);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'typeWithNestedTemplates' => [
                 'code' => '<?php
                     /**
@@ -7661,16 +7839,27 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
+            'destructuringATemplateBoundedByAnInt' => [
                 'code' => '<?php
                     /**
-                     * @template S of array{string, int}
-                     * @param S $s
+                     * @template T of int
+                     * @param T $m
                      */
-                    function tpl(array $s): void {
-                        echo $s[2];
+                    function f(int $m): void {
+                        [$a] = $m;
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'destructuringATemplateBoundedByACallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $handler
+                     */
+                    function f(callable $handler): void {
+                        [$class, $method] = $handler;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
             ],
             'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
                 'code' => '<?php
@@ -7690,6 +7879,32 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'functionTemplateBoundedByAClassWhoseTemplateHasAnotherSelfBound' => [
+                'code' => '<?php
+                    /** @template T of Model<T> */
+                    abstract class Model {}
+
+                    /** @template T of Model<T> */
+                    abstract class Other {}
+
+                    /**
+                     * @template Q of Other<Q>
+                     * @param Q $x
+                     */
+                    function bad(Other $x): void {}',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template S of array{string, int}
+                     * @param S $s
+                     */
+                    function tpl(array $s): void {
+                        echo $s[2];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
                 'code' => '<?php
@@ -9096,6 +9311,25 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'templateNarrowedWithinABoundHoldingAnotherTemplateIsNotAnotherTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template U of float
+                     * @template T of U|int
+                     * @template V of U|int
+                     * @param T $i
+                     * @param V $_v
+                     * @return V
+                     */
+                    function notFloat($i, $_v) {
+                        if (is_float($i)) {
+                            throw new RuntimeException();
+                        }
+
+                        return $i;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
             ],
             'catchInvalidTemplateTypeWithNestedTemplates' => [
                 'code' => '<?php
