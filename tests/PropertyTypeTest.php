@@ -2135,6 +2135,23 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'offsetWriteToAnUninitializedIterablePropertyCreatesAnArrayWithArrayKeys' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        public iterable $values;
+
+                        public function __construct()
+                        {
+                            $this->values["a"] = 1;
+                            /** @psalm-check-type-exact $values = array{a: 1, ...<array-key, mixed>} */
+                            $values = $this->values;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'offsetWriteInitializesAnUninitializedPropertyOfAUnionWithFalse' => [
                 'code' => '<?php
                     final class Bag
