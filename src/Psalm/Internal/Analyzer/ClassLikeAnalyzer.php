@@ -62,7 +62,6 @@ use function end;
 use function explode;
 use function gettype;
 use function in_array;
-use function preg_match;
 use function preg_replace;
 use function strtolower;
 
@@ -75,19 +74,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     public const VISIBILITY_PROTECTED = 2;
     public const VISIBILITY_PRIVATE = 3;
 
-    public const SPECIAL_TYPES = [
-        'int' => 'int',
-        'string' => 'string',
-        'float' => 'float',
-        'bool' => 'bool',
-        'false' => 'false',
-        'object' => 'object',
-        'never' => 'never',
-        'callable' => 'callable',
-        'array' => 'array',
-        'iterable' => 'iterable',
-        'null' => 'null',
-        'mixed' => 'mixed',
+    /**
+     * The names PHP reserves, which no class, interface, trait or enum can take, with the PHP version that reserves
+     * them (see `reserved_class_names` in zend_compile.c)
+     */
+    public const RESERVED_CLASS_NAMES = [
+        'bool' => 7_00_00,
+        'false' => 7_00_00,
+        'float' => 7_00_00,
+        'int' => 7_00_00,
+        'null' => 7_00_00,
+        'parent' => 7_00_00,
+        'self' => 7_00_00,
+        'static' => 7_00_00,
+        'string' => 7_00_00,
+        'true' => 7_00_00,
+        'iterable' => 7_01_00,
+        'void' => 7_01_00,
+        'object' => 7_02_00,
+        'mixed' => 8_00_00,
+        'never' => 8_01_00,
+        'array' => 8_05_00,
+        'callable' => 8_05_00,
     ];
 
     public const GETTYPE_TYPES = [
@@ -331,21 +339,29 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Whether the name is one of the type names that can't be a class name
+     * Whether the name is one of the type names that can't be a class name. A name that only a later PHP version
+     * reserves is not, if the analysed code has a class of that name.
      *
-     * @psalm-pure
+     * @psalm-mutation-free
      */
-    public static function isReservedClassName(string $fq_class_name): bool
+    public static function isReservedClassName(string $fq_class_name, ?Codebase $codebase): bool
     {
-        return (bool) preg_match(
-            '/(^|\\\)(int|float|bool|string|void|null|false|true|object|mixed)$/i',
-            $fq_class_name,
-        ) || strtolower($fq_class_name) === 'resource';
+        $name_parts = explode('\\', strtolower($fq_class_name));
+        $reserved_since = self::RESERVED_CLASS_NAMES[end($name_parts)] ?? null;
+
+        if ($reserved_since === null) {
+            return $name_parts === ['resource'];
+        }
+
+        return $codebase === null
+            || $codebase->analysis_php_version_id >= $reserved_since
+            || $codebase->classlikes->getStorageFor($fq_class_name) === null;
     }
 
     /**
      * Reports a reference to a class deprecated or internal to other code, from outside that class
      *
+     * @param PhpParser\Node $class_node how the code names the class, maybe by an alias deprecated on its own
      * @param bool $uses_class false when the reference only names the class (`Foo::class`), which, like a type,
      *                         does not use code internal to another namespace
      * @return bool whether the class is deprecated and referenced from outside it
@@ -355,6 +371,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         Context $context,
         ClassLikeStorage $storage,
         string $fq_class_name,
+        PhpParser\Node $class_node,
         CodeLocation $code_location,
         bool $uses_class = true,
     ): bool {
@@ -362,7 +379,18 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return false;
         }
 
-        if ($storage->deprecated) {
+        $deprecated = $storage->deprecated;
+
+        if (!$deprecated && $class_node instanceof PhpParser\Node\Name) {
+            $written_name = self::getFQCLNFromNameObject($class_node, $statements_analyzer->getAliases());
+
+            if ($statements_analyzer->getCodebase()->classlikes->isDeprecatedAlias($written_name)) {
+                $deprecated = true;
+                $fq_class_name = $written_name;
+            }
+        }
+
+        if ($deprecated) {
             IssueBuffer::maybeAdd(
                 $storage->is_interface
                     ? new DeprecatedInterface(
@@ -397,7 +425,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        return $storage->deprecated;
+        return $deprecated;
     }
 
     /**
@@ -476,16 +504,33 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Reports a class-like named after a keyword PHP adds
+     * Reports a class-like named after a type or a keyword, and returns false if it can't be analysed
      *
      * @param array<array-key, string> $suppressed_issues
      */
-    public static function checkDeprecatedName(
+    protected static function checkClassLikeName(
         StatementsSource $source,
         string $kind,
         PhpParser\Node\Identifier $name,
+        string $fq_class_name,
         array $suppressed_issues,
-    ): void {
+    ): bool {
+        // PHP allows the name `resource`, only reported for a class or an enum
+        $is_allowed = $name->toLowerString() === 'resource' && in_array($kind, ['an interface', 'a trait'], true);
+
+        if (!$is_allowed && self::isReservedClassName($fq_class_name, $source->getCodebase())) {
+            IssueBuffer::maybeAdd(
+                new ReservedWord(
+                    $name->name . ' is a reserved word',
+                    new CodeLocation($source, $name, null, true),
+                    $name->name,
+                ),
+                $suppressed_issues,
+            );
+
+            return false;
+        }
+
         $message = PhpDeprecations::getClassLikeNameMessage($kind, $name->name, true);
 
         if ($message !== null) {
@@ -494,6 +539,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 $suppressed_issues,
             );
         }
+
+        return true;
     }
 
     /**
@@ -558,7 +605,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return true;
         }
 
-        if (self::isReservedClassName($fq_class_name)) {
+        if (self::isReservedClassName($fq_class_name, $codebase)) {
             $class_name_parts = explode('\\', $fq_class_name);
             $class_name = array_pop($class_name_parts);
 
@@ -808,7 +855,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             return $class_name->toString();
         }
 
-        if (in_array($class_name->getFirst(), ['self', 'static', 'parent'], true)) {
+        if (in_array($class_name->toString(), ['self', 'static', 'parent'], true)) {
             return $class_name->getFirst();
         }
 
