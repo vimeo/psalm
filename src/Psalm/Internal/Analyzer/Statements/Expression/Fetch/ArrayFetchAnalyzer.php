@@ -924,6 +924,10 @@ final class ArrayFetchAnalyzer
      * @param bool $by_reference whether the item is written by a call it is passed to by reference
      * @param bool $has_array_access set to whether some type of the array has offsets
      * @param-out bool $has_array_access
+     * @param bool $defer_non_array_report set the types without offsets in $deferred_non_array_types instead of
+     *     reporting them, for the caller to report with its own
+     * @param array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
+     * @param-out array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
      */
     public static function getArrayAccessTypeGivenOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -937,6 +941,8 @@ final class ArrayFetchAnalyzer
         ?Union $replacement_type = null,
         bool $by_reference = false,
         bool &$has_array_access = false,
+        bool $defer_non_array_report = false,
+        array &$deferred_non_array_types = ['non_array' => [], 'non_indexable' => []],
     ): Union {
         $offset_type = $offset_type_original->getBuilder();
 
@@ -1127,23 +1133,35 @@ final class ArrayFetchAnalyzer
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
                 $bound_has_array_access = false;
+                $bound_non_array_types = ['non_array' => [], 'non_indexable' => []];
 
-                $array_access_type = Type::combineUnionTypes(
-                    $array_access_type,
-                    self::getArrayAccessTypeGivenOffset(
-                        $statements_analyzer,
-                        $stmt,
-                        $bound_type,
-                        $bound_offset_type,
-                        $in_assignment,
-                        $extended_var_id,
-                        $context,
-                        $assign_value,
-                        $replacement_type,
-                        $by_reference,
-                        $bound_has_array_access,
-                    ),
+                $bound_item_type = self::getArrayAccessTypeGivenOffset(
+                    $statements_analyzer,
+                    $stmt,
+                    $bound_type,
+                    $bound_offset_type,
+                    $in_assignment,
+                    $extended_var_id,
+                    $context,
+                    $assign_value,
+                    $replacement_type,
+                    $by_reference,
+                    $bound_has_array_access,
+                    true,
+                    $bound_non_array_types,
                 );
+
+                // a bound without offsets has no item (mixed), unless it holds null: the report of the types without
+                // offsets is the caller's
+                if ($bound_has_array_access || !$bound_item_type->isMixed()) {
+                    $array_access_type = Type::combineUnionTypes($array_access_type, $bound_item_type);
+                }
+
+                $non_array_types = [...$non_array_types, ...$bound_non_array_types['non_array']];
+                $non_indexable_object_types = [
+                    ...$non_indexable_object_types,
+                    ...$bound_non_array_types['non_indexable'],
+                ];
 
                 $has_array_access = $has_array_access || $bound_has_array_access;
                 $has_valid_expected_offset = true;
@@ -1337,7 +1355,12 @@ final class ArrayFetchAnalyzer
             $array_type = $array_type->getBuilder()->setTypes($types)->freeze();
         }
 
-        if ($non_array_types) {
+        if ($defer_non_array_report) {
+            $deferred_non_array_types = [
+                'non_array' => $non_array_types,
+                'non_indexable' => $non_indexable_object_types,
+            ];
+        } elseif ($non_array_types) {
             if ($has_array_access) {
                 if ($in_assignment) {
                     IssueBuffer::maybeAdd(
