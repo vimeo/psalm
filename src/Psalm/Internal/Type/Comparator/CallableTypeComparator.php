@@ -95,8 +95,24 @@ final class CallableTypeComparator
         if ($input_type_part instanceof TCallableObject && $input_type_part->callable !== null) {
             // a callable object of known signature is checked like that signature
             $input_type_part = $input_type_part->callable;
-        } elseif ($input_type_part instanceof TCallableObject) {
-            // its __invoke() is unknown, so it may be impure
+        } elseif ($input_type_part instanceof TKeyedArray
+            && $input_type_part->is_callable
+            && ($resolved_callable = self::getCallableFromAtomic(
+                $codebase,
+                $input_type_part,
+                $container_type_part instanceof TCallable ? $container_type_part : null,
+            )) instanceof TCallable
+        ) {
+            // a callable shape whose method is known, e.g. `callable-list{Foo::class, 'bar'}`, is checked like that
+            // method
+            $input_type_part = $resolved_callable;
+        } elseif ($input_type_part instanceof TCallableObject
+            || ($input_type_part->isCallableType()
+                && !$input_type_part instanceof TCallable
+                && !$input_type_part instanceof TClosure)
+        ) {
+            // its __invoke(), or the function or method a callable-string or callable-array names, is unknown, so it
+            // may be impure
             if (!UnionTypeComparator::isContainedBy(
                 $codebase,
                 (new TCallable())->purity,
@@ -109,11 +125,6 @@ final class CallableTypeComparator
                 return false;
             }
 
-            return true;
-        } elseif ($input_type_part->isCallableType()
-            && !$input_type_part instanceof TCallable // it has stricter checks below
-            && !$input_type_part instanceof TClosure // it has stricter checks below
-        ) {
             return true;
         }
         assert($input_type_part instanceof TClosure || $input_type_part instanceof TCallable);
@@ -150,6 +161,20 @@ final class CallableTypeComparator
         }
 
         $input_variadic_param_idx = null;
+
+        // Unlike user-defined closures, first-class builtins reject excess arguments.
+        if ($input_type_part instanceof TClosure
+            && $input_type_part->callable_id !== null
+            && $input_type_part->params !== null
+            && $container_type_part->params !== null
+            && $container_type_part->params !== []
+            && (count($container_type_part->params) > count($input_type_part->params)
+                || end($container_type_part->params)->is_variadic)
+            && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
+            && self::shouldCheckBuiltinArity($codebase, $input_type_part->callable_id)
+        ) {
+            return false;
+        }
 
         if ($input_type_part->params !== null && $container_type_part->params !== null) {
             foreach ($input_type_part->params as $i => $input_param) {
@@ -259,6 +284,30 @@ final class CallableTypeComparator
         }
 
         return true;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function shouldCheckBuiltinArity(Codebase $codebase, string $callable_id): bool
+    {
+        if (!InternalCallMapHandler::inCallMap($callable_id)) {
+            return false;
+        }
+
+        if (!str_contains($callable_id, '::')) {
+            return true;
+        }
+
+        // An instance method may dispatch to a user implementation of the declared method.
+        $method = MethodIdentifier::fromMethodIdReference($callable_id);
+        if (!$codebase->classlike_storage_provider->has($method->fq_class_name)) {
+            return false;
+        }
+
+        $class = $codebase->classlike_storage_provider->get($method->fq_class_name);
+        $storage = $class->methods[$method->method_name] ?? null;
+        return $class->final || ($storage !== null && ($storage->final || $storage->is_static));
     }
 
     /**

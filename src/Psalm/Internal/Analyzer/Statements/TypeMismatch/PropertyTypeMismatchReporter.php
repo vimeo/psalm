@@ -55,7 +55,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type `';
         $explanation = $this->explain();
         $issue = new MixedPropertyTypeCoercion(
-            $before . $this->value_type->getId() . '` provided' . $explanation->lines,
+            $before . $this->getValueTypeId() . '` provided' . $explanation->lines,
             $this->location,
             $this->property_id,
         );
@@ -68,7 +68,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         $before = $this->name . ' expects \'' . $this->expected_type->getId() . '\',  parent type \'';
         $explanation = $this->explain();
         $issue = new PropertyTypeCoercion(
-            $before . $this->value_type->getId() . '\' provided' . $explanation->lines,
+            $before . $this->getValueTypeId() . '\' provided' . $explanation->lines,
             $this->location,
             $this->property_id,
         );
@@ -145,7 +145,7 @@ final class PropertyTypeMismatchReporter extends TypeMismatchReporter
         $before = $this->name . ' with declared type \'' . $this->expected_type->getId()
             . ($possibly ? '\' cannot be assigned possibly different type \'' : '\' cannot be assigned type \'');
         $explanation = $this->explain();
-        $message = $before . $this->value_type->getId() . '\'' . $explanation->lines;
+        $message = $before . $this->getValueTypeId() . '\'' . $explanation->lines;
 
         $issue = $possibly
             ? new PossiblyInvalidPropertyAssignmentValue($message, $this->location, $this->property_id)
