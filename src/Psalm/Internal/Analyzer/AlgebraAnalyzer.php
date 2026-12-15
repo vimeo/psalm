@@ -419,8 +419,16 @@ final class AlgebraAnalyzer
                 $statements_analyzer->node_data,
             );
 
-            // an operand is evaluated where the operands before it are false
-            $established_formula = [...$formula_1, ...$false_operands_formula];
+            // a call may change what an operand before it said of an object
+            $operand_has_call = (new PhpParser\NodeFinder())->findFirst(
+                $operand,
+                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
+                    || $node instanceof PhpParser\Node\Expr\Include_
+                    || $node instanceof PhpParser\Node\Expr\Eval_,
+            ) !== null;
+
+            // an operand is evaluated where the operands before it are false, unless it changes what they said
+            $established_formula = $operand_has_call ? $formula_1 : [...$formula_1, ...$false_operands_formula];
 
             $operand_formula_1 = $assigned_var_ids === [] ? $established_formula : array_values(array_filter(
                 $established_formula,
@@ -439,43 +447,14 @@ final class AlgebraAnalyzer
 
             $operand_implication = self::findImplication($operand_formula_1, $negated_operand_formula);
 
-            if ($operand_implication !== null
-                && !self::isReportedAsImpossible($statements_analyzer, $operand)
-            ) {
+            if ($operand_implication !== null) {
                 self::reportParadox($statements_analyzer, $operand, $operand_implication[0], $operand_implication[1]);
             }
 
-            // a call may change what an operand before it said of an object
-            $false_operands_formula = (new PhpParser\NodeFinder())->findFirst(
-                $operand,
-                static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Expr\CallLike
-                    || $node instanceof PhpParser\Node\Expr\Include_
-                    || $node instanceof PhpParser\Node\Expr\Eval_,
-            ) === null
-                ? [...$false_operands_formula, ...$negated_operand_formula]
-                : [];
+            $false_operands_formula = $operand_has_call
+                ? []
+                : [...$false_operands_formula, ...$negated_operand_formula];
         }
-    }
-
-    /**
-     * Whether the analysis of the operand reported it as impossible, as the type of what it compares can exclude the
-     * value
-     */
-    private static function isReportedAsImpossible(
-        StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $operand,
-    ): bool {
-        $location = new CodeLocation($statements_analyzer, $operand);
-        [$from, $to] = $location->getSelectionBounds();
-
-        return array_any(
-            IssueBuffer::getIssuesDataForFile($location->file_path),
-            static fn(IssueData $issue): bool => $issue->from === $from
-                && $issue->to === $to
-                && ($issue->type === 'TypeDoesNotContainType'
-                    || $issue->type === 'TypeDoesNotContainNull'
-                    || $issue->type === 'DocblockTypeContradiction'),
-        );
     }
 
     /**

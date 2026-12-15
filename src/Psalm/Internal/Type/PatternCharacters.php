@@ -18,6 +18,7 @@ use function ord;
 use function preg_match;
 use function str_contains;
 use function str_split;
+use function strcspn;
 use function strlen;
 use function strpbrk;
 use function strpos;
@@ -132,6 +133,24 @@ final class PatternCharacters
 
         if (!$trailing_newline && self::holdsOnly($chars, self::SHELL_SAFE_CHARACTERS)) {
             $removed_taints |= TaintKind::INPUT_SHELL;
+        }
+
+        return $removed_taints;
+    }
+
+    /**
+     * The taints that need a character a string holding only $characters doesn't have
+     *
+     * @psalm-pure
+     */
+    public static function getTaintsNotIn(string $characters): int
+    {
+        $removed_taints = 0;
+
+        foreach (self::TAINT_CHARACTERS as $taint => $needed) {
+            if (strcspn($needed, $characters) === strlen($needed)) {
+                $removed_taints |= $taint;
+            }
         }
 
         return $removed_taints;
@@ -614,7 +633,7 @@ final class PatternCharacters
                 return null;
             }
 
-            $this->offset += strlen($matches[0] ?? '');
+            $this->offset += strlen($matches[0]);
             $min_repeats = (int) ($matches[1] ?? 0);
         } else {
             return 1;
