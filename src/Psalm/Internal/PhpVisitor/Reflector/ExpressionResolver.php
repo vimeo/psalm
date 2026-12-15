@@ -42,7 +42,6 @@ use ReflectionFunction;
 
 use function array_merge;
 use function array_values;
-use function assert;
 use function class_exists;
 use function count;
 use function defined;
@@ -263,23 +262,16 @@ final class ExpressionResolver
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
             if ($stmt->class instanceof PhpParser\Node\Name
                 && $stmt->name instanceof PhpParser\Node\Identifier
-                && $stmt->class->getParts() !== ['static']
-                && ($stmt->class->getParts() !== ['self'] || $fq_classlike_name !== null)
-                && ($stmt->class->getParts() !== ['parent'] || $parent_fq_class_name !== null)
             ) {
-                if ($stmt->class->getParts() === ['self']) {
-                    assert($fq_classlike_name !== null);
-                    $const_fq_class_name = $fq_classlike_name;
-                } else {
-                    if ($stmt->class->getParts() === ['parent']) {
-                        assert($parent_fq_class_name !== null);
-                        $const_fq_class_name = $parent_fq_class_name;
-                    } else {
-                        $const_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                            $stmt->class,
-                            $aliases,
-                        );
-                    }
+                $const_fq_class_name = self::resolveClassName(
+                    $stmt->class,
+                    $aliases,
+                    $fq_classlike_name,
+                    $parent_fq_class_name,
+                );
+
+                if ($const_fq_class_name === null) {
+                    return null;
                 }
 
                 return new ClassConstant($const_fq_class_name, $stmt->name->name);
@@ -377,24 +369,18 @@ final class ExpressionResolver
             && $stmt->var->name instanceof PhpParser\Node\Identifier
             && $stmt->name instanceof PhpParser\Node\Identifier
             && in_array($stmt->name->name, ['name', 'value'], true)
-            && ($stmt->var->class->getParts() !== ['self'] || $fq_classlike_name !== null)
-            && $stmt->var->class->getParts() !== ['static']
-            && ($stmt->var->class->getParts() !== ['parent'] || $parent_fq_class_name !== null)
         ) {
-            if ($stmt->var->class->getParts() === ['self']) {
-                assert($fq_classlike_name !== null);
-                $enum_fq_class_name = $fq_classlike_name;
-            } else {
-                if ($stmt->var->class->getParts() === ['parent']) {
-                    assert($parent_fq_class_name !== null);
-                    $enum_fq_class_name = $parent_fq_class_name;
-                } else {
-                    $enum_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                        $stmt->var->class,
-                        $aliases,
-                    );
-                }
+            $enum_fq_class_name = self::resolveClassName(
+                $stmt->var->class,
+                $aliases,
+                $fq_classlike_name,
+                $parent_fq_class_name,
+            );
+
+            if ($enum_fq_class_name === null) {
+                return null;
             }
+
             if ($stmt->name->name === 'value') {
                 return new EnumValueFetch($enum_fq_class_name, $stmt->var->name->name);
             } else /*if ($stmt->name->name === 'name')*/ {
@@ -403,6 +389,23 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /**
+     * The class the name stands for, null when it is not known before the analysis
+     */
+    private static function resolveClassName(
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+        ?string $fq_classlike_name,
+        ?string $parent_fq_class_name,
+    ): ?string {
+        return match ($name->toString()) {
+            'static' => null,
+            'self' => $fq_classlike_name,
+            'parent' => $parent_fq_class_name,
+            default => ClassLikeAnalyzer::getFQCLNFromNameObject($name, $aliases),
+        };
     }
 
     /**

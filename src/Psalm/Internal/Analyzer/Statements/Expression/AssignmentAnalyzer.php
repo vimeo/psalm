@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -55,6 +56,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -112,6 +114,7 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TGenericObject;
@@ -122,6 +125,8 @@ use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -130,8 +135,9 @@ use function array_diff_key;
 use function array_filter;
 use function array_map;
 use function array_pop;
+use function array_push;
+use function array_shift;
 use function array_values;
-use function assert;
 use function count;
 use function end;
 use function implode;
@@ -516,7 +522,10 @@ final class AssignmentAnalyzer
         $base_assign_value = $assign_value;
         $value_goes_to_general_use = self::isGeneralUseTarget($assign_var);
 
-        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign) {
+        // A foreach has already evaluated its iterable and supplied the type of the item.
+        while ($base_assign_value instanceof PhpParser\Node\Expr\Assign
+            && !$statements_analyzer->node_data->isEvaluated($base_assign_value)
+        ) {
             $value_goes_to_general_use = $value_goes_to_general_use
                 || self::isGeneralUseTarget($base_assign_value->var);
             $base_assign_value = $base_assign_value->expr;
@@ -845,6 +854,7 @@ final class AssignmentAnalyzer
         ) {
             // the keys taken from a list are no keys of what is assigned to it, unless that is the list itself
             $context->releaseKeysBoundToList($extended_var_id);
+            $assign_value_type = $context->assignKeyOfList($extended_var_id, $assign_value_type);
         }
 
         if ($extended_var_id && isset($context->vars_in_scope[$extended_var_id])) {
@@ -1068,14 +1078,14 @@ final class AssignmentAnalyzer
             }
 
             if ($context->vars_in_scope[$var_id]->isNever()) {
-                // an issue only recorded is in a pass a loop analyses again: the value stays never in it
-                if (!IssueBuffer::accepts(
+                // in a pass a loop analyses again, the value stays never
+                if (!IssueBuffer::acceptsOrRecords(
                     new NoValue(
                         'All possible types for this assignment were invalidated - This may be dead code',
                         new CodeLocation($statements_analyzer->getSource(), $assign_var),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
-                ) && !IssueBuffer::isRecording()) {
+                ) && !IssueBuffer::isRecordingRepeatedAnalysis()) {
                     // if the error is suppressed, do not treat it as never anymore
                     $new_mutable = $context->vars_in_scope[$var_id]->getBuilder()->addType(new TMixed);
                     $new_mutable->removeType('never');
@@ -1571,7 +1581,6 @@ final class AssignmentAnalyzer
         // become a new taint source
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$flow_graph instanceof VariableUseGraph) {
-            assert($flow_graph instanceof CombinedFlowGraph || $flow_graph instanceof TaintFlowGraph);
             $flow_graph->addSource($new_parent_node->setTaints($taints));
         }
 
@@ -1927,6 +1936,9 @@ final class AssignmentAnalyzer
             );
             FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
             $context->forgetReferencesPossiblyBound($lhs_var_id);
+            // the call may return a reference to any of them
+            $context->forgetReleasedReferencesOf($lhs_var_id);
+            $context->detachReferencesTo($lhs_var_id);
 
             if (isset($context->references_in_scope[$lhs_var_id])) {
                 $context->decrementReferenceCount($lhs_var_id);
@@ -2017,6 +2029,8 @@ final class AssignmentAnalyzer
             );
         }
 
+        $context->detachReferencesTo($lhs_var_id);
+
         if (isset($context->references_in_scope[$lhs_var_id])) {
             // Decrement old referenced variable's reference count
             $context->decrementReferenceCount($lhs_var_id);
@@ -2091,6 +2105,7 @@ final class AssignmentAnalyzer
         $context->hasVariable($lhs_var_id);
         $context->references_in_scope[$lhs_var_id] = $rhs_var_id;
         $context->referenced_counts[$rhs_var_id] = ($context->referenced_counts[$rhs_var_id] ?? 0) + 1;
+        $context->forgetReferencesReleasedFromBoundOnes($lhs_var_id);
         if (str_contains($rhs_var_id, '[')) {
             // Reference to array item, we always consider array items to be an external scope for references
             // TODO handle differently so it's detected as unused if the array is unused?
@@ -2157,6 +2172,7 @@ final class AssignmentAnalyzer
                         $referenced_type,
                         false,
                         [$rhs_var_id],
+                        $referenced_type,
                     );
                 }
 
@@ -2195,13 +2211,21 @@ final class AssignmentAnalyzer
         ) {
             // If left-hand-side is an array offset or object property, usage is too difficult to track,
             // so it's not registered as an unused variable (this mirrors behavior for non-references).
-            $statements_analyzer->registerVariableAssignment(
-                $lhs_var_id,
-                $lhs_location,
-            );
+            $context->vars_possibly_in_scope[$lhs_var_id] = true;
+
+            if (!$statements_analyzer->hasVariable($lhs_var_id)) {
+                $statements_analyzer->registerVariable($lhs_var_id, $lhs_location, $context->branch_point);
+            } else {
+                $statements_analyzer->registerVariableAssignment($lhs_var_id, $lhs_location);
+            }
         }
 
         $lhs_node = DataFlowNode::getForAssignment($lhs_var_id, $lhs_location);
+
+        // a read of the variable where it is only possibly bound is linked to its assignments, not to its type
+        foreach ($context->vars_in_scope[$lhs_var_id]->parent_nodes as $parent_node) {
+            $statements_analyzer->variable_use_graph?->addPath($parent_node, $lhs_node, '=');
+        }
 
         $context->vars_in_scope[$lhs_var_id] =
             $context->vars_in_scope[$lhs_var_id]->addParentNodes([$lhs_node->id => $lhs_node]);
@@ -2568,6 +2592,7 @@ final class AssignmentAnalyzer
         bool $constrain_type = true,
         bool $prevent_null = false,
         bool $out_type_holds_value = false,
+        bool $may_keep_reference = false,
     ): void {
         // a condition holding the call is then known to assign the argument (see FormulaGenerator::getAssignedVarIds())
         $statements_analyzer->node_data->markWrittenByReference($stmt);
@@ -2636,6 +2661,7 @@ final class AssignmentAnalyzer
 
         if ($var_id !== null) {
             $context->releaseKeysBoundToList($var_id);
+            $by_ref_out_type = $context->assignKeyOfList($var_id, $by_ref_out_type);
         }
 
         $codebase = $statements_analyzer->getCodebase();
@@ -2749,8 +2775,19 @@ final class AssignmentAnalyzer
         if ($var_id) {
             $var_not_in_scope = false;
 
-            if (!$by_ref_type->hasMixed() && $constrain_type) {
-                $context->byref_constraints[$var_id] = new ReferenceConstraint($by_ref_type);
+            $declared_type = ($context->byref_constraints[$var_id] ?? null)?->declared_type;
+
+            // what the variable is assigned later is written to the parameter only if the function-like keeps the
+            // reference, but what the parameter is assigned is already written to what the variable references
+            if (!$by_ref_type->hasMixed()
+                && $constrain_type
+                && ($may_keep_reference
+                    || ($declared_type && !UnionTypeComparator::isContainedBy($codebase, $by_ref_type, $declared_type)))
+            ) {
+                $context->byref_constraints[$var_id] = new ReferenceConstraint(
+                    $by_ref_type,
+                    declared_type: $declared_type,
+                );
             }
 
             if ($stmt instanceof PhpParser\Node\Expr\StaticPropertyFetch) {
@@ -2819,11 +2856,21 @@ final class AssignmentAnalyzer
                 // in the parameter, the value passed to it may still be there
                 if (!$out_type_holds_value) {
                     $by_ref_out_type = $by_ref_out_type->addParentNodes(
-                        $existing_type->parent_nodes,
+                        $statements_analyzer->data_flow_graph && $statements_analyzer->taint_flow_graph
+                            ? $statements_analyzer->taint_flow_graph->changeParameters(
+                                $statements_analyzer->data_flow_graph,
+                                $existing_type->parent_nodes,
+                                DataFlowNode::getForAssignment(
+                                    $var_id . ' after a call',
+                                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                                ),
+                            )
+                            : $existing_type->parent_nodes,
                     );
                 }
 
-                if (!$context->inside_conditional) {
+                // `&&` gives its right operand only the variables its left one is recorded to assign
+                if (!$context->inside_conditional && !$context->inside_logical_operand) {
                     $context->possibly_assigned_var_ids[$var_id] = true;
                     $context->vars_in_scope[$var_id] = $by_ref_out_type;
                     $context->writeToReferencesPossiblyBound($var_id, $by_ref_out_type, $codebase);
@@ -3002,13 +3049,14 @@ final class AssignmentAnalyzer
 
     /**
      * The values of the shape keys that a key of no single literal value may select, and whether it may also select a
-     * key of the fallback
+     * key of the fallback, which keys of the type it is
      */
     private static function getSelectableShapeValueType(
         StatementsAnalyzer $statements_analyzer,
         TKeyedArray $array,
         PhpParser\Node\ArrayItem $item,
         bool &$selects_fallback,
+        ?Union &$fallback_key_type,
     ): ?Union {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -3032,19 +3080,26 @@ final class AssignmentAnalyzer
             }
         }
 
+        // the array casts the keys it is read with
         $other_key_types = array_filter(
-            $key_type->getAtomicTypes(),
+            ArrayAnalyzer::castArrayKeyType($key_type)->getAtomicTypes(),
             static fn(Atomic $atomic): bool => !($atomic instanceof TLiteralInt || $atomic instanceof TLiteralString)
                 || !isset($array->properties[$atomic->value]),
         );
 
-        $selects_fallback = $array->fallback_params !== null
-            && $other_key_types
-            && UnionTypeComparator::canExpressionTypesBeIdentical(
-                $codebase,
-                new Union($other_key_types),
-                $array->fallback_params[0],
+        $fallback_key_types = $array->fallback_params === null
+            ? []
+            : array_filter(
+                $other_key_types,
+                static fn(Atomic $atomic): bool => UnionTypeComparator::canExpressionTypesBeIdentical(
+                    $codebase,
+                    new Union([$atomic]),
+                    $array->fallback_params[0],
+                ),
             );
+
+        $selects_fallback = $fallback_key_types !== [];
+        $fallback_key_type = $selects_fallback ? new Union($fallback_key_types) : null;
 
         return $item_type;
     }
@@ -3087,9 +3142,17 @@ final class AssignmentAnalyzer
 
         $item_type = null;
 
+        $fallback_key_type = null;
+
         if ($offset_value === null) {
             $selects_fallback = false;
-            $item_type = self::getSelectableShapeValueType($statements_analyzer, $array, $item, $selects_fallback);
+            $item_type = self::getSelectableShapeValueType(
+                $statements_analyzer,
+                $array,
+                $item,
+                $selects_fallback,
+                $fallback_key_type,
+            );
 
             if (!$selects_fallback) {
                 return $item_type;
@@ -3102,14 +3165,36 @@ final class AssignmentAnalyzer
 
         $config = $statements_analyzer->getCodebase()->config;
 
-        if (is_string($offset_value)) {
-            if ($config->ensure_array_string_offsets_exist) {
-                IssueBuffer::maybeAdd(
-                    new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
+        // a key that is no single literal is a string or an int as the type of the keys that select the fallback says,
+        // a template as its bound does
+        $may_be_string = $fallback_key_type === null && is_string($offset_value);
+        $may_be_int = $fallback_key_type === null && !is_string($offset_value);
+        $fallback_keys = $fallback_key_type ? array_values($fallback_key_type->getAtomicTypes()) : [];
+
+        while ($fallback_keys) {
+            $fallback_key = array_shift($fallback_keys);
+
+            if ($fallback_key instanceof TTemplateParam) {
+                array_push($fallback_keys, ...array_values($fallback_key->as->getAtomicTypes()));
+
+                continue;
             }
-        } elseif ($config->ensure_array_int_offsets_exist) {
+
+            $may_be_string = $may_be_string
+                || $fallback_key instanceof TString
+                || $fallback_key instanceof TArrayKey
+                || $fallback_key instanceof TMixed;
+            $may_be_int = $may_be_int || !$fallback_key instanceof TString;
+        }
+
+        if ($may_be_string && $config->ensure_array_string_offsets_exist) {
+            IssueBuffer::maybeAdd(
+                new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
+
+        if ($may_be_int && $config->ensure_array_int_offsets_exist) {
             IssueBuffer::maybeAdd(
                 new PossiblyUndefinedIntArrayOffset('Possibly undefined array key', $location),
                 $statements_analyzer->getSuppressedIssues(),
@@ -3647,10 +3732,14 @@ final class AssignmentAnalyzer
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
 
-        // an iterable is destructured as the array and the Traversable it may be
-        if ($assign_value_type->hasIterable()) {
+        // a template is destructured as what bounds it
+        $assign_value_type = SimpleAssertionReconciler::withTemplatesAsTheirBounds($assign_value_type);
+
+        // an iterable is destructured as the array and the Traversable it may be, a callable as the string, the array
+        // and the object
+        if ($assign_value_type->hasIterable() || $assign_value_type->getCallableTypes()) {
             $assign_value_type = $assign_value_type->setTypes(
-                AtomicParts::splitIterables($assign_value_type->getAtomicTypes(), $codebase),
+                AtomicParts::splitIterablesAndCallables($assign_value_type->getAtomicTypes(), $codebase),
             );
         }
 
@@ -3688,6 +3777,11 @@ final class AssignmentAnalyzer
             $offset_value = self::analyzeDestructuredKey($statements_analyzer, $assign_var_item, $offset, $context);
 
             $var = $assign_var_item->value;
+
+            if ($assign_var_item->byRef && $var instanceof PhpParser\Node\Expr\Variable && is_string($var->name)) {
+                // the item may be a reference to any of them
+                $context->forgetReleasedReferencesOf('$' . $var->name);
+            }
 
             if ($assign_value instanceof PhpParser\Node\Expr\Array_
                 && $statements_analyzer->node_data->getType($assign_var_item->value)
@@ -4484,8 +4578,19 @@ final class AssignmentAnalyzer
                 $codebase->getInputTaints(),
             );
 
-            // the start of a string assigned, for the keys of the keyed stores it is used as
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+            // what a call returned, once narrowed to an object, isn't what it returns that is none
+            if ($taint_flow_graph
+                && $assign_value instanceof PhpParser\Node\Expr\CallLike
+                && ArgumentAnalyzer::mayBeObjectOrOther($context->vars_in_scope[$var_id])
+            ) {
+                foreach ($context->vars_in_scope[$var_id]->parent_nodes as $var_node) {
+                    $taint_flow_graph->addObjectParameter($var_node);
+                }
+            }
+
+            // the start of a string assigned, for the keys of the keyed stores it is used as
             if ($assign_value && $taint_flow_graph) {
                 $assigned_type = $statements_analyzer->node_data->getType($assign_value);
                 foreach ($context->vars_in_scope[$var_id]->parent_nodes as $var_node) {

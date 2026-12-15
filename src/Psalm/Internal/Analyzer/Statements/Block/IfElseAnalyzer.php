@@ -23,6 +23,8 @@ use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\Scope\IfConditionalScope;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Issue\ConflictingReferenceConstraint;
+use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -345,6 +347,10 @@ final class IfElseAnalyzer
         // every way to the end of the if goes through a branch, the implicit else included
         if ($if_scope->null_array_offsets_read !== null) {
             $context->null_array_offsets_read = $if_scope->null_array_offsets_read;
+        }
+
+        if ($if_scope->released_references !== null) {
+            $context->keepReferencesReleasedOnEveryPath($if_scope->released_references);
         }
 
         // vars can only be defined/redefined if there was an else (defined in every block)
@@ -1036,6 +1042,57 @@ final class IfElseAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Applies to what follows the if the constraints one of its blocks leaves on the variables it passes by reference.
+     *
+     * Of two constraints one of which contains the other, the narrowest is kept. A type wider than the one declared for
+     * what the variable is a reference to still conflicts with it: the call may leave in it a value it can't hold.
+     */
+    public static function mergeByRefConstraints(
+        StatementsAnalyzer $statements_analyzer,
+        Context $outer_context,
+        Context $block_context,
+        IfScope $if_scope,
+        PhpParser\Node\Stmt\If_|PhpParser\Node\Stmt\ElseIf_|PhpParser\Node\Stmt\Else_ $block,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $if_scope->references_rebound_in_blocks
+            += $outer_context->mergeConstraintsOfReferencesReboundIn($block_context, $block->stmts, $codebase);
+
+        foreach ($block_context->byref_constraints as $var_id => $constraint) {
+            if (isset($if_scope->references_rebound_in_blocks[$var_id])) {
+                continue;
+            }
+
+            $outer_constraint = $outer_context->byref_constraints[$var_id] ?? null;
+
+            if (!$constraint->type
+                || !$outer_constraint?->type
+                || UnionTypeComparator::isContainedBy($codebase, $constraint->type, $outer_constraint->type)
+            ) {
+                $outer_context->byref_constraints[$var_id] = $constraint;
+            } elseif (!UnionTypeComparator::isContainedBy($codebase, $outer_constraint->type, $constraint->type)
+                || ($outer_constraint->declared_type
+                    && !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $constraint->type,
+                        $outer_constraint->declared_type,
+                    ))
+            ) {
+                IssueBuffer::maybeAdd(
+                    new ConflictingReferenceConstraint(
+                        'There is more than one pass-by-reference constraint on ' . $var_id
+                            . ' between ' . $constraint->type->getId()
+                            . ' and ' . $outer_constraint->type->getId(),
+                        new CodeLocation($statements_analyzer, $block, $outer_context->include_location, true),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+            }
+        }
     }
 
     /**

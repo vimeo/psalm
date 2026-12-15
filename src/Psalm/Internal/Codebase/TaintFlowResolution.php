@@ -1143,6 +1143,7 @@ final class TaintFlowResolution
      *                                              call leaves in a property or a global variable, another call can
      *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
+     * @param array<string, list<string>> $closures see TaintFlowGraph::addClosure()
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1156,6 +1157,7 @@ final class TaintFlowResolution
         private readonly array $despecialized_calls,
         private readonly array $impure_functions,
         private readonly array $shared_state,
+        private readonly array $closures,
         private readonly NodeTable $table,
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
@@ -1606,6 +1608,7 @@ final class TaintFlowResolution
             || isset($this->sinks[$to_id])
             || isset($this->sources[$id])
             || isset($this->shared_state[$id])
+            || isset($this->closures[$id])
             || isset($this->specializations[$id])
             || $this->path_type_effects[$path_type] !== [-1, null, -1, -1, null, false]
             || isset($this->decoded_taints[$path_type])
@@ -2772,6 +2775,16 @@ final class TaintFlowResolution
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
                 // until it reaches an exit of it, which would then only lead back to the call site.
+                $this->leaveCalls($state, $id);
+
+                return;
+            }
+
+            if (isset($this->closures[$id])
+                && !in_array($this->entry_functions[$this->entry_bases[$context]], $this->closures[$id], true)
+            ) {
+                // the call only calls the closure, which is held where it was created: past it, the flow isn't in the
+                // call anymore
                 $this->leaveCalls($state, $id);
 
                 return;
@@ -5227,6 +5240,12 @@ final class TaintFlowResolution
             $secrets = $taints & TaintFlowGraph::COMPARED_SECRETS;
             $input_taints = $taints & ~TaintFlowGraph::COMPARED_SECRETS;
             $taints = ($secrets & -$secrets) | ($input_taints & -$input_taints);
+        }
+
+        // a flow into a parameter stack traces print is reported once whatever secrets it carries, as the first of
+        // user secret, system secret and secret key (see TaintFlowGraph::reportTaintedFlow())
+        if (DataFlowNode::isStackTrace($sink_id)) {
+            $taints &= -$taints;
         }
 
         $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);
