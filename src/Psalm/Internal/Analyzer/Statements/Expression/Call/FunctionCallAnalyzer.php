@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -229,6 +230,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
+        $passes_list_references = false;
+
         if ($function_name instanceof PhpParser\Node\Name
             && !$is_first_class_callable
             && isset($args[0])
@@ -260,22 +263,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                 // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
                 // variable would be turned into mixed and its by-reference parameter would get no variable
+                $passes_list_references = $list instanceof PhpParser\Node\Expr\Array_
+                    && array_all(
+                        $list->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack && $item->key === null,
+                    )
+                    && array_any(
+                        $list->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                    );
+
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    $list instanceof PhpParser\Node\Expr\Array_
-                        && array_all(
-                            $list->items,
-                            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
-                                && $item->key === null,
-                        )
-                        && array_any(
-                            $list->items,
-                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
-                        )
+                    $passes_list_references
                         ? array_map(
                             static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
                                 $item->value,
-                                false,
+                                $item->byRef,
                                 false,
                                 $item->getAttributes(),
                             ),
@@ -499,6 +503,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 null,
                 $template_result,
                 $code_location,
+                $context,
+            );
+        }
+
+        if ($passes_list_references) {
+            self::forgetVarsPassedByReferenceToUnknownParams(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $function_call_info,
                 $context,
             );
         }
@@ -3546,6 +3559,46 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * A reference in the list given to call_user_func_array() (`[&$a]`) changes the variable when the callee takes
+     * it by reference. A callable type or an unknown callee may do that. A known function that takes it by value
+     * leaves it unchanged, and one that takes it by reference assigned it already, as did `__invoke()` of an
+     * invoked object.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function forgetVarsPassedByReferenceToUnknownParams(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+    ): void {
+        $params = $function_call_info->function_params;
+
+        if ($function_call_info->function_id !== null
+            || ($function_call_info->arguments_counted && $params === null)
+        ) {
+            return;
+        }
+
+        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
+
+        foreach ($args as $offset => $arg) {
+            if (!$arg->byRef || ($params[$offset] ?? ($last_param?->is_variadic ? $last_param : null))?->by_ref) {
+                continue;
+            }
+
+            AssignmentAnalyzer::assignByRefParam(
+                $statements_analyzer,
+                $arg->value,
+                Type::getMixed(),
+                Type::getMixed(),
+                $context,
+                false,
+            );
+        }
     }
 
     /**
