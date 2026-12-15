@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
+use Psalm\Internal\Type\TypeAlias\ClassTypeAlias;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Internal\TypeVisitor\FromDocblockSetter;
 use Psalm\Internal\TypeVisitor\StaticConstantCollector;
@@ -77,6 +78,7 @@ use function array_values;
 use function count;
 use function is_string;
 use function reset;
+use function str_contains;
 use function strtolower;
 
 use const ARRAY_FILTER_USE_BOTH;
@@ -130,10 +132,12 @@ final class TypeExpander
                 continue;
             }
 
+            $type_alias = $return_type_part instanceof TTypeAlias
+                ? self::getClassTypeAlias($codebase, $return_type_part, $self_class)
+                : null;
             $is_int_mask = $return_type_part instanceof TIntMask
                 || $return_type_part instanceof TIntMaskOf
-                || ($return_type_part instanceof TTypeAlias
-                    && self::isIntMaskAlias($codebase, $return_type_part, $self_class));
+                || ($type_alias !== null && self::isIntMaskAlias($type_alias));
             $original_part = $return_type_part;
 
             $parts = self::expandAtomic(
@@ -150,7 +154,9 @@ final class TypeExpander
                 $throw_on_unresolvable_constant,
             );
 
-            $part_int_mask_bits = $is_int_mask ? IntMask::getExpandedBits($parts) : null;
+            // the alias keeps the bits of an int-mask of literals, which its expansion may not show (`...|null`)
+            $part_int_mask_bits = $type_alias->int_mask_bits
+                ?? ($is_int_mask ? IntMask::getExpandedBits($parts) : null);
 
             if ($part_int_mask_bits !== null) {
                 $int_mask_bits = ($int_mask_bits ?? 0) | $part_int_mask_bits;
@@ -261,6 +267,11 @@ final class TypeExpander
                 continue;
             }
 
+            // T[K] is one of the values of T
+            if ($atomic instanceof TTemplateIndexedAccess) {
+                $atomic = $atomic->getValueOf() ?? $atomic;
+            }
+
             if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
                 continue;
             }
@@ -302,28 +313,44 @@ final class TypeExpander
     }
 
     /**
-     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
+     * The storage of the class type alias a TTypeAlias names, if it is known.
      *
      * @psalm-mutation-free
      */
-    private static function isIntMaskAlias(Codebase $codebase, TTypeAlias $atomic, ?string $self_class): bool
-    {
-        $declaring_fq_classlike_name = $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
-            ? $self_class
-            : $atomic->declaring_fq_classlike_name;
+    private static function getClassTypeAlias(
+        Codebase $codebase,
+        TTypeAlias $atomic,
+        ?string $self_class,
+    ): ?ClassTypeAlias {
+        $declaring_fq_classlike_name = $codebase->classlikes->getUnAliasedName(
+            $atomic->declaring_fq_classlike_name === 'self' && $self_class !== null
+                ? $self_class
+                : $atomic->declaring_fq_classlike_name,
+        );
 
         if (!$codebase->classlikes->doesClassLikeExist(strtolower($declaring_fq_classlike_name))) {
-            return false;
+            return null;
         }
 
         // null for a class that exists but is not scanned yet
         $type_aliases = $codebase->classlikes->getStorageFor($declaring_fq_classlike_name)?->type_aliases;
 
-        if (!isset($type_aliases[$atomic->alias_name])) {
-            return false;
+        return $type_aliases[$atomic->alias_name] ?? null;
+    }
+
+    /**
+     * Whether a type alias is an alias of an int-mask type, before it is expanded to the literals of its bits.
+     *
+     * @psalm-pure
+     */
+    private static function isIntMaskAlias(ClassTypeAlias $type_alias): bool
+    {
+        // an int-mask of literals is parsed into its values, with its bits kept beside them
+        if ($type_alias->int_mask_bits !== null) {
+            return true;
         }
 
-        $replacement_atomic_types = $type_aliases[$atomic->alias_name]->replacement_atomic_types;
+        $replacement_atomic_types = $type_alias->replacement_atomic_types;
 
         return $replacement_atomic_types !== [] && array_all(
             $replacement_atomic_types,
@@ -738,6 +765,27 @@ final class TypeExpander
                     $throw_on_unresolvable_constant,
                 );
 
+                // a wildcard like `self::FLAG_*` expands to every constant it matches
+                $is_wildcard = ($value_type instanceof TClassConstant || $value_type instanceof TGlobalConstant)
+                    && str_contains($value_type->const_name, '*');
+
+                if ($is_wildcard) {
+                    $wildcard_ints = self::getIntsOfWildcardMatches($new_value_type);
+
+                    if ($wildcard_ints === null || $wildcard_ints === []) {
+                        // a global constant wildcard that matches no int stays in the type, for the checker to
+                        // report it
+                        return $value_type instanceof TGlobalConstant
+                            && !array_any($new_value_type, static fn(Atomic $type): bool => $type instanceof TInt)
+                            ? [$return_type]
+                            : [new TInt()];
+                    }
+
+                    $potential_ints = [...$potential_ints, ...$wildcard_ints];
+
+                    continue;
+                }
+
                 $new_value_type = reset($new_value_type);
 
                 if (!$new_value_type instanceof TLiteralInt) {
@@ -775,30 +823,9 @@ final class TypeExpander
                 $throw_on_unresolvable_constant,
             );
 
-            $potential_ints = [];
+            $potential_ints = self::getIntsOfWildcardMatches($new_value_types);
 
-            foreach ($new_value_types as $new_value_type) {
-                // a wildcard like `self::FLAG_*` may also match constants that are not flags
-                if ($new_value_type instanceof TString
-                    || $new_value_type instanceof TFloat
-                    || $new_value_type instanceof TBool
-                    || $new_value_type instanceof TNull
-                    || $new_value_type instanceof TArray
-                    || $new_value_type instanceof TKeyedArray
-                    || $new_value_type instanceof TNamedObject
-                    || $new_value_type instanceof TObject
-                ) {
-                    continue;
-                }
-
-                if (!$new_value_type instanceof TLiteralInt) {
-                    return [new TInt()];
-                }
-
-                $potential_ints[] = $new_value_type->value;
-            }
-
-            if ($potential_ints === []) {
+            if ($potential_ints === null || $potential_ints === []) {
                 return [new TInt()];
             }
 
@@ -839,6 +866,7 @@ final class TypeExpander
                 ),
                 $return_type->defining_class,
                 $return_type->from_docblock,
+                $return_type->as,
             )];
         }
 
@@ -1368,8 +1396,7 @@ final class TypeExpander
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class
             && $static_class_type instanceof TNamedObject
-            && (strtolower($static_class_type->value) === strtolower($return_type->value)
-                || $codebase->classExtends($static_class_type->value, $return_type->value))
+            && self::isOrExtends($codebase, $static_class_type->value, $return_type->value)
         ) {
             // The called class already includes the declaring class's constraints.
             $return_type = $static_class_type->setIntersectionTypes(
@@ -1467,6 +1494,18 @@ final class TypeExpander
     }
 
     /**
+     * Whether $class_name is $possible_parent or extends or implements it, as an interface extending it does
+     *
+     * @psalm-pure
+     */
+    public static function isOrExtends(Codebase $codebase, string $class_name, string $possible_parent): bool
+    {
+        return strtolower($class_name) === strtolower($possible_parent)
+            || $codebase->classExtendsOrImplements($class_name, $possible_parent)
+            || $codebase->interfaceExtends($class_name, $possible_parent);
+    }
+
+    /**
      * Whether every class the template may be is $class_name or extends or implements it
      */
     private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
@@ -1476,7 +1515,7 @@ final class TypeExpander
                 || ($bound::class !== TNamedObject::class && !$bound instanceof TGenericObject)
                 || (strtolower($bound->value) !== strtolower($class_name)
                     && (!$codebase->classOrInterfaceExists($bound->value)
-                        || !$codebase->classExtendsOrImplements($bound->value, $class_name)))
+                        || !self::isOrExtends($codebase, $bound->value, $class_name)))
             ) {
                 return false;
             }
@@ -1494,6 +1533,41 @@ final class TypeExpander
         $bound = reset($bound_types);
 
         return count($bound_types) === 1 && $bound instanceof TGenericObject ? $bound : null;
+    }
+
+    /**
+     * The ints that the constants matched by a wildcard like `self::FLAG_*` have, ignoring the constants
+     * that are not flags. Null if a matched constant isn't known to be an int.
+     *
+     * @psalm-pure
+     * @param array<Atomic> $matched_types
+     * @return list<int>|null
+     */
+    private static function getIntsOfWildcardMatches(array $matched_types): ?array
+    {
+        $ints = [];
+
+        foreach ($matched_types as $matched_type) {
+            if ($matched_type instanceof TString
+                || $matched_type instanceof TFloat
+                || $matched_type instanceof TBool
+                || $matched_type instanceof TNull
+                || $matched_type instanceof TArray
+                || $matched_type instanceof TKeyedArray
+                || $matched_type instanceof TNamedObject
+                || $matched_type instanceof TObject
+            ) {
+                continue;
+            }
+
+            if (!$matched_type instanceof TLiteralInt) {
+                return null;
+            }
+
+            $ints[] = $matched_type->value;
+        }
+
+        return $ints;
     }
 
     /**

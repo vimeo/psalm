@@ -923,6 +923,10 @@ final class ArrayFetchAnalyzer
      * @param bool $by_reference whether the item is written by a call it is passed to by reference
      * @param bool $has_array_access set to whether some type of the array has offsets
      * @param-out bool $has_array_access
+     * @param bool $defer_non_array_report set the types without offsets in $deferred_non_array_types instead of
+     *     reporting them, for the caller to report with its own
+     * @param array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
+     * @param-out array{non_array: list<string>, non_indexable: list<string>} $deferred_non_array_types
      */
     public static function getArrayAccessTypeGivenOffset(
         StatementsAnalyzer $statements_analyzer,
@@ -936,6 +940,8 @@ final class ArrayFetchAnalyzer
         ?Union $replacement_type = null,
         bool $by_reference = false,
         bool &$has_array_access = false,
+        bool $defer_non_array_report = false,
+        array &$deferred_non_array_types = ['non_array' => [], 'non_indexable' => []],
     ): Union {
         $offset_type = $offset_type_original->getBuilder();
 
@@ -1113,23 +1119,35 @@ final class ArrayFetchAnalyzer
                 $bound_type = $type->as;
                 $bound_offset_type = $offset_type->freeze();
                 $bound_has_array_access = false;
+                $bound_non_array_types = ['non_array' => [], 'non_indexable' => []];
 
-                $array_access_type = Type::combineUnionTypes(
-                    $array_access_type,
-                    self::getArrayAccessTypeGivenOffset(
-                        $statements_analyzer,
-                        $stmt,
-                        $bound_type,
-                        $bound_offset_type,
-                        $in_assignment,
-                        $extended_var_id,
-                        $context,
-                        $assign_value,
-                        $replacement_type,
-                        $by_reference,
-                        $bound_has_array_access,
-                    ),
+                $bound_item_type = self::getArrayAccessTypeGivenOffset(
+                    $statements_analyzer,
+                    $stmt,
+                    $bound_type,
+                    $bound_offset_type,
+                    $in_assignment,
+                    $extended_var_id,
+                    $context,
+                    $assign_value,
+                    $replacement_type,
+                    $by_reference,
+                    $bound_has_array_access,
+                    true,
+                    $bound_non_array_types,
                 );
+
+                // a bound without offsets has no item (mixed), unless it holds null: the report of the types without
+                // offsets is the caller's
+                if ($bound_has_array_access || !$bound_item_type->isMixed()) {
+                    $array_access_type = Type::combineUnionTypes($array_access_type, $bound_item_type);
+                }
+
+                $non_array_types = [...$non_array_types, ...$bound_non_array_types['non_array']];
+                $non_indexable_object_types = [
+                    ...$non_indexable_object_types,
+                    ...$bound_non_array_types['non_indexable'],
+                ];
 
                 $has_array_access = $has_array_access || $bound_has_array_access;
                 $has_valid_expected_offset = true;
@@ -1323,7 +1341,12 @@ final class ArrayFetchAnalyzer
             $array_type = $array_type->getBuilder()->setTypes($types)->freeze();
         }
 
-        if ($non_array_types) {
+        if ($defer_non_array_report) {
+            $deferred_non_array_types = [
+                'non_array' => $non_array_types,
+                'non_indexable' => $non_indexable_object_types,
+            ];
+        } elseif ($non_array_types) {
             if ($has_array_access) {
                 if ($in_assignment) {
                     IssueBuffer::maybeAdd(
@@ -1888,7 +1911,13 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
-        return new TTemplateIndexedAccess($array_type->param_name, new Union([$key]), $array_type->defining_class);
+        return new TTemplateIndexedAccess(
+            $array_type->param_name,
+            new Union([$key]),
+            $array_type->defining_class,
+            false,
+            new Union([$array_type]),
+        );
     }
 
     /**
@@ -1967,7 +1996,9 @@ final class ArrayFetchAnalyzer
 
         if ($type instanceof TKeyedArray
             && $type->is_list
-            && ($original_type instanceof TTemplateParam
+            // a template bound to a list reads the item of a key the list surely has, any other key the union of them
+            && (($original_type instanceof TTemplateParam
+                    && ($in_assignment || !self::knowsWhichKeysTheListHas($type, $key_values)))
                 || (!(($in_assignment || $context->inside_by_ref_offset)
                         && self::knowsWhichKeysTheListHas($type, $key_values))
                     && (($in_assignment && $stmt->dim) || !$offset_type->isInt())))
@@ -2141,6 +2172,8 @@ final class ArrayFetchAnalyzer
                                     $offset_as->param_name,
                                     new Union([$templated_offset_type]),
                                     $offset_as->defining_class,
+                                    false,
+                                    $offset_as->as,
                                 ),
                             ]),
                         ]);
@@ -3092,6 +3125,43 @@ final class ArrayFetchAnalyzer
     }
 
     /**
+     * What offsetGet() of the object is declared to return, with the type arguments of the object
+     */
+    public static function getDeclaredOffsetGetType(Codebase $codebase, TNamedObject $type): ?Union
+    {
+        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
+
+        if (!$codebase->methods->methodExists($codebase, $get_method_id)) {
+            return null;
+        }
+
+        $self_class = $type->value;
+        $return_type = $codebase->methods->getMethodReturnType($codebase, $get_method_id, $self_class);
+
+        if ($return_type === null) {
+            return null;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $codebase->methods->getClassLikeStorageForMethod($get_method_id),
+            $codebase->classlike_storage_provider->get($type->value),
+            'offsetget',
+            $type,
+        );
+
+        if ($class_template_params === null) {
+            return $return_type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $return_type,
+            new TemplateResult([], $class_template_params),
+            $codebase,
+        );
+    }
+
+    /**
      * Unknown classlikes (traits included) are left to the method calls, which report them. The DOM collections are
      * indexable for reads only: PHP throws for a write or an unset of an offset.
      */
@@ -3375,34 +3445,7 @@ final class ArrayFetchAnalyzer
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest
-                        $call_array_access_type = Type::getMixed();
-                        $get_method_id = new MethodIdentifier($type->value, 'offsetget');
-
-                        if ($codebase->methods->methodExists($codebase, $get_method_id)) {
-                            $self_class = $type->value;
-                            $call_array_access_type = $codebase->methods->getMethodReturnType(
-                                $codebase,
-                                $get_method_id,
-                                $self_class,
-                            ) ?? Type::getMixed();
-
-                            // with the type arguments of the object, as a call would have
-                            $class_template_params = ClassTemplateParamCollector::collect(
-                                $codebase,
-                                $codebase->methods->getClassLikeStorageForMethod($get_method_id),
-                                $codebase->classlike_storage_provider->get($type->value),
-                                'offsetget',
-                                $type,
-                            );
-
-                            if ($class_template_params !== null) {
-                                $call_array_access_type = TemplateInferredTypeReplacer::replace(
-                                    $call_array_access_type,
-                                    new TemplateResult([], $class_template_params),
-                                    $codebase,
-                                );
-                            }
-                        }
+                        $call_array_access_type = self::getDeclaredOffsetGetType($codebase, $type) ?? Type::getMixed();
                     } else {
                         $fake_get_method_call = new VirtualMethodCall(
                             $stmt->var,
