@@ -1707,7 +1707,9 @@ final class ArgumentAnalyzer
                 ? new Union($param_types_without_callable)
                 : null;
 
-            foreach ($input_type->getAtomicTypes() as $input_type_part) {
+            $callable_input_type = self::getCallablePairOfScope($codebase, $input_type, $context->self);
+
+            foreach ($callable_input_type->getAtomicTypes() as $input_type_part) {
                 if ($input_type_part instanceof TKeyedArray) {
                     $potential_method_id = CallableTypeComparator::getCallableMethodIdFromTKeyedArray(
                         $input_type_part,
