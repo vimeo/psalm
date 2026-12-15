@@ -310,7 +310,8 @@ final class ExpressionAnalyzer
             && !$type->isNull()
             && $operand instanceof PhpParser\Node\Expr\Variable
             && is_string($operand->name)
-            && str_contains($context?->references_in_scope['$' . $operand->name] ?? '', '[')
+            && $context
+            && str_contains(self::getReferencedId($context, '$' . $operand->name), '[')
         ) {
             $type = $type->getBuilder();
             $type->removeType('null');
@@ -356,6 +357,23 @@ final class ExpressionAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * What a variable is bound to by reference, through references to references
+     *
+     * @psalm-mutation-free
+     */
+    private static function getReferencedId(Context $context, string $var_id): string
+    {
+        $seen = [];
+
+        while (isset($context->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
+            $seen[$var_id] = true;
+            $var_id = $context->references_in_scope[$var_id];
+        }
+
+        return $var_id;
     }
 
     /**

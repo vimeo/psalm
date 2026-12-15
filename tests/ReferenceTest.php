@@ -3147,6 +3147,13 @@ final class ReferenceTest extends TestCase
                     function h(array $arr, string $k): bool {
                         $r = &$arr[$k];
                         return empty($r);
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function i(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        $s = &$r;
+                        return !$s;
                     }',
             ],
             'referenceBoundInConditionIsNarrowedByNotIdenticalNull' => [
