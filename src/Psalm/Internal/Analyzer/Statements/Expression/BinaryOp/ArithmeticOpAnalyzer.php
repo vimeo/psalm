@@ -146,9 +146,9 @@ final class ArithmeticOpAnalyzer
                 self::reportFloatOperand($statements_source, $right, $right_type, 'Right', $int_operation);
             }
 
-            $early_result_type = self::getResultOfKnownOperands($parent, $left_type, $right_type);
-            if ($early_result_type !== null) {
-                $result_type = $early_result_type;
+            $bitwise_result_type = self::getBitwiseResultOfNonNegativeLiterals($parent, $left_type, $right_type);
+            if ($bitwise_result_type !== null) {
+                $result_type = $bitwise_result_type;
 
                 return;
             }
@@ -200,6 +200,11 @@ final class ArithmeticOpAnalyzer
             }
 
             self::combineLiteralResults($literal_results, $result_type);
+
+            // the operations that divide by zero throw, whatever the dividend is
+            if (self::isDivisionByZero($parent, $right_type)) {
+                $result_type = Type::getNever();
+            }
 
             // an operand that may already be a float from an overflow stays one after another int operation
             if ($int_operation === null
@@ -541,21 +546,6 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * The result of an operation that doesn't depend on the other operand's value: a division by zero, or a bitwise
-     * operation of non-negative literals
-     *
-     * @psalm-pure
-     */
-    private static function getResultOfKnownOperands(PhpParser\Node $operation, Union $left, Union $right): ?Union
-    {
-        if (self::isNumeric($left) && self::isDivisionByZero($operation, $right)) {
-            return Type::getNever();
-        }
-
-        return self::getBitwiseResultOfNonNegativeLiterals($operation, $left, $right);
-    }
-
-    /**
      * `/` by 0 and `%` by anything that converts to the int 0 throw, whatever the dividend is
      *
      * @psalm-pure
@@ -568,18 +558,22 @@ final class ArithmeticOpAnalyzer
             return false;
         }
 
-        if (!$divisor->isSingleAtomic()) {
-            return false;
+        foreach ($divisor->getAtomicTypes() as $atomic) {
+            $is_zero = match (true) {
+                $atomic instanceof TLiteralInt => $atomic->value === 0,
+                $atomic instanceof TIntRange => $atomic->min_bound === 0 && $atomic->max_bound === 0,
+                $atomic instanceof TLiteralFloat => $is_mod
+                    ? LiteralCast::toInt($atomic->value) === 0
+                    : $atomic->value === 0.0,
+                default => false,
+            };
+
+            if (!$is_zero) {
+                return false;
+            }
         }
 
-        $atomic = $divisor->getSingleAtomic();
-
-        if ($atomic instanceof TLiteralInt) {
-            return $atomic->value === 0;
-        }
-
-        return $atomic instanceof TLiteralFloat
-            && ($is_mod ? LiteralCast::toInt($atomic->value) === 0 : $atomic->value === 0.0);
+        return true;
     }
 
     /**
