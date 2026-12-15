@@ -596,6 +596,143 @@ final class AssignmentTest extends TestCase
         self::assertSame([62, 64, 127], $lines);
     }
 
+    public function testEveryMixedAssignmentReachingACheckThroughASwitchOrATryIsNotReported(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<mixed> $a */
+                function switchWithDefault(array $a, int $i): string {
+                    switch ($i) {
+                        case 0:
+                            $value = $a[0];
+                            break;
+                        default:
+                            $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list<mixed> $a */
+                function switchWithoutDefault(array $a, int $i): string {
+                    $value = $a[2];
+                    switch ($i) {
+                        case 0:
+                            $value = $a[0];
+                            break;
+                        case 1:
+                            $value = $a[1];
+                            break;
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list<mixed> $a */
+                function tryCatch(array $a): string {
+                    try {
+                        $value = $a[0];
+                    } catch (Exception $e) {
+                        $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list<mixed> $a */
+                function switchNotChecked(array $a, int $i): void {
+                    switch ($i) {
+                        case 0:
+                            $value = $a[0];
+                            break;
+                        default:
+                            $value = $a[1];
+                    }
+                    echo (string) $value;
+                }
+
+                /** @param list<mixed> $a */
+                function tryCatchNotChecked(array $a): void {
+                    try {
+                        $value = $a[0];
+                    } catch (Exception $e) {
+                        $value = $a[1];
+                    }
+                    echo (string) $value;
+                }
+
+                /** @param list<mixed> $a */
+                function tryThatReturns(array $a): string {
+                    try {
+                        $value = $a[0];
+                        return (string) $value;
+                    } catch (Exception $e) {
+                        $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list<mixed> $a */
+                function catchThatThrows(array $a): string {
+                    try {
+                        $value = $a[0];
+                    } catch (Exception $e) {
+                        $value = $a[1];
+                        echo (string) $value;
+                        throw $e;
+                    } catch (Error $e) {
+                        $value = $a[2];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }
+
+                /** @param list<mixed> $a */
+                function caseOverwritten(array $a, int $i): string {
+                    switch ($i) {
+                        case 0:
+                            $value = $a[0];
+                            echo (string) $value;
+                            // falls through
+                        default:
+                            $value = $a[1];
+                    }
+                    if (!is_string($value)) {
+                        throw new RuntimeException();
+                    }
+                    return $value;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $lines = array_map(
+            static fn(IssueData $issue): int => $issue->line_from,
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
+            )),
+        );
+
+        // only the assignments that are not checked, or do not reach the check
+        self::assertSame([51, 54, 62, 64, 72, 88, 104], $lines);
+    }
+
     /**
      * @psalm-pure
      */

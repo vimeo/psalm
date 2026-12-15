@@ -3,13 +3,11 @@
   <file src="examples/TemplateChecker.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$comment_block->tags['variablesfrom'][0]]]></code>
-      <code><![CDATA[$matches[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="examples/TemplateScanner.php">
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$comment_block->tags['variablesfrom'][0]]]></code>
-      <code><![CDATA[$matches[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
   </file>
   <file src="examples/plugins/FunctionCasingChecker.php">
@@ -651,7 +649,6 @@
     </ComplexMethod>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$method_name]]></code>
-      <code><![CDATA[$parts[1]]]></code>
       <code><![CDATA[explode('::', $cased_method_id)[1]]]></code>
     </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
@@ -747,9 +744,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Analyzer/Statements/Expression/Call/FunctionCallReturnTypeFetcher.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$method]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$function_storage->template_types]]></code>
       <code><![CDATA[$function_storage->template_types]]></code>
@@ -945,11 +939,6 @@
       <code><![CDATA[$array_type]]></code>
       <code><![CDATA[$offset_type]]></code>
     </ImplicitToStringCast>
-    <ReferenceConstraintViolation>
-      <code><![CDATA[$stmt_type]]></code>
-      <code><![CDATA[$stmt_type]]></code>
-      <code><![CDATA[$stmt_type]]></code>
-    </ReferenceConstraintViolation>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[$dim_var_id]]></code>
       <code><![CDATA[$dim_var_id]]></code>
@@ -1118,9 +1107,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Cli/Refactor.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$identifier_name]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$last_arg]]></code>
       <code><![CDATA[!$last_arg]]></code>
@@ -1141,9 +1127,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/Codebase/Analyzer.php">
-    <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$trait]]></code>
-    </PossiblyUndefinedIntArrayOffset>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!strpos($changed_member, '&')]]></code>
     </RiskyTruthyFalsyComparison>
@@ -1219,7 +1202,6 @@
   </file>
   <file src="src/Psalm/Internal/Codebase/InternalCallMapHandler.php">
     <ImpureStaticProperty>
-      <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
@@ -1343,17 +1325,6 @@
       <code><![CDATA[$a->stmts]]></code>
       <code><![CDATA[$b->stmts]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Diff/FileStatementsDiffer.php">
-    <RedundantCondition>
-      <code><![CDATA[assert(!empty($name_parts))]]></code>
-      <code><![CDATA[assert(!empty($name_parts))]]></code>
-    </RedundantCondition>
-  </file>
-  <file src="src/Psalm/Internal/ExecutionEnvironment/GitInfoCollector.php">
-    <PossiblyUndefinedArrayOffset>
-      <code><![CDATA[$url]]></code>
-    </PossiblyUndefinedArrayOffset>
   </file>
   <file src="src/Psalm/Internal/FileManipulation/ClassDocblockManipulator.php">
     <ImpureStaticProperty>
@@ -1517,9 +1488,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/ClassLikeNodeScanner.php">
-    <RedundantCondition>
-      <code><![CDATA[$fq_classlike_name !== ""]]></code>
-    </RedundantCondition>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$var_line_parts]]></code>
       <code><![CDATA[$adaptation->newModifier]]></code>
@@ -2095,8 +2063,6 @@
       <code><![CDATA[$class_strings]]></code>
     </InvalidArgument>
     <PossiblyUndefinedIntArrayOffset>
-      <code><![CDATA[$const_name]]></code>
-      <code><![CDATA[$const_name]]></code>
       <code><![CDATA[array_keys($template_type_map[$array_param_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$class_name])[0]]]></code>
       <code><![CDATA[array_keys($template_type_map[$fq_classlike_name])[0]]]></code>
@@ -2590,9 +2556,6 @@
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[array_keys($template_type_map[$value])[0]]]></code>
     </PossiblyUndefinedIntArrayOffset>
-    <ReferenceConstraintViolation>
-      <code><![CDATA[$value]]></code>
-    </ReferenceConstraintViolation>
   </file>
   <file src="src/Psalm/Type/Atomic/CallableTrait.php">
     <ImpureMethodCall>

@@ -116,7 +116,12 @@ final class Populator
     ) {
     }
 
-    public function populateCodebase(): void
+    /**
+     * @param bool $share_equal_values whether equal types and id tables share one instance. Before a fork, the memory
+     *        it gives back leaves holes all over the main process, and each analysis worker copies the pages whose
+     *        holes it fills: the scan workers share the types instead (see ShutdownScannerTask).
+     */
+    public function populateCodebase(bool $share_equal_values = true): void
     {
         $this->progress->debug('ClassLikeStorage is populating' . "\n");
         Perf\Collector::step('populate.classlikes');
@@ -210,22 +215,30 @@ final class Populator
 
         Perf\Collector::step('populate.share_types');
 
-        $this->shareEqualTypes();
-        $this->shareEqualIdTables();
+        if ($share_equal_values) {
+            self::shareEqualTypes(
+                $this->classlike_storage_provider->getNew(),
+                $this->file_storage_provider->getNew(),
+            );
+            $this->shareEqualIdTables();
+        }
 
         ClassLikeStorageProvider::populated();
         FileStorageProvider::populated();
     }
 
     /**
-     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the populated
+     * Types are immutable, and most declared ones repeat (`string`, `?array`, `list<int>`), so the scanned
      * methods, functions and properties share one instance per type instead of one per declaration
+     *
+     * @param array<string, ClassLikeStorage> $class_storages
+     * @param array<string, FileStorage> $file_storages
      */
-    private function shareEqualTypes(): void
+    public static function shareEqualTypes(array $class_storages, array $file_storages): void
     {
         $types = [];
 
-        foreach ($this->classlike_storage_provider->getNew() as $class_storage) {
+        foreach ($class_storages as $class_storage) {
             foreach ($class_storage->methods as $method_storage) {
                 self::shareFunctionLikeTypes($method_storage, $types);
 
@@ -240,7 +253,7 @@ final class Populator
             }
         }
 
-        foreach ($this->file_storage_provider->getNew() as $file_storage) {
+        foreach ($file_storages as $file_storage) {
             foreach ($file_storage->functions as $function_storage) {
                 self::shareFunctionLikeTypes($function_storage, $types);
             }
@@ -838,6 +851,7 @@ final class Populator
         // a storage populated again still holds the `@method`s it inherited the last time
         self::removeInheritedPseudoMethods($storage);
         MethodSignatureInheritor::reset($storage);
+        $this->resolveAliasesOfTemplatedParents($storage);
         $this->populated_storages[$fq_classlike_name_lc] = $storage;
 
         $trait_storages = [];
@@ -1931,6 +1945,46 @@ final class Populator
         }
 
         return $type_params;
+    }
+
+    /**
+     * The type arguments of `@extends`, `@implements` and `@use` are recorded under the name written there, which a
+     * class_alias() scanned later may give to the parent
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    private function resolveAliasesOfTemplatedParents(ClassLikeStorage $storage): void
+    {
+        foreach ($storage->template_extended_offsets ?? [] as $written_name_lc => $type_params) {
+            $name_lc = strtolower($this->classlikes->getUnAliasedName($written_name_lc));
+
+            if ($name_lc === $written_name_lc) {
+                continue;
+            }
+
+            unset($storage->template_extended_offsets[$written_name_lc]);
+            $storage->template_extended_offsets[$name_lc] = $type_params;
+
+            if (isset($storage->template_extended_star_offsets[$written_name_lc])) {
+                $storage->template_extended_star_offsets[$name_lc]
+                    = $storage->template_extended_star_offsets[$written_name_lc];
+                unset($storage->template_extended_star_offsets[$written_name_lc]);
+            }
+
+            if (isset($storage->template_type_extends_count[$written_name_lc])) {
+                $storage->template_type_extends_count[$name_lc]
+                    = $storage->template_type_extends_count[$written_name_lc];
+            }
+
+            if (isset($storage->template_type_implements_count[$written_name_lc])) {
+                $storage->template_type_implements_count[$name_lc]
+                    = $storage->template_type_implements_count[$written_name_lc];
+            }
+
+            if (isset($storage->template_type_uses_count[$written_name_lc])) {
+                $storage->template_type_uses_count[$name_lc] = $storage->template_type_uses_count[$written_name_lc];
+            }
+        }
     }
 
     private function extendTemplateParams(
