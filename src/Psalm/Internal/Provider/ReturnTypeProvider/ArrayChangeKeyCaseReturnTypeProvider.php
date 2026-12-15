@@ -13,7 +13,14 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TLowercaseNumericString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyLowercaseString;
+use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
+use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -121,26 +128,37 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
     }
 
     /**
-     * The keys a result may have: the int keys are kept, a string key has another case
-     *
-     * @psalm-pure
+     * The keys a result may have: the int keys are kept, a string key has another case, so it is no longer
+     * a lowercase string
      */
     private static function getKeyTypeWithAnyCase(Union $key_type): Union
     {
-        $has_literal_string = false;
+        $builder = $key_type->getBuilder();
 
-        foreach ($key_type->getAtomicTypes() as $atomic) {
+        foreach ($key_type->getAtomicTypes() as $key => $atomic) {
             if ($atomic instanceof TInt) {
                 continue;
             }
 
-            if ($atomic instanceof TString && !$atomic instanceof TLiteralString) {
-                continue;
+            if (!$atomic instanceof TString || $atomic instanceof TLiteralString) {
+                return Type::getArrayKey();
             }
 
-            $has_literal_string = true;
+            if ($atomic instanceof TLowercaseString
+                || $atomic instanceof TNonEmptyLowercaseString
+                || $atomic instanceof TNonFalsyLowercaseString
+                || $atomic instanceof TLowercaseNumericString
+                || $atomic instanceof TNonFalsyLowercaseNumericString
+            ) {
+                $builder->removeType($key);
+                $builder->addType(
+                    $atomic instanceof TNonFalsyString
+                        ? new TNonFalsyString()
+                        : ($atomic instanceof TNonEmptyString ? new TNonEmptyString() : new TString()),
+                );
+            }
         }
 
-        return $has_literal_string ? Type::getArrayKey() : $key_type;
+        return $builder->freeze();
     }
 }
