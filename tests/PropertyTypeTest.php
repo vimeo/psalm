@@ -1298,6 +1298,40 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testReportsAVariablePropertyAssignmentOfATraitOnce(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait Sets {
+                    public function set(string $name): void {
+                        $this->$name = 5;
+                    }
+                }
+                final class A {
+                    use Sets;
+                    public int $a = 0;
+                }
+                final class B {
+                    use Sets;
+                    public int $b = 0;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['DynamicPropertyAssignment:4'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @return iterable<string, array{string}>
      * @psalm-pure
@@ -5342,6 +5376,50 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [
                     '$b===' => '5',
                 ],
+            ],
+            'variablePropertyAssignmentOnAnObjectThatTakesAnyName' => [
+                'code' => '<?php
+                    final class Magic
+                    {
+                        public int $p = 0;
+
+                        public function __set(string $_name, mixed $_value): void {}
+                    }
+
+                    #[AllowDynamicProperties]
+                    class Allowed {}
+                    final class AllowedChild extends Allowed {}
+
+                    function f(string $name, stdClass $std, Magic $magic, AllowedChild $allowed): void
+                    {
+                        $std->$name = 5;
+                        $magic->$name = 5;
+                        $allowed->$name = 5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'variablePropertyAssignmentUnderMoreLiteralNamesThanAreChecked' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public int $a = 0;
+                        public int $b = 0;
+                        public int $c = 0;
+                        public int $d = 0;
+                        public int $e = 0;
+                        public int $f = 0;
+                        public int $g = 0;
+                        public int $h = 0;
+                        public int $i = 0;
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g"|"h"|"i" $name */
+                    function f(A $a, string $name): void
+                    {
+                        $a->$name = 5;
+                    }',
             ],
             'variablePropertyAssignmentOnArrayElementOrMethodCall' => [
                 'code' => '<?php
@@ -12195,6 +12273,55 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'variablePropertyAssignmentUnderAnyName' => [
+                'code' => '<?php
+                    final class User {
+                        public int $id = 0;
+                        public string $name = "";
+                    }
+
+                    function set(User $user, string $property): void {
+                        $user->$property = "x";
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'variablePropertyAssignmentUnderAnyNameOnNullableTemplate' => [
+                'code' => '<?php
+                    class User {
+                        public int $id = 0;
+                    }
+
+                    /**
+                     * @template T of User
+                     * @param T|null $user
+                     */
+                    function set(?User $user, string $property): void {
+                        if ($user !== null) {
+                            $user->$property = 5;
+                        }
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29',
+            ],
+            'variablePropertyAssignmentUnderAnyNameOnAnInterface' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    function set(Entity $entity, string $property): void {
+                        $entity->$property = 5;
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'variablePropertyAssignmentUnderAConcatenatedName' => [
+                'code' => '<?php
+                    final class User {
+                        public int $user_id = 0;
+                    }
+
+                    function set(User $user, string $suffix): void {
+                        $user->{"user_" . $suffix} = 5;
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
             ],
             'variablePropertyAssignmentUnderOneOfSeveralLiteralNamesOneUndefined' => [
                 'code' => '<?php
