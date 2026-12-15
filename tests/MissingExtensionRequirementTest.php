@@ -8,6 +8,7 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -100,6 +101,24 @@ final class MissingExtensionRequirementTest extends TestCase
             }');
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testOpaqueClassExtensionRespectsIntroductionVersion(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        self::assertSame([], InternalCallMapHandler::getExtensions('GdFont', true, 8_00_00));
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        self::assertSame(['gd' => 8_01_00], InternalCallMapHandler::getExtensions('GdFont', true, 8_00_00));
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        self::assertSame([], InternalCallMapHandler::getExtensions('CurlSharePersistentHandle', true, 8_00_00));
+
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+        self::assertSame(
+            ['curl' => 8_05_00],
+            InternalCallMapHandler::getExtensions('CurlSharePersistentHandle', true, 8_00_00),
+        );
     }
 
     public function testFunctionMovedIntoACoreExtensionByANewerPhpThanComposerAllows(): void
@@ -515,6 +534,33 @@ final class MissingExtensionRequirementTest extends TestCase
                         return class_exists(ZipArchive::class) ? new ZipArchive() : null;
                     }',
             ],
+            'opaqueCurlHandleExists' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'php_version' => '8.2',
+            ],
+            'objectIsAnOpaqueCurlHandle' => [
+                'code' => '<?php
+                    function f(object $handle): void {
+                        if ($handle instanceof CurlHandle) {
+                            curl_init();
+                        }
+                    }',
+                'php_version' => '8.2',
+            ],
+            'opaqueGdImageExists' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (class_exists("GdImage")) {
+                            imagecreatetruecolor(1, 1);
+                        }
+                    }',
+                'php_version' => '8.0',
+            ],
             'extensionOfAStubLoaded' => [
                 'code' => '<?php
                     function f(): ?Decimal\\Decimal {
@@ -814,6 +860,17 @@ final class MissingExtensionRequirementTest extends TestCase
                     }',
                 'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32'
                     . ' - mb_strlen is part of the ext-mbstring extension',
+            ],
+            'opaqueCurlHandleDoesNotExist' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (class_exists(CurlHandle::class)) {
+                            return;
+                        }
+                        curl_init();
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'php_version' => '8.2',
             ],
             'classConstantOfTheExtensionIsUsedWhereItIsNotDefined' => [
                 'code' => '<?php
