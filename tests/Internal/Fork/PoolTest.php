@@ -172,16 +172,25 @@ final class PoolTest extends TestCase
         new TestConfig();
         $pool = new Pool(2, 1000.0, new VoidProgress());
         $started = [];
+        $slowStarted = new DeferredFuture();
 
         try {
             $pool->run(
                 ['slow', 'fail', 'next'],
                 HandshakeTask::class,
-                message_handler: static function (array $message) use (&$started): true {
+                message_handler: static function (array $message) use (&$started, $slowStarted): true {
                     [$file, $pid] = $message;
                     $started[$file] = $pid;
 
-                    return true;
+                    if ($file === 'slow') {
+                        $slowStarted->complete(true);
+
+                        return true;
+                    }
+
+                    return $file === 'fail'
+                        ? $slowStarted->getFuture()->await(new TimeoutCancellation(5))
+                        : true;
                 },
             );
             $this->fail('The failing task should have been reported');

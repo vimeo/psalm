@@ -7,13 +7,14 @@ namespace Psalm\Internal\Analyzer\Statements\Expression;
 use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
+use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
+use Psalm\Node\Expr\VirtualIsset;
 use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPropertyFetch;
 use Psalm\Node\Expr\VirtualTernary;
@@ -23,6 +24,8 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
 
 use function array_all;
 use function is_string;
@@ -63,6 +66,48 @@ final class NullsafeAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         ) !== null;
+    }
+
+    /**
+     * Whether the array always has the item: the key, or each of the keys, is one that the shape requires
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isAlwaysSet(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $expr,
+    ): bool {
+        $array_type = $statements_analyzer->node_data->getType($expr->var);
+        $dim_type = $expr->dim ? $statements_analyzer->node_data->getType($expr->dim) : null;
+
+        if ($array_type === null
+            || $dim_type === null
+            || $array_type->possibly_undefined
+            || $array_type->possibly_undefined_from_try
+            || !$array_type->isSingleAtomic()
+        ) {
+            return false;
+        }
+
+        $array = $array_type->getSingleAtomic();
+
+        if (!$array instanceof TKeyedArray) {
+            return false;
+        }
+
+        foreach ($dim_type->getAtomicTypes() as $key) {
+            if (!$key instanceof TLiteralString && !$key instanceof TLiteralInt) {
+                return false;
+            }
+
+            $value = $array->properties[$key->value] ?? null;
+
+            if ($value === null || $value->possibly_undefined) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -334,11 +379,21 @@ final class NullsafeAnalyzer
             $stmt->var->getAttributes(),
         );
 
-        $null_comparison = new VirtualIdentical(
-            $tmp_var,
-            $null_value1,
-            $stmt->var->getAttributes(),
-        );
+        // isset(), empty() and `??` read a missing array item as null, which the item's own type doesn't include, so
+        // the receiver is checked with isset() instead of against null
+        $null_comparison = $context->inside_isset
+            && $tmp_var === $stmt->var
+            && $stmt->var instanceof PhpParser\Node\Expr\ArrayDimFetch
+            && !self::isAlwaysSet($statements_analyzer, $stmt->var)
+            ? new VirtualBooleanNot(
+                new VirtualIsset([$tmp_var], $stmt->var->getAttributes()),
+                $stmt->var->getAttributes(),
+            )
+            : new VirtualIdentical(
+                $tmp_var,
+                $null_value1,
+                $stmt->var->getAttributes(),
+            );
 
         $null_value2 = new VirtualConstFetch(
             new VirtualName('null'),
