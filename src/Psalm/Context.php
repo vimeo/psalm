@@ -22,6 +22,7 @@ use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Scope\TryScope;
 use Psalm\Internal\Type\AssertionReconciler;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
@@ -706,6 +707,9 @@ final class Context
      *                                               $start_context and $end_context
      * @param  array<string>        $vars_to_update
      * @param  array<string, bool>  $updated_vars
+     * @param  ?Codebase   $codebase                 without it, a part of a type the block narrowed is replaced by
+     *                                               what the block left, even when some of its values skipped the
+     *                                               block (`string` narrowed by a `$s !== ''` condition)
      */
     public function update(
         Context $start_context,
@@ -713,6 +717,7 @@ final class Context
         bool $has_leaving_statements,
         array $vars_to_update,
         array &$updated_vars,
+        ?Codebase $codebase = null,
     ): void {
         $vars_to_update = array_flip($vars_to_update);
 
@@ -750,9 +755,15 @@ final class Context
                 if ((!$new_type || !$old_type->equals($new_type))
                     && ($new_type || count($existing_type->getAtomicTypes()) > 1)
                 ) {
-                    $existing_type = $existing_type
-                        ->getBuilder()
-                        ->substitute($old_type, $new_type);
+                    // the parts of the type are removed by the keys of their atomic types, which types of different
+                    // values share (every string type is a `string`): the values of a wider part skipped the block
+                    $existing_type = $new_type
+                        && $codebase
+                        && self::hasValuesBeyond($codebase, $existing_type, $old_type)
+                        ? Type::combineUnionTypes($existing_type, $new_type, $codebase)->getBuilder()
+                        : $existing_type
+                            ->getBuilder()
+                            ->substitute($old_type, $new_type);
 
                     if ($new_type && $new_type->from_docblock) {
                         $existing_type = $existing_type->setFromDocblock();
@@ -765,6 +776,21 @@ final class Context
                 $this->vars_in_scope[$var_id] = $existing_type;
             }
         }
+    }
+
+    private static function hasValuesBeyond(Codebase $codebase, Union $existing_type, Union $old_type): bool
+    {
+        $existing_atomic_types = $existing_type->getAtomicTypes();
+
+        foreach ($old_type->getAtomicTypes() as $key => $old_atomic_type) {
+            if (isset($existing_atomic_types[$key])
+                && !AtomicTypeComparator::isContainedBy($codebase, $existing_atomic_types[$key], $old_atomic_type)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

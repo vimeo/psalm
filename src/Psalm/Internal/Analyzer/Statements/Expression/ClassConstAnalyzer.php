@@ -290,7 +290,8 @@ final class ClassConstAnalyzer
                     $statements_analyzer->getAliases(),
                 );
 
-                $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->name === 'class';
+                $is_class_name = $stmt->name instanceof PhpParser\Node\Identifier
+                    && $stmt->name->toLowerString() === 'class';
 
                 if ((!$context->inside_class_exists || !$is_class_name)
                     && !isset($context->phantom_classes[strtolower($fq_class_name)])
@@ -331,7 +332,7 @@ final class ClassConstAnalyzer
                 );
             }
 
-            if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->name === 'class') {
+            if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === 'class') {
                 if ($codebase->classlikes->classOrInterfaceOrEnumExists($fq_class_name, null, $context)) {
                     $const_class_storage = $codebase->classlike_storage_provider->get(
                         $codebase->classlikes->getUnAliasedName($fq_class_name),
@@ -466,7 +467,7 @@ final class ClassConstAnalyzer
 
         // ::class retrieves a class name; it is not a use of a string literal
         // instead of ::class. In particular, do not report a class-string made by Foo::class.
-        if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->name === 'class') {
+        if ($stmt->name instanceof PhpParser\Node\Identifier && $stmt->name->toLowerString() === 'class') {
             $class_string_types = [];
 
             $has_mixed_or_object = false;
