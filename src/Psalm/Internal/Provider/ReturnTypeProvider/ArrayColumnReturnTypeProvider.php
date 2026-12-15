@@ -136,6 +136,8 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 $appends_rows = $value_column_name_is_null && $key_column_name === null;
 
                 foreach ($input_array->properties as $property) {
+                    $row_shape = null;
+
                     if (!$appends_rows) {
                         $row_shape = self::getRowShape(
                             $property,
@@ -171,7 +173,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                         }
                     }
 
-                    if ($value_column_name !== null) {
+                    if ($row_shape instanceof TKeyedArray && $value_column_name !== null) {
                         if (isset($row_shape->properties[$value_column_name])) {
                             $result_element_type = $row_shape->properties[$value_column_name];
                         } elseif ($row_shape->fallback_params) {
@@ -187,7 +189,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                     // array_column() skips a missing row, and a row without the value column
                     $possibly_undefined = $property->possibly_undefined || $result_element_type->possibly_undefined;
 
-                    if ($key_column_name !== null) {
+                    if ($row_shape instanceof TKeyedArray && $key_column_name !== null) {
                         if (isset($row_shape->properties[$key_column_name])) {
                             $result_key_type = $row_shape->properties[$key_column_name];
                             // a row without the index column is appended under the next int key
