@@ -69,6 +69,51 @@ final class CastTest extends TestCase
             'php_version' => '8.0',
         ];
 
+        yield 'boolCastIsTheDoubleNegation' => [
+            'code' => '<?php
+                /** @return array<string, int> */
+                function getInts(): array {
+                    return [];
+                }
+
+                $truthy = new stdClass();
+                $falsy = [];
+                $either = getInts();
+
+                $a = (bool) $truthy;
+                $b = !!$truthy;
+                $c = (bool) $falsy;
+                $d = !!$falsy;
+                $e = (bool) $either;
+                $f = !!$either;',
+            'assertions' => [
+                '$a===' => 'true',
+                '$b===' => 'true',
+                '$c===' => 'false',
+                '$d===' => 'false',
+                '$e===' => 'bool',
+                '$f===' => 'bool',
+            ],
+        ];
+
+        yield 'boolCastOfAnObjectThatIsFalseWhenItIsZero' => [
+            'code' => '<?php
+                $number = new \BcMath\Number("0");
+
+                $a = (bool) $number;
+                $b = boolval($number);
+                $c = !$number;
+                $d = empty($number);',
+            'assertions' => [
+                '$a===' => 'bool',
+                '$b===' => 'bool',
+                '$c===' => 'bool',
+                '$d===' => 'bool',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.4',
+        ];
+
         yield 'intCastOfStringNotRepresentableAsInt' => [
             'code' => '<?php
                 $a = (int) "1e999";
@@ -81,6 +126,26 @@ final class CastTest extends TestCase
                 '$c===' => '1000',
                 '$d===' => 'float(INF)',
             ],
+        ];
+
+        yield 'curlHandleToInt' => [
+            'code' => '<?php
+                function id(CurlHandle $handle): int {
+                    return (int) $handle;
+                }',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+
+        yield 'curlMultiHandleToInt' => [
+            'code' => '<?php
+                $id = (int) curl_multi_init();',
+            'assertions' => [
+                '$id===' => 'int',
+            ],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
         ];
 
         yield 'arithmeticOnDigitStringOutsideIntRangeIsFloat' => [
@@ -293,7 +358,153 @@ final class CastTest extends TestCase
                     $five = strval(5);
                     /** @psalm-check-type-exact $five = \'5\' */
                     $concatenated = "id $int";
-                    /** @psalm-check-type-exact $concatenated = non-falsy-string */
+                    /** @psalm-check-type-exact $concatenated = lowercase-string&non-falsy-string */
+                }
+            ',
+        ];
+        yield 'settypeConvertsLikeTheCastOfTheSameName' => [
+            'code' => '<?php
+                function port(string $value): int {
+                    settype($value, \'int\');
+
+                    return $value;
+                }
+
+                /** @return array<array-key, mixed> */
+                function rows(mixed $raw): array {
+                    settype($raw, \'array\');
+
+                    return $raw;
+                }
+
+                function scalars(string $int, string $integer, string $float, string $double, int $string): void {
+                    settype($int, "int");
+                    settype($integer, "integer");
+                    settype($float, "float");
+                    settype($double, "double");
+                    settype($string, "string");
+                    /** @psalm-check-type-exact $int = int */
+                    /** @psalm-check-type-exact $integer = int */
+                    /** @psalm-check-type-exact $float = float */
+                    /** @psalm-check-type-exact $double = float */
+                    /** @psalm-check-type-exact $string = decimal-int-string */
+                }
+
+                function others(string $bool, string $boolean, string $array, ?array $object, string $null): void {
+                    settype($bool, "bool");
+                    settype($boolean, "boolean");
+                    settype($array, "array");
+                    settype($object, "object");
+                    settype($null, "null");
+                    /** @psalm-check-type-exact $bool = bool */
+                    /** @psalm-check-type-exact $boolean = bool */
+                    /** @psalm-check-type-exact $array = list{string} */
+                    /** @psalm-check-type-exact $object = stdClass */
+                    /** @psalm-check-type-exact $null = null */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'settypeTakesNamesInAnyCaseNamedArgumentsAndConstants' => [
+            'code' => '<?php
+                const TARGET = "int";
+
+                function f(string $upper, string $function, string $named, string $constant): void {
+                    settype($upper, "INT");
+                    setType($function, "int");
+                    settype(type: "int", var: $named);
+                    settype($constant, TARGET);
+                    /** @psalm-check-type-exact $upper = int */
+                    /** @psalm-check-type-exact $function = int */
+                    /** @psalm-check-type-exact $named = int */
+                    /** @psalm-check-type-exact $constant = int */
+                }
+            ',
+            'assertions' => [],
+            'ignored_issues' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'settypeToATypeThatIsNotKnownIsMixed' => [
+            'code' => '<?php
+                /** @param "int"|"string" $either */
+                function f(string $a, string $b, string $c, string $type, string $either): void {
+                    settype($a, $type);
+                    settype($b, $either);
+                    settype($c, "resource");
+                    /** @psalm-check-type-exact $a = mixed */
+                    /** @psalm-check-type-exact $b = mixed */
+                    /** @psalm-check-type-exact $c = mixed */
+                }
+            ',
+        ];
+        yield 'settypeConvertsItemsPropertiesReferencesAndPossiblyUndefinedVariables' => [
+            'code' => '<?php
+                final class Request {
+                    /** @var int|string */
+                    public $port = "80";
+                }
+
+                /** @param array{port: string, host: string} $row */
+                function f(array $row, Request $request, string $value): int {
+                    settype($row["port"], "int");
+                    /** @psalm-check-type-exact $row = array{host: string, port: int} */
+
+                    settype($request->port, "int");
+                    /** @psalm-check-type-exact $request->port = int */
+
+                    $reference = &$value;
+                    settype($reference, "int");
+                    /** @psalm-check-type-exact $value = int */
+
+                    if (rand(0, 1)) {
+                        $count = "5";
+                    }
+                    settype($count, "int");
+
+                    return $count;
+                }
+            ',
+        ];
+        yield 'settypeInAConditionAndInALoop' => [
+            'code' => '<?php
+                /**
+                 * @param list<string> $values
+                 * @return list<int>
+                 */
+                function f(array $values, string $first): array {
+                    $ints = [];
+                    if (settype($first, "int")) {
+                        $ints[] = $first;
+                    }
+
+                    foreach ($values as $value) {
+                        settype($value, "int");
+                        $ints[] = $value;
+                    }
+
+                    return $ints;
+                }
+            ',
+        ];
+        yield 'settypeConvertsWhatIsKnownAboutTheValue' => [
+            'code' => '<?php
+                function f(string $value): void {
+                    if ($value === "5") {
+                        settype($value, "int");
+                        /** @psalm-check-type-exact $value = 5 */
+                    }
+                }
+            ',
+        ];
+        yield 'settypeLeavesTheVariableUsed' => [
+            'code' => '<?php
+                function f(): int {
+                    $value = file_get_contents("port");
+                    settype($value, "int");
+
+                    return $value;
                 }
             ',
         ];
@@ -737,6 +948,84 @@ final class CastTest extends TestCase
                 }',
             'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
                 . 'somefile.php:4:29 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'objectOrFalseCastToIntIsPossiblyInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(false|Failure $value): int {
+                    return (int) $value;
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:34 - Failure cannot be cast to int',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'objectOrIntCastToFloatIsPossiblyInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(int|Failure $value): float {
+                    return (float) $value;
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:36 - Failure cannot be cast to float',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'objectOrStringPassedToIntvalIsPossiblyInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(string|Failure $value): int {
+                    return intval($value);
+                }',
+            'error_message' => 'PossiblyInvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:35 - Failure cannot be cast to int',
+            'error_levels' => [],
+            'php_version' => '8.0',
+        ];
+        yield 'objectCastToIntIsInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(Failure $value): int {
+                    return (int) $value;
+                }',
+            'error_message' => 'InvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:34 - Failure cannot be cast to int',
+        ];
+        yield 'settypeOfAnObjectToIntIsInvalid' => [
+            'code' => '<?php
+                final class Failure {}
+
+                function f(Failure $value): int {
+                    settype($value, "int");
+
+                    return $value;
+                }',
+            'error_message' => 'InvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:5:29 - Failure cannot be cast to int',
+        ];
+        yield 'settypeOfAnArrayToStringIsInvalid' => [
+            'code' => '<?php
+                /** @param array<string> $value */
+                function f(array $value): string {
+                    settype($value, "string");
+
+                    return $value;
+                }',
+            'error_message' => 'InvalidCast - src' . DIRECTORY_SEPARATOR
+                . 'somefile.php:4:29 - array<array-key, string> cannot be cast to string',
+        ];
+        yield 'settypeToAnotherTypeThanTheReturnTypeIsInvalid' => [
+            'code' => '<?php
+                function f(string $value): int {
+                    settype($value, "array");
+
+                    return $value;
+                }',
+            'error_message' => 'InvalidReturnStatement',
         ];
         yield 'arrayInterpolatedWithAPrefixIsInvalid' => [
             'code' => '<?php

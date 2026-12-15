@@ -1034,6 +1034,20 @@ final class WhileTest extends TestCase
                         return $i;
                     }',
             ],
+            'whileListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        $l = [1, 2];
+                        while ($n-- > 0) {
+                            $l = array_merge($l, [3, 4]);
+                        }
+                        /** @psalm-check-type-exact $l = list{1, 2, ...<3|4>} */;
+                        if (count($l) > 8) {
+                            return $l[8];
+                        }
+                        return 0;
+                    }',
+            ],
             'whileTrueIntRangeShiftedInAnArrayOffsetIsWidened' => [
                 'code' => '<?php
                     function f(): int {
@@ -1102,6 +1116,64 @@ final class WhileTest extends TestCase
                             $a[] = $i;
                         }
                         return $a;
+                    }',
+            ],
+            'whileAppendingToACountedArrayForgetsItsCount' => [
+                'code' => '<?php
+                    /** @var array<int, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+
+                    while (rand(0, 1)) {
+                        $count_in_loop = count($a);
+                        $a[] = 3;
+                    }
+
+                    $count = count($a);
+                    $values = array_values($a);',
+                'assertions' => [
+                    '$count_in_loop===' => 'int<1, max>',
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+            ],
+            'whileAppendingToACountedArrayInAShapeForgetsItsCount' => [
+                'code' => '<?php
+                    /** @var array<int, int> */
+                    $a = $_GET["a"];
+                    assert(count($a) === 2);
+                    $shape = ["q" => $a];
+
+                    while (rand(0, 1)) {
+                        $shape["q"][] = 3;
+                    }
+
+                    $count = count($shape["q"]);
+                    $values = array_values($shape["q"]);',
+                'assertions' => [
+                    '$count===' => 'int<1, max>',
+                    '$values===' => 'non-empty-list<int>',
+                ],
+            ],
+            'whileReplacingAnArrayOfAMinimumSizeForgetsThatSize' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, int> $a
+                     * @param non-empty-array<int, int> $b
+                     */
+                    function f(array $a, array $b): void {
+                        if (count($a) >= 3) {
+                            while (rand(0, 1)) {
+                                if (count($a) >= 3) {
+                                    echo "still 3";
+                                }
+                                $a = $b;
+                            }
+
+                            if (count($a) >= 3) {
+                                echo "still 3";
+                            }
+                        }
                     }',
             ],
             'whileIntRangeAssignedToAnArrayOffsetOnEveryIterationIsNotWidened' => [
@@ -2118,7 +2190,29 @@ final class WhileTest extends TestCase
                     $b = $a->parent;',
                 'assertions' => [
                     '$a' => 'A',
-                    '$b' => 'A|B',
+                    '$b' => 'B',
+                ],
+            ],
+            'lastNodeOfAList' => [
+                'code' => '<?php
+                    final class Node {
+                        public ?Node $next = null;
+                    }
+
+                    function last(Node $node): Node {
+                        while ($node->next !== null) {
+                            $node = $node->next;
+                        }
+                        return $node;
+                    }
+
+                    $node = last(new Node());
+                    while ($node->next !== null) {
+                        $node = $node->next;
+                    }
+                    $next = $node->next;',
+                'assertions' => [
+                    '$next' => 'null',
                 ],
             ],
             'objectValueNullable' => [
@@ -2931,6 +3025,22 @@ final class WhileTest extends TestCase
                                 continue;
                             }
                             $z = 2;
+                        }
+
+                        return $z;
+                    }',
+            ],
+            'whileAlwaysEnteredVarAssignedBeforeTheContinueOfABodyEndingInAReturn' => [
+                'code' => '<?php
+                    function f(): int {
+                        $i = 0;
+                        while ($i < 3) {
+                            $i++;
+                            if (rand(0, 1)) {
+                                $z = 1;
+                                continue;
+                            }
+                            return 2;
                         }
 
                         return $z;

@@ -187,6 +187,12 @@ final class GenericTypeComparator
                     $atomic_comparison_result_type_params[$i] = $container_param;
                 }
 
+                $input_variable = $input_param->getSingleAtomic();
+
+                if ($atomic_comparison_result && $input_variable instanceof TTypeVariable && !$container_is_covariant) {
+                    $atomic_comparison_result->empty_construction_types[$input_variable->name] = $container_param;
+                }
+
                 continue;
             }
 
@@ -276,7 +282,12 @@ final class GenericTypeComparator
                 && !$input_param->hasTemplate()
             ) {
                 if ($input_param->containsAnyLiteral()) {
-                    if ($atomic_comparison_result_type_params !== null) {
+                    // the receiver may give a mutable object any value of the container's argument, so the object is
+                    // then known by that argument; a covariant argument or an immutable object keeps its literal
+                    if ($atomic_comparison_result_type_params !== null
+                        && !($container_type_params_covariant[$i] ?? false)
+                        && !self::isMutationFree($codebase, $input_type_part)
+                    ) {
                         $atomic_comparison_result_type_params[$i] = $container_param;
                     }
                 } else {
@@ -284,6 +295,10 @@ final class GenericTypeComparator
                         && !$contravariant
                         && !$container_param->had_template
                     ) {
+                        foreach ($param_comparison_result->type_variable_upper_bounds as [$_, $upper_bound]) {
+                            $upper_bound->from_invariant_argument = !$upper_bound->from_union_part;
+                        }
+
                         $lower_bounds_before = count($param_comparison_result->type_variable_lower_bounds);
 
                         // Make sure types are basically the same
@@ -306,7 +321,10 @@ final class GenericTypeComparator
                                 ->from_invariant_argument_mirror = true;
                         }
 
-                        if (!$reverse_contained || $param_comparison_result->type_coerced) {
+                        if (!$reverse_contained
+                            || $param_comparison_result->type_coerced
+                            || !self::fitsLimitsOfCall($codebase, $container_param, $input_param)
+                        ) {
                             if ($container_param->hasStaticObject()
                                 && $input_param->isStaticObject()
                             ) {
@@ -361,6 +379,16 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function isMutationFree(Codebase $codebase, Atomic $type): bool
+    {
+        return $type instanceof TNamedObject
+            && $codebase->classlike_storage_provider->has($type->value)
+            && $codebase->classlike_storage_provider->get($type->value)->isMutationFree();
     }
 
     /**
@@ -429,6 +457,31 @@ final class GenericTypeComparator
         }
 
         return false;
+    }
+
+    /**
+     * Whether the type variable of a call can be widened to what an invariant param requires: a `callable(R)` given a
+     * `fn(Dog $d)` limits `R` to `Dog`
+     */
+    private static function fitsLimitsOfCall(Codebase $codebase, Union $required_type, Union $input_param): bool
+    {
+        $variable = $input_param->isSingleAtomic() ? $input_param->getSingleAtomic() : null;
+
+        if (!$variable instanceof TTypeVariable || !$variable->bounds?->from_call) {
+            return true;
+        }
+
+        foreach ($variable->bounds->upper_bounds as $limit) {
+            // as for a declared type, `Box<1|2>` is accepted as a `Box<int>`
+            if ($limit->from_constructor_argument
+                && !$limit->type->containsAnyLiteral()
+                && !UnionTypeComparator::isContainedBy($codebase, $required_type, $limit->type)
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
