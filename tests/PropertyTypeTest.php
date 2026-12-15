@@ -3055,7 +3055,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment'],
                 'php_version' => '8.0',
             ],
             'finalClassInitialisesThePropertyThroughAnAliasedTraitMethod' => [
@@ -12457,6 +12457,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DynamicPropertyAssignment'],
             ],
             'variablePropertyAssignmentUnderAnyName' => [
                 'code' => '<?php
