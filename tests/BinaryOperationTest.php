@@ -319,6 +319,25 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testModuloOfAFloatByZeroStillReportsTheStrictOperandIssue(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(float $x, int $n): void {
+                    $a = $x % 0;
+                    $b = $n / -0.0;
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidOperand');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testPowOfDifferingNumericLiteralTypesInStrictMode(): void
     {
         Config::getInstance()->strict_binary_operands = true;
@@ -5421,6 +5440,54 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'NoValue',
                 'error_levels' => ['ImplicitFloatToIntCast'],
+            ],
+            'moduloOfAnIntOrStringByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int|string $u): void {
+                        $a = $u % 0;
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['PossiblyInvalidOperand'],
+                'php_version' => '8.0',
+            ],
+            'moduloOfANumericStringByZeroIsNever' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function f(string $s): void {
+                        $a = $s % 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionOfANumericStringByZeroIsNever' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function f(string $s): void {
+                        $a = $s / 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'compoundDivisionByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $n /= 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionByAZeroIntRangeIsNever' => [
+                'code' => '<?php
+                    /** @param int<0, 0> $z */
+                    function f(int $n, int $z): void {
+                        $a = $n / $z;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionByAUnionOfZerosIsNever' => [
+                'code' => '<?php
+                    function f(int $n, bool $b): void {
+                        $z = $b ? 0 : 0.0;
+                        $a = $n / $z;
+                    }',
+                'error_message' => 'NoValue',
             ],
             'moduloOfABigFloatLiteralByZeroIsNever' => [
                 'code' => '<?php
