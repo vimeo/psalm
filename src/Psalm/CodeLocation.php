@@ -239,7 +239,27 @@ class CodeLocation
         int $raw_file_end,
         array $state,
     ): self {
-        /** @var class-string<CodeLocation> $class */
+        /**
+         * @var array{
+         *     class?: class-string<CodeLocation>,
+         *     end_line_number?: int,
+         *     file_start?: int,
+         *     file_end?: int,
+         *     single_line?: bool,
+         *     preview_start?: int,
+         *     preview_end?: int,
+         *     selection_start?: int,
+         *     selection_end?: int,
+         *     column_from?: int,
+         *     column_to?: int,
+         *     snippet?: string,
+         *     text?: string,
+         *     docblock_start?: int,
+         *     docblock_line_number?: int,
+         *     regex_type?: int,
+         *     have_recalculated?: bool,
+         * } $state
+         */
         $class = $state['class'] ?? self::class;
         unset($state['class']);
 

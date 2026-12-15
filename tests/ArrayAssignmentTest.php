@@ -2376,10 +2376,16 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $s = \'xbc\'|array{0: \'x\'} */;
                     }
 
-                    /** @param string|array{} $s */
-                    function anyString($s): void {
+                    /** @param string|array<string, int> $s */
+                    function nonEmptyArray($s): void {
+                        $s[0] = 1;
+                        /** @psalm-check-type-exact $s = array{0: 1, ...<string, int>}|non-empty-string */;
+                    }
+
+                    /** @param \'abc\'|array{a: int} $s */
+                    function sealedShape($s): void {
                         $s[0] = "x";
-                        /** @psalm-check-type-exact $s = array{0: \'x\'}|non-empty-string */;
+                        /** @psalm-check-type-exact $s = \'xbc\'|array{0: \'x\', a: int} */;
                     }
 
                     /** @param array{k: \'abc\'|array{}} $a */
