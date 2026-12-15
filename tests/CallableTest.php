@@ -6660,6 +6660,22 @@ final class CallableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'callableParamTypedOnlyInTheDocblockAcceptsAStaticMethodStringDefault' => [
+                'code' => '<?php
+                    final class Text {
+                        public static function shout(string $text): string {
+                            return strtoupper($text);
+                        }
+                    }
+
+                    /** @param callable(string): string $format */
+                    function title(string $text, $format = "Text::shout"): string {
+                        return $format($text);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callableParamNamedLikeFunctionParamWithDefaultNestedOrAlias' => [
                 'code' => '<?php
                     /**
@@ -9572,6 +9588,46 @@ final class CallableTest extends TestCase
                         takesIntToString($c);
                     }',
                 'error_message' => 'MixedArgumentTypeCoercion',
+            ],
+            'docblockCallableParamWithADefaultNamingAMissingFunction' => [
+                'code' => '<?php
+                    /** @param callable(string): string $f */
+                    function a($f = \'no_such_function_xyz\'): string {
+                        return $f(\'x\');
+                    }',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:32 - Default value \'no_such_function_xyz\' for argument 1 of method a does not name',
+            ],
+            'docblockCallableParamWithADefaultNamingAMissingStaticMethod' => [
+                'code' => '<?php
+                    /** @param callable(string): string $f */
+                    function b($f = \'Nope::missing\'): string {
+                        return $f(\'x\');
+                    }',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:2:32 - Default value \'Nope::missing\' for argument 1 of method b does not name',
+            ],
+            'docblockCallableParamWithADefaultNamingAMissingMethodOfAnExistingClass' => [
+                'code' => '<?php
+                    final class Text {
+                        public static function shout(string $text): string {
+                            return strtoupper($text);
+                        }
+                    }
+
+                    /** @param callable(string): string $f */
+                    function c($f = \'Text::whisper\'): string {
+                        return $f(\'x\');
+                    }',
+                'error_message' => 'InvalidParamDefault - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:8:32 - Default value \'Text::whisper\' for argument 1 of method c does not name',
+            ],
+            'nativeNullableCallableParamWithADefaultOtherThanNullIsStillReported' => [
+                'code' => '<?php
+                    function title(string $text, ?callable $format = \'ucfirst\'): string {
+                        return $format ? $format($text) : $text;
+                    }',
+                'error_message' => 'can only be null',
             ],
             'nativeCallableParamWithADefaultOtherThanNullIsStillReported' => [
                 'code' => '<?php
