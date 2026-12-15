@@ -2111,6 +2111,10 @@ final class Context
      */
     public function getItemsForgottenIn(Context $branch_context, array $parent_remove_vars): array
     {
+        if ($branch_context->parent_remove_vars === $parent_remove_vars) {
+            return [];
+        }
+
         $forgotten = [];
 
         foreach ($this->vars_in_scope as $var_id => $_) {
