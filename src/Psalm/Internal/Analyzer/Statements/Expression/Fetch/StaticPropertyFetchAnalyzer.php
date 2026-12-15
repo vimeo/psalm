@@ -559,15 +559,21 @@ final class StaticPropertyFetchAnalyzer
         $stmt_class_type = $statements_analyzer->node_data->getType($stmt_class) ?? Type::getMixed();
 
         $stmt_type = null;
+        $other_atomic_types = [];
+        $has_class_part = false;
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $class_name_for_message = ExpressionIdentifier::getNameForMessage(
-            ExpressionIdentifier::getExtendedVarId($stmt_class, $statements_analyzer->getFQCLN(), $statements_analyzer),
-            $stmt_class,
+        self::checkNullClass(
+            $statements_analyzer,
+            $stmt,
+            $stmt_class_type,
+            ExpressionIdentifier::getExtendedVarId(
+                $stmt_class,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class),
         );
-
-        self::checkNullClass($statements_analyzer, $stmt, $stmt_class_type, $class_name_for_message);
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
             // a fetch on null is an error, reported above
@@ -634,36 +640,53 @@ final class StaticPropertyFetchAnalyzer
 
                 $fake_stmt_type = Type::getMixed();
             } else {
-                $fake_var_name = '__fake_var_' . (string) $stmt->getAttribute('startFilePos');
+                $other_atomic_types[] = $class_atomic_type;
 
-                $fake_var = new VirtualVariable(
-                    $fake_var_name,
-                    [
-                        ...$stmt_class->getAttributes(),
-                        ExpressionIdentifier::NAME_FOR_MESSAGE_ATTRIBUTE => $class_name_for_message,
-                    ],
-                );
-
-                $context->vars_in_scope['$' . $fake_var_name] = new Union([$class_atomic_type]);
-
-                $fake_instance_property = new VirtualPropertyFetch(
-                    $fake_var,
-                    $stmt->name,
-                    $stmt->getAttributes(),
-                );
-
-                InstancePropertyFetchAnalyzer::analyze(
-                    $statements_analyzer,
-                    $fake_instance_property,
-                    $context,
-                    false,
-                    true,
-                );
-
-                $fake_stmt_type = $statements_analyzer->node_data->getType($fake_instance_property) ?? Type::getMixed();
-
-                $context->remove('$' . $fake_var_name);
+                continue;
             }
+
+            $has_class_part = true;
+
+            $stmt_type = $stmt_type
+                ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
+                : $fake_stmt_type;
+        }
+
+        if ($other_atomic_types) {
+            // the types that name no class are fetched from together, so that an object among them, or next to
+            // them, makes an invalid one only possibly invalid
+            $fake_var_name = '__fake_var_' . (string) $stmt->getAttribute('startFilePos');
+
+            $fake_var = new VirtualVariable(
+                $fake_var_name,
+                $stmt_class->getAttributes(),
+            );
+
+            $context->vars_in_scope['$' . $fake_var_name] = new Union($other_atomic_types);
+
+            $fake_instance_property = new VirtualPropertyFetch(
+                $fake_var,
+                $stmt->name,
+                $stmt->getAttributes(),
+            );
+
+            InstancePropertyFetchAnalyzer::analyze(
+                $statements_analyzer,
+                $fake_instance_property,
+                $context,
+                false,
+                true,
+                $has_class_part,
+                ExpressionIdentifier::getExtendedVarId(
+                    $stmt_class,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class),
+            );
+
+            $fake_stmt_type = $statements_analyzer->node_data->getType($fake_instance_property) ?? Type::getMixed();
+
+            $context->remove('$' . $fake_var_name);
 
             $stmt_type = $stmt_type
                 ? Type::combineUnionTypes($stmt_type, $fake_stmt_type, $codebase)
