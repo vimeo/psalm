@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Psalm\Tests\TypeReconciliation;
 
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -41,6 +46,57 @@ final class ScopeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
 
         $this->addToAssertionCount(1);
+    }
+
+    /**
+     * @param list<string> $expected_issues
+     */
+    #[DataProvider('providerVarThisOfAClassThatDoesNotExist')]
+    public function testVarThisOfAClassThatDoesNotExist(string $type, string $statement, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Known {
+                    public function known(): void;
+                }
+
+                final class Page {
+                    public function render(): void {
+                        /** @var ' . $type . ' $this */
+                        ' . $statement . '
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            $expected_issues,
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, string, list<string>}>
+     * @psalm-pure
+     */
+    public static function providerVarThisOfAClassThatDoesNotExist(): iterable
+    {
+        $reported = ['UndefinedDocblockClass:8', 'UndefinedDocblockClass:9'];
+
+        yield 'methodCall' => ['UnknownTemplate', '$this->header();', $reported];
+        yield 'callOfAMethodNamedByAVariable' => ['UnknownTemplate', '$name = "header"; $this->$name();', $reported];
+        yield 'arrayAccess' => ['UnknownTemplate', '$this["header"] = 1;', $reported];
+        yield 'methodCallOnAUnion' => ['Known|UnknownTemplate', '$this->known();', $reported];
+        yield 'methodCallOnAnIntersection' => ['UnknownTemplate&Known', '$this->known();', $reported];
+        yield 'methodCallOnAKnownClass' => ['Known', '$this->known();', []];
     }
 
     /**
@@ -606,6 +662,95 @@ final class ScopeTest extends TestCase
                     }
                     PHP,
             ],
+            'psalmVarThisAccessesProtectedAndPrivateMembers' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $bar = 1;
+                        private int $secret = 2;
+
+                        protected function baz(): int {
+                            return 3;
+                        }
+                    }
+
+                    /** @var Foo $this */
+                    echo $this->bar + $this->secret + $this->baz();',
+            ],
+            'psalmVarThisOnAnAssignmentScopesTheCodeAfterIt' => [
+                'code' => '<?php
+                    class Foo {
+                        public string $bar = "bar";
+
+                        protected function getBar(): string {
+                            return $this->bar;
+                        }
+                    }
+
+                    /** @var Foo $this */
+                    $this->bar = "baz";
+                    echo $this->getBar();',
+            ],
+            'laterPsalmVarThisOutsideAClassReplacesTheScope' => [
+                'code' => '<?php
+                    final class Foo {
+                        protected int $a = 1;
+                    }
+
+                    final class Bar {
+                        protected int $b = 2;
+                    }
+
+                    /** @var Foo $this */
+                    echo $this->a;
+
+                    $f = function (): int {
+                        /** @var Bar $this */
+                        return $this->b;
+                    };
+
+                    /** @var Bar $this */
+                    echo $this->b;',
+            ],
+            'psalmVarThisInAClassKeepsTheScopeOfTheClass' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $a = 1;
+
+                        public function f(): int {
+                            /** @var static $this */
+                            return $this->a;
+                        }
+                    }',
+            ],
+            'psalmVarThisOnAReturnOfAClosure' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $bar = 1;
+                    }
+
+                    $returns = function (): int {
+                        /** @var Foo $this */
+                        return $this->bar;
+                    };',
+            ],
+            'psalmVarThisOnAForeachOfAClosure' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $bar = 1;
+
+                        /** @return list<int> */
+                        protected function items(): array {
+                            return [1];
+                        }
+                    }
+
+                    $loops = function (): void {
+                        /** @var Foo $this */
+                        foreach ($this->items() as $i) {
+                            echo $i + $this->bar;
+                        }
+                    };',
+            ],
             'globalStatementInOtherFunctionKeepsLocalType' => [
                 'code' => '<?php
                     function function1(): void {
@@ -661,6 +806,22 @@ final class ScopeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'psalmVarThisInAnotherClassDoesNotAccessItsProtectedMembers' => [
+                'code' => '<?php
+                    class Foo {
+                        protected function baz(): int {
+                            return 3;
+                        }
+                    }
+
+                    class Other {
+                        public function m(): void {
+                            /** @var Foo $this */
+                            echo $this->baz();
+                        }
+                    }',
+                'error_message' => 'InaccessibleMethod',
+            ],
             'variableAssignedInEveryBranchOfAnElseifChainMatchingEveryValueOfADocblockTypeIsPossiblyUndefined' => [
                 'code' => '<?php
                     /** @param \'a\'|\'b\' $s */
