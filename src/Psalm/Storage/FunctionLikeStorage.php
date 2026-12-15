@@ -198,7 +198,7 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     /**
      * Like $throw_templates, of the method this one implements or overrides without a docblock of its own: a call
-     * binds them, but the body is not checked against them
+     * binds them, and the body is checked against what they are bound to by the class
      *
      * @var array<string, non-empty-list<array{string, string}>>
      */
