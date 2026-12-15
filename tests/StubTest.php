@@ -15,8 +15,10 @@ use Psalm\Exception\ConfigException;
 use Psalm\Exception\InvalidClasslikeOverrideException;
 use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\CacheMode;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Storage\Capabilities;
@@ -31,6 +33,7 @@ use function explode;
 use function file_put_contents;
 use function getcwd;
 use function implode;
+use function mkdir;
 use function rename;
 use function reset;
 use function strlen;
@@ -38,6 +41,7 @@ use function strpos;
 use function substr;
 use function sys_get_temp_dir;
 use function tempnam;
+use function uniqid;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
@@ -511,6 +515,45 @@ final class StubTest extends DeferredAnalyzerTestCase
                 /** @param StubbedCollection<string> $collection */
                 function write(StubbedCollection $collection): void {
                     $collection[] = 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testStubbedMethodKeepsItsParamsOverTheMethodTagOfTheClass(): void
+    {
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage(
+            "Argument 1 of TaggedForeignKey::onDelete expects 'cascade'|'restrict', but 'cascad' provided",
+        );
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/method_tag_class.phpstub" />
+                        <file name="tests/fixtures/stubs/method_tag_class_override.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(TaggedForeignKey $key): void {
+                    $key->onDelete("cascad");
                 }',
         );
 
@@ -1689,13 +1732,29 @@ final class StubTest extends DeferredAnalyzerTestCase
             '7.0',
             '<?php
                 $a = new SomeClass;
-                $a->something("zzz");',
+                $a->something("zzz");
+
+                function classValue(VersionDependentClass $value): int {
+                    return $value->value();
+                }
+
+                function functionValue(): int {
+                    return versionDependentFunction();
+                }',
         ];
         yield '8.0' => [
             '8.0',
             '<?php
                 $a = new SomeClass;
-                $a->something();',
+                $a->something();
+
+                function classValue(VersionDependentClass $value): string {
+                    return $value->value();
+                }
+
+                function functionValue(): string {
+                    return versionDependentFunction();
+                }',
         ];
     }
 
@@ -1726,6 +1785,16 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->addFile($file_path, $code);
 
         $this->analyzeFile($file_path, new Context());
+
+        $codebase = $this->project_analyzer->getCodebase();
+        self::assertSame(
+            7_00_00,
+            $codebase->classlike_storage_provider->get('VersionDependentClass')->since_php_version_id,
+        );
+        self::assertSame(
+            7_00_00,
+            $codebase->functions->getAllStubbedFunctions()['versiondependentfunction']->since_php_version_id,
+        );
     }
 
     public function testPreloadedStubOfBuiltinClassKeepsUndeclaredMethods(): void
@@ -2154,6 +2223,74 @@ final class StubTest extends DeferredAnalyzerTestCase
             [],
             $this->project_analyzer->getCodebase()->file_storage_provider->get($stub_path)->scan_issues,
         );
+    }
+
+    /**
+     * @return iterable<string, array{string, ?string}>
+     * @psalm-pure
+     */
+    public static function providerStubIgnoringPartOfAReturnType(): iterable
+    {
+        yield 'false of the stubbed method' => ['echo strlen((new Storage())->read());', null];
+        yield 'null of the stubbed method' => ['echo strlen((new Storage())->find());', null];
+        yield 'false of another method' => ['echo strlen((new Storage())->readRaw());', 'PossiblyFalseArgument'];
+        yield 'null of another method' => ['echo strlen((new Storage())->findRaw());', 'PossiblyNullArgument'];
+        yield 'false of a function' => ['echo strlen(readFunction());', 'PossiblyFalseArgument'];
+        yield 'null of a param' => [
+            'function length(?string $s): int { return strlen($s); }',
+            'PossiblyNullArgument',
+        ];
+    }
+
+    /**
+     * The methods and functions declaring the same type share its instance when the stub is scanned
+     */
+    #[DataProvider('providerStubIgnoringPartOfAReturnType')]
+    public function testStubIgnoringPartOfAReturnType(string $code, ?string $error): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm errorLevel="1">
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/ignoring_return.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        // stubs only override classes declared outside the project directories
+        $file_path = (string) getcwd() . '/vendor/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace Foo;
+
+                class Storage {
+                    public function read(): string|false { return getenv("a"); }
+                    public function find(): ?string { return $_GET ? "a" : null; }
+                    public function readRaw(): string|false { return getenv("a"); }
+                    public function findRaw(): ?string { return $_GET ? "a" : null; }
+                }
+
+                function readFunction(): string|false { return getenv("a"); }
+
+                ' . $code,
+        );
+
+        if ($error !== null) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage($error);
+        }
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testStubFileWithPartialClassDefinitionWithMoreMethods(): void
@@ -3506,6 +3643,123 @@ final class StubTest extends DeferredAnalyzerTestCase
             self::getLibraryStubsDir() . DIRECTORY_SEPARATOR . 'library' . DIRECTORY_SEPARATOR . 'client.phpstub',
             $config->internal_stubs,
         );
+    }
+
+    public function testLibraryStubIndexIsReadFromTheParserCache(): void
+    {
+        $stub_path = self::writeLibraryStub('namespace LibraryStubCache; class Client {}');
+        // what the cache says the stub declares, which its code doesn't: only the cached index can load it
+        $parser_cache_provider = new class ($stub_path) extends ParserCacheProvider {
+            public function __construct(private readonly string $stub_path)
+            {
+                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+            }
+
+            /** @psalm-capabilities read-props */
+            #[Override]
+            public function loadLibraryStubIndex(string $dir, string $hash): ?array
+            {
+                return [$this->stub_path => [['App\Used'], []]];
+            }
+        };
+
+        $config = $this->analyzeWithLibraryStub(
+            dirname($stub_path, 2),
+            '<?php
+                namespace App;
+
+                final class Used {}',
+            $parser_cache_provider,
+        );
+
+        $this->assertContains($stub_path, $config->internal_stubs);
+    }
+
+    public function testLibraryStubIndexIsMadeAgainWhenAStubChanges(): void
+    {
+        $stub_path = self::writeLibraryStub('namespace LibraryStubCache; class Client {}');
+        $parser_cache_provider = new class () extends ParserCacheProvider {
+            /** @var list<string> */
+            public array $loaded_hashes = [];
+
+            /** @var array<string, array<string, array{list<string>, list<lowercase-string>}>> */
+            public array $saved = [];
+
+            public function __construct()
+            {
+                parent::__construct(Config::getInstance(), '', CacheMode::Memory);
+            }
+
+            /** @psalm-capabilities read-props|write-this-props|write-refs */
+            #[Override]
+            public function loadLibraryStubIndex(string $dir, string $hash): ?array
+            {
+                $this->loaded_hashes[] = $hash;
+
+                return null;
+            }
+
+            /** @psalm-capabilities read-props|write-this-props|write-refs */
+            #[Override]
+            public function saveLibraryStubIndex(string $dir, string $hash, array $index): void
+            {
+                $this->saved[$hash] = $index;
+            }
+        };
+
+        $code = '<?php
+            echo "safe";';
+        $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
+        file_put_contents($stub_path, '<?php namespace LibraryStubCache; class Client {} function get(): void {}');
+        $this->analyzeWithLibraryStub(dirname($stub_path, 2), $code, $parser_cache_provider);
+
+        $this->assertCount(2, $parser_cache_provider->loaded_hashes);
+        $this->assertSame(
+            [
+                [$stub_path => [['LibraryStubCache\Client'], []]],
+                [$stub_path => [['LibraryStubCache\Client'], ['librarystubcache\get']]],
+            ],
+            array_values($parser_cache_provider->saved),
+        );
+    }
+
+    /**
+     * Writes a library stub, with contents no other test has, in a new library stub directory
+     */
+    private static function writeLibraryStub(string $code): string
+    {
+        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-library-stubs-' . uniqid('', true)
+            . DIRECTORY_SEPARATOR . 'vendor';
+        mkdir($dir, 0777, true);
+        $stub_path = $dir . DIRECTORY_SEPARATOR . 'package.phpstub';
+        file_put_contents($stub_path, '<?php ' . $code);
+
+        return $stub_path;
+    }
+
+    private function analyzeWithLibraryStub(
+        string $library_stubs_dir,
+        string $code,
+        ParserCacheProvider $parser_cache_provider,
+    ): Config {
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__),
+            '<?xml version="1.0"?>
+            <psalm errorLevel="1">
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+        $config->library_stubs_dir = $library_stubs_dir;
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
+        $this->project_analyzer->getCodebase()->statements_provider->parser_cache_provider = $parser_cache_provider;
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src/somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        return $config;
     }
 
     /**

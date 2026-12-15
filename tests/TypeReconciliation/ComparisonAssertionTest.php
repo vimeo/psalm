@@ -1131,6 +1131,20 @@ final class ComparisonAssertionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
             ],
+            'countOfAnEmptyArrayIdenticalToANonEmptyOneIsTheCountOfThatOne' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = [];
+
+                        if ($errors === ["name", "email"]) {
+                            echo count($errors);
+                            /** @psalm-check-type-exact $errors = list{"name", "email"} */;
+                        }
+                        /** @psalm-check-type-exact $errors = array<never, never> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
             'recursiveCountOfAListSaysNothingOfItsItems' => [
                 'code' => '<?php
                     /** @param list<list<int>> $x */
@@ -1395,6 +1409,24 @@ final class ComparisonAssertionTest extends TestCase
                 'error_message' => 'UnevaluatedCode',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'getDebugTypeIdenticalToANamespacedReservedName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "App\\iterable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeIdenticalToAKeywordInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "Callable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'getDebugTypeIdenticalToAScalarNameInAnotherCase' => [
                 'code' => '<?php
