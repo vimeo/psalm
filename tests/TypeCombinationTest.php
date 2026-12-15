@@ -2490,6 +2490,48 @@ final class TypeCombinationTest extends TestCase
                     'array<int, int>',
                 ],
             ],
+            'classStringMapWithItsTemplateLastInAnIntersectionAndArrayReplaceItByItsBound' => [
+                'array<class-string<Foo>|int, Bar&Foo|int>',
+                [
+                    'class-string-map<T as Foo, Bar&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateLastInAnIntersectionAndArray' => [
+                'array<class-string|int, Bar|int>',
+                [
+                    'class-string-map<T, Bar&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateInsideAnIntersectionAndArray' => [
+                'array<class-string|int, Bar&Countable|int>',
+                [
+                    'class-string-map<T, Bar&T&Countable>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateIntersectedWithAShapeAndArray' => [
+                'array<class-string|int, int|object{a:int}>',
+                [
+                    'class-string-map<T, object{a: int}&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithItsTemplateInsideATypeItIsIntersectedWithAndArray' => [
+                'array<class-string<Foo>|int, Foo&Traversable<int, Foo>|int>',
+                [
+                    'class-string-map<T as Foo, T&Traversable<int, T>>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateInsideATypeItIsIntersectedWithAndArray' => [
+                'array<class-string|int, Traversable<int, object>|int>',
+                [
+                    'class-string-map<T, T&Traversable<int, T>>',
+                    'array<int, int>',
+                ],
+            ],
             'classStringMapsWithDifferentBoundsReplaceEachTemplateByItsBound' => [
                 'array<class-string<Bar>|class-string<Foo>, Bar|Foo>',
                 [
