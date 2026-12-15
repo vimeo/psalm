@@ -2291,13 +2291,13 @@ final class AssertionFinder
         FileSource $source,
     ): ?int {
         if ($conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->right->name->getFirst()) === 'null'
+            && $conditional->right->name->toLowerString() === 'null'
         ) {
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
         if ($conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->left->name->getFirst()) === 'null'
+            && $conditional->left->name->toLowerString() === 'null'
         ) {
             return self::ASSIGNMENT_TO_LEFT;
         }
@@ -2321,7 +2321,7 @@ final class AssertionFinder
             return false;
         }
 
-        $name = strtolower($expr->name->getFirst());
+        $name = $expr->name->toLowerString();
 
         return $value === null ? $name === 'true' || $name === 'false' : $name === ($value ? 'true' : 'false');
     }
@@ -3178,7 +3178,7 @@ final class AssertionFinder
     ): ?string {
         if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
             || !$expr->right instanceof PhpParser\Node\Expr\ConstFetch
-            || strtolower($expr->right->name->getFirst()) !== 'null'
+            || $expr->right->name->toLowerString() !== 'null'
         ) {
             return null;
         }
@@ -3242,7 +3242,7 @@ final class AssertionFinder
         $second_arg = $args[1]->value;
 
         return !$second_arg instanceof PhpParser\Node\Expr\ConstFetch
-            || strtolower($second_arg->name->getFirst()) !== 'true';
+            || $second_arg->name->toLowerString() !== 'true';
     }
 
     /**
@@ -4370,11 +4370,11 @@ final class AssertionFinder
             $third_arg = ($args[2] ?? null)?->value;
 
             if ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
-                if (!in_array(strtolower($third_arg->name->getFirst()), ['true', 'false'])) {
+                if (!in_array($third_arg->name->toLowerString(), ['true', 'false'])) {
                     return [];
                 }
 
-                $third_arg_value = strtolower($third_arg->name->getFirst());
+                $third_arg_value = $third_arg->name->toLowerString();
             } else {
                 $third_arg_value = $function_id === 'is_subclass_of' ? 'true' : 'false';
             }
@@ -4924,7 +4924,7 @@ final class AssertionFinder
                     $strict = false;
                 }
             } elseif ($strict_arg->value instanceof PhpParser\Node\Expr\ConstFetch) {
-                $const_name = strtolower($strict_arg->value->name->getFirst());
+                $const_name = $strict_arg->value->name->toLowerString();
                 if ($const_name === 'true') {
                     $strict = true;
                 } elseif ($const_name === 'false') {

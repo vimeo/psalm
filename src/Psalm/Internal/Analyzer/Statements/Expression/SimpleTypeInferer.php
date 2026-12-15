@@ -305,7 +305,7 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $name = $stmt->name->getFirst();
+            $name = $stmt->name->toString();
             $name_lowercase = strtolower($name);
             if ($name_lowercase === 'false') {
                 return Type::getFalse();
