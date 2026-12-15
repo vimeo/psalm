@@ -10,11 +10,9 @@ use Psalm\Storage\NamedArguments;
 use function array_filter;
 use function array_map;
 use function array_values;
-use function assert;
 use function count;
 use function explode;
 use function implode;
-use function is_string;
 use function ltrim;
 use function min;
 use function preg_match;
@@ -244,11 +242,9 @@ final class DocblockParser
         if (isset($parsed_docblock->tags['psalm-internal'])) {
             $psalm_internal = array_map("trim", $parsed_docblock->tags['psalm-internal']);
 
-            if (count($psalm_internal) !== count(array_filter($psalm_internal))) {
+            if ($psalm_internal !== array_filter($psalm_internal)) {
                 throw new DocblockParseException('psalm-internal annotation used without specifying namespace');
             }
-            // assert($psalm_internal === array_filter($psalm_internal)); // TODO get this to work
-            assert(self::assertArrayOfNonEmptyString($psalm_internal));
 
             return array_values($psalm_internal);
         }
@@ -279,20 +275,5 @@ final class DocblockParser
         }
 
         return $named_arguments;
-    }
-
-    /**
-     * @psalm-assert-if-true array<array-key, non-empty-string> $arr
-     * @psalm-pure
-     */
-    private static function assertArrayOfNonEmptyString(array $arr): bool
-    {
-        foreach ($arr as $val) {
-            if (!is_string($val) || $val === "") {
-                return false;
-            }
-        }
-
-        return true;
     }
 }
