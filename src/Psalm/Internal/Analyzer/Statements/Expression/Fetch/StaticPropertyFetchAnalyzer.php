@@ -485,10 +485,10 @@ final class StaticPropertyFetchAnalyzer
         string $prop_name,
     ): void {
         $codebase = $statements_analyzer->getCodebase();
-        $first_part_lc = strtolower($class_name->toString());
+        $class_name_lc = strtolower($class_name->toString());
 
-        if ($first_part_lc !== 'parent'
-            && $first_part_lc !== 'static'
+        if ($class_name_lc !== 'parent'
+            && $class_name_lc !== 'static'
             && $codebase->classlikes->handleClassLikeReferenceInMigration(
                 $codebase,
                 $statements_analyzer,
@@ -496,7 +496,7 @@ final class StaticPropertyFetchAnalyzer
                 $fq_class_name,
                 $context,
                 false,
-                $first_part_lc === 'self',
+                $class_name_lc === 'self',
             )
         ) {
             return;

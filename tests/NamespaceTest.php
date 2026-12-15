@@ -148,6 +148,13 @@ final class NamespaceTest extends TestCase
                                     . Static\\Page::$count;
                             }
 
+                            public function classConstant(): void
+                            {
+                                $name = Static\\Page::class;
+                                /** @psalm-check-type-exact $name = \\App\\Static\\Page::class */;
+                                echo $name;
+                            }
+
                             public function typed(Static\\Page $page, Parent\\Guardian $guardian): Self\\Portrait
                             {
                                 echo $page->render(), $guardian->name();
@@ -163,6 +170,51 @@ final class NamespaceTest extends TestCase
 
                                 return $this;
                             }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'unionOfQualifiedNamesStartingWithAClassKeywordHasNoDuplicate' => [
+                'code' => '<?php
+                    namespace App\\Static {
+                        final class Page {}
+                        final class Other {}
+                    }
+
+                    namespace App {
+                        function f(Static\\Page|Static\\Other $x): void {
+                            echo $x::class;
+                        }
+
+                        final class Holder {
+                            public Static\\Page|Static\\Other|null $held = null;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'qualifiedConstantNamedLikeALiteralIsNotTheLiteral' => [
+                'code' => '<?php
+                    namespace App\\Null {
+                        const VALUE = 1;
+                    }
+
+                    namespace App {
+                        function assertedAgainst(?int $x): void {
+                            if ($x === Null\\VALUE) {
+                                /** @psalm-check-type-exact $x = 1 */;
+                            }
+                            if (Null\\VALUE === $x) {
+                                /** @psalm-check-type-exact $x = 1 */;
+                            }
+                        }
+
+                        function defaultValue(int $p = Null\\VALUE): void {
+                            /** @psalm-check-type-exact $p = int */;
+                            echo $p;
                         }
                     }',
                 'assertions' => [],
@@ -348,6 +400,17 @@ final class NamespaceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'instanceofAQualifiedNameStartingWithAClassKeywordIsAnUndefinedClass' => [
+                'code' => '<?php
+                    namespace App {
+                        function f(object $x): void {
+                            if ($x instanceof Static\\Missing) {
+                                echo 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'UndefinedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:47 - Class, interface or enum named App\\Static\\Missing does not exist',
+            ],
             'callNamespacedFunctionFromEmptyNamespace' => [
                 'code' => '<?php
                     namespace A {
