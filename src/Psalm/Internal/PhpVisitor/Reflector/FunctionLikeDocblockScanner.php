@@ -1314,6 +1314,18 @@ final class FunctionLikeDocblockScanner
                     $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type);
                 }
 
+                // a part the native type has too is declared by the signature, not only by the docblock
+                if ($storage_param->type && !$storage_param->type->hasMixed()) {
+                    $native_atomic_types = $storage_param->type->getAtomicTypes();
+
+                    foreach ($new_param_type->getAtomicTypes() as $key => $type) {
+                        if (isset($native_atomic_types[$key])) {
+                            /** @psalm-suppress InaccessibleProperty We just created this type */
+                            $type->from_docblock = false;
+                        }
+                    }
+                }
+
                 $storage_param->type = $new_param_type;
                 $storage_param->type_location = $docblock_type_location;
                 continue;
