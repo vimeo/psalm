@@ -713,6 +713,16 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
+            'isScalarOnNullCoalesceWithStringableIsNotRedundant' => [
+                'code' => '<?php
+                    function f(?string $x, Stringable|int $d): void {
+                        if (is_scalar($x ?? $d)) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedTypeCheckOnAUnionWithATemplateKeepsTheTemplate' => [
                 'code' => '<?php
                     /**
