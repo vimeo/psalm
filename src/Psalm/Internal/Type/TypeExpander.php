@@ -267,6 +267,11 @@ final class TypeExpander
                 continue;
             }
 
+            // T[K] is one of the values of T
+            if ($atomic instanceof TTemplateIndexedAccess) {
+                $atomic = $atomic->getValueOf() ?? $atomic;
+            }
+
             if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
                 continue;
             }
@@ -861,6 +866,7 @@ final class TypeExpander
                 ),
                 $return_type->defining_class,
                 $return_type->from_docblock,
+                $return_type->as,
             )];
         }
 
@@ -1390,8 +1396,7 @@ final class TypeExpander
             && !$return_type->is_static_resolved
             && $return_type::class === TNamedObject::class
             && $static_class_type instanceof TNamedObject
-            && (strtolower($static_class_type->value) === strtolower($return_type->value)
-                || $codebase->classExtends($static_class_type->value, $return_type->value))
+            && self::isOrExtends($codebase, $static_class_type->value, $return_type->value)
         ) {
             // The called class already includes the declaring class's constraints.
             $return_type = $static_class_type->setIntersectionTypes(
@@ -1489,6 +1494,18 @@ final class TypeExpander
     }
 
     /**
+     * Whether $class_name is $possible_parent or extends or implements it, as an interface extending it does
+     *
+     * @psalm-pure
+     */
+    public static function isOrExtends(Codebase $codebase, string $class_name, string $possible_parent): bool
+    {
+        return strtolower($class_name) === strtolower($possible_parent)
+            || $codebase->classExtendsOrImplements($class_name, $possible_parent)
+            || $codebase->interfaceExtends($class_name, $possible_parent);
+    }
+
+    /**
      * Whether every class the template may be is $class_name or extends or implements it
      */
     private static function templateExtends(Codebase $codebase, TTemplateParam $template, string $class_name): bool
@@ -1498,7 +1515,7 @@ final class TypeExpander
                 || ($bound::class !== TNamedObject::class && !$bound instanceof TGenericObject)
                 || (strtolower($bound->value) !== strtolower($class_name)
                     && (!$codebase->classOrInterfaceExists($bound->value)
-                        || !$codebase->classExtendsOrImplements($bound->value, $class_name)))
+                        || !self::isOrExtends($codebase, $bound->value, $class_name)))
             ) {
                 return false;
             }
