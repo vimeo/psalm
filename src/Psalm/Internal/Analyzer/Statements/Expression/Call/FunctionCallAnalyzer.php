@@ -256,9 +256,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($original_function_id === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
+                $list = $args[1]->value;
+
+                // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
+                // variable would be turned into mixed and its by-reference parameter would get no variable
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    [new VirtualArg($args[1]->value, false, true)],
+                    $list instanceof PhpParser\Node\Expr\Array_
+                        && array_all(
+                            $list->items,
+                            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                                && $item->key === null,
+                        )
+                        && array_any(
+                            $list->items,
+                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                        )
+                        ? array_map(
+                            static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
+                                $item->value,
+                                false,
+                                false,
+                                $item->getAttributes(),
+                            ),
+                            $list->items,
+                        )
+                        : [new VirtualArg($list, false, true)],
                     $stmt->getAttributes(),
                 );
             }
@@ -403,22 +426,25 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
-            // the `__invoke()` call of an invoked object counted the arguments already
-            $analyzer = $codebase->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+            // the `__invoke()` call of an invoked object analysed the arguments, and no other callee needs them
+            if (!$function_call_info->arguments_counted || $function_call_info->function_params !== null) {
+                // one of several callees: the arguments are analysed again, but counted once
+                $analyzer = $codebase->analyzer;
+                $file_path = $statements_analyzer->getFilePath();
+                $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_params,
-                $function_call_info->function_id,
-                $context,
-                $template_result,
-            );
+                ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_params,
+                    $function_call_info->function_id,
+                    $context,
+                    $template_result,
+                );
 
-            if ($function_call_info->arguments_counted) {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                if ($function_call_info->arguments_counted) {
+                    $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                }
             }
         }
 
@@ -2046,7 +2072,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    private static function getFuncNumArgs(array $args, array $params): ?int
+    public static function getFuncNumArgs(array $args, array $params): ?int
     {
         $count = 0;
 
@@ -2632,9 +2658,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
-                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
-                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
-                        || $var_type_part->callable !== null;
+                    $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,

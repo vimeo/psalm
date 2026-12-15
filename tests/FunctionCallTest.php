@@ -28,7 +28,192 @@ final class FunctionCallTest extends TestCase
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
+        $month_names = "'April'|'August'|'December'|'February'|'January'|'July'|'June'|'March'|'May'|'November'"
+            . "|'October'|'September'";
+
         return [
+            'filterInputDefaultIsNotUsedForAValueOfTheWrongShape' => [
+                'code' => '<?php
+                    $page = filter_input(INPUT_GET, "page", FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $both_shapes = filter_input(
+                        INPUT_GET,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_REQUIRE_SCALAR],
+                    );
+                    $server = filter_input(
+                        INPUT_SERVER,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $server_or_null = filter_input(
+                        INPUT_SERVER,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_NULL_ON_FAILURE],
+                    );',
+                'assertions' => [
+                    '$page===' => 'false|int',
+                    '$both_shapes===' => '1|false',
+                    '$server===' => '1|false',
+                    '$server_or_null===' => '1|null',
+                ],
+                'ignored_issues' => ['RedundantFlag'],
+                'php_version' => '8.0',
+            ],
+            'filterInputNullOnFailureWithADefaultIsUsedForAValueOfTheWrongShape' => [
+                'code' => '<?php
+                    $page = filter_input(
+                        INPUT_GET,
+                        "page",
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_NULL_ON_FAILURE],
+                    );',
+                'assertions' => [
+                    '$page===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarDefaultIsNotUsedForAValueOfTheWrongShape' => [
+                'code' => '<?php
+                    /** @return array<string> */
+                    function getArray(): array { return ["2"]; }
+                    function getString(): string { return "2"; }
+                    function getNullable(): ?string { return null; }
+                    function getMixed(): mixed { return 2; }
+                    /** @return string|array<string> */
+                    function getEither() { return "2"; }
+
+                    $from_array = filter_var(getArray(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_string = filter_var(getString(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_nullable = filter_var(getNullable(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_mixed = filter_var(getMixed(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $from_either = filter_var(getEither(), FILTER_VALIDATE_INT, ["options" => ["default" => 1]]);
+                    $null_on_failure = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_BOOL,
+                        ["options" => ["default" => true], "flags" => FILTER_NULL_ON_FAILURE],
+                    );
+                    $required_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_nullable = filter_var(
+                        getNullable(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_either = filter_var(
+                        getEither(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_scalar_from_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_SCALAR],
+                    );
+                    $forced_array = filter_var(
+                        getEither(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $required_array_from_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_array_without_default = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_INT,
+                        FILTER_REQUIRE_ARRAY,
+                    );
+                    $required_array_from_either_null_on_failure = filter_var(
+                        getEither(),
+                        FILTER_VALIDATE_INT,
+                        ["options" => ["default" => 1], "flags" => FILTER_REQUIRE_ARRAY | FILTER_NULL_ON_FAILURE],
+                    );',
+                'assertions' => [
+                    '$from_array===' => 'false',
+                    '$from_string===' => 'int',
+                    '$from_nullable===' => 'int',
+                    '$from_mixed===' => 'false|int',
+                    '$from_either===' => 'false|int',
+                    '$null_on_failure===' => 'null',
+                    '$required_array_from_string===' => 'false',
+                    '$required_array_from_nullable===' => 'false',
+                    '$required_array_from_either===' => 'array<array-key, int>|false',
+                    '$required_scalar_from_array===' => 'false',
+                    '$forced_array===' => 'array<array-key, int>',
+                    '$required_array_from_array===' => 'array<array-key, int>',
+                    '$required_array_from_array_without_default===' => 'array<array-key, false|int>',
+                    '$required_array_from_either_null_on_failure===' => 'array<array-key, int>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarRegexpAppliesTheArrayFlags' => [
+                'code' => '<?php
+                    /** @return array<string> */
+                    function getArray(): array { return ["ab", "b"]; }
+                    /** @return array{x: string, y: int} */
+                    function getShape(): array { return ["x" => "ab", "y" => 1]; }
+                    function getString(): string { return "ab"; }
+                    /** @return array<string, array<string>> */
+                    function getNested(): array { return ["k" => ["ab", "b"]]; }
+
+                    $required_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_shape = filter_var(
+                        getShape(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $required_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $forced_array = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $forced_array_from_string = filter_var(
+                        getString(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
+                    );
+                    $nested = filter_var(
+                        getNested(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $non_literal_regexp = filter_var(
+                        getArray(),
+                        FILTER_VALIDATE_REGEXP,
+                        ["options" => ["regexp" => getString()], "flags" => FILTER_REQUIRE_ARRAY],
+                    );
+                    $without_flags = filter_var(getArray(), FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => "/^a/"]]);',
+                'assertions' => [
+                    '$required_array===' => 'array<array-key, false|string>',
+                    '$required_array_from_shape===' => 'array{x: false|string, y: false|string}',
+                    '$required_array_from_string===' => 'false',
+                    '$forced_array===' => 'array<array-key, false|string>',
+                    '$forced_array_from_string===' => 'list{false|string}',
+                    '$nested===' => 'array<string, array<array-key, false|string>|false>',
+                    '$non_literal_regexp===' => 'array<array-key, false|string>',
+                    '$without_flags===' => 'false',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'filterVarOfAnArrayKeyATemplateOrAStringableObject' => [
                 'code' => '<?php
                     /** @param array<array-key, string> $hosts */
@@ -113,7 +298,7 @@ final class FunctionCallTest extends TestCase
                     /** @param array{a?: array-key, b: array-key} $arr */
                     function shaped(array $arr): void {
                         $r = filter_var($arr, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
-                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int}|false */;
+                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int} */;
                     }
 
                     /** @param list<array-key> $keys */
@@ -199,65 +384,6 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['ClassMustBeFinal'],
                 'php_version' => '8.1',
-            ],
-            'filterVarRegexpAppliesTheArrayFlags' => [
-                'code' => '<?php
-                    /** @return array<string> */
-                    function getArray(): array { return ["ab", "b"]; }
-                    /** @return array{x: string, y: int} */
-                    function getShape(): array { return ["x" => "ab", "y" => 1]; }
-                    function getString(): string { return "ab"; }
-                    /** @return array<string, array<string>> */
-                    function getNested(): array { return ["k" => ["ab", "b"]]; }
-
-                    $required_array = filter_var(
-                        getArray(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
-                    );
-                    $required_array_from_shape = filter_var(
-                        getShape(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
-                    );
-                    $required_array_from_string = filter_var(
-                        getString(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
-                    );
-                    $forced_array = filter_var(
-                        getArray(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
-                    );
-                    $forced_array_from_string = filter_var(
-                        getString(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_FORCE_ARRAY],
-                    );
-                    $nested = filter_var(
-                        getNested(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => "/^a/"], "flags" => FILTER_REQUIRE_ARRAY],
-                    );
-                    $non_literal_regexp = filter_var(
-                        getArray(),
-                        FILTER_VALIDATE_REGEXP,
-                        ["options" => ["regexp" => getString()], "flags" => FILTER_REQUIRE_ARRAY],
-                    );
-                    $without_flags = filter_var(getArray(), FILTER_VALIDATE_REGEXP, ["options" => ["regexp" => "/^a/"]]);',
-                'assertions' => [
-                    '$required_array===' => 'array<array-key, false|string>|false',
-                    '$required_array_from_shape===' => 'array{x: false|string, y: false|string}|false',
-                    '$required_array_from_string===' => 'false',
-                    '$forced_array===' => 'array<array-key, false|string>',
-                    '$forced_array_from_string===' => 'list{false|string}',
-                    '$nested===' => 'array<string, array<array-key, false|string>|false>|false',
-                    '$non_literal_regexp===' => 'array<array-key, false|string>|false',
-                    '$without_flags===' => 'false',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'hashOptionsTakeASeedOrASecret' => [
                 'code' => '<?php
@@ -1293,7 +1419,7 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $special = string */
                         /** @psalm-check-type-exact $email = string */
                         /** @psalm-check-type-exact $number = ''|numeric-string */
-                        /** @psalm-check-type-exact $elements = array<array-key, string>|false */
+                        /** @psalm-check-type-exact $elements = array<array-key, string> */
                     }
                     PHP,
             ],
@@ -1819,10 +1945,10 @@ final class FunctionCallTest extends TestCase
                     '$floatLiteralUnknown===' => 'false|float',
                     '$anyFloat===' => 'false|float',
                     '$anyFloatWithDot===' => 'float',
-                    '$shape===' => 'array{a: float(1.5)}|false',
-                    '$filteredList===' => 'false|list<float(1.5)|float(2.5)>',
-                    '$filteredMap===' => 'array<string, float(1.5)>|false',
-                    '$filteredUnsealedList===' => 'false|list{float(1.5), ...<float(2.5)>}',
+                    '$shape===' => 'array{a: float(1.5)}',
+                    '$filteredList===' => 'list<float(1.5)|float(2.5)>',
+                    '$filteredMap===' => 'array<string, float(1.5)>',
+                    '$filteredUnsealedList===' => 'list{float(1.5), ...<float(2.5)>}',
                     '$unknownRange===' => 'false|float',
                     '$fromInput===' => 'false|float|null',
                 ],
@@ -4193,6 +4319,27 @@ final class FunctionCallTest extends TestCase
                     '$c' => 'array{fragment?: string, host?: string, pass?: string, path?: string, port?: int, query?: string, scheme?: string, user?: string}|false',
                 ],
             ],
+            'parseUrlComponentNotKnownMayBeFalseOrAllOfThem' => [
+                'code' => '<?php
+                    /** @param int<0, 7> $component */
+                    function part(string $url, int $component): string|int|null {
+                        $value = parse_url($url, $component);
+                        if ($value === false) {
+                            throw new InvalidArgumentException("Malformed URL: $url");
+                        }
+                        return $value;
+                    }
+
+                    function f(string $url, bool $port, int $component): void {
+                        $host_or_port = parse_url($url, $port ? PHP_URL_PORT : PHP_URL_HOST);
+                        /** @psalm-check-type-exact $host_or_port = false|int|null|string */;
+                        $any = parse_url($url, $component);
+                        /** @psalm-check-type-exact $any = array{fragment?: string, host?: string, pass?: string, path?: string, port?: int, query?: string, scheme?: string, user?: string}|false|int|null|string */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'curlGetinfoOption' => [
                 'code' => '<?php
                     function status(CurlHandle $handle): int
@@ -4448,6 +4595,205 @@ final class FunctionCallTest extends TestCase
 
                         return array();
                     }',
+            ],
+            'filterVarArrayGivesTheShapeOfTheDefinition' => [
+                'code' => '<?php
+                    /** @return array{id: int|false|null, email: string|false|null} */
+                    function readForm(array $data): array
+                    {
+                        return filter_var_array($data, [
+                            "id" => FILTER_VALIDATE_INT,
+                            "email" => FILTER_VALIDATE_EMAIL,
+                        ]);
+                    }
+
+                    function id(array $data): int
+                    {
+                        $values = filter_var_array($data, ["id" => FILTER_VALIDATE_INT]);
+                        $id = $values["id"] ?? 0;
+
+                        return $id === false ? 0 : $id;
+                    }
+
+                    /** @var array $data */
+                    $data = [];
+                    $required = filter_var_array($data, ["id" => FILTER_VALIDATE_INT]);
+                    $optional = filter_var_array($data, ["id" => FILTER_VALIDATE_INT], false);
+                    $named = filter_var_array(add_empty: false, options: ["id" => FILTER_VALIDATE_INT], array: $data);
+                    $unknown_add_empty = filter_var_array($data, ["id" => FILTER_VALIDATE_INT], rand(0, 1) === 1);',
+                'assertions' => [
+                    '$required===' => 'array{id: false|int|null}',
+                    '$optional===' => 'array{id?: false|int}',
+                    '$named===' => 'array{id?: false|int}',
+                    '$unknown_add_empty===' => 'array{id?: false|int|null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarArrayUsesTheTypesOfTheValues' => [
+                'code' => '<?php
+                    /** @var array{id: string, page?: string, ids: list<string>} $data */
+                    $data = [];
+                    $definition = [
+                        "id" => FILTER_VALIDATE_INT,
+                        "page" => FILTER_VALIDATE_INT,
+                        "ids" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                        "other" => FILTER_VALIDATE_INT,
+                    ];
+                    $with_empty = filter_var_array($data, $definition);
+                    $without_empty = filter_var_array($data, $definition, false);
+                    $nothing = filter_var_array(["a" => "1"], ["b" => FILTER_VALIDATE_INT], false);
+                    $no_filter = filter_var_array(["a" => "1"], []);
+
+                    /** @var array<string, string> $strings */
+                    $strings = [];
+                    $sanitized = filter_var_array($strings, ["a" => FILTER_DEFAULT]);',
+                'assertions' => [
+                    '$with_empty===' => 'array{id: false|int, ids: list<false|int>, other: null, page: false|int|null}',
+                    '$without_empty===' => 'array{id: false|int, ids: list<false|int>, page?: false|int}',
+                    '$nothing===' => 'array<never, never>',
+                    '$no_filter===' => 'array<never, never>',
+                    '$sanitized===' => 'array{a: null|string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarArrayUsesTheFlagsAndOptions' => [
+                'code' => '<?php
+                    /** @var array{a: string} $data */
+                    $data = ["a" => ""];
+                    /** @var array $unknown */
+                    $unknown = [];
+                    $null = filter_var_array($data, ["a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_NULL_ON_FAILURE]]);
+                    $default = filter_var_array($data, ["a" => ["filter" => FILTER_VALIDATE_INT, "options" => ["default" => 3, "min_range" => 1]]]);
+                    $forced = filter_var_array($data, ["a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_FORCE_ARRAY]]);
+                    $default_filter = filter_var_array($data, ["a" => ["flags" => FILTER_FLAG_STRIP_LOW]]);
+                    // a missing value is null, whatever the flags and the default
+                    $missing = filter_var_array($unknown, ["a" => [
+                        "filter" => FILTER_VALIDATE_INT,
+                        "flags" => FILTER_FORCE_ARRAY,
+                        "options" => ["default" => 3],
+                    ]]);',
+                'assertions' => [
+                    '$null===' => 'array{a: int|null}',
+                    '$default===' => 'array{a: int<1, max>}',
+                    '$forced===' => 'array{a: list{false|int}}',
+                    '$default_filter===' => 'array{a: string}',
+                    '$missing===' => 'array{a: array<array-key, mixed>|null}',
+                ],
+            ],
+            'filterVarArrayIsMixedForAFilterThatIsNotKnown' => [
+                'code' => '<?php
+                    /**
+                     * @param array{a: string} $data
+                     * @param array{filter: int, flags?: int} $open
+                     * @param array{filter: 257, flags?: 33554432} $optional
+                     * @return list<mixed>
+                     */
+                    function filtered(array $data, int $filter, mixed $any, array $open, array $optional, array $array): array {
+                        return [
+                            filter_var_array($data, ["a" => $filter]),
+                            filter_var_array($data, ["a" => $any]),
+                            filter_var_array($data, ["a" => $open]),
+                            filter_var_array($data, ["a" => $optional]),
+                            filter_var_array($data, ["a" => $array]),
+                            filter_var_array($data, ["a" => ["filter" => FILTER_VALIDATE_INT, "flags" => $any]]),
+                            filter_var_array($data, ["a" => ["filter" => FILTER_VALIDATE_INT, "options" => $any]]),
+                            filter_var_array($data, ["a" => ["filter" => FILTER_CALLBACK, "options" => "strrev"]]),
+                            filter_var_array($data, ["a" => 99999]),
+                        ];
+                    }
+
+                    /** @var array{a: string} $data */
+                    $data = ["a" => ""];
+                    /** @var int $filter */
+                    $filter = 257;
+                    /** @var array{filter: 257, flags?: 33554432} $optional */
+                    $optional = ["filter" => 257];
+                    $int = filter_var_array($data, ["a" => $filter, "b" => FILTER_VALIDATE_INT]);
+                    $optional_flags = filter_var_array($data, ["a" => $optional]);
+                    $callback = filter_var_array($data, ["a" => ["filter" => FILTER_CALLBACK, "options" => "strrev"]]);
+                    $invalid = filter_var_array($data, ["a" => 99999]);',
+                'assertions' => [
+                    '$int===' => 'array{a: mixed, b: null}',
+                    '$optional_flags===' => 'array{a: mixed}',
+                    '$callback===' => 'array{a: mixed}',
+                    '$invalid===' => 'array{a: mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarArrayIsGenericForADefinitionThatIsNotKnown' => [
+                'code' => '<?php
+                    /** @var array<string, int> $definition */
+                    $definition = [];
+                    /** @var array{a: 257, ...<string, int>} $open */
+                    $open = ["a" => 257];
+                    /** @var array{a: 257, b?: 257} $optional */
+                    $optional = ["a" => 257];
+                    $all = filter_var_array(["a" => "1"]);
+                    $same = filter_var_array(["a" => "1"], FILTER_VALIDATE_INT);
+                    $unknown = filter_var_array(["a" => "1"], $definition);
+                    $unsealed = filter_var_array(["a" => "1"], $open);
+                    /** @var list<mixed> $args */
+                    $args = [];
+                    $unpacked = filter_var_array(["a" => "1"], ...$args);
+                    $optional_key = filter_var_array(["a" => "1", "b" => "2"], $optional);',
+                'assertions' => [
+                    '$all===' => 'array<array-key, mixed>|false|null',
+                    '$same===' => 'array<array-key, mixed>|false|null',
+                    '$unknown===' => 'array<array-key, mixed>|false|null',
+                    '$unsealed===' => 'array<array-key, mixed>|false|null',
+                    '$unpacked===' => 'array<array-key, mixed>|false|null',
+                    '$optional_key===' => 'array{a: 1, b?: 2}',
+                ],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'filterVarArrayThrowsOnFailure' => [
+                'code' => '<?php
+                    /** @var array{a: string, b?: string} $data */
+                    $data = ["a" => ""];
+                    $filter = ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_THROW_ON_FAILURE];
+                    $values = filter_var_array($data, ["a" => $filter, "b" => $filter]);
+
+                    /** @var array{b?: "x"} $invalid */
+                    $invalid = [];
+                    $missing = filter_var_array($invalid, ["b" => $filter]);
+
+                    /** @return never */
+                    function fails(): void {
+                        filter_var_array(["a" => "x"], ["a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_THROW_ON_FAILURE]]);
+                    }',
+                'assertions' => [
+                    '$values===' => 'array{a: int, b: int|null}',
+                    '$missing===' => 'array{b: null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'filterInputArrayGivesTheShapeOfTheDefinition' => [
+                'code' => '<?php
+                    function page(): int
+                    {
+                        $input = filter_input_array(INPUT_GET, ["page" => FILTER_VALIDATE_INT]);
+
+                        return is_array($input) && is_int($input["page"]) ? $input["page"] : 1;
+                    }
+
+                    /** @var 0|1 $type */
+                    $type = INPUT_GET;
+                    $get = filter_input_array(INPUT_GET, ["id" => FILTER_VALIDATE_INT, "name" => FILTER_DEFAULT]);
+                    $optional = filter_input_array(INPUT_POST, ["id" => FILTER_VALIDATE_INT], false);
+                    $server = filter_input_array(INPUT_SERVER, ["REQUEST_TIME" => FILTER_VALIDATE_INT]);
+                    $any = filter_input_array($type, ["id" => FILTER_VALIDATE_INT]);
+                    $all = filter_input_array(INPUT_GET);',
+                'assertions' => [
+                    '$get===' => 'array{id: false|int|null, name: false|null|string}|null',
+                    '$optional===' => 'array{id?: false|int}|null',
+                    '$server===' => 'array{REQUEST_TIME: int<1, max>|null}|null',
+                    '$any===' => 'array{id: false|int|null}|null',
+                    '$all===' => 'array<array-key, mixed>|false|null',
+                ],
             ],
             'callVariableVar' => [
                 'code' => '<?php
@@ -5099,6 +5445,32 @@ final class FunctionCallTest extends TestCase
                        if (count($iterableObject) === 0) {}
                     }',
             ],
+            'isIterableOfANonFinalClassOrAnInterfaceThatIsNotTraversable' => [
+                'code' => '<?php
+                    class Command {}
+                    interface Cmd {}
+
+                    function size(Command $c): void {
+                        if (is_iterable($c)) {
+                            /** @psalm-check-type-exact $c = Command&Traversable */
+                            foreach ($c as $_) {}
+                        }
+                    }
+
+                    function size2(Cmd $c): void {
+                        if (is_iterable($c)) {
+                            /** @psalm-check-type-exact $c = Cmd&Traversable */
+                            foreach ($c as $_) {}
+                        }
+                    }
+
+                    function negated(Command $c): void {
+                        if (!is_iterable($c)) {
+                            /** @psalm-check-type-exact $c = Command */
+                            echo get_class($c);
+                        }
+                    }',
+            ],
             'versionCompareAsCallable' => [
                 'code' => '<?php
                     $a = ["1.0", "2.0"];
@@ -5274,6 +5646,92 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'pregMatchOptionalGroupThatCanBeEmptyIsAlwaysThere' => [
+                'code' => '<?php
+                    function more(string $post): string {
+                        if (preg_match("/<!--more(.*?)?-->/", $post, $matches)) {
+                            return $matches[1];
+                        }
+
+                        return "";
+                    }
+
+                    $s = (string) getenv("S");
+
+                    preg_match("/a(b*)*/", $s, $star) || exit;
+                    preg_match("/a(b*){0,2}/", $s, $range) || exit;
+                    preg_match("/a(b*){0,}/", $s, $openRange) || exit;
+                    preg_match("/a(b*)?+/", $s, $possessive) || exit;
+                    preg_match("/a(b|)?/", $s, $emptyAlternative) || exit;
+                    preg_match("/a(b?c{0}(?i)d??)?/", $s, $sequence) || exit;
+                    preg_match("/a((?:b*)+)?/", $s, $repeated) || exit;
+                    preg_match("/a(?:(b*)c*)?/", $s, $nested) || exit;
+                    preg_match("/a(?<x>b*)?/", $s, $named) || exit;
+                    preg_match("/a(b*) ? +/x", $s, $spacedPossessive) || exit;',
+                'assertions' => [
+                    '$star===' => 'list{non-empty-string, string}',
+                    '$range===' => 'list{non-empty-string, string}',
+                    '$openRange===' => 'list{non-empty-string, string}',
+                    '$possessive===' => 'list{non-empty-string, string}',
+                    '$emptyAlternative===' => 'list{non-empty-string, string}',
+                    '$sequence===' => 'list{non-empty-string, string}',
+                    '$repeated===' => 'list{non-empty-string, string}',
+                    '$nested===' => 'list{non-empty-string, string}',
+                    '$named===' => 'array{0: non-empty-string, 1: string, x: string}',
+                    '$spacedPossessive===' => 'list{non-empty-string, string}',
+                ],
+            ],
+            'pregMatchOptionalGroupThatCanBeSkipped' => [
+                'code' => '<?php
+                    $s = (string) getenv("S");
+
+                    preg_match("/a(b)?/", $s, $notEmpty) || exit;
+                    preg_match("/a(b*c)?/", $s, $notEmptySequence) || exit;
+                    preg_match("/a(b*)??/", $s, $lazy) || exit;
+                    preg_match("/a(b*){0,2}?/", $s, $lazyRange) || exit;
+                    preg_match("/a(b*){0}/", $s, $never) || exit;
+                    preg_match("/a(b*){0,0}/", $s, $neverRange) || exit;
+                    preg_match("/a(b*)?/U", $s, $ungreedy) || exit;
+                    preg_match("/a(?U)(b*)?/", $s, $inlineUngreedy) || exit;
+                    preg_match("/a(?i-s:(?U:(b*)?))/", $s, $groupUngreedy) || exit;
+                    preg_match("/(a?+)?ab/", $s, $possessive) || exit;
+                    preg_match("/((?:a*)++)?ab/", $s, $possessiveGroup) || exit;
+                    preg_match("/((?>a?))?ab/", $s, $atomic) || exit;
+                    preg_match("/a(\\b)?b/", $s, $boundary) || exit;
+                    preg_match("/a($)?b/", $s, $anchor) || exit;
+                    preg_match("/a((?=b)c*)?d/", $s, $lookahead) || exit;
+                    preg_match("/a((?!d)c*)?d/", $s, $negativeLookahead) || exit;
+                    preg_match("/(a*)?(?!\\\\1)b/", $s, $reference) || exit;
+                    preg_match("/a(?:b(c*))?d/", $s, $nested) || exit;
+                    preg_match("/a(b*)? ?b/x", $s, $spacedLazy) || exit;
+                    preg_match("/a(b*)?(?#c)?b/", $s, $commentedLazy) || exit;
+                    preg_match("/(a? +)?ab/x", $s, $spacedPossessive) || exit;
+                    preg_match("/(a?(?#c)+)?ab/", $s, $commentedPossessive) || exit;',
+                'assertions' => [
+                    '$notEmpty===' => 'list{0: non-empty-string, 1?: non-empty-string}',
+                    '$notEmptySequence===' => 'list{0: non-empty-string, 1?: non-empty-string}',
+                    '$lazy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$lazyRange===' => 'list{0: non-empty-string, 1?: string}',
+                    '$never===' => 'list{0: non-empty-string, 1?: string}',
+                    '$neverRange===' => 'list{0: non-empty-string, 1?: string}',
+                    '$ungreedy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$inlineUngreedy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$groupUngreedy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$possessive===' => 'list{0: non-empty-string, 1?: string}',
+                    '$possessiveGroup===' => 'list{0: non-empty-string, 1?: string}',
+                    '$atomic===' => 'list{0: non-empty-string, 1?: string}',
+                    '$boundary===' => 'list{0: non-empty-string, 1?: string}',
+                    '$anchor===' => 'list{0: non-empty-string, 1?: string}',
+                    '$lookahead===' => 'list{0: non-empty-string, 1?: string}',
+                    '$negativeLookahead===' => 'list{0: non-empty-string, 1?: string}',
+                    '$reference===' => 'list{0: non-empty-string, 1?: string}',
+                    '$nested===' => 'list{0: non-empty-string, 1?: string}',
+                    '$spacedLazy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$commentedLazy===' => 'list{0: non-empty-string, 1?: string}',
+                    '$spacedPossessive===' => 'list{0: non-empty-string, 1?: string}',
+                    '$commentedPossessive===' => 'list{0: non-empty-string, 1?: string}',
+                ],
+            ],
             'pregMatchGroupsOfAPatternPsalmCannotTell' => [
                 'code' => '<?php
                     $s = (string) getenv("S");
@@ -5399,6 +5857,38 @@ final class FunctionCallTest extends TestCase
                         return $m[1];
                     }',
             ],
+            'theCountOfAReplacementIsAnIntAndItsOldValueIsNotChecked' => [
+                'code' => '<?php
+                    $text = "abca";
+                    $changes = -1;
+                    $a = str_replace("a", "b", $text, $changes);
+                    $c1 = $changes;
+                    $changes = -1;
+                    $b = str_ireplace("a", "b", $text, $changes);
+                    $c2 = $changes;
+                    $changes = -1;
+                    $c = preg_replace("/a/", "b", $text, -1, $changes);
+                    $c3 = $changes;
+                    $changes = -1;
+                    $d = preg_replace_callback("/a/", static fn(array $m): string => "b", $text, -1, $changes);
+                    $c4 = $changes;
+                    $changes = -1;
+                    $e = preg_filter("/a/", "b", $text, -1, $changes);
+                    $c5 = $changes;
+                    $changes = -1;
+                    $f = preg_replace_callback_array(["/a/" => static fn(array $m): string => "b"], $text, -1, $changes);
+                    $c6 = $changes;
+                    str_replace("a", "b", $text, $fresh);',
+                'assertions' => [
+                    '$c1===' => 'int<0, max>',
+                    '$c2===' => 'int<0, max>',
+                    '$c3===' => 'int<0, max>',
+                    '$c4===' => 'int<0, max>',
+                    '$c5===' => 'int<0, max>',
+                    '$c6===' => 'int<0, max>',
+                    '$fresh===' => 'int<0, max>',
+                ],
+            ],
             'pregReplaceCallback' => [
                 'code' => '<?php
                     function foo(string $s) : string {
@@ -5498,6 +5988,46 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'int',
                 ],
             ],
+            'callUserFuncArrayPassesAReferenceOfAListWithAReference' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): int {
+                        $items[] = $item;
+
+                        return count($items);
+                    }
+
+                    $items = [1];
+                    $count = call_user_func_array("add", [&$items, 2]);
+
+                    $add = add(...);
+                    call_user_func_array($add, [&$items, 3]);
+
+                    $closure = static function (array &$list): void {
+                        $list[] = 4;
+                    };
+                    call_user_func_array($closure, [&$items]);',
+                'assertions' => [
+                    '$count' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayKeepsTheTypeOfAVariableItTakesByReference' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): void {
+                        $items[] = $item;
+                    }
+
+                    $items = [1];
+                    call_user_func_array("add", [&$items, 2]);',
+                'assertions' => [
+                    '$items===' => 'array<array-key, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'dateTest' => [
                 'code' => '<?php
                     $y = date("Y");
@@ -5520,19 +6050,19 @@ final class FunctionCallTest extends TestCase
                 'assertions' => [
                     '$y===' => 'numeric-string',
                     '$ym===' => 'numeric-string',
-                    '$y_m===' => 'string',
+                    '$y_m===' => 'non-empty-string',
                     '$m===' => 'numeric-string',
-                    '$F===' => 'string',
+                    '$F===' => $month_names,
                     '$y2===' => 'numeric-string',
-                    '$F2===' => 'string',
-                    '$F3===' => 'string',
+                    '$F2===' => $month_names,
+                    '$F3===' => $month_names,
                     '$gm_y===' => 'numeric-string',
                     '$gm_ym===' => 'numeric-string',
                     '$gm_m===' => 'numeric-string',
-                    '$gm_F===' => 'string',
+                    '$gm_F===' => $month_names,
                     '$gm_y2===' => 'numeric-string',
-                    '$gm_F2===' => 'string',
-                    '$gm_F3===' => 'string',
+                    '$gm_F2===' => $month_names,
+                    '$gm_F3===' => $month_names,
                 ],
             ],
             'sscanfReturnTypeWithTwoParameters' => [
@@ -5784,6 +6314,102 @@ final class FunctionCallTest extends TestCase
 
                         foo($s);
                     }',
+            ],
+            'htmlspecialcharsOfInvalidUtf8WithoutEntSubstituteIsEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $input */
+                    function escape(string $input): string {
+                        $escaped = htmlspecialchars($input, ENT_QUOTES);
+                        if ($escaped === '') {
+                            throw new RuntimeException('invalid UTF-8');
+                        }
+                        return $escaped;
+                    }
+
+                    /**
+                     * @param non-empty-string $s
+                     * @param 11|9 $substituting_flags
+                     */
+                    function f(string $s, int $substituting_flags): void {
+                        $default = htmlspecialchars($s);
+                        $substitute = htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE);
+                        $substituting = htmlspecialchars($s, $substituting_flags);
+                        $ignore = htmlspecialchars($s, ENT_QUOTES | ENT_IGNORE);
+                        $named = htmlspecialchars(flags: ENT_QUOTES, string: $s);
+                        $ascii = htmlspecialchars('<a>', ENT_QUOTES);
+                        $single_byte = htmlspecialchars($s, ENT_QUOTES, 'ISO-8859-1');
+                        $named_single_byte = htmlspecialchars($s, ENT_QUOTES, encoding: 'windows-1252');
+                        $utf8 = htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+                        $unsupported = htmlspecialchars($s, ENT_QUOTES, 'latin1');
+
+                        /** @psalm-check-type-exact $default = non-empty-string */
+                        /** @psalm-check-type-exact $substitute = non-empty-string */
+                        /** @psalm-check-type-exact $substituting = non-empty-string */
+                        /** @psalm-check-type-exact $ignore = string */
+                        /** @psalm-check-type-exact $named = string */
+                        /** @psalm-check-type-exact $ascii = non-empty-string */
+                        /** @psalm-check-type-exact $single_byte = non-empty-string */
+                        /** @psalm-check-type-exact $named_single_byte = non-empty-string */
+                        /** @psalm-check-type-exact $utf8 = string */
+                        /** @psalm-check-type-exact $unsupported = string */
+                    }
+
+                    /**
+                     * @param non-empty-string $s
+                     * @param 11|9 $substituting_flags
+                     */
+                    function ignoring(string $s, int $substituting_flags): void {
+                        $ignore_and_substitute = htmlspecialchars($s, ENT_QUOTES | ENT_IGNORE | ENT_SUBSTITUTE);
+
+                        /** @psalm-check-type-exact $ignore_and_substitute = string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'htmlspecialcharsOfAClassStringOrANumericStringIsNonEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param class-string $class
+                     * @param numeric-string $number
+                     * @param non-empty-string|class-string $either
+                     */
+                    function f(object $o, string $class, string $number, string $either): void {
+                        $of_class_of_object = htmlspecialchars($o::class);
+                        $of_class = htmlspecialchars($class);
+                        $of_literal_class = htmlspecialchars(stdClass::class, ENT_QUOTES);
+                        $of_number = htmlspecialchars($number, ENT_QUOTES);
+                        $of_either = htmlspecialchars($either);
+
+                        /** @psalm-check-type-exact $of_class_of_object = non-empty-string */
+                        /** @psalm-check-type-exact $of_class = non-empty-string */
+                        /** @psalm-check-type-exact $of_literal_class = non-empty-string */
+                        /** @psalm-check-type-exact $of_number = non-empty-string */
+                        /** @psalm-check-type-exact $of_either = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'htmlspecialcharsBefore81DoesNotSubstituteByDefault' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-string $s */
+                    function f(string $s): void {
+                        $default = htmlspecialchars($s);
+                        $ascii = htmlspecialchars('<a>');
+
+                        /** @psalm-check-type-exact $default = string */
+                        /** @psalm-check-type-exact $ascii = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'preventObjectLeakingFromCallmapReference' => [
                 'code' => '<?php
@@ -7574,6 +8200,33 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(float $price): string { return (string) str_replace(".", ",", $price); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'pregReplaceSubjectOfAnIntIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    function f(int $page): void { preg_replace("/a/", "b", $page); }',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'templatedDocblockParamOfANativeUnionIsInvalidScalarArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey of array-key
+                     * @param array<TKey, string>|string $v
+                     */
+                    function g(array|string $v): void {}
+                    g(1);',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'strReplaceSubjectOfAnObjectIsInvalidArgument' => [
+                'code' => '<?php
+                    function f(stdClass $o): void { str_replace("a", "b", $o); }',
+                'error_message' => 'InvalidArgument',
+            ],
             'hashOptionsSeedIsAnInt' => [
                 'code' => '<?php
                     echo hash("xxh3", "data", false, ["seed" => "42"]);',
@@ -7711,6 +8364,24 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'isIterableOfAFinalClassThatIsNotTraversableIsImpossible' => [
+                'code' => '<?php
+                    final class Fin {}
+
+                    function f(Fin $c): void {
+                        if (is_iterable($c)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'isIterableOfAnAnonymousClassThatIsNotTraversableIsImpossible' => [
+                'code' => '<?php
+                    function f(): void {
+                        $object = new class {};
+
+                        if (is_iterable($object)) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'negatedArrayIsListOfADocblockListInAUnionOverANativeArrayContradictsTheDocblock' => [
                 'code' => '<?php
@@ -8562,6 +9233,25 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'filterVarNullOnFailureWithADefaultIsRedundantForAValueOfTheRightShape' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function filter(string $s): int {
+                        return filter_var($s, FILTER_VALIDATE_INT, [
+                            'options' => ['default' => 1],
+                            'flags' => FILTER_NULL_ON_FAILURE,
+                        ]);
+                    }
+                    PHP,
+                'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:12 - Redundant flag FILTER_NULL_ON_FAILURE when using the "default" option',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarArrayFlagIsRedundantForAFilterWithoutIt' => [
+                'code' => '<?php
+                    filter_var_array(["a" => "1"], ["a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_FLAG_IPV4]]);',
+                'error_message' => 'RedundantFlag',
+            ],
             'filterVarNullOnFailureWithThrowOnFailureIsAValueError' => [
                 'code' => <<<'PHP'
                     <?php
@@ -8583,6 +9273,32 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'RedundantFlag - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Not all flags used are supported by the filter used',
                 'error_levels' => [],
                 'php_version' => '8.4',
+            ],
+            'callUserFuncArrayReferenceOfTheWrongTypeIsStillReported' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): void {
+                        $items[] = $item;
+                    }
+
+                    $items = "x";
+                    call_user_func_array("add", [&$items, 2]);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:51',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayWithAReferenceAndTooManyArguments' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): void {
+                        $items[] = $item;
+                    }
+
+                    $items = [1];
+                    call_user_func_array("add", [&$items, 2, 3]);',
+                'error_message' => 'TooManyArguments',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classExistsIdenticalToFalseDoesNotGuardTheRightOperandOfAnd' => [
                 'code' => '<?php
@@ -10685,6 +11401,25 @@ final class FunctionCallTest extends TestCase
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
+    }
+
+    public function testFilterInputArrayThatAlwaysThrowsIsNullWithoutInput(): void
+    {
+        $this->testConfig->globals = ['$_GET' => 'array{a: "x"}'];
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                $input = filter_input_array(INPUT_GET, [
+                    "a" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_THROW_ON_FAILURE],
+                ]);',
+        );
+
+        $context = new Context();
+        $this->analyzeFile($file_path, $context);
+
+        self::assertSame('null', $context->vars_in_scope['$input']->getId());
     }
 
     public function testCurlGetinfoReportsFalseExceptForTheEffectiveUrl(): void
