@@ -301,6 +301,14 @@ final class StaticPropertyAssignmentAnalyzer
                     $class_storage->properties[$prop_name->name]->signature_type ?? null,
                 );
             }
+
+            if ($type_match_found) {
+                InstancePropertyAssignmentAnalyzer::bindObjectsBuiltEmpty(
+                    $codebase,
+                    $context,
+                    $union_comparison_results,
+                );
+            }
         }
 
         return null;
