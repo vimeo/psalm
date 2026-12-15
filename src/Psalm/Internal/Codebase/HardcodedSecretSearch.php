@@ -139,7 +139,7 @@ final class HardcodedSecretSearch
      * The name of a field and its `=`, labelling the value put right after it in the data hashed: where nothing but the
      * start of the string or a character base64 doesn't use is before it (see BASE64_KEY_END)
      */
-    private const FIELD_LABEL = '(?<![A-Za-z0-9+\/])[\p{L}_][\p{L}\p{N}_.\-\[\]]*=';
+    private const FIELD_LABEL = '(?<![A-Za-z0-9+\/])[\p{L}_][\p{L}\p{N}_.\-\[\]]*\s*=\s*';
 
     /**
      * What the end of a key encoded in base64 (padded with one `=`) can look like rather than a field's label: at least
