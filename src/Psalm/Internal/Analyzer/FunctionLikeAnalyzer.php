@@ -1311,6 +1311,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $closure_atomic->return_type,
                         $storage,
                     );
+
+                    // the flow of the returned value stays with the type consumers see
+                    if ($body_return_type !== null && $body_return_type->parent_nodes !== []) {
+                        $new_closure_return_type = $new_closure_return_type->setParentNodes(
+                            $body_return_type->parent_nodes,
+                        );
+                    }
                 }
 
                 // a closure is a fresh object: its enclosing scope may call it freely
