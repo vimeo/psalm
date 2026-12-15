@@ -22,6 +22,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\Base64Characters;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -33,6 +34,7 @@ use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\InternalTaintSourceMap;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
+use Psalm\Internal\Codebase\ShellCommandTaints;
 use Psalm\Internal\Codebase\StringContext;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
@@ -70,7 +72,9 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
@@ -79,6 +83,7 @@ use UnexpectedValueException;
 
 use function array_all;
 use function array_any;
+use function array_key_last;
 use function array_values;
 use function count;
 use function explode;
@@ -86,6 +91,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function ltrim;
+use function max;
 use function preg_match;
 use function preg_match_all;
 use function preg_quote;
@@ -190,7 +196,13 @@ final class FunctionCallReturnTypeFetcher
                                 $template_result->lower_bounds[$template_name] = [
                                     'fn-' . strtolower($function_id) => [
                                         new TemplateBound(
-                                            Type::getInt(false, count($stmt->getArgs())),
+                                            Type::getInt(
+                                                false,
+                                                FunctionCallAnalyzer::getFuncNumArgs(
+                                                    $stmt->getArgs(),
+                                                    $function_storage->params,
+                                                ) ?? count($stmt->getArgs()),
+                                            ),
                                         ),
                                     ],
                                 ];
@@ -240,7 +252,13 @@ final class FunctionCallReturnTypeFetcher
                             );
 
                             $return_type = TemplateInferredTypeReplacer::replace(
-                                $return_type,
+                                ReturnTypeVariables::open(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $function_storage,
+                                    $return_type,
+                                    $template_result,
+                                ),
                                 $template_result,
                                 $codebase,
                             );
@@ -364,6 +382,7 @@ final class FunctionCallReturnTypeFetcher
                     $function_id,
                     $callmap_callable,
                     $stmt_type,
+                    $context,
                 );
 
                 // the keyed stores of a builtin without storage, like those of an extension not loaded
@@ -447,6 +466,73 @@ final class FunctionCallReturnTypeFetcher
         );
     }
 
+    /**
+     * explode() returns at least two parts of a string that was found to contain the separator, unless its limit
+     * leaves some out
+     */
+    public static function getExplodedType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Union $stmt_type,
+        Context $context,
+    ): Union {
+        $args = ArgumentsAnalyzer::getCallMapArgs('explode', $stmt->getArgs());
+
+        if (!isset($args[0], $args[1]) || array_any($args, static fn(PhpParser\Node\Arg $arg): bool => $arg->unpack)) {
+            return $stmt_type;
+        }
+
+        $string_type = $statements_analyzer->node_data->getType($args[1]->value);
+
+        // an object may be cast to another string each time
+        if ($string_type === null || !$string_type->isString()) {
+            return $stmt_type;
+        }
+
+        if (isset($args[2])) {
+            $limit_type = $statements_analyzer->node_data->getType($args[2]->value);
+
+            foreach ($limit_type?->getAtomicTypes() ?? [null] as $limit) {
+                if (!($limit instanceof TLiteralInt && $limit->value >= 2)
+                    && !($limit instanceof TIntRange && $limit->min_bound >= 2)
+                ) {
+                    return $stmt_type;
+                }
+            }
+        }
+
+        $fq_class_name = $statements_analyzer->getFQCLN();
+        $string_id = ExpressionIdentifier::getExtendedVarId($args[1]->value, $fq_class_name, $statements_analyzer);
+        $comparand = ExpressionIdentifier::getContainedComparand(
+            $args[0]->value,
+            $fq_class_name,
+            $statements_analyzer,
+        );
+
+        if ($string_id === null || $comparand === null || !$context->containsNeedle($string_id, $comparand)) {
+            return $stmt_type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($stmt_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TKeyedArray && $atomic_type->is_list) {
+                $second_part = $atomic_type->properties[1] ?? $atomic_type->fallback_params[1] ?? null;
+
+                if ($second_part !== null && isset($atomic_type->properties[0])) {
+                    $atomic_type = $atomic_type->setProperties([
+                        0 => $atomic_type->properties[0]->setPossiblyUndefined(false),
+                        1 => $second_part->setPossiblyUndefined(false),
+                    ] + $atomic_type->properties);
+                }
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $stmt_type->setTypes($atomic_types);
+    }
+
     // functions whose false return stays reported with ignoreInternalFunctionFalseReturn
     private const ALWAYS_FALSABLE_FUNCTIONS = [
         'mb_strpos' => true,
@@ -464,6 +550,36 @@ final class FunctionCallReturnTypeFetcher
         'array_search' => true,
     ];
 
+    // functions that return false almost only for an argument that makes no sense: the code can check that false,
+    // and it is never reported when it doesn't
+    private const RARELY_FALSE_FUNCTIONS = [
+        'collator_compare' => true,
+        'collator_get_locale' => true,
+        'collator_get_sort_key' => true,
+        'getrusage' => true,
+        'idate' => true,
+        'image_type_to_extension' => true,
+        'intlcal_get_actual_maximum' => true,
+        'intlcal_get_actual_minimum' => true,
+        'intltz_count_equivalent_ids' => true,
+        'intltz_get_equivalent_id' => true,
+        'locale_get_display_language' => true,
+        'locale_get_display_name' => true,
+        'locale_get_display_region' => true,
+        'locale_get_display_script' => true,
+        'locale_get_display_variant' => true,
+        'mhash' => true,
+        'numfmt_get_locale' => true,
+        'pspell_suggest' => true,
+        'resourcebundle_locales' => true,
+        'swoole_timer_after' => true,
+        'swoole_timer_tick' => true,
+        'tidy_get_opt_doc' => true,
+        'tidy_parse_string' => true,
+        'tidy_repair_string' => true,
+        'xml_parse_into_struct' => true,
+    ];
+
     /**
      * @psalm-capabilities read-props
      */
@@ -473,10 +589,12 @@ final class FunctionCallReturnTypeFetcher
         TCallable $callmap_callable,
     ): Union {
         $stmt_type = $callmap_callable->return_type ?: Type::getMixed();
+        $function_id = strtolower($function_id);
 
         if (!isset(self::ALWAYS_FALSABLE_FUNCTIONS[$function_id])
             && $stmt_type->isFalsable()
-            && $codebase->config->ignore_internal_falsable_issues
+            && ($codebase->config->ignore_internal_falsable_issues
+                || isset(self::RARELY_FALSE_FUNCTIONS[$function_id]))
         ) {
             $stmt_type = $stmt_type->setProperties(['ignore_falsable_issues' => true]);
         }
@@ -556,6 +674,7 @@ final class FunctionCallReturnTypeFetcher
         $target = self::getCallableTarget($statements_analyzer, $callable_id);
 
         self::taintBuiltinCallableSinks($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
+        self::taintCallableShellCommand($statements_analyzer, $graph, $stmt, $callable_id, $target[0] ?? null);
 
         if ($target === null) {
             // a closure: what its body returns (which a return type it declares doesn't hold), from what its
@@ -738,6 +857,43 @@ final class FunctionCallReturnTypeFetcher
     }
 
     /**
+     * The command given to a callable that runs one (see ShellCommandTaints)
+     */
+    private static function taintCallableShellCommand(
+        StatementsAnalyzer $statements_analyzer,
+        TaintFlowGraph $graph,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $callable_id,
+        ?FunctionLikeStorage $storage,
+    ): void {
+        if (!ShellCommandTaints::runsCommand($callable_id)) {
+            return;
+        }
+
+        $args = $stmt->getArgs();
+        $params = $storage->params ?? InternalCallMapHandler::getCallablesFromCallMap($callable_id)[0]->params ?? [];
+
+        foreach ($params as $i => $param) {
+            foreach (self::callableArgIndices($params, $args, $i) as $arg_index) {
+                $arg = $args[$arg_index];
+                $arg_type = $statements_analyzer->node_data->getType($arg->value) ?? Type::getMixed();
+
+                foreach ($arg_type->parent_nodes as $parent_node) {
+                    ShellCommandTaints::addArgumentSink(
+                        $graph,
+                        $callable_id,
+                        $param,
+                        $arg_type,
+                        $parent_node,
+                        new CodeLocation($statements_analyzer->getSource(), $arg->value),
+                        $arg->unpack,
+                    );
+                }
+            }
+        }
+    }
+
+    /**
      * The object a closure of a method holds (see MethodCallReturnTypeFetcher::fetch()), which the body of a method
      * that takes its own `$this` (see FunctionLikeAnalyzer) is called on
      */
@@ -826,7 +982,10 @@ final class FunctionCallReturnTypeFetcher
             }
 
             // the variable may hold what the parameter was given
-            if (!isset($var_type->parent_nodes[DataFlowNode::getForAssignment($var_id, $param->location)->id])) {
+            if (!DataFlowNode::mayHoldValueOf(
+                $var_type->parent_nodes,
+                DataFlowNode::getForAssignment($var_id, $param->location),
+            )) {
                 continue;
             }
 
@@ -1074,6 +1233,16 @@ final class FunctionCallReturnTypeFetcher
 
             $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+            ShellCommandTaints::addArgumentSink(
+                $graph,
+                $target_id,
+                $param,
+                Type::getMixed(),
+                $param_node,
+                $callable_location,
+                false,
+            );
+
             $graph->addPath($argument_node, $param_node, 'arg');
 
             foreach ($argument_source_nodes as [$source_node, $path_type]) {
@@ -1313,8 +1482,14 @@ final class FunctionCallReturnTypeFetcher
 
                 $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+                $takes_objects_and_others = ArgumentAnalyzer::mayTakeObjectsAndOthers($param);
+
                 foreach ($arg_type->parent_nodes as $parent_node) {
                     $graph->addPath($parent_node, $param_node, 'arg');
+
+                    if ($takes_objects_and_others) {
+                        $graph->addArgument($parent_node, $param_node, ArgumentAnalyzer::mayBeObject($arg_type));
+                    }
                 }
             }
         }
@@ -2007,6 +2182,7 @@ final class FunctionCallReturnTypeFetcher
         string $function_id,
         TCallable $callmap_callable,
         Union &$stmt_type,
+        Context $context,
     ): void {
         if (!$graph = $statements_analyzer->getTaintFlowGraphWithSuppressed()) {
             return;
@@ -2047,11 +2223,27 @@ final class FunctionCallReturnTypeFetcher
 
         $args = $stmt->getArgs();
         $call_path_type = DecodingCalls::getPathType($statements_analyzer, $function_id, $args, $params);
+        $last_param = $params !== [] ? $params[array_key_last($params)] : null;
         foreach ($flows as $offset => $path_type) {
+            $param = $params[$offset] ?? ($last_param && $last_param->is_variadic ? $last_param : null);
             foreach (self::callableArgIndices($params, $args, $offset) as $arg_offset) {
                 $arg_type = $statements_analyzer->node_data->getType($args[$arg_offset]->value);
                 if ($arg_type === null) {
                     continue;
+                }
+
+                if ($args[$arg_offset]->unpack && $param !== null) {
+                    $arg_type = ArgumentAnalyzer::getUnpackedArgumentElement(
+                        $statements_analyzer,
+                        $args[$arg_offset]->value,
+                        $arg_type,
+                        $param,
+                        max(0, $offset - $arg_offset),
+                        $context,
+                    );
+                    if ($arg_type === null) {
+                        continue;
+                    }
                 }
 
                 $arg_path_type = $call_path_type ?? $path_type;
@@ -2602,6 +2794,12 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
             )) {
+                [$removed_from_base64, $added_to_base64] = Base64Characters::getRemovedAndAddedTaints(
+                    $statements_analyzer,
+                    $function_id,
+                    $args,
+                );
+
                 self::taintUsingFlows(
                     $function_storage,
                     $taint_flow_graph,
@@ -2611,9 +2809,9 @@ final class FunctionCallReturnTypeFetcher
                     $function_call_node,
                     $codebase->getInputTaints(),
                     $removed_taints | $conditionally_removed_taints,
-                    $added_taints,
+                    $added_taints | $added_to_base64,
                     $arg_removed_taints,
-                    $position_removed_taints,
+                    $position_removed_taints | $removed_from_base64,
                     $arg_position_removed_taints,
                     $arg_restored_taints,
                     $function_id === 'implode' || $function_id === 'join'
@@ -3077,6 +3275,19 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The other builtins returning only characters of the string they are given, cut or reordered: they don't decode
+     * what was encoded as base64url (see TaintShadows::ENCODED)
+     */
+    private const CHARACTER_KEEPING_FLOWS = [
+        'explode' => true,
+        'ltrim' => true,
+        'str_split' => true,
+        'strrev' => true,
+        'substr' => true,
+        'trim' => true,
+    ];
+
+    /**
      * The filters filter_var() gives the value back with as it is, but for whitespace around it
      */
     private const START_KEEPING_FILTERS = [
@@ -3331,6 +3542,9 @@ final class FunctionCallReturnTypeFetcher
      * the characters of such a value, so trim() removes none of them, nor does a trim of a literal list of other
      * characters (see isWholeKeepingTrim()).
      *
+     * Those only cutting the string don't give back what its encoding as base64url removed (see
+     * CHARACTER_KEEPING_FLOWS).
+     *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
@@ -3353,7 +3567,11 @@ final class FunctionCallReturnTypeFetcher
         }
 
         if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
-            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
+            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH & ~TaintShadows::ENCODED;
+        }
+
+        if (isset(self::CHARACTER_KEEPING_FLOWS[$function_id])) {
+            return TaintShadows::ALL & ~TaintShadows::ENCODED;
         }
 
         // browsers drop the tabs and line breaks in a URL themselves, and what a URL start fixes is read without them

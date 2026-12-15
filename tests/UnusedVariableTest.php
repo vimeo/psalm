@@ -1483,6 +1483,54 @@ final class UnusedVariableTest extends TestCase
                         return -1;
                     }',
             ],
+            'variableABranchThatThrowsAssignsIsUsedInTheCatch' => [
+                'code' => '<?php
+                    function import(string $path): string
+                    {
+                        try {
+                            if (!is_file($path)) {
+                                $reason = "missing file";
+                                throw new RuntimeException();
+                            }
+                        } catch (RuntimeException) {
+                            return $reason;
+                        }
+
+                        return "imported";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable'],
+                'php_version' => '8.0',
+            ],
+            'variableABranchThatThrowsInANestedTryAssignsIsUsedInTheOuterCatch' => [
+                'code' => '<?php
+                    function risky(): void {
+                        if (rand(0, 1) === 1) {
+                            throw new LogicException();
+                        }
+                    }
+
+                    function load(string $name): void {
+                        try {
+                            if ($name !== "") {
+                                try {
+                                    if ($name === "get") {
+                                        $name = "other";
+                                        throw new RuntimeException();
+                                    }
+                                } catch (RuntimeException $e) {
+                                }
+
+                                risky();
+                                return;
+                            }
+                        } catch (LogicException $e) {
+                            echo $name;
+                        }
+                    }
+
+                    load((string) getmypid());',
+            ],
             'tryCatchWithUseInIf' => [
                 'code' => '<?php
                     function example_string() : string {
@@ -2346,6 +2394,23 @@ final class UnusedVariableTest extends TestCase
                             echo $a;
                         }
                     }',
+            ],
+            'useVariableOverwrittenInTheCatchInsideFinally' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mightThrow(): void {}
+
+                    $step = 0;
+                    try {
+                        mightThrow();
+                    } catch (Exception) {
+                        $step = 1;
+                        mightThrow();
+                        $step = 2;
+                    } finally {
+                        echo $step;
+                    }
+                    PHP,
             ],
             'usedVarInCatchAndAfter' => [
                 'code' => '<?php
@@ -3330,6 +3395,15 @@ final class UnusedVariableTest extends TestCase
                         return $r;
                     }',
             ],
+            'paramUnpackedAsAnInvalidOperandIsUsed' => [
+                'code' => '<?php
+                    /** @psalm-suppress InvalidOperand */
+                    function firstRow(iterable $rows): array {
+                        $all = [...$rows];
+                        return $all;
+                    }
+                ',
+            ],
             'getDefinedVarsUsesEveryVariableOfTheScope' => [
                 'code' => '<?php
                     function context(int $page, string $title): array {
@@ -3733,6 +3807,26 @@ final class UnusedVariableTest extends TestCase
                     $b = 3;
                     echo $a;
                 ',
+            ],
+            'referenceBoundInACaseIsUsedByAnotherCaseOfTheSwitchInALoop' => [ // #17046
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens, string $value): void {
+                        $state = "start";
+                        foreach ($tokens as $token) {
+                            switch ($state) {
+                                case "start":
+                                    $current = &$value;
+                                    $state = "next";
+                                    break;
+                                case "next":
+                                    echo $current, $token;
+                                    break;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUndefinedVariable', 'MixedArgument'],
             ],
             'referenceToAByRefParamReboundInAnIfIsUsedAfterIt' => [
                 'code' => '<?php

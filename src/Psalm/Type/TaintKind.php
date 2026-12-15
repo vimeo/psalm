@@ -73,6 +73,14 @@ final class TaintKind
     public const SECRET_KEY = (1 << 34);
 
     /**
+     * @internal What a flow had of `url_component`, and of `file`, before it was encoded as base64url (see
+     * TaintShadows)
+     */
+    public const SHADOW_URL_COMPONENT = (1 << 35);
+    /** @internal */
+    public const SHADOW_ENCODED_FILE = (1 << 36);
+
+    /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
      * user-controlled sources (e.g. $_GET, $_POST) so they propagate to any
      * input sink.
@@ -99,7 +107,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 35;
+    public const BUILTIN_TAINT_COUNT = 37;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
