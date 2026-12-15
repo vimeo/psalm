@@ -919,6 +919,7 @@ final class NamedFunctionCallHandler
                 || strpos($var_id, '[')
                 || strpos($var_id, '>')
                 || ExpressionIdentifier::isFunctionCallId($var_id)
+                || $var_id[0] === '#'
             ) {
                 continue;
             }
@@ -1121,7 +1122,7 @@ final class NamedFunctionCallHandler
         if ($arg->value instanceof PhpParser\Node\Expr\ClassConstFetch
             && $arg->value->class instanceof PhpParser\Node\Name
             && $arg->value->name instanceof PhpParser\Node\Identifier
-            && $arg->value->name->name === 'class'
+            && $arg->value->name->toLowerString() === 'class'
         ) {
             return (string) $arg->value->class->getAttribute('resolvedName');
         }
@@ -1639,7 +1640,7 @@ final class NamedFunctionCallHandler
 
         $filters = 0;
 
-        $parts = preg_split('~/~', $matches[1] ?? '', -1, PREG_SPLIT_NO_EMPTY);
+        $parts = preg_split('~/~', $matches[1], -1, PREG_SPLIT_NO_EMPTY);
 
         // `read=a|b`, `write=c`, or filters for both
         foreach ($parts === false ? [] : $parts as $part) {
