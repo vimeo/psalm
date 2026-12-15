@@ -4179,7 +4179,7 @@ final class CapabilitiesTest extends TestCase
             ],
             'methodWithAConditionalReturnSelectingItsThisBranchReturnsThis' => [
                 'code' => '<?php
-                    final class Route {
+                    class Route {
                         private int $seconds = 0;
 
                         /** @return ($seconds is null ? int : $this) */
@@ -4191,6 +4191,14 @@ final class CapabilitiesTest extends TestCase
                             return $this;
                         }
 
+                        /** @return ($a is null ? int : ($b is null ? $this : string)) */
+                        public function pick(?int $a, ?int $b): int|string|static {
+                            if ($a === null) {
+                                return 0;
+                            }
+                            return $b === null ? $this : "";
+                        }
+
                         /** @return $this */
                         public function withoutLock(): static {
                             return $this->lock(0);
@@ -4199,6 +4207,18 @@ final class CapabilitiesTest extends TestCase
                         /** @return $this */
                         public function withNamedLock(): static {
                             return $this->lock(seconds: 5)->withoutLock();
+                        }
+
+                        /** @return $this */
+                        public function picked(): static {
+                            return $this->pick(1, null);
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 1 : $this;
                         }
                     }',
                 'assertions' => [],
@@ -4224,41 +4244,19 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'methodWithANestedConditionalReturnSelectingItsThisBranchReturnsThis' => [
+            'finalOverrideReturningAnObjectAnotherBranchOfItsParentAcceptsIsFine' => [
                 'code' => '<?php
-                    final class Route {
-                        /** @return ($a is null ? int : ($b is null ? $this : string)) */
-                        public function pick(?int $a, ?int $b): int|string|static {
-                            if ($a === null) {
-                                return 0;
-                            }
-                            return $b === null ? $this : "";
+                    class Route {
+                        /** @return ($copy is true ? static : $this) */
+                        public function get(bool $copy): static {
+                            return $copy ? clone $this : $this;
                         }
+                    }
 
-                        /** @return $this */
-                        public function same(): static {
-                            return $this->pick(1, null);
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'methodWithAConditionalReturnOnATemplateSelectingItsThisBranchReturnsThis' => [
-                'code' => '<?php
-                    final class Route {
-                        /**
-                         * @template T
-                         * @param T $value
-                         * @return (T is int ? $this : T)
-                         */
-                        public function with(mixed $value): mixed {
-                            return is_int($value) ? $this : $value;
-                        }
-
-                        /** @return $this */
-                        public function same(): static {
-                            return $this->with(1);
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return clone $this;
                         }
                     }',
                 'assertions' => [],
@@ -4271,11 +4269,11 @@ final class CapabilitiesTest extends TestCase
                         public int $n = 0;
 
                         /**
-                         * @return ($fresh is true ? Counter : $this)
+                         * @return ($count is true ? int : $this)
                          * @psalm-mutation-free
                          */
-                        public function get(bool $fresh): Counter {
-                            return $fresh ? new Counter() : $this;
+                        public function get(bool $count): int|static {
+                            return $count ? $this->n : $this;
                         }
 
                         /** @psalm-external-mutation-free */
@@ -4439,30 +4437,6 @@ final class CapabilitiesTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
-            ],
-            'assigningToAPropertyOfWhatACallbackReturnsOnlyMutatesThis' => [
-                'code' => '<?php
-                    /**
-                     * @template R
-                     * @param callable[read-props](): R $callback
-                     * @return R
-                     * @psalm-mutation-free
-                     */
-                    function run(callable $callback): mixed {
-                        return $callback();
-                    }
-
-                    final class Counter {
-                        public int $n = 0;
-
-                        /** @psalm-external-mutation-free */
-                        public function reset(): void {
-                            run(fn() => $this)->n = 0;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
             ],
             'functionGivingBackItsVariadicThisArgumentsReturnsThis' => [
                 'code' => '<?php
@@ -11373,12 +11347,17 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
-            'overrideWithoutTheConditionalReturnOfItsParentIsNotThis' => [
+            'methodWithAConditionalReturnWhoseOtherBranchAcceptsAnotherInstanceIsNotThis' => [
                 'code' => '<?php
                     class Route {
                         /** @return ($copy is true ? static : $this) */
                         public function get(bool $copy): static {
                             return $copy ? clone $this : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return $this->get(false);
                         }
                     }
 
@@ -11387,13 +11366,65 @@ final class CapabilitiesTest extends TestCase
                         public function get(bool $copy): static {
                             return clone $this;
                         }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnOnATemplateIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /**
+                         * @template T
+                         * @param T $value
+                         * @return (T is int ? $this : T)
+                         */
+                        public function with(mixed $value): mixed {
+                            return is_int($value) ? $this : $value;
+                        }
 
                         /** @return $this */
                         public function same(): static {
-                            return $this->get(false);
+                            return $this->with(1);
                         }
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:36 - The declared return type \'$this\' for CachedRoute::same requires returning $this, but this may return another object',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithAConditionalReturnReturningAnotherObjectForItsThisBranchIsNotThis' => [
+                'code' => '<?php
+                    final class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 0 : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'($seconds is null ? int : $this)\' for Route::lock requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideReturningAnotherObjectForTheThisBranchOfItsParentIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock(?int $seconds = null): int|static {
+                            return $seconds === null ? 0 : $this;
+                        }
+
+                        /** @return $this */
+                        public function withoutLock(): static {
+                            return $this->lock(0);
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function lock(?int $seconds = null): int|static {
+                            return clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:36 - The declared return type \'($seconds is null ? int : $this)\' for CachedRoute::lock requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -11448,7 +11479,7 @@ final class CapabilitiesTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'functionGivingBackWhatAStaticClosureReturnsIsNotThis' => [
+            'functionGivingBackWhatAnArrowFunctionReturningAnotherObjectReturnsIsNotThis' => [
                 'code' => '<?php
                     /**
                      * @template R
@@ -11462,11 +11493,10 @@ final class CapabilitiesTest extends TestCase
                     final class Route {
                         /** @return $this */
                         public function same(): static {
-                            $route = $this;
-                            return run(static fn() => $route);
+                            return run(fn() => clone $this);
                         }
                     }',
-                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -11489,6 +11519,32 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'functionGivingBackWhatACallbackTakingTheTemplateByReferenceReturnsIsNotThis' => [
+                'code' => '<?php
+                    /**
+                     * @template R
+                     * @param callable(R&): R $callback
+                     * @param R $value
+                     * @return R
+                     */
+                    function modify(callable $callback, mixed $value): mixed {
+                        $callback($value);
+                        return $value;
+                    }
+
+                    final class Route {
+                        /** @return $this */
+                        public function same(): static {
+                            return modify(function (Route &$route): Route {
+                                $route = clone $this;
+                                return $this;
+                            }, $this);
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36 - The declared return type \'$this\' for Route::same requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

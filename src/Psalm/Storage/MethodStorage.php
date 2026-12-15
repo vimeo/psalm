@@ -131,4 +131,7 @@ final class MethodStorage extends FunctionLikeStorage
      * standing for the receiver. A call selecting that branch returns its receiver.
      */
     public ?Union $conditional_this_return_type = null;
+
+    /** The docblock return type `$conditional_this_return_type` is parsed from */
+    public ?string $conditional_this_docblock_return_type = null;
 }

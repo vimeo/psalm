@@ -1471,14 +1471,16 @@ final class FunctionLikeDocblockScanner
                         : null;
 
                 $storage->conditional_this_return_type = null;
+                $storage->conditional_this_docblock_return_type = null;
 
                 if (!$fake_method
                     && !$storage->is_static
                     && $storage->return_type->isSingleAtomic()
                     && $storage->return_type->getSingleAtomic() instanceof TConditional
-                    && str_contains($docblock_return_type, '$this')
+                    && array_any($fixed_type_tokens, static fn(array $token): bool => $token[0] === '$this')
                 ) {
                     $receiver_template = MethodCallPurityAnalyzer::RECEIVER_TEMPLATE;
+                    $storage->conditional_this_docblock_return_type = $docblock_return_type;
                     $storage->conditional_this_return_type = TypeParser::parseTokens(
                         array_map(
                             static function (array $token) use ($receiver_template): array {
