@@ -1229,6 +1229,19 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         $statements_analyzer->getSuppressedIssues(),
                     );
 
+                    // the closure reads what the enclosing scope assigned to the variable on some path
+                    if ($statements_analyzer->data_flow_graph) {
+                        foreach ($statements_analyzer->getUnusedVarLocations() as [$var_id, $original_location]) {
+                            if ($var_id === $use_var_id) {
+                                $statements_analyzer->data_flow_graph->addPath(
+                                    DataFlowNode::getForAssignment($var_id, $original_location),
+                                    DataFlowNode::getForClosureUse(),
+                                    'closure-use',
+                                );
+                            }
+                        }
+                    }
+
                     continue;
                 }
 
