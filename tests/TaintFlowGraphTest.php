@@ -23,8 +23,10 @@ use ReflectionProperty;
 
 use function array_diff;
 use function array_keys;
+use function array_map;
 use function array_reverse;
 use function hrtime;
+use function implode;
 use function in_array;
 use function json_encode;
 use function ksort;
@@ -37,6 +39,7 @@ use function str_starts_with;
 use function substr_count;
 use function unserialize;
 
+use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 
 /**
@@ -61,14 +64,17 @@ final class TaintFlowGraphTest extends TestCase
 {
     /**
      * Analyzes each file into its own partial taint graph (as a worker would),
-     * merges them in the given order, resolves and returns a stable, fully
+     * merges them in the given order, serialized as by a worker if $serialize, resolves and returns a stable, fully
      * descriptive fingerprint of every taint issue produced.
      *
      * @param array<string, string> $files
      * @return list<string>
      */
-    private function analyzeWithMergeOrder(array $files, bool $reverse_merge_order): array
-    {
+    private function analyzeWithMergeOrder(
+        array $files,
+        bool $reverse_merge_order,
+        bool $serialize = false,
+    ): array {
         IssueBuffer::clear();
 
         $this->project_analyzer->trackTaintedInputs();
@@ -103,6 +109,8 @@ final class TaintFlowGraphTest extends TestCase
             );
             $file_analyzer->analyze(new Context());
 
+            /** @var TaintFlowGraph $partial */
+            $partial = $serialize ? unserialize(serialize($partial)) : $partial;
             $partials[] = $partial;
         }
 
@@ -183,6 +191,211 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * Analyzes the files of each worker into a graph of its own, one after another, merges the graphs and returns
+     * the taint issues with their lines.
+     *
+     * @param array<string, string> $files
+     * @param list<list<string>> $workers the names of the files each worker analyzes
+     * @return list<string>
+     */
+    private function analyzeInWorkers(array $files, array $workers): array
+    {
+        $this->setUp();
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $paths = [];
+        foreach ($files as $name => $contents) {
+            $path = self::$src_dir_path . $name;
+            $this->addFile($path, $contents);
+            $paths[$path] = $path;
+        }
+
+        $codebase->addFilesToAnalyze($paths);
+        $codebase->scanFiles();
+        $this->project_analyzer->getConfig()->visitStubFiles($codebase);
+
+        $merged = new TaintFlowGraph();
+
+        foreach ($workers as $worker_files) {
+            $codebase->taint_flow_graph = $graph = new TaintFlowGraph();
+
+            foreach ($worker_files as $name) {
+                $path = self::$src_dir_path . $name;
+                (new FileAnalyzer($this->project_analyzer, $path, $codebase->config->shortenFileName($path)))
+                    ->analyze(new Context());
+            }
+
+            $merged->addGraph($graph);
+        }
+
+        $codebase->taint_flow_graph = $merged;
+        $merged->connectSinksAndSources($codebase->progress);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if (str_starts_with($issue->type, 'Tainted')) {
+                    $issues[] = $issue->type . ' ' . $issue->file_name . ':' . $issue->line_from;
+                }
+            }
+        }
+        sort($issues);
+
+        return $issues;
+    }
+
+    /**
+     * The virtual calls of a method share the nodes they dispatch to its overrides through, which the first call
+     * analyzed adds, even in the body of a method analyzed for a class inheriting it.
+     */
+    public function testVirtualCallsDoNotDependOnTheFilesOfAWorker(): void
+    {
+        foreach (['', '"title"'] as $argument) {
+            $files = [
+                'Formatter.php' => '<?php
+                    interface Formatter {
+                        public function format(string $s = ""): string;
+                    }
+                    final class Exclaimer implements Formatter {
+                        public function format(string $s = ""): string { return $s . "!"; }
+                    }
+                    function shout(Exclaimer $exclaimer): string { return $exclaimer->format("hi"); }',
+                'Heading.php' => '<?php
+                    class Heading {
+                        private Formatter $formatter;
+                        public function __construct(Formatter $formatter) { $this->formatter = $formatter; }
+                        public function get(): string { return $this->formatter->format(' . $argument . '); }
+                    }
+                    class PageHeading extends Heading {}',
+                'default.php' => '<?php
+                    function byDefault(Formatter $formatter): string { return $formatter->format(); }',
+                'heading_of_page.php' => '<?php
+                    function headingOfPage(PageHeading $heading): string { return $heading->get(); }',
+                'page.php' => '<?php
+                    function page(Formatter $formatter): void {
+                        echo $formatter->format((string) $_GET["name"]);
+                    }',
+            ];
+
+            $this->assertSameIssuesInAnyWorkers(
+                $files,
+                [
+                    ['heading_of_page.php', 'page.php', 'Formatter.php', 'Heading.php', 'default.php'],
+                    ['page.php', 'heading_of_page.php', 'Formatter.php', 'Heading.php', 'default.php'],
+                ],
+                'TaintedHtml src' . DIRECTORY_SEPARATOR . 'page.php:3',
+            );
+        }
+    }
+
+    /**
+     * The same when the body calls the method it overrides, whose nodes are then those of the body.
+     */
+    public function testVirtualCallsInAnOverrideDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'Formatter.php' => '<?php
+                interface Formatter {
+                    public function format(string $s = ""): string;
+                }
+                class Prefixer implements Formatter {
+                    private Formatter $inner;
+                    public function __construct(Formatter $inner) { $this->inner = $inner; }
+                    public function format(string $s = ""): string { return $this->inner->format() . $s; }
+                }
+                class TitlePrefixer extends Prefixer {}',
+            'title.php' => '<?php
+                function title(TitlePrefixer $prefixer): string { return $prefixer->format(); }',
+            'page.php' => '<?php
+                function page(Formatter $formatter): void {
+                    echo $formatter->format((string) $_GET["name"]);
+                }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['title.php', 'page.php', 'Formatter.php'], ['page.php', 'title.php', 'Formatter.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'page.php:3',
+        );
+    }
+
+    /**
+     * The body of a trait is analyzed for each class using it, at the same locations.
+     */
+    public function testTraitsDoNotDependOnTheFilesOfAWorker(): void
+    {
+        $files = [
+            'ShowsId.php' => '<?php
+                trait ShowsId {
+                    public function show(): void { echo $this->id; }
+                }',
+            'Article.php' => '<?php
+                final class Article {
+                    use ShowsId;
+                    private string $id;
+                    public function __construct() { $this->id = (string) $_GET["id"]; }
+                }',
+            'Comment.php' => '<?php
+                final class Comment {
+                    use ShowsId;
+                    private int $id = 0;
+                }',
+        ];
+
+        $this->assertSameIssuesInAnyWorkers(
+            $files,
+            [['ShowsId.php', 'Article.php', 'Comment.php'], ['ShowsId.php', 'Comment.php', 'Article.php']],
+            'TaintedHtml src' . DIRECTORY_SEPARATOR . 'ShowsId.php:3',
+        );
+    }
+
+    /**
+     * The paths of the analysis of a trait for a class still replace each other, as those of what a call escapes.
+     */
+    public function testTraitsKeepWhatACallEscapes(): void
+    {
+        $files = [
+            'ShowsId.php' => '<?php
+                trait ShowsId {
+                    public function show(): void {
+                        echo filter_var($_GET["id"], FILTER_SANITIZE_NUMBER_INT);
+                    }
+                }',
+            'Article.php' => '<?php
+                final class Article { use ShowsId; }',
+            'Comment.php' => '<?php
+                final class Comment { use ShowsId; }',
+        ];
+
+        $this->assertSame([], $this->analyzeInWorkers($files, [['ShowsId.php', 'Article.php', 'Comment.php']]));
+    }
+
+    /**
+     * Asserts that the issues are the same, $expected_issue included, with a worker per file and with a worker for
+     * all of them, in each of the $orders.
+     *
+     * @param array<string, string> $files
+     * @param list<list<string>> $orders
+     */
+    private function assertSameIssuesInAnyWorkers(array $files, array $orders, string $expected_issue): void
+    {
+        $issues = $this->analyzeInWorkers(
+            $files,
+            array_map(static fn(string $name): array => [$name], array_keys($files)),
+        );
+
+        $this->assertContains($expected_issue, $issues);
+
+        foreach ($orders as $order) {
+            $this->assertSame($issues, $this->analyzeInWorkers($files, [$order]), implode(', ', $order));
+        }
+    }
+
+    /**
      * The comparisons of the files are merged with their graphs, also those with an operand nothing flows into
      */
     public function testTimingComparisonsAreMerged(): void
@@ -190,7 +403,7 @@ final class TaintFlowGraphTest extends TestCase
         $files = [
             'hashes.php' => '<?php
                 final class Hashes {
-                    public static function sign(string $data): string { return hash_hmac("sha256", $data, "key"); }
+                    public static function sign(string $data): string { return hash_hmac("sha256", $data, (string) phpversion()); }
                     public static function checksum(string $data): string { return md5($data); }
                 }',
             'compared.php' => '<?php
@@ -204,6 +417,38 @@ final class TaintFlowGraphTest extends TestCase
 
         $this->assertCount(3, $forward);
         $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+    }
+
+    /**
+     * The keys written in the code are found in the merged graph of the files, whatever the order it was merged in, also
+     * from the graphs serialized by the workers
+     */
+    public function testHardcodedSecretsAreMerged(): void
+    {
+        $files = [
+            'signer.php' => '<?php
+                final class Signer {
+                    public const KEY = "key of the class";
+                    /** @param array{key: string, mode: string} $options */
+                    public static function sign(string $key, array $options): void {
+                        hash_hmac("sha256", "data", $key);
+                        hash_hmac("sha256", "data", $options["key"]);
+                    }
+                }',
+            'first.php' => '<?php
+                Signer::sign("first", ["key" => "key of the first", "mode" => "strict"]);
+                Signer::sign(Signer::KEY, ["key" => (string) getenv("KEY"), "mode" => "strict"]);',
+            'second.php' => '<?php
+                Signer::sign("second", ["key" => (string) getenv("KEY"), "mode" => "strict"]);',
+        ];
+
+        $forward = $this->analyzeWithMergeOrder($files, false);
+
+        // the three keys of the calls, and the one in an array
+        $this->assertCount(4, $forward);
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true));
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, false, true));
+        $this->assertSame($forward, $this->analyzeWithMergeOrder($files, true, true));
     }
 
     /**
