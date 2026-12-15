@@ -21,6 +21,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -1476,6 +1477,21 @@ final class AssignmentAnalyzer
         }
     }
 
+    private static function isInsideClassLike(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer->getSource();
+
+        while (!$source instanceof FileAnalyzer) {
+            if ($source instanceof ClassLikeAnalyzer) {
+                return true;
+            }
+
+            $source = $source->getSource();
+        }
+
+        return false;
+    }
+
     /**
      * A @var of $this makes the code that of its class; outside a class, it scopes the code to the class as
      * `@psalm-scope-this` does: the code runs bound to an object of it, which may access its protected and private
@@ -1492,7 +1508,11 @@ final class AssignmentAnalyzer
             && $statements_analyzer->getCodebase()->classExists($this_type->value, null, $context)
         ) {
             $statements_analyzer->setFQCLN($this_type->value);
-            $context->self ??= $this_type->value;
+
+            // inside a class, the code stays in the scope of that class
+            if (!self::isInsideClassLike($statements_analyzer)) {
+                $context->self = $this_type->value;
+            }
         }
     }
 
