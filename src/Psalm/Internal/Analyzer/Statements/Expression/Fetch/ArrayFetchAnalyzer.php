@@ -1069,10 +1069,11 @@ final class ArrayFetchAnalyzer
         }
 
         // an iterable is read and written as the array and the Traversable it may be, a callable as the string, the
-        // array and the object
+        // array and the object; an array-key, a numeric or a scalar (or a template bounded by one) is read as each kind
+        // of value it may be, but stays whole in the type
         $types = AtomicParts::splitIterablesAndCallables($array_type->getAtomicTypes(), $codebase);
         $changed = false;
-        foreach ($types as $type_string => $type) {
+        foreach (AtomicParts::splitKinds($types, true) as $type_string => $type) {
             $original_type_real = $type;
             $original_type = $type;
 
@@ -1887,7 +1888,13 @@ final class ArrayFetchAnalyzer
             return null;
         }
 
-        return new TTemplateIndexedAccess($array_type->param_name, new Union([$key]), $array_type->defining_class);
+        return new TTemplateIndexedAccess(
+            $array_type->param_name,
+            new Union([$key]),
+            $array_type->defining_class,
+            false,
+            new Union([$array_type]),
+        );
     }
 
     /**
@@ -1966,7 +1973,9 @@ final class ArrayFetchAnalyzer
 
         if ($type instanceof TKeyedArray
             && $type->is_list
-            && ($original_type instanceof TTemplateParam
+            // a template bound to a list reads the item of a key the list surely has, any other key the union of them
+            && (($original_type instanceof TTemplateParam
+                    && ($in_assignment || !self::knowsWhichKeysTheListHas($type, $key_values)))
                 || (!(($in_assignment || $context->inside_by_ref_offset)
                         && self::knowsWhichKeysTheListHas($type, $key_values))
                     && (($in_assignment && $stmt->dim) || !$offset_type->isInt())))
@@ -2140,6 +2149,8 @@ final class ArrayFetchAnalyzer
                                     $offset_as->param_name,
                                     new Union([$templated_offset_type]),
                                     $offset_as->defining_class,
+                                    false,
+                                    $offset_as->as,
                                 ),
                             ]),
                         ]);
@@ -2273,7 +2284,7 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->getSuppressedIssues(),
             );
 
-            if (!IssueBuffer::isRecording()) {
+            if (!IssueBuffer::isRecordingRepeatedAnalysis()) {
                 $array_access_type = Type::getMixed(true);
             }
         }
@@ -2723,6 +2734,12 @@ final class ArrayFetchAnalyzer
                         $properties[$key_value->value],
                     );
                 } elseif ($type->fallback_params !== null && !$is_no_key_of_the_list) {
+                    $has_valid_offset = $has_valid_offset || UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        new Union([$key_value]),
+                        $type->fallback_params[0],
+                    );
+
                     $offset_possibly_missing = false;
 
                     if ($codebase->config->ensure_array_string_offsets_exist) {
@@ -3378,8 +3395,12 @@ final class ArrayFetchAnalyzer
                 // an item written directly is only passed to offsetSet()
                 if ($stmt->dim && (!$in_assignment || $in_place)) {
                     // `unset($a[$k])` calls offsetUnset, `isset($a[$k])` and `$a[$k] ?? ...` call
-                    // offsetExists (the latter then offsetGet), everything else calls offsetGet
-                    if ($context->inside_unset) {
+                    // offsetExists (the latter then offsetGet), everything else calls offsetGet. Only the element
+                    // unset() removes calls offsetUnset(), the others of its chain are read
+                    $is_unset_target = $context->inside_unset
+                        && $stmt->getAttribute(UnsetAnalyzer::TARGET_ATTRIBUTE) === true;
+
+                    if ($is_unset_target) {
                         $fake_unset_method_call = new VirtualMethodCall(
                             $stmt->var,
                             new VirtualIdentifier('offsetUnset', $stmt->var->getAttributes()),
@@ -3419,7 +3440,7 @@ final class ArrayFetchAnalyzer
                         );
                     }
 
-                    if ($context->inside_unset) {
+                    if ($is_unset_target) {
                         $call_array_access_type = Type::getVoid();
                     } elseif ($context->inside_isset && $context->isset_root_id === spl_object_id($stmt)) {
                         // a plain isset() never calls offsetGet: only its declared type is of interest
