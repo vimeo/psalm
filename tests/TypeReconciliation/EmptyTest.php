@@ -1915,6 +1915,14 @@ final class EmptyTest extends TestCase
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
             ],
+            'strlenOfALiteralStringComparedToAnotherLengthIsImpossible' => [
+                'code' => '<?php
+                    function f(): void {
+                        $lit = "abc";
+                        if (strlen($lit) === 4) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
             'falsyNonEmptyUnsealedShapeIsImpossible' => [
                 'code' => '<?php
                     /** @param non-empty-array{a?: int, ...<string, string>} $x */

@@ -4243,6 +4243,35 @@ final class FunctionCallTest extends TestCase
                     }',
                 'assertions' => [],
             ],
+            'strlenOfALiteralStringInALoopIsNotNegative' => [
+                'code' => '<?php
+                    /** @param int<0, max> $n */
+                    function takesNonNegative(int $n): void {}
+
+                    foreach (["a", "bcd", "efgh"] as $op) {
+                        takesNonNegative(strlen($op) - 1);
+                    }',
+            ],
+            'strlenOfALiteralStringSummedInALoopStaysNonNegative' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function accumulate(): int {
+                        $total = 0;
+                        foreach (["ab", "cde"] as $w) {
+                            $total += strlen($w);
+                        }
+                        return $total;
+                    }',
+            ],
+            'strlenOfALiteralAndANonLiteralStringStaysARange' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): void {
+                        $u = $b ? "a" : $s;
+                        $n = strlen($u);
+                        /** @psalm-check-type-exact $n = int<0, max> */;
+                    }',
+                'assertions' => [],
+            ],
             'parseUrlArray' => [
                 'code' => '<?php
                     function foo(string $s) : string {
