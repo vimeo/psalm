@@ -892,12 +892,12 @@ final class FunctionCallTest extends TestCase
 
                     $a = fooBar();
                     $b = \\Foo\\fooBar();
-                    $c = strlen("foo");
-                    $d = \\strlen("foo");
+                    $c = ucfirst("foo");
+                    $d = \\ucfirst("foo");
                     runThis("Foo\\\\fooBar");',
                 'assertions' => [
                     '$a===' => 'int',
-                    '$c===' => 'int<1, max>',
+                    '$c===' => "'Foo'",
                 ],
             ],
             'psalmOverloadIsChosenByTheTypeOfTheArgument' => [
@@ -4210,6 +4210,67 @@ final class FunctionCallTest extends TestCase
                     '$mt_rand===' => 'int<0, max>',
                     '$with_bounds===' => 'int<-5, 5>',
                 ],
+            ],
+            'strlenOfALiteralStringIsItsLength' => [
+                'code' => '<?php
+                    $n = strlen("abc");
+                    $empty = strlen("");
+                    $bytes = strlen("é");
+                    $last = "abc"[strlen("abc") - 1];',
+                'assertions' => [
+                    '$n===' => '3',
+                    '$empty===' => '0',
+                    '$bytes===' => '2',
+                ],
+            ],
+            'strlenOfSeveralLiteralStringsIsOneOfTheirLengths' => [
+                'code' => '<?php
+                    $s = rand(0, 1) ? "a" : "bcd";
+                    $n = strlen($s);',
+                'assertions' => [
+                    '$n===' => '1|3',
+                ],
+            ],
+            'strlenOfANonLiteralStringIsStillARange' => [
+                'code' => '<?php
+                    function f(string $s, string $t): void {
+                        $a = strlen($s);
+                        /** @psalm-check-type-exact $a = int<0, max> */;
+                        if ($t !== "") {
+                            $b = strlen($t);
+                            /** @psalm-check-type-exact $b = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'strlenOfALiteralStringInALoopIsNotNegative' => [
+                'code' => '<?php
+                    /** @param int<0, max> $n */
+                    function takesNonNegative(int $n): void {}
+
+                    foreach (["a", "bcd", "efgh"] as $op) {
+                        takesNonNegative(strlen($op) - 1);
+                    }',
+            ],
+            'strlenOfALiteralStringSummedInALoopStaysNonNegative' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function accumulate(): int {
+                        $total = 0;
+                        foreach (["ab", "cde"] as $w) {
+                            $total += strlen($w);
+                        }
+                        return $total;
+                    }',
+            ],
+            'strlenOfALiteralAndANonLiteralStringStaysARange' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): void {
+                        $u = $b ? "a" : $s;
+                        $n = strlen($u);
+                        /** @psalm-check-type-exact $n = int<0, max> */;
+                    }',
+                'assertions' => [],
             ],
             'parseUrlArray' => [
                 'code' => '<?php

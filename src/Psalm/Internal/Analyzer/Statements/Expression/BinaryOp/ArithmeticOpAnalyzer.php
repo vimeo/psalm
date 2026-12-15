@@ -368,8 +368,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         ?Context $context,
     ): array {
-        $right_parts = self::getOperandParts($right_type, $right, $parent, false, $context);
-        $left_parts = self::getOperandParts($left_type, $left, $parent, true, $context);
+        $right_parts = self::getOperandParts($right_type, $right, $parent, $context);
+        $left_parts = self::getOperandParts($left_type, $left, $parent, $context);
 
         if (!self::givesMoreLiteralsThanTheLimit($parent, $left_parts, $right_parts)) {
             return [$left_parts, $right_parts];
@@ -468,7 +468,6 @@ final class ArithmeticOpAnalyzer
         Union $type,
         PhpParser\Node\Expr $operand,
         PhpParser\Node $parent,
-        bool $is_left,
         ?Context $context,
     ): array {
         $parts = self::expandNumericTemplates($type);
@@ -483,7 +482,9 @@ final class ArithmeticOpAnalyzer
             return $parts;
         }
 
-        if ($is_left && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)) {
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus
+        ) {
             $parts = self::getLiteralIntsAsRange($parts);
         }
 
