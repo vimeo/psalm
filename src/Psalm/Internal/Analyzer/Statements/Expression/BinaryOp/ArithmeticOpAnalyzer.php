@@ -1152,6 +1152,8 @@ final class ArithmeticOpAnalyzer
                 && $context !== null
                 && $context->inside_loop
                 && ($left_type_part instanceof TIntRange || $right_type_part instanceof TIntRange)
+                && $left_type_part->isNumericType()
+                && $right_type_part->isNumericType()
             ) {
                 $result_type = Type::combineUnionTypes(Type::getInt(), $result_type);
                 $has_valid_right_operand = true;
