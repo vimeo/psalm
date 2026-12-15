@@ -1164,8 +1164,6 @@ final class EmptyTest extends TestCase
                         if ($s !== "" && strlen($s) === 3) {}
                         if (strlen($u) === 3) {}
                         if (strlen($u) < 3) {}
-                        $lit = "abc";
-                        if (strlen($lit) === 4) {}
                     }',
             ],
             'strlenOfAFullyQualifiedBuiltinInANamespace' => [
@@ -1967,6 +1965,14 @@ final class EmptyTest extends TestCase
                         takesNonEmpty($x);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'strlenOfALiteralStringComparedToAnotherLengthIsImpossible' => [
+                'code' => '<?php
+                    function f(): void {
+                        $lit = "abc";
+                        if (strlen($lit) === 4) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'falsyNonEmptyUnsealedShapeIsImpossible' => [
                 'code' => '<?php
