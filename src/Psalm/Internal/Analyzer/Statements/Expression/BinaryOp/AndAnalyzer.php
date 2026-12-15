@@ -92,7 +92,7 @@ final class AndAnalyzer
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
         $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left, $left_context);
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -244,7 +244,7 @@ final class AndAnalyzer
             return false;
         }
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);
