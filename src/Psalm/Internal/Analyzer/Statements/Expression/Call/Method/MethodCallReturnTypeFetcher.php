@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -1639,6 +1640,29 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * The value of `func_num_args()` in the method for a call
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getPassedArgCount(
+        Codebase $codebase,
+        PhpParser\Node\Expr\CallLike $call,
+        MethodIdentifier $method_id,
+    ): int {
+        if ($call->isFirstClassCallable()) {
+            return 0;
+        }
+
+        $args = $call->getArgs();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $params = $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)->params
+            : null;
+
+        return ($params !== null ? FunctionCallAnalyzer::getFuncNumArgs($args, $params) : null) ?? count($args);
+    }
+
+    /**
      * The return type of a called method with its templates replaced by what the call binds them to
      */
     public static function getCallReturnType(
@@ -1660,7 +1684,7 @@ final class MethodCallReturnTypeFetcher
             ),
             $template_result,
             $method_id,
-            count($stmt->getArgs()),
+            self::getPassedArgCount($statements_analyzer->getCodebase(), $stmt, $method_id),
             $statements_analyzer->getCodebase(),
             $static_call_class_storage,
         );
