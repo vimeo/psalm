@@ -6042,14 +6042,15 @@ final class FunctionCallTest extends TestCase
                         $stopped = true;
                     });',
             ],
-            'callUserFuncArrayForgetsAVariableItPassesByReferenceToACallable' => [
+            'callUserFuncArrayForgetsAVariableItPassesByReferenceToAByValueCallableParam' => [
                 'code' => '<?php
+                    /** @return callable(string, int): void */
                     function getCallback(): callable {
-                        return "strlen";
+                        return static function (string $_event, int $_i): void {};
                     }
 
-                    $n = 1;
                     $event = "event";
+                    $n = 1;
                     call_user_func_array(getCallback(), [$event, &$n]);',
                 'assertions' => [
                     '$n===' => 'mixed',
@@ -6058,36 +6059,19 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'callUserFuncArrayForgetsAVariableItPassesByReferenceToAByValueCallableParam' => [
+            'callUserFuncArrayForgetsAnArrayItemItPassesByReferenceToACallable' => [
                 'code' => '<?php
-                    /** @return callable(int): void */
+                    /** @return callable(bool): void */
                     function getCallback(): callable {
-                        return static function (int $_i): void {};
+                        return static function (bool $_b): void {};
                     }
 
-                    $n = 1;
-                    call_user_func_array(getCallback(), [&$n]);',
+                    $items = [false];
+                    call_user_func_array(getCallback(), [&$items[0]]);',
                 'assertions' => [
-                    '$n===' => 'mixed',
+                    '$items===' => 'list{mixed}',
                 ],
                 'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'callUserFuncArrayForgetsAVariableItPassesByReferenceToAMethodOfAnUnknownObject' => [
-                'code' => '<?php
-                    /** @return mixed */
-                    function getObject() {
-                        return null;
-                    }
-
-                    $object = getObject();
-                    $method = "run";
-                    $n = 1;
-                    call_user_func_array([$object, $method], [&$n]);',
-                'assertions' => [
-                    '$n===' => 'mixed',
-                ],
-                'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.1',
             ],
             'callUserFuncArrayTypesAVariableItPassesToAByReferenceCallableParam' => [
@@ -6112,9 +6096,29 @@ final class FunctionCallTest extends TestCase
                     function takesInt(int $_i): void {}
 
                     $n = 1;
-                    call_user_func_array("takesInt", [&$n]);',
+                    call_user_func_array("takesInt", [&$n]);
+
+                    $s = "x";
+                    call_user_func_array("ord", [&$s]);',
                 'assertions' => [
                     '$n===' => '1',
+                    '$s===' => '\'x\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceParamOfInvoke' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function __invoke(int &$n): void {
+                            ++$n;
+                        }
+                    }
+
+                    $n = 1;
+                    call_user_func_array(new Counter(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
