@@ -5039,6 +5039,121 @@ final class TaintTest extends TestCase
                 hash_init("sha256");
                 hmacContext("0123456789abcdef");
                 hmacContext((string) getenv("KEY"));',
+            // a plain hash of data joined with a value written in the code is a MAC: compared with user input, its key
+            // is the value, whatever the time of the comparison
+            'macsKeyedInTheCode' => '
+                const PATH_SECRET = "asd";
+                final class Links {
+                    private const URL_SECRET = "!jE^A2iEB@h@X082CF@d";
+                    public static function sign(string $path): string {
+                        return md5(PATH_SECRET . $path);
+                    }
+                    public static function hash(string $owner, string $comment): string {
+                        return substr(base64_encode(md5(sprintf("%s%s%s", $owner, $comment, self::URL_SECRET), true)), 0, 10);
+                    }
+                }
+                $path = (string) $_GET["path"];
+                $signature = (string) $_GET["s"];
+                $key = "0123456789abcdef";
+                if (hash_equals(Links::sign($path), $signature)) {} // TaintedHardcodedSecret
+                if (hash_equals(Links::hash($path, "1"), $signature)) {} // TaintedHardcodedSecret
+                if (hash_equals($signature, sha1($path . $key))) {} // TaintedHardcodedSecret
+                if (hash_equals(hash("sha256", "{$path}:secret"), $signature)) {} // TaintedHardcodedSecret
+                // a key encoded in base64 is no label of the value after it, nor is a key before a label
+                if (hash_equals(md5("dGhpcyBpcyBhIHNlY3JldCBrZXk=" . $path), $signature)) {} // TaintedHardcodedSecret
+                if (hash_equals(md5("{$path}:dGhpcyBpcyBhIHNlY3JldCBrZXk={$path}"), $signature)) {} // TaintedHardcodedSecret
+                if (hash_equals(md5("secret&amount=" . $path), $signature)) {} // TaintedHardcodedSecret
+                // a string appended to the data, or the one an object joined with it is converted to
+                $appended = $path;
+                $appended .= "secret";
+                if (hash_equals(md5($appended), $signature)) {} // TaintedHardcodedSecret
+                final class Salt {
+                    public function __toString(): string {
+                        return "secret";
+                    }
+                }
+                if (hash_equals(md5(new Salt() . $path), $signature)) {} // TaintedHardcodedSecret
+                // the key of a MAC is in what it returns
+                $mac = hash_hmac("sha256", $path, "secret"); // TaintedHardcodedSecret
+                if (hash_equals(md5($path . $mac), $signature)) {} // TaintedHardcodedSecret
+                // a part given to the function-like computing the hash at the call returning it
+                final class Digest {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                if (hash_equals(Digest::of("secret" . $path), $signature)) {} // TaintedHardcodedSecret
+                // or to one that is not specialized, at the call returning it
+                class Encoder {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                if (hash_equals(Encoder::of("secret" . $path), $signature)) {} // TaintedHardcodedSecret
+                // a part given to the function-like checking the MAC, through a helper that is not specialized
+                class Credentials {
+                    public static function required(string $value): string {
+                        return $value;
+                    }
+                }
+                final class Verifier {
+                    public static function verify(string $data, string $signature, string $key): bool {
+                        return hash_equals(md5($data . ":" . $key), $signature); // TaintedHardcodedSecret
+                    }
+                }
+                Verifier::verify($path, $signature, Credentials::required("password"));',
+            'macsNotKeyedInTheCode' => '
+                $path = (string) $_GET["path"];
+                $signature = (string) $_GET["s"];
+                function stored(): string {
+                    return "";
+                }
+                $secret = (string) getenv("SECRET");
+                $stored = stored();
+                // keyed with a value not written in the code
+                if (hash_equals(md5($secret . $path), $signature)) {}
+                // a separator or a format is not a key
+                if (hash_equals(md5($path . "|" . $secret), $signature)) {}
+                if (hash_equals(md5(sprintf("%s:%d", $path, 1)), $signature)) {}
+                if (hash_equals(md5("id" . $path), $signature)) {}
+                // nor are the labels of the fields hashed with their values
+                if (hash_equals(md5("{$path}:{$secret}:shp_contract={$path}:shp_out_trans_id={$path}"), $signature)) {}
+                if (hash_equals(md5($path . ":" . $secret . ":shp_contract=" . $path), $signature)) {}
+                if (hash_equals(md5(sprintf("%s:%s:shp_contract=%s", $path, $secret, $path)), $signature)) {}
+                // the data of a MAC keyed with a value not written in the code
+                if (hash_equals(md5($path . ":" . hash_hmac("sha256", "payment", $secret)), $signature)) {}
+                // not compared with user input
+                if (hash_equals(md5("salt" . $path), $stored)) {}
+                // a checksum is no MAC
+                if (hash_equals(hash("crc32b", "secret" . $path), $signature)) {}
+                // a key written in the code that is not hashed with the data
+                if (hash_equals(md5($path), $signature) && "secret" !== $path) {}
+                // what an object stores, as the default of an option, is not followed into the data
+                final class Options {
+                    public string $prefix = "";
+                    public function __construct() {
+                        $this->prefix = "default";
+                    }
+                }
+                if (hash_equals(md5((new Options())->prefix . $path), $signature)) {}
+                // a part another call gives the function-like computing the hash does not key the hash of this call
+                final class Digest {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                $content = Digest::of("window.translations = " . $path);
+                if (hash_equals(Digest::of($path), $signature)) {}
+                // nor one another call gives a function-like that is not specialized
+                class Encoder {
+                    public static function of(string $data): string {
+                        return base64_encode(hash("sha256", $data, true));
+                    }
+                }
+                $encoded = Encoder::of("window.translations = " . $path);
+                if (hash_equals(Encoder::of($path), $signature)) {}
+                // a prefix of a string holding a hash is no MAC check, only a comparison in a time that depends on it
+                if (str_starts_with("framework/" . sha1("command" . $path), $signature)) {} // TaintedTimingComparison',
             // what is sent to a generator is only linked to what it receives once the graph is built
             'generatorSends' => '
                 /** @return Generator<int, int, string, void> */
