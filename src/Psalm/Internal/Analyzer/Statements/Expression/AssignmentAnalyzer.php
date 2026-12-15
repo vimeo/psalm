@@ -3668,6 +3668,39 @@ final class AssignmentAnalyzer
     }
 
     /**
+     * The type of the items taken so far with the one a nested destructuring takes from one of the types of the
+     * destructured value
+     */
+    private static function addNestedDestructuredItemType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $array,
+        ?string $array_id,
+        Union $assign_value_type,
+        Atomic $assign_value_atomic_type,
+        PhpParser\Node\ArrayItem $item,
+        string|int|null $offset_value,
+        ?Union $item_value_type,
+    ): Union {
+        return Type::combineUnionTypes(
+            self::taintDestructuredItem(
+                $statements_analyzer,
+                $array,
+                $array_id,
+                $assign_value_type,
+                $offset_value,
+                self::getNestedDestructuredItemType(
+                    $statements_analyzer,
+                    $assign_value_atomic_type,
+                    $item,
+                    $offset_value,
+                ),
+            ),
+            $item_value_type,
+            allow_mixed_union: false,
+        );
+    }
+
+    /**
      * The type of the item a nested destructuring takes from one of the types of the destructured value
      */
     private static function getNestedDestructuredItemType(
@@ -3961,22 +3994,15 @@ final class AssignmentAnalyzer
                 if ($var instanceof PhpParser\Node\Expr\List_
                     || $var instanceof PhpParser\Node\Expr\Array_
                 ) {
-                    $item_value_type = Type::combineUnionTypes(
-                        self::taintDestructuredItem(
-                            $statements_analyzer,
-                            $array,
-                            $array_id,
-                            $assign_value_type,
-                            $offset_value,
-                            self::getNestedDestructuredItemType(
-                                $statements_analyzer,
-                                $assign_value_atomic_type,
-                                $assign_var_item,
-                                $offset_value,
-                            ),
-                        ),
+                    $item_value_type = self::addNestedDestructuredItemType(
+                        $statements_analyzer,
+                        $array,
+                        $array_id,
+                        $assign_value_type,
+                        $assign_value_atomic_type,
+                        $assign_var_item,
+                        $offset_value,
                         $item_value_type,
-                        allow_mixed_union: false,
                     );
 
                     continue;
