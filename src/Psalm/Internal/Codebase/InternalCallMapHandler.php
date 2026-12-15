@@ -25,6 +25,7 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_key_first;
+use function array_keys;
 use function array_search;
 use function arsort;
 use function assert;
@@ -46,6 +47,7 @@ use function rtrim;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function stripos;
 use function stripslashes;
 use function strpos;
 use function strtolower;
@@ -585,6 +587,18 @@ final class InternalCallMapHandler
     }
 
     /** @psalm-pure */
+    public static function mentionsOpaqueExtensionClass(string $contents): bool
+    {
+        foreach (array_keys(self::OPAQUE_CLASS_EXTENSIONS) as $name) {
+            if (stripos($contents, $name) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @psalm-pure */
     public static function isOpaqueExtensionClass(string $name_lc): bool
     {
         return isset(self::OPAQUE_CLASS_EXTENSIONS[$name_lc]);
@@ -600,7 +614,8 @@ final class InternalCallMapHandler
         foreach (FileStorageProvider::getAll() as $storage) {
             if (isset($scanned_files[$storage->file_path])
                 && (isset($storage->possible_opaque_class_declarations[$name_lc])
-                    || isset($storage->possible_class_aliases[$name_lc]))
+                    || isset($storage->possible_class_aliases[$name_lc])
+                    || $storage->has_dynamic_class_alias)
             ) {
                 return true;
             }

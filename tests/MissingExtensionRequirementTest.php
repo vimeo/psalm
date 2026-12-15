@@ -121,6 +121,32 @@ final class MissingExtensionRequirementTest extends TestCase
         );
     }
 
+    public function testOpaqueClassPolyfillInShallowScannedFile(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile((string) getcwd() . '/vendor/polyfill.php', '<?php
+            function initializeFallback(): void {
+                if (!class_exists("CurlHandle")) {
+                    final class CurlHandle {}
+                }
+            }
+            initializeFallback();');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(): void {
+                if (class_exists("CurlHandle")) {
+                    curl_init();
+                }
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('curl_init is part of the ext-curl extension');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testFunctionMovedIntoACoreExtensionByANewerPhpThanComposerAllows(): void
     {
         $this->project_analyzer->getConfig()->lowest_composer_php_version_id = 8_01_00;
@@ -915,6 +941,24 @@ final class MissingExtensionRequirementTest extends TestCase
 
                     if (!class_exists("CurlHandle")) {
                         class_alias(CurlFallback::class, "CurlHandle");
+                    }
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'opaqueCurlHandleIsDynamicallyAliased' => [
+                'code' => '<?php
+                    final class CurlFallback {}
+
+                    if (!class_exists("CurlHandle")) {
+                        $name = "CurlHandle";
+                        class_alias(CurlFallback::class, $name);
                     }
 
                     function f(): void {

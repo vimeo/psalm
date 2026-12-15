@@ -142,7 +142,7 @@ final class FileStorage
     public array $never_declared_classlikes = [];
 
     /**
-     * Opaque extension class names the file may declare, including in branches skipped on the current host.
+     * Opaque extension class names the file may declare, including in skipped branches and shallow-scanned bodies.
      *
      * @var array<lowercase-string, true>
      */

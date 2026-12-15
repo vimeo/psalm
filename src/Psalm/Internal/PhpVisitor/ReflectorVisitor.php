@@ -22,7 +22,6 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
-use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\EventDispatcher;
 use Psalm\Internal\PhpVisitor\Reflector\ClassLikeNodeScanner;
 use Psalm\Internal\PhpVisitor\Reflector\ExpressionResolver;
@@ -272,16 +271,6 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
                 }
             }
         } elseif ($node instanceof PhpParser\Node\Stmt\ClassLike) {
-            if (!$this->codebase->register_stub_files
-                && ($this->aliases->namespace ?? '') === ''
-                && $node->name !== null
-            ) {
-                $name_lc = strtolower($node->name->name);
-                if (InternalCallMapHandler::isOpaqueExtensionClass($name_lc)) {
-                    $this->file_storage->possible_opaque_class_declarations[$name_lc] = true;
-                }
-            }
-
             if ($this->skip_if_descendants) {
                 return null;
             }
