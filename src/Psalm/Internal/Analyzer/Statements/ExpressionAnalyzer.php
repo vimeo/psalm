@@ -81,8 +81,10 @@ use function array_all;
 use function array_filter;
 use function count;
 use function in_array;
+use function is_string;
 use function ltrim;
 use function preg_match;
+use function str_contains;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -118,6 +120,12 @@ final class ExpressionAnalyzer
         bool $assigned_to_reference = false,
     ): bool {
         if ($statements_analyzer->node_data->isEvaluated($stmt)) {
+            return true;
+        }
+
+        if ($context->isUnreachableForThis()) {
+            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+
             return true;
         }
 
@@ -257,9 +265,7 @@ final class ExpressionAnalyzer
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
             }
 
-            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1
-                && isset($matches[1])
-            ) {
+            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
                 $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
             }
         }
@@ -291,7 +297,27 @@ final class ExpressionAnalyzer
         Type\Union $type,
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
+        ?Context $context,
     ): void {
+        $operand = $stmt instanceof PhpParser\Node\Expr\BooleanNot || $stmt instanceof PhpParser\Node\Expr\Empty_
+            ? $stmt->expr
+            : $stmt;
+
+        // the null of a reference bound to an offset of unknown key is there only for a check of whether the binding
+        // created the item
+        if ($type->ignore_nullable_issues
+            && $type->isNullable()
+            && !$type->isNull()
+            && $operand instanceof PhpParser\Node\Expr\Variable
+            && is_string($operand->name)
+            && $context
+            && str_contains(self::getReferencedId($context, '$' . $operand->name), '[')
+        ) {
+            $type = $type->getBuilder();
+            $type->removeType('null');
+            $type = $type->freeze();
+        }
+
         // mixed already contains the other types: like mixed alone, it says nothing of what is compared
         $atomic_types = $type->getAtomicTypes();
         if (count($atomic_types) > 1
@@ -331,6 +357,23 @@ final class ExpressionAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * What a variable is bound to by reference, through references to references
+     *
+     * @psalm-mutation-free
+     */
+    private static function getReferencedId(Context $context, string $var_id): string
+    {
+        $seen = [];
+
+        while (isset($context->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
+            $seen[$var_id] = true;
+            $var_id = $context->references_in_scope[$var_id];
+        }
+
+        return $var_id;
     }
 
     /**

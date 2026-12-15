@@ -63,6 +63,13 @@ final class ThrowAnalyzer
             $codebase = $statements_analyzer->getCodebase();
 
             foreach ($throw_type->getAtomicTypes() as $throw_type_part) {
+                // a class that does not exist is reported where it is named, and may well be a Throwable
+                if ($throw_type_part instanceof TNamedObject
+                    && !$codebase->classlikes->classOrInterfaceOrEnumExists($throw_type_part->value, null, $context)
+                ) {
+                    continue;
+                }
+
                 $throw_type_candidate = new Union([$throw_type_part]);
 
                 if (!UnionTypeComparator::isContainedBy($codebase, $throw_type_candidate, $exception_type)) {
@@ -103,6 +110,8 @@ final class ThrowAnalyzer
      */
     public static function addThrowToTries(Codebase $codebase, Context $context, ?Union $thrown_type): bool
     {
+        $context->try_scope?->addChanges($context->parent_remove_vars);
+
         $catch_classes = [];
         $left_try_scopes = [];
         $var_ids_changed_before_catch = [];
