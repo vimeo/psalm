@@ -1277,13 +1277,13 @@ final class AssertAnnotationTest extends TestCase
                             return '';
                         }
 
-                        /** @psalm-check-type-exact $a = non-empty-string */;
+                        /** @psalm-check-type-exact $a = non-falsy-string */;
 
                         if (false === stripos($b, 'x') || rand(0, 1)) {
                             return '';
                         }
 
-                        /** @psalm-check-type-exact $b = non-empty-string */;
+                        /** @psalm-check-type-exact $b = non-falsy-string */;
 
                         return $a . $b;
                     }
