@@ -5586,6 +5586,51 @@ final class MethodCallTest extends TestCase
                     '$t===' => 'Translatable',
                 ],
             ],
+            'staticOfPureMethodIsTheReceiverThatExtendsTheDeclaringInterface' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+                    abstract class Base implements Factory {}
+                    abstract class Child extends Base {}
+
+                    /** @var Widget $widget */
+                    $from_object = $widget::make();
+                    $from_instance_call = $widget->make();
+                    /** @var class-string<Widget> $class */
+                    $from_class_string = $class::make();
+                    /** @var Child $child */
+                    $from_subclass = $child::make();',
+                'assertions' => [
+                    '$from_object===' => 'Widget',
+                    '$from_instance_call===' => 'Widget',
+                    '$from_class_string===' => 'Widget',
+                    '$from_subclass===' => 'Child',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallThroughAnEnumCaseIsTheEnum' => [
+                'code' => '<?php
+                    enum State {
+                        case Off;
+                        case On;
+
+                        public static function turnOn(): static {
+                            return self::On;
+                        }
+                    }
+
+                    $state = State::Off;
+                    $made = $state::turnOn();',
+                'assertions' => [
+                    '$made===' => 'State',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticOfCallOnObjectIsTheReceiverClassInCovariantPositions' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -7077,6 +7122,26 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'LessSpecificReturnStatement',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfPureMethodIsTheTemplateBoundByAnInterfaceThatExtendsTheDeclaringOne' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+
+                    /**
+                     * @template T of Widget
+                     * @param T $widget
+                     */
+                    function build(Widget $widget): void {
+                        $made = $widget::make();
+                        /** @psalm-trace $made */;
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:50 - $made: T:fn-build as Widget',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
