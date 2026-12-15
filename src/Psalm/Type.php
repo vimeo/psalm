@@ -746,7 +746,9 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = self::getMixed();
+            $combined_type = $type_1->had_template && $type_2->had_template
+                ? self::getMixed()->setProperties(['had_template' => true])
+                : self::getMixed();
         } else {
             $both_failed_reconciliation = false;
 
@@ -819,6 +821,10 @@ abstract class Type
 
             if ($type_1->possibly_filled_by_include || $type_2->possibly_filled_by_include) {
                 $combined_type->possibly_filled_by_include = true;
+            }
+
+            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+                $combined_type->possibly_missing_offset = true;
             }
 
             if ($type_1->had_template && $type_2->had_template) {
