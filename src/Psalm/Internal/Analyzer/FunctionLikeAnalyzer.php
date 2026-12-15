@@ -1908,6 +1908,85 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    private function checkParamDefault(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $function_param,
+        PhpParser\Node\Expr $default,
+        Union $param_type,
+        ?string $cased_method_id,
+        int $offset,
+    ): void {
+        $this->analyzeParamDefault($statements_analyzer, $default, $context, $function_param);
+
+        $default_type = $statements_analyzer->node_data->getType($default);
+        $type_location = $function_param->type_location;
+
+        if (!$default_type || !$type_location) {
+            return;
+        }
+
+        // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
+        // which may be narrower than what the closure declares: its default value is checked against the latter
+        $default_param_type = $function_param->type_inferred && $function_param->signature_type
+            ? $function_param->signature_type
+            : $param_type;
+
+        if (!$default_type->hasMixed()
+            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
+            && !UnionTypeComparator::isContainedBy(
+                $statements_analyzer->getCodebase(),
+                $default_type,
+                $default_param_type,
+                false,
+                false,
+                null,
+                !$default instanceof New_,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidParamDefault(
+                    'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                        . ' of method ' . $cased_method_id
+                        . ' does not match the given type ' . $default_param_type->getId(),
+                    $type_location,
+                ),
+                $storage->suppressed_issues,
+            );
+        }
+
+        $signature_type = $function_param->signature_type;
+        $message = null;
+
+        if ($signature_type && $signature_type->getCallableTypes()) {
+            // a default is a constant expression: only a native callable type forbids everything but null, a
+            // docblock one does not stop PHP from accepting a string or an array as the default
+            if (!$default_type->isNull() && $signature_type->isSingleAndMaybeNullable()) {
+                $message = 'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
+                    . ' of method ' . $cased_method_id
+                    . ' can only be null, ' . $default_type->getId() . ' specified';
+            }
+        } elseif ($param_type->isSingleAndMaybeNullable()
+            && $param_type->getCallableTypes()
+            && $default_type->isSingleStringLiteral()
+            && $default_type->getSingleStringLiteral()->value !== ''
+            && !self::namesExistingCallable($statements_analyzer, $default_type->getSingleStringLiteral()->value)
+        ) {
+            // the string of a docblock callable has to name a function or a static method that exists, as it does
+            // for an argument
+            $message = 'Default value ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                . ' of method ' . $cased_method_id . ' does not name a function or a static method that exists';
+        }
+
+        if ($message !== null) {
+            IssueBuffer::maybeAdd(
+                new InvalidParamDefault($message, $type_location),
+                $storage->suppressed_issues,
+            );
+        }
+    }
+
     private static function namesExistingCallable(StatementsAnalyzer $statements_analyzer, string $callable): bool
     {
         $codebase = $statements_analyzer->getCodebase();
@@ -2856,83 +2935,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($parser_param && $parser_param->default) {
-                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
-
-                $default_type = $statements_analyzer->node_data->getType($parser_param->default);
-
-                // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
-                // which may be narrower than what the closure declares: its default value is checked against the latter
-                $default_param_type = $function_param->type_inferred && $function_param->signature_type
-                    ? $function_param->signature_type
-                    : $param_type;
-
-                if ($default_type
-                    && !$default_type->hasMixed()
-                    && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $default_type,
-                        $default_param_type,
-                        false,
-                        false,
-                        null,
-                        !$parser_param->default instanceof New_,
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id
-                                . ' does not match the given type ' . $default_param_type->getId(),
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
-
-                // a default is a constant expression: only a native callable type forbids everything but null,
-                // a docblock one does not stop PHP from accepting a string or an array as the default
-                if ($default_type
-                    && !$default_type->isNull()
-                    && $function_param->signature_type
-                    && $function_param->signature_type->isSingleAndMaybeNullable()
-                    && $function_param->signature_type->getCallableTypes()
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id
-                                . ' can only be null, ' . $default_type->getId() . ' specified',
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
-
-                // the string of a docblock callable has to name a function or a static method that exists, as it
-                // does for an argument
-                if ($default_type
-                    && ($function_param->signature_type === null
-                        || !$function_param->signature_type->getCallableTypes())
-                    && $param_type->isSingleAndMaybeNullable()
-                    && $param_type->getCallableTypes()
-                    && $default_type->isSingleStringLiteral()
-                    && $default_type->getSingleStringLiteral()->value !== ''
-                    && !self::namesExistingCallable(
-                        $statements_analyzer,
-                        $default_type->getSingleStringLiteral()->value,
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value ' . $default_type->getId() . ' for argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id . ' does not name a function or a static method'
-                                . ' that exists',
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
+                $this->checkParamDefault(
+                    $statements_analyzer,
+                    $context,
+                    $storage,
+                    $function_param,
+                    $parser_param->default,
+                    $param_type,
+                    $cased_method_id,
+                    $offset,
+                );
             }
 
             if ($has_template_types && !$inherited_type) {
