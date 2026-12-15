@@ -323,27 +323,53 @@ final class GlobalAnalyzer
             $declared_type = $context->bound_globals[$var_id]
                 ?? VariableFetchAnalyzer::getGlobalType($var_id, $analysis_php_version_id);
 
-            // the callee may not write the global, and the variable may not reference it on every path: keep what it
-            // held (vanilla mixed already contains it)
-            $type = isset($context->vars_in_scope[$var_id]) && !$declared_type->isVanillaMixed()
-                ? Type::combineUnionTypes($context->vars_in_scope[$var_id], $declared_type)
-                : $declared_type;
-
-            // the global may hold another object or array now: what is known of its properties and items is gone
-            if (isset($context->vars_in_scope[$var_id])) {
-                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id], $type, $statements_analyzer);
-            } else {
-                $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
-            }
-
-            // the `global` statement stays linked to the reads that follow the call
-            if (isset($context->vars_in_scope[$var_id])) {
-                $type = $type->setProperties(['parent_nodes' => $context->vars_in_scope[$var_id]->parent_nodes]);
-            }
-
-            $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
+            self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
             $context->vars_possibly_in_scope[$var_id] = true;
         }
+    }
+
+    /**
+     * While a generator or a fiber is suspended, the rest of the program runs and may write the globals bound in this
+     * scope: they hold what they held or the type this scope declares for them again.
+     */
+    public static function forgetGlobalsWhileSuspended(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+    ): void {
+        foreach ($context->bound_globals as $var_id => $declared_type) {
+            if (isset($context->vars_in_scope[$var_id])) {
+                self::forgetBoundGlobal($statements_analyzer, $context, $var_id, $declared_type);
+            }
+        }
+    }
+
+    /**
+     * What a global bound in this scope holds once something else may have written it: what it held or the type
+     * this scope declares for it, still linked to the `global` statement and to the node of the global
+     */
+    private static function forgetBoundGlobal(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        string $var_id,
+        Union $declared_type,
+    ): void {
+        $held_type = $context->vars_in_scope[$var_id] ?? null;
+
+        // the variable may not reference the global on every path: keep what it held (vanilla mixed already
+        // contains it)
+        $type = $held_type !== null && !$declared_type->isVanillaMixed()
+            ? Type::combineUnionTypes($held_type, $declared_type)
+            : $declared_type;
+
+        // the global may hold another object or array now: what is known of its properties and items is gone
+        if ($held_type !== null) {
+            $context->removeDescendents($var_id, $held_type, $type, $statements_analyzer);
+            $type = $type->setProperties(['parent_nodes' => $held_type->parent_nodes]);
+        } else {
+            $context->removeVarFromConflictingClauses($var_id, $type, $statements_analyzer);
+        }
+
+        $context->vars_in_scope[$var_id] = self::taintGlobalRead($statements_analyzer, $context, $var_id, $type);
     }
 
     /**

@@ -1480,6 +1480,22 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'globalBoundInAGeneratorAndReadAfterAYieldIsUsed' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, void> */
+                    function load(): Generator {
+                        /** @var ?string $last */
+                        global $last;
+                        if ($last !== null) {
+                            return;
+                        }
+                        yield 1;
+                        echo (string) $last;
+                    }
+
+                    iterator_to_array(load());',
+                'ignored_issues' => [],
+            ],
             'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
                 'code' => '<?php
                     function write(): void {
