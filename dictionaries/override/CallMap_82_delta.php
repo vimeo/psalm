@@ -258,36 +258,6 @@ return array (
         'length=' => 'int<1, max>',
       ),
     ),
-    'strcasecmp' => 
-    array (
-      'old' => 
-      array (
-        0 => 'int',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'int<-1, 1>',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-    ),
-    'strcmp' => 
-    array (
-      'old' => 
-      array (
-        0 => 'int',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-      'new' => 
-      array (
-        0 => 'int<-1, 1>',
-        'string1' => 'string',
-        'string2' => 'string',
-      ),
-    ),
     'strnatcasecmp' => 
     array (
       'old' => 
@@ -329,7 +299,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int<-1, 1>',
+        0 => 'int',
         'string1' => 'string',
         'string2' => 'string',
         'length' => 'int<0, max>',
@@ -346,7 +316,7 @@ return array (
       ),
       'new' => 
       array (
-        0 => 'int<-1, 1>',
+        0 => 'int',
         'string1' => 'string',
         'string2' => 'string',
         'length' => 'int<0, max>',
@@ -429,6 +399,53 @@ return array (
         'mode=' => 'int',
       ),
     ),
+    'swoole\\table::decr' => 
+    array (
+      'old' => 
+      array (
+        0 => 'float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'false|float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+    ),
+    'swoole\\table::incr' => 
+    array (
+      'old' => 
+      array (
+        0 => 'float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+      'new' => 
+      array (
+        0 => 'false|float|int',
+        'key' => 'string',
+        'column' => 'string',
+        'incrby=' => 'int',
+      ),
+    ),
+    'swoole\\websocket\\server::unpack' => 
+    array (
+      'old' => 
+      array (
+        0 => 'Swoole\\WebSocket\\Frame',
+        'data' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'Swoole\\WebSocket\\Frame|false',
+        'data' => 'string',
+      ),
+    ),
     'swoole_get_local_ip' => 
     array (
       'old' => 
@@ -445,13 +462,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
         '...params=' => 'mixed',
@@ -461,13 +478,13 @@ return array (
     array (
       'old' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
       ),
       'new' => 
       array (
-        0 => 'int',
+        0 => 'false|int',
         'ms' => 'int',
         'callback' => 'callable[impure]',
         '...params=' => 'mixed',
