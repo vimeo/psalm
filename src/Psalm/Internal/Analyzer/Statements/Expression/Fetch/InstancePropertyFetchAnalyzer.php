@@ -11,6 +11,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
@@ -20,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidPropertyFetch;
@@ -30,6 +32,10 @@ use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TIterable;
+use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -579,6 +585,37 @@ final class InstancePropertyFetchAnalyzer
         return $has_interface;
     }
 
+    /**
+     * The members of the type an array created by writing one of its offsets can be
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getArrayParts(Union $type): ?Union
+    {
+        $array_types = [];
+        $changed = false;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TArray || $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap) {
+                $array_types[] = $atomic;
+            } elseif ($atomic instanceof TIterable) {
+                $array_types[] = new TArray([
+                    ArrayType::refineKeyType($atomic->type_params[0]),
+                    $atomic->type_params[1],
+                ]);
+                $changed = true;
+            } else {
+                $changed = true;
+            }
+        }
+
+        if ($array_types === [] || !$changed) {
+            return null;
+        }
+
+        return $type->getBuilder()->setTypes($array_types)->freeze();
+    }
+
     private static function handleScopedProperty(
         Context $context,
         string $var_id,
@@ -589,6 +626,19 @@ final class InstancePropertyFetchAnalyzer
         bool $in_assignment,
     ): void {
         $stmt_type = $context->vars_in_scope[$var_id];
+
+        // writing an offset of a property that is still uninitialized creates an array; a type combined from several
+        // branches is not from_property, and may hold what one of them assigned, and a closure may run once it is set
+        if ($stmt_var_id === '$this'
+            && $in_assignment
+            && $statements_analyzer->getSource() instanceof MethodAnalyzer
+            && !$stmt_type->initialized
+            && $stmt_type->from_property
+            && ($array_type = self::getArrayParts($stmt_type)) !== null
+        ) {
+            $stmt_type = $array_type;
+            $context->vars_in_scope[$var_id] = $stmt_type;
+        }
 
         // we don't need to check anything
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
