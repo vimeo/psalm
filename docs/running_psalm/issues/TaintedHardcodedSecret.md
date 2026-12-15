@@ -206,12 +206,13 @@ Psalm also misses:
 - a string stored under a key Psalm doesn't know, or pushed (`$keys[] = 'my secret key'`)
 - an item of an array of arrays kept in a variable, fetched under two keys Psalm doesn't know (`$keys[$name][$version]`)
 - a property whose name Psalm doesn't know (`$this->$name = 'my secret key'`)
-- a string in more than 8 arrays or objects, one inside another
 - a string given to a closure or a first-class callable kept in a variable (`$sign('my secret key')`)
 - what `json_decode()`, `explode()` and other functions returning arrays parse out of a string, unless the item is fetched
   from the call itself
 - the value of an enum case kept in a variable (`$key->value`, unlike `Key::Current->value`)
 - a constant declared in several files, with a value in each
+- a string Psalm finds only after looking at more than 1,000 places, nearest to the key first: the values of
+  shared getters, such as those of a cache or a configuration, lead to most of a code base
 
 ## Further resources
 

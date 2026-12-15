@@ -17,6 +17,14 @@ use Psalm\Codebase;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Type\Atomic\Scalar as ScalarType;
+use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TFloat;
+use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TNever;
+use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TVoid;
+use Psalm\Type\Union;
 
 use function array_key_exists;
 use function array_key_first;
@@ -36,6 +44,7 @@ use function preg_match;
 use function preg_replace;
 use function reset;
 use function str_contains;
+use function str_ends_with;
 use function strrpos;
 use function strtolower;
 use function substr;
@@ -110,6 +119,7 @@ final class WrittenCode
             /** @var mixed $value */
             $value = $node->$name;
 
+            /** @var mixed $child */
             foreach (is_array($value) ? $value : [$value] as $child) {
                 if ($child instanceof Node) {
                     $children[] = $child;
@@ -344,6 +354,7 @@ final class WrittenCode
      * The expression the innermost of $around gets its value from: itself, or what is assigned to it
      *
      * @param list<Node> $around
+     * @psalm-capabilities read-props
      */
     private static function getValueAround(array $around): ?Expr
     {
@@ -398,7 +409,7 @@ final class WrittenCode
         $calls_of_variables = [];
 
         foreach ((new NodeFinder())->findInstanceOf($nodes, Expr\CallLike::class) as $call) {
-            if ($call instanceof Expr\New_ || $call instanceof Expr\FuncCall === $is_method) {
+            if (!self::isNamedCall($call) || $call instanceof Expr\FuncCall === $is_method) {
                 continue;
             }
 
@@ -469,9 +480,23 @@ final class WrittenCode
      */
     private static function getKeyOffsets(Expr\CallLike $call): array
     {
-        return $call instanceof Expr\New_
-            ? [$call->getStartFilePos()]
-            : [$call->getStartFilePos(), $call->name->getStartFilePos()];
+        return self::isNamedCall($call)
+            ? [$call->getStartFilePos(), $call->name->getStartFilePos()]
+            : [$call->getStartFilePos()];
+    }
+
+    /**
+     * Whether $call calls a function or a method by a name
+     *
+     * @psalm-assert-if-true Expr\FuncCall|Expr\MethodCall|Expr\NullsafeMethodCall|Expr\StaticCall $call
+     * @psalm-pure
+     */
+    private static function isNamedCall(Expr\CallLike $call): bool
+    {
+        return $call instanceof Expr\FuncCall
+            || $call instanceof Expr\MethodCall
+            || $call instanceof Expr\NullsafeMethodCall
+            || $call instanceof Expr\StaticCall;
     }
 
     /** @return array{string, int}|null the file and the offset of a specialization key */
@@ -492,6 +517,7 @@ final class WrittenCode
      * The name of the class the innermost of $around is in
      *
      * @param list<Node> $around
+     * @psalm-capabilities read-props
      */
     public static function getClass(array $around): ?string
     {
@@ -546,6 +572,7 @@ final class WrittenCode
         /** @var mixed $namespaced_name */
         $namespaced_name = $call->name->getAttribute('namespacedName');
 
+        /** @var mixed $name */
         foreach ([$resolved_name, $namespaced_name, $call->name->toString()] as $name) {
             $function_id = is_string($name) ? strtolower($name) : '';
 
@@ -557,6 +584,9 @@ final class WrittenCode
         return null;
     }
 
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     public function getFunction(string $function_id): ?FunctionLikeStorage
     {
         if ($this->functions === null) {
@@ -583,6 +613,77 @@ final class WrittenCode
         return $this->functions[$function_id] ?? null;
     }
 
+    /**
+     * Whether the parameter, the returned value or the property of id $id, of the function $function_id if it isn't a
+     * property, may have items or properties, and whether it may be a string, going by its type
+     *
+     * @return array{bool, bool}
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function getPossibleValues(string $id, string $function_id): array
+    {
+        $type = null;
+
+        if (str_ends_with($function_id, '::__tostring')) {
+            return [str_contains($id, '#'), true];
+        }
+
+        if (preg_match('/^([^ #]+)::\$([^ ]+)$/D', $id, $matches) === 1) {
+            $type = $this->getPropertyType($matches[1], $matches[2]);
+        } elseif (!str_contains($id, ' from ') && !str_ends_with($id, ' out') && !str_ends_with($id, ' sent')) {
+            $storage = $this->getFunction((string) preg_replace('/^dispatch of /', '', $function_id));
+            if (preg_match('/#(\d+)(?= |$)/', $id, $matches) === 1) {
+                $param = $storage?->params[(int) $matches[1] - 1] ?? null;
+                $type = $param === null || $param->is_variadic || str_contains($id, ' call#')
+                    ? null
+                    : $param->type ?? $param->signature_type;
+            } elseif ($storage !== null) {
+                $type = $storage->return_type ?? $storage->signature_return_type;
+            }
+        }
+
+        if ($type === null) {
+            return [true, true];
+        }
+
+        $can_have_items = $can_be_string = false;
+        foreach ($type->getAtomicTypes() as $atomic_type) {
+            $can_have_items = $can_have_items
+                || !($atomic_type instanceof ScalarType
+                    || $atomic_type instanceof TNull
+                    || $atomic_type instanceof TVoid
+                    || $atomic_type instanceof TNever);
+            $can_be_string = $can_be_string
+                || !($atomic_type instanceof TInt
+                    || $atomic_type instanceof TFloat
+                    || $atomic_type instanceof TBool
+                    || $atomic_type instanceof TNull
+                    || $atomic_type instanceof TVoid
+                    || $atomic_type instanceof TNever);
+        }
+
+        return [$can_have_items, $can_be_string];
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private function getPropertyType(string $class, string $name): ?Union
+    {
+        if (!$this->codebase->classlike_storage_provider->has($class)) {
+            return null;
+        }
+
+        $storage = $this->codebase->classlike_storage_provider->get($class);
+        $declaring_class = $storage->declaring_property_ids[$name] ?? $class;
+        $property = $this->codebase->classlike_storage_provider->get($declaring_class)->properties[$name] ?? null;
+
+        return $property->type ?? $property?->signature_type;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     public function isBuiltinFunction(string $function_id): bool
     {
         return InternalCallMapHandler::inCallMap($function_id) && $this->getFunction($function_id) === null;
@@ -673,7 +774,7 @@ final class WrittenCode
         $constant = $this->getConstant($value);
 
         if ($constant !== null) {
-            return $this->read($value, $constant, $this->isWritten(...)) === true;
+            return $this->read($constant, $this->isWritten(...)) === true;
         }
 
         return $expr instanceof Expr\ConstFetch
@@ -682,14 +783,14 @@ final class WrittenCode
     }
 
     /**
-     * What $read returns for $constant, the value of the constant $fetch fetches, null for one whose value has itself
-     * in it, which PHP refuses
+     * What $read returns for $constant, the value of a constant, null for one whose value has itself in it, which PHP
+     * refuses
      *
      * @template T
      * @param callable(WrittenExpr): T $read
      * @return T|null
      */
-    public function read(WrittenExpr $fetch, WrittenExpr $constant, callable $read): mixed
+    public function read(WrittenExpr $constant, callable $read): mixed
     {
         $id = $constant->file_path . ':' . $constant->expr->getStartFilePos();
 
@@ -732,6 +833,22 @@ final class WrittenCode
         }
 
         return $parts;
+    }
+
+    /**
+     * The id of the method giving the string the object $new creates is converted to, null if its class has none
+     */
+    public function getStringConversion(WrittenExpr $value, Expr\New_ $new): ?string
+    {
+        $class = $new->class instanceof Node\Name ? $this->getFetchedClass($new->class, $value->class) : null;
+
+        if ($class === null || !$this->codebase->classlike_storage_provider->has($class)) {
+            return null;
+        }
+
+        $method_ids = $this->codebase->classlike_storage_provider->get($class)->declaring_method_ids;
+
+        return isset($method_ids['__tostring']) ? strtolower((string) $method_ids['__tostring']) : null;
     }
 
     /**
@@ -853,7 +970,7 @@ final class WrittenCode
             return null;
         }
 
-        $file_path = (string) array_key_first($file_paths);
+        $file_path = array_key_first($file_paths);
         $values = [];
         $statements = $this->getStatements($file_path);
         $namespaces = [['', $statements]];
@@ -969,7 +1086,7 @@ final class WrittenCode
 
         $constant = $this->getConstant($key);
 
-        return $constant === null ? null : $this->read($key, $constant, $this->getKey(...));
+        return $constant === null ? null : $this->read($constant, $this->getKey(...));
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use Closure;
 use PhpParser\Node;
 use PhpParser\Node\Expr;
 use PhpParser\Node\Scalar;
@@ -79,10 +80,20 @@ final class HardcodedSecretSearch
     private const FILE_SCHEME = 'file://';
 
     /**
-     * What is in more arrays, objects or strings encoding them than this isn't searched, as the documentation of
-     * TaintedHardcodedSecret says: a loop putting an array into itself would add keys forever
+     * How many of the innermost keys of a value a state has: what may be under them is remembered for all the values
+     * with the same ones (see $outer_keys), as a function calling itself for the items of its argument would add keys
+     * forever. What is in more arrays, objects or strings encoding them is still found, along with what the others with
+     * the same innermost keys are in.
      */
-    private const MAX_KEYS = 8;
+    private const EXACT_KEYS = 2;
+
+    /**
+     * How many states the search of a sink visits, nearest to the sink first: through the getters every part of a code
+     * base shares (a cache, a configuration repository, a collection), the states reached grow with each step, and the
+     * strings found that far are no keys (laravel's maintenance mode cookie reached the name of a cache store after
+     * 107k states). The searches finding keys take a few hundred at most.
+     */
+    public const MAX_STATES = 1_000;
 
     /** The value as a whole: the key is computed from it, with nothing else that isn't written in the code */
     private const WHOLE = '**';
@@ -98,12 +109,20 @@ final class HardcodedSecretSearch
     private const NO_KEYS = [self::WHOLE, self::ANY_KEY, self::SERIALIZED];
     /** What the ids of the nodes the virtual calls of a method share start with (see DataFlowNode::getForDispatch()) */
     private const DISPATCH = 'dispatch of ';
+    /**
+     * Stands for the other keys of a value with more than EXACT_KEYS, at the start of the list, followed by ANY_KEY if
+     * one of them isn't known or is of a decoded string, and the innermost ones
+     */
+    private const OUTER_KEYS = '~';
     /** A property, followed by its name. The other keys are those of arrays, quoted. */
     private const PROPERTY = '->';
 
     private readonly WrittenCode $code;
 
     private readonly ProjectAnalyzer $project_analyzer;
+
+    /** @var array<string, array{bool, bool}> see WrittenCode::getPossibleValues() */
+    private array $possible_values = [];
 
     /** @var array<string, bool> see isFollowedFrom() */
     private array $followed_files = [];
@@ -128,7 +147,7 @@ final class HardcodedSecretSearch
      * its parameters reached, with theirs. A call is its specialization key, the id of the dispatch running the
      * function-like, or a key of $calls.
      *
-     * @var list<array{array<string, true>, list<array{string, int}>, list<array{string, int}>}>
+     * @var array<int, array{array<string, true>, list<array{string, int}>, list<array{string, int}>}>
      */
     private array $contexts = [];
 
@@ -138,7 +157,7 @@ final class HardcodedSecretSearch
     /** @var array<int, WrittenExpr> the default values of the parameters, by the states at their variables */
     private array $defaults = [];
 
-    /** @var array<string, array{string, ?CodeLocation, int}> label, location and state of what was found */
+    /** @var array<string, array{string, CodeLocation, int}> label, location and state of what was found */
     private array $found = [];
 
     /**
@@ -159,6 +178,14 @@ final class HardcodedSecretSearch
     /** @var array<string, array<string, list<string>>> the nodes given to a parameter, by where they start */
     private array $arguments = [];
 
+    /**
+     * What OUTER_KEYS stands for, by its key: the lists of keys, with what goes on from each of them, including those
+     * added later
+     *
+     * @var array<string, array{array<string, list<string>>, list<Closure(list<string>): void>}>
+     */
+    private array $outer_keys = [];
+
     /** How many literals were read, whether found already or not */
     private int $read_literals = 0;
 
@@ -169,6 +196,7 @@ final class HardcodedSecretSearch
      * @param array<string, array<string, string>> $specializations
      * @param array<string, true> $shared_state
      * @param array<string, array<string, true>> $generator_sends what is sent => the generators it may be sent to
+     * @psalm-capabilities read-props
      */
     public function __construct(
         private readonly Codebase $codebase,
@@ -201,16 +229,16 @@ final class HardcodedSecretSearch
      * ids of the nodes from them to the sink
      *
      * @param list<string> $keys
-     * @return list<array{string, ?CodeLocation, list<string>}>
+     * @return list<array{string, CodeLocation, list<string>}>
      */
     public function find(string $sink_id, array $keys): array
     {
-        $this->states = $this->known_states = $this->known_contexts = $this->found = [];
+        $this->states = $this->known_states = $this->known_contexts = $this->found = $this->outer_keys = [];
         $this->defaults = $this->dispatched_defaults = [];
         $this->contexts = [[[], [], []]];
         $this->reach(0, $sink_id, $keys, -1);
 
-        for ($visited = 0; $visited < count($this->states); $visited += count($step)) {
+        for ($visited = 0; $visited < count($this->states);) {
             // the states reached in as many steps, file by file, so that few files are parsed again
             $step = [];
             for ($state = $visited; $state < count($this->states); $state++) {
@@ -220,7 +248,11 @@ final class HardcodedSecretSearch
             asort($step, SORT_STRING);
 
             foreach ($step as $state => $_) {
+                if ($visited === self::MAX_STATES) {
+                    break 2;
+                }
                 $this->visit($state);
+                $visited++;
             }
         }
 
@@ -233,7 +265,10 @@ final class HardcodedSecretSearch
         return $found;
     }
 
-    /** @return list<string> the ids of the nodes from that of $state to the sink */
+    /**
+     * @return list<string> the ids of the nodes from that of $state to the sink
+     * @psalm-capabilities read-props
+     */
     private function getTrail(int $state): array
     {
         $trail = [];
@@ -248,7 +283,7 @@ final class HardcodedSecretSearch
                 $calls[] = $call;
             }
             if ($context !== 0 && $next === -2) {
-                $next = array_pop($calls) ?? $this->contexts[$context][1][0][1];
+                $next = array_pop($calls) ?? $this->contexts[$context][1][0][1] ?? -1;
             }
             $state = $next;
         }
@@ -259,12 +294,93 @@ final class HardcodedSecretSearch
     /** @param list<string> $keys */
     private function reach(int $context, string $id, array $keys, int $next, int $call = -1): void
     {
+        $keys = $this->shorten($keys);
         $key = $context . "\0" . $id . "\0" . implode("\0", $keys);
 
-        if (!isset($this->known_states[$key])) {
-            $this->known_states[$key] = count($this->states);
+        if (isset($this->known_states[$key])) {
+            return;
+        }
+
+        $this->known_states[$key] = count($this->states);
+        if (self::areOuterKeys($keys)) {
+            $this->withOuterKeys(
+                $keys,
+                fn(array $outer_keys) => $this->reach($context, $id, $outer_keys, $next, $call),
+            );
+        } else {
             $this->states[] = [$context, $id, $keys, $next, $call];
         }
+    }
+
+    /**
+     * Whether nothing is left of $keys but what OUTER_KEYS stands for
+     *
+     * @param list<string> $keys
+     * @psalm-assert-if-true list{string} $keys
+     * @psalm-pure
+     */
+    private static function areOuterKeys(array $keys): bool
+    {
+        return count($keys) === 1 && $keys[0][0] === self::OUTER_KEYS;
+    }
+
+    /**
+     * Calls $go_on with each list of keys the only one of $keys stands for (see areOuterKeys())
+     *
+     * @param list{string} $keys
+     * @param Closure[_](list<string>): void $go_on
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private function withOuterKeys(array $keys, Closure $go_on): void
+    {
+        $this->outer_keys[$keys[0]][1][] = $go_on;
+        foreach ($this->outer_keys[$keys[0]][0] as $outer_keys) {
+            $go_on($outer_keys);
+        }
+    }
+
+    /**
+     * Leaves only the EXACT_KEYS innermost of $keys, remembering the others
+     *
+     * @param list<string> $keys
+     * @return list<string>
+     */
+    private function shorten(array $keys): array
+    {
+        $count = count($keys);
+        if ($count <= self::EXACT_KEYS
+            || ($count === self::EXACT_KEYS + 1 && str_starts_with($keys[0] ?? '', self::OUTER_KEYS))
+        ) {
+            return $keys;
+        }
+
+        $outer_keys = $this->shorten(array_slice($keys, 0, -self::EXACT_KEYS));
+        $keys = array_slice($keys, -self::EXACT_KEYS);
+        $key = self::OUTER_KEYS . (self::hasUnknown($outer_keys) ? self::ANY_KEY : '') . implode("\1", $keys);
+        $outer_key = implode("\1", $outer_keys);
+        $this->outer_keys[$key] ??= [[], []];
+
+        if (!isset($this->outer_keys[$key][0][$outer_key])) {
+            $this->outer_keys[$key][0][$outer_key] = $outer_keys;
+            foreach ($this->outer_keys[$key][1] as $go_on) {
+                $go_on($outer_keys);
+            }
+        }
+
+        return [$key, ...$keys];
+    }
+
+    /**
+     * Whether one of $keys is ANY_KEY or SERIALIZED
+     *
+     * @param list<string> $keys
+     * @psalm-pure
+     */
+    private static function hasUnknown(array $keys): bool
+    {
+        return in_array(self::ANY_KEY, $keys, true)
+            || in_array(self::SERIALIZED, $keys, true)
+            || str_starts_with($keys[0] ?? '', self::OUTER_KEYS . self::ANY_KEY);
     }
 
     private function visit(int $state): void
@@ -281,15 +397,29 @@ final class HardcodedSecretSearch
             return;
         }
 
+        // the string of an object of any class: those it may be are found from where it comes from (see read())
+        if (preg_match('/^' . self::DISPATCH . '[^ ]+::__tostring(?: from |$)/i', $id) === 1) {
+            return;
+        }
+
         if ($state !== 0 && $place[1] !== null && !$this->isFollowedFrom($place[1])) {
+            return;
+        }
+
+        $top = $keys[count($keys) - 1] ?? '';
+        if (!$this->canHave($base_id, $place[0], $top)) {
             return;
         }
 
         // a source declared by an annotation
         $source = $this->sources[$id] ?? null;
-        $taints = $source === null ? 0 : $this->table->getTaints($source);
-        if ($taints > 0 && ($taints & TaintKind::HARDCODED_SECRET) !== 0 && ($keys === [] || $keys === [self::WHOLE])) {
-            $this->found[$id] ??= [$this->table->getLabel($source), $this->table->getLocation($source), $state];
+        $source_location = $source === null ? null : $this->table->getLocation($source);
+        if ($source !== null
+            && $source_location !== null
+            && ($this->table->getTaints($source) & TaintKind::HARDCODED_SECRET) !== 0
+            && ($keys === [] || $keys === [self::WHOLE])
+        ) {
+            $this->found[$id] ??= [$this->table->getLabel($source), $source_location, $state];
         }
 
         if (!$is_param && $this->code->isBuiltinFunction($base_id)) {
@@ -312,7 +442,6 @@ final class HardcodedSecretSearch
             return;
         }
 
-        $top = $keys[count($keys) - 1] ?? '';
         $is_unpacked = str_starts_with($id, 'unpacked-value from ')
             && str_starts_with($top, self::UNKNOWN_KEY . '|')
             && !ctype_digit(substr($top, 3, -1));
@@ -376,6 +505,28 @@ final class HardcodedSecretSearch
     }
 
     /**
+     * Whether what the node $base_id of label $label holds may have the innermost key $top, or be a string if it is '':
+     * a string has no items, and a number, a boolean or null isn't one
+     */
+    private function canHave(string $base_id, string $label, string $top): bool
+    {
+        if ($top === self::WHOLE) {
+            return true;
+        }
+
+        $is_item = $top !== '' && $top !== self::SERIALIZED;
+
+        if ($label === 'string-cast' || $label === 'concat') {
+            return !$is_item;
+        }
+
+        [$can_have_items, $can_be_string] = $this->possible_values[$base_id]
+            ??= $this->code->getPossibleValues($base_id, self::getFunction($base_id));
+
+        return $is_item ? $can_have_items : $can_be_string;
+    }
+
+    /**
      * Goes on from what is sent to the generators the function $function_id returns, as long as they are only assigned,
      * given and returned
      *
@@ -409,6 +560,16 @@ final class HardcodedSecretSearch
      */
     private function enterCall(int $state, string $base_id, string $call, array $keys): void
     {
+        $keys = $this->shorten($keys);
+        if (self::areOuterKeys($keys)) {
+            $this->withOuterKeys(
+                $keys,
+                fn(array $outer_keys) => $this->enterCall($state, $base_id, $call, $outer_keys),
+            );
+
+            return;
+        }
+
         $key = $base_id . "\0" . implode("\0", $keys);
         $context = $this->known_contexts[$key] ??= count($this->contexts);
 
@@ -493,7 +654,9 @@ final class HardcodedSecretSearch
         return $this->calls[$call] === [] ? null : $call;
     }
 
-    /** Whether $id is that of a function of the code or of a method, which a class may inherit */
+    /**
+     * Whether $id is that of a function of the code or of a method, which a class may inherit
+     */
     private function isFunctionLike(string $id): bool
     {
         return $this->code->getFunction($id) !== null || preg_match('/^[^ $#]+::[^ $#]+$/D', $id) === 1;
@@ -654,7 +817,7 @@ final class HardcodedSecretSearch
     /**
      * Whether the path removes the taint: what the types remove, or a complement, isn't an escape of it
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isEscaped(Path $path): bool
     {
@@ -742,7 +905,7 @@ final class HardcodedSecretSearch
         if ($path_type === DataFlowGraph::UNSERIALIZATION_PATH_TYPE
             || $path_type === DataFlowGraph::TEXT_UNSERIALIZATION_PATH_TYPE
         ) {
-            if (in_array(self::ANY_KEY, $keys, true)) {
+            if (self::hasUnknown($keys)) {
                 return null;
             }
             $keys[] = self::SERIALIZED;
@@ -791,7 +954,7 @@ final class HardcodedSecretSearch
             array_pop($keys);
         }
 
-        return count($keys) > self::MAX_KEYS ? null : $keys;
+        return $keys;
     }
 
     /**
@@ -805,9 +968,7 @@ final class HardcodedSecretSearch
      */
     private static function withAnyKey(array $keys): ?array
     {
-        return in_array(self::ANY_KEY, $keys, true) || in_array(self::SERIALIZED, $keys, true)
-            ? null
-            : [...$keys, self::ANY_KEY];
+        return self::hasUnknown($keys) ? null : [...$keys, self::ANY_KEY];
     }
 
     /**
@@ -817,10 +978,11 @@ final class HardcodedSecretSearch
      */
     private function getPlace(string $id): array
     {
-        $row = $this->nodes[$id] ?? $this->nodes[min($this->specializations[$id] ?? [''])] ?? null;
+        $specialized_ids = $this->specializations[$id] ?? [];
+        $row = $this->nodes[$id] ?? ($specialized_ids === [] ? null : $this->nodes[min($specialized_ids)] ?? null);
         $file_path = $row === null ? null : $this->table->getFilePath($row);
 
-        if ($file_path !== null) {
+        if ($row !== null && $file_path !== null) {
             return [$this->table->getLabel($row), $file_path, ...$this->table->getRawBounds($row)];
         }
 
@@ -1044,6 +1206,8 @@ final class HardcodedSecretSearch
 
     /**
      * The offset of the parameter the node of $state is given to, null if it isn't given to one
+     *
+     * @psalm-capabilities read-props
      */
     private function getGivenOffset(int $state): ?int
     {
@@ -1094,6 +1258,12 @@ final class HardcodedSecretSearch
      */
     private function read(int $state, WrittenExpr $value, array $keys): bool
     {
+        if (self::areOuterKeys($keys)) {
+            $this->withOuterKeys($keys, fn(array $outer_keys): bool => $this->read($state, $value, $outer_keys));
+
+            return true;
+        }
+
         $expr = $value->expr;
         $is_whole = $keys === [] || $keys === [self::WHOLE];
 
@@ -1163,6 +1333,15 @@ final class HardcodedSecretSearch
             return true;
         }
 
+        if ($expr instanceof Expr\New_) {
+            $method_id = $is_whole ? $this->code->getStringConversion($value, $expr) : null;
+            if ($method_id !== null) {
+                $this->reach(0, $method_id, $keys, $state);
+            }
+
+            return true;
+        }
+
         if ($expr instanceof Expr\FuncCall) {
             if ($this->code->getBuiltinFunction($expr) !== null) {
                 $this->readCall($state, $value, $keys);
@@ -1187,7 +1366,6 @@ final class HardcodedSecretSearch
         $constant = $this->code->getConstant($value);
 
         return $constant === null || ($this->code->read(
-            $value,
             $constant,
             fn(WrittenExpr $constant_value): bool => $this->read($state, $constant_value, $keys),
         ) ?? true);
@@ -1344,7 +1522,6 @@ final class HardcodedSecretSearch
         $constant = $this->code->getConstant($value);
         if ($constant !== null) {
             return $this->code->read(
-                $value,
                 $constant,
                 fn(WrittenExpr $constant_value): ?array => $this->getWrittenValues($constant_value, $keys),
             );
@@ -1361,7 +1538,7 @@ final class HardcodedSecretSearch
             }
             $item_value = $value->with($item->value);
             foreach ($keys ?? [] as $i => $key) {
-                if ($key === self::WHOLE) {
+                if ($key === self::WHOLE || $key[0] === self::OUTER_KEYS) {
                     continue;
                 }
                 if ($key === self::ANY_KEY) {
@@ -1459,15 +1636,35 @@ final class HardcodedSecretSearch
 
         foreach ($others as [$offset, $flow]) {
             foreach (explode('|', $flow) as $steps) {
-                $arg_keys = $is_whole ? [self::WHOLE] : $keys;
-                foreach (array_reverse(explode('+', $steps)) as $step) {
-                    $arg_keys = $arg_keys === null ? null : self::getKeysBefore($arg_keys, $step);
-                }
-                if ($arg_keys !== null) {
-                    $id = $function_id . '#' . ($offset + 1) . TaintFlowGraph::SPECIALIZATION_SEPARATOR
-                        . $specialization_key;
-                    $this->reach($context, $id, $arg_keys, $state);
-                }
+                $id = $function_id . '#' . ($offset + 1) . TaintFlowGraph::SPECIALIZATION_SEPARATOR
+                    . $specialization_key;
+                $this->reachThrough($context, $id, $is_whole ? [self::WHOLE] : $keys, explode('+', $steps), $state);
+            }
+        }
+    }
+
+    /**
+     * Goes on to the node $id through paths of the types $path_types, the last one the nearest to the sink
+     *
+     * @param list<string> $keys
+     * @param list<string> $path_types
+     */
+    private function reachThrough(int $context, string $id, array $keys, array $path_types, int $next): void
+    {
+        $path_type = array_pop($path_types);
+
+        if ($path_type === null) {
+            $this->reach($context, $id, $keys, $next);
+        } elseif (self::areOuterKeys($keys)) {
+            $path_types[] = $path_type;
+            $this->withOuterKeys(
+                $keys,
+                fn(array $outer_keys) => $this->reachThrough($context, $id, $outer_keys, $path_types, $next),
+            );
+        } else {
+            $origin_keys = self::getKeysBefore($keys, $path_type);
+            if ($origin_keys !== null) {
+                $this->reachThrough($context, $id, $origin_keys, $path_types, $next);
             }
         }
     }
@@ -1479,9 +1676,8 @@ final class HardcodedSecretSearch
      */
     private function getFlows(string $function_id): array
     {
-        if ($this->codebase->functions->hasStubbedFunction($function_id)) {
-            $storage = $this->codebase->functions->getAllStubbedFunctions()[$function_id];
-
+        $storage = $this->codebase->functions->getAllStubbedFunctions()[strtolower($function_id)] ?? null;
+        if ($storage !== null) {
             return [$storage->return_source_params, $storage->params];
         }
 
