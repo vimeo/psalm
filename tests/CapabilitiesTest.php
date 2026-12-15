@@ -12896,6 +12896,27 @@ final class CapabilitiesTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testParseStrWithResultArgWritesRefsOnly(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /** @psalm-pure */
+                function parseQuery(string $query): array {
+                    parse_str($query, $result);
+                    return $result;
+                }
+
+                /** @psalm-pure */
+                function mbParseQuery(string $query): array {
+                    mb_parse_str($query, $result);
+                    return $result;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testPureClassMethodCallsAreRememberedLikeImmutableOnes(): void
     {
         $this->project_analyzer->setPhpVersion('8.0', 'tests');

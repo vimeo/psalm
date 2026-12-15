@@ -656,6 +656,11 @@ final class Functions
             return Capabilities::NONE;
         }
 
+        if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && isset($args[1])) {
+            $must_use = false;
+            return Capabilities::WRITE_REFS;
+        }
+
         if ((
                 $function_id === 'count'
                 || $function_id === 'sizeof'
