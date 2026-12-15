@@ -197,6 +197,29 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateIntersectedWithAClassIsNotNullAfterANullCheck' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function f(mixed $value): int {
+                        if ($value === null) {
+                            echo "never";
+                        }
+
+                        return $value->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DocblockTypeContradiction'],
+                'php_version' => '8.0',
+            ],
             'templateIntersectedWithAClassIsNotNullOrFalse' => [
                 'code' => '<?php
                     final class C {
@@ -222,29 +245,6 @@ final class FunctionTemplateTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'templateIntersectedWithAClassIsNotNullAfterANullCheck' => [
-                'code' => '<?php
-                    final class C {
-                        public function c(): int {
-                            return 1;
-                        }
-                    }
-
-                    /**
-                     * @template V of C|null
-                     * @param V&C $value
-                     */
-                    function f(mixed $value): int {
-                        if ($value === null) {
-                            echo "never";
-                        }
-
-                        return $value->c();
-                    }',
-                'assertions' => [],
-                'ignored_issues' => ['DocblockTypeContradiction'],
                 'php_version' => '8.0',
             ],
             'closureBeforeTheArgumentBindingItsParamTemplate' => [
@@ -689,6 +689,39 @@ final class FunctionTemplateTest extends TestCase
                         $f = $a[0];
 
                         return $f;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructuringATemplateBoundedByAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{int, string}
+                     * @param T $m
+                     */
+                    function fromList(array $m): void {
+                        [$a, $b] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                        /** @psalm-check-type-exact $b = string */;
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $m
+                     */
+                    function fromKeys(array $m): void {
+                        ["x" => $a] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                    }
+
+                    /**
+                     * @template T of array{0: int}|array{0: string}
+                     * @param T $m
+                     */
+                    function fromUnion(array $m): void {
+                        [$a] = $m;
+                        /** @psalm-check-type-exact $a = int|string */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7815,52 +7848,27 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'templateBoundByAClassOrNullIsPossiblyNull' => [
-                'code' => '<?php
-                    final class C {
-                        public function c(): int {
-                            return 1;
-                        }
-                    }
-
-                    /**
-                     * @template V of C|null
-                     * @param V $value
-                     */
-                    function f(mixed $value): int {
-                        return $value->c();
-                    }',
-                'error_message' => 'PossiblyNullReference',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
-                'code' => '<?php
-                    final class C {}
-
-                    /**
-                     * @template V of C|null
-                     * @param V&C $value
-                     */
-                    function f(mixed $value): void {
-                        if ($value === null) {
-                            echo "never";
-                        }
-                    }',
-                'error_message' => 'DocblockTypeContradiction',
-                'error_levels' => [],
-                'php_version' => '8.0',
-            ],
-            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
+            'destructuringATemplateBoundedByAnInt' => [
                 'code' => '<?php
                     /**
-                     * @template S of array{string, int}
-                     * @param S $s
+                     * @template T of int
+                     * @param T $m
                      */
-                    function tpl(array $s): void {
-                        echo $s[2];
+                    function f(int $m): void {
+                        [$a] = $m;
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'destructuringATemplateBoundedByACallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $handler
+                     */
+                    function f(callable $handler): void {
+                        [$class, $method] = $handler;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
             ],
             'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
                 'code' => '<?php
@@ -7880,6 +7888,53 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'nullCheckOfATemplateIntersectedWithAClassIsAContradiction' => [
+                'code' => '<?php
+                    final class C {}
+
+                    /**
+                     * @template V of C|null
+                     * @param V&C $value
+                     */
+                    function f(mixed $value): void {
+                        if ($value === null) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'templateBoundByAClassOrNullIsPossiblyNull' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param V $value
+                     */
+                    function f(mixed $value): int {
+                        return $value->c();
+                    }',
+                'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template S of array{string, int}
+                     * @param S $s
+                     */
+                    function tpl(array $s): void {
+                        echo $s[2];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
                 'code' => '<?php
