@@ -261,6 +261,8 @@ final class InstancePropertyFetchAnalyzer
             && $stmt->name instanceof PhpParser\Node\Identifier
             // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
             && !$receiver_state->isNullOnlyByShortCircuit()
+            // a static fetch reports its null class itself, on the whole type of the class
+            && !$is_static_access
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(

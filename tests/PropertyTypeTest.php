@@ -86,6 +86,59 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testStaticPropertyFetchOnAPossiblyNullTemplateIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static int $k = 1;
+                }
+
+                final class B {
+                    public static int $k = 2;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T $x
+                 */
+                function alone($x): void {
+                    echo $x::$k;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T|B $x
+                 */
+                function withAClass($x): void {
+                    echo $x::$k;
+                }
+
+                /**
+                 * @template T of ?K
+                 * @param T|null $x
+                 */
+                function withNull($x): void {
+                    echo $x::$k;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['PossiblyNullPropertyFetch:15', 'PossiblyNullPropertyFetch:23', 'PossiblyNullPropertyFetch:31'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testForgetPropertyAssignments(): void
     {
         $this->expectExceptionMessage('NullableReturnStatement');
@@ -1404,6 +1457,36 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'staticPropertyFetchOnANullsafeChainKeepsItsNull' => [
+                'code' => '<?php
+                    final class K {
+                        public static int $k = 1;
+                    }
+
+                    final class N {
+                        public K $nb;
+
+                        public function __construct() {
+                            $this->nb = new K();
+                        }
+
+                        public function nm(): K {
+                            return new K();
+                        }
+                    }
+
+                    function f(?N $a): void {
+                        $property = $a?->nb::$k;
+                        /** @psalm-check-type-exact $property = int|null */;
+                        $call = $a?->nm()::$k;
+                        /** @psalm-check-type-exact $call = int|null */;
+                        $coalesced = $a?->nb::$k ?? 0;
+                        /** @psalm-check-type-exact $coalesced = int */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'staticPropertyFetchOnAPossiblyNullObjectHasThePropertyType' => [
                 'code' => '<?php
