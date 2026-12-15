@@ -59,7 +59,7 @@ class Redis {
     /**
      * @return false|int|Redis
      */
-    public function bitop(string $operation, string $deskey, string $srckey, string ...$other_keys): int {}
+    public function bitop(string $operation, string $deskey, string $srckey, string ...$other_keys): Redis|int|false {}
 
     /** @return false|int|Redis */
     public function bitpos(string $key, bool $bit, int $start = 0, int $end = -1, bool $bybit = false) {}
@@ -97,7 +97,7 @@ class Redis {
 
     public function copy(string $src, string $dst, ?array $options = null): bool {}
 
-    public function dbSize(): int {}
+    public function dbSize(): Redis|int|false {}
 
     public function debug(string $key): string {}
 
@@ -161,7 +161,7 @@ class Redis {
 
     public function geosearch(string $key, array|string $position, array|int|float $shape, string $unit, array $options = []): array|false {}
 
-    public function geosearchstore(string $dst, string $src, array|string $position, array|int|float $shape, string $unit, array $options = []): array|false {}
+    public function geosearchstore(string $dst, string $src, array|string $position, array|int|float $shape, string $unit, array $options = []): Redis|array|int|false {}
 
     /**
      * @return false|string|Redis
@@ -194,7 +194,7 @@ class Redis {
 	/** @return false|string|Redis */
     public function getRange(string $key, int $start, int $end) {}
 
-    public function getReadTimeout(): int {}
+    public function getReadTimeout(): float {}
 
     /**
      * @return false|string|Redis
@@ -203,7 +203,7 @@ class Redis {
      */
     public function getset(string $key, mixed $value) {}
 
-    public function getTimeout(): int {}
+    public function getTimeout(): float|false {}
 
     public function hDel(string $key, string $field, string ...$other_fields): Redis|int|false {}
 
@@ -622,7 +622,7 @@ class Redis {
 
     public function xinfo(string $operation, ?string $arg1 = null, ?string $arg2 = null, int $count = -1): mixed {}
 
-    public function xlen(string $key): int {}
+    public function xlen(string $key): Redis|int|false {}
 
     public function xpending(string $key, string $group, ?string $start = null, ?string $end = null, int $count = -1, ?string $consumer = null): Redis|array|false {}
 
@@ -640,12 +640,12 @@ class Redis {
 
     public function xrevrange(string $key, string $end, string $start, int $count = -1): bool|array {}
 
-    public function xtrim(string $key, string $threshold, bool $approx = false, bool $minid = false, int $limit = -1): int {}
+    public function xtrim(string $key, string $threshold, bool $approx = false, bool $minid = false, int $limit = -1): Redis|int|false {}
 
     /**
      * @psalm-flow ($score_or_options, $more_scores_and_mems) -> Redis::$data[$key]
      */
-    public function zAdd(string $key, array|float $score_or_options, mixed ...$more_scores_and_mems): Redis|int|false {}
+    public function zAdd(string $key, array|float $score_or_options, mixed ...$more_scores_and_mems): Redis|int|float|false {}
 
     public function zCard(string $key): Redis|int|false {}
 
@@ -709,7 +709,7 @@ class Redis {
 
     public function zdiff(array $keys, ?array $options = null): array|false {}
 
-    public function zdiffstore(string $dst, array $keys): int {}
+    public function zdiffstore(string $dst, array $keys): Redis|int|false {}
 
     public function zinter(array $keys, ?array $weights = null, ?array $options = null): Redis|array|false {}
 
