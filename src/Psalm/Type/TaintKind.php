@@ -71,12 +71,20 @@ final class TaintKind
      * comparing it takes a time that depends on how much of it the other value matches
      */
     public const SECRET_KEY = (1 << 34);
+
+    /**
+     * @internal What a flow had of `url_component`, and of `file`, before it was encoded as base64url (see
+     * TaintShadows)
+     */
+    public const SHADOW_URL_COMPONENT = (1 << 35);
+    /** @internal */
+    public const SHADOW_ENCODED_FILE = (1 << 36);
     /**
      * A value written in the code, all of it: a string literal or a constant holding one, and what joins them only
      * with other such values. Used as an encryption key, an IV or a nonce, or as the key of a MAC, it protects nothing:
      * anyone reading the code, or its history, has it.
      */
-    public const HARDCODED_SECRET = (1 << 35);
+    public const HARDCODED_SECRET = (1 << 37);
 
     /**
      * Bitmask of all INPUT_* taint types. Used as the default taint for
@@ -106,7 +114,7 @@ final class TaintKind
     public const ALL = -1;
 
     /** @internal Keep this synced with the above */
-    public const BUILTIN_TAINT_COUNT = 36;
+    public const BUILTIN_TAINT_COUNT = 38;
 
 
     // Map of taint kind names to their bitmask values, used in taint annotations
