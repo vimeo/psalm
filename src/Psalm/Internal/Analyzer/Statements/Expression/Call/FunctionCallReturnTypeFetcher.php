@@ -170,72 +170,21 @@ final class FunctionCallReturnTypeFetcher
         }
 
         // a return type provider only replaces the declared return type, not the declared exceptions
-        if (!$stmt->isFirstClassCallable()
-            && (!$in_call_map || $is_stubbed)
-            && $function_storage
-            && !$context->isSuppressingExceptions($statements_analyzer)
-        ) {
-            $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
-            $context->mergeFunctionExceptions($function_storage, $code_location, $codebase);
-            CallAnalyzer::bindThrownTemplates(
+        if (!$in_call_map || $is_stubbed) {
+            self::mergeThrownExceptions(
                 $statements_analyzer,
-                $context,
-                $function_storage,
-                $code_location,
-                $template_result,
                 $codebase,
+                $stmt,
+                $function_storage,
+                $template_result,
+                $context,
             );
         }
 
         if (!$stmt_type) {
             if (!$in_call_map || ($is_stubbed && $function_storage?->return_type)) {
                 if ($function_storage && $function_storage->template_types) {
-                    foreach ($function_storage->template_types as $template_name => $_) {
-                        if (!isset($template_result->lower_bounds[$template_name])) {
-                            if ($template_name === 'TFunctionArgCount') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(
-                                                false,
-                                                FunctionCallAnalyzer::getFuncNumArgs(
-                                                    $stmt->getArgs(),
-                                                    $function_storage->params,
-                                                ) ?? count($stmt->getArgs()),
-                                            ),
-                                        ),
-                                    ],
-                                ];
-                            } elseif ($template_name === 'TPhpMajorVersion') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
-                                        ),
-                                    ],
-                                ];
-                            } elseif ($template_name === 'TPhpVersionId') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(
-                                                false,
-                                                $codebase->analysis_php_version_id,
-                                            ),
-                                        ),
-                                    ],
-                                ];
-                            } else {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getNever(),
-                                        ),
-                                    ],
-                                ];
-                            }
-                        }
-                    }
+                    self::fillBuiltinTemplates($codebase, $stmt, $function_id, $function_storage, $template_result);
                 }
 
                 try {
@@ -463,6 +412,91 @@ final class FunctionCallReturnTypeFetcher
                 $stmt->getArgs(),
                 $stmt_type,
             ),
+        );
+    }
+
+    /**
+     * @param non-empty-string $function_id
+     */
+    private static function fillBuiltinTemplates(
+        Codebase $codebase,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        FunctionLikeStorage $function_storage,
+        TemplateResult $template_result,
+    ): void {
+        foreach ($function_storage->template_types ?? [] as $template_name => $_) {
+            if (!isset($template_result->lower_bounds[$template_name])) {
+                if ($template_name === 'TFunctionArgCount') {
+                    $template_result->lower_bounds[$template_name] = [
+                        'fn-' . strtolower($function_id) => [
+                            new TemplateBound(
+                                Type::getInt(
+                                    false,
+                                    FunctionCallAnalyzer::getFuncNumArgs(
+                                        $stmt->getArgs(),
+                                        $function_storage->params,
+                                    ) ?? count($stmt->getArgs()),
+                                ),
+                            ),
+                        ],
+                    ];
+                } elseif ($template_name === 'TPhpMajorVersion') {
+                    $template_result->lower_bounds[$template_name] = [
+                        'fn-' . strtolower($function_id) => [
+                            new TemplateBound(
+                                Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
+                            ),
+                        ],
+                    ];
+                } elseif ($template_name === 'TPhpVersionId') {
+                    $template_result->lower_bounds[$template_name] = [
+                        'fn-' . strtolower($function_id) => [
+                            new TemplateBound(
+                                Type::getInt(
+                                    false,
+                                    $codebase->analysis_php_version_id,
+                                ),
+                            ),
+                        ],
+                    ];
+                } else {
+                    $template_result->lower_bounds[$template_name] = [
+                        'fn-' . strtolower($function_id) => [
+                            new TemplateBound(
+                                Type::getNever(),
+                            ),
+                        ],
+                    ];
+                }
+            }
+        }
+    }
+
+    private static function mergeThrownExceptions(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        ?FunctionLikeStorage $function_storage,
+        TemplateResult $template_result,
+        Context $context,
+    ): void {
+        if ($stmt->isFirstClassCallable()
+            || !$function_storage
+            || $context->isSuppressingExceptions($statements_analyzer)
+        ) {
+            return;
+        }
+
+        $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
+        $context->mergeFunctionExceptions($function_storage, $code_location, $codebase);
+        CallAnalyzer::bindThrownTemplates(
+            $statements_analyzer,
+            $context,
+            $function_storage,
+            $code_location,
+            $template_result,
+            $codebase,
         );
     }
 
