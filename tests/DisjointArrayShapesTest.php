@@ -417,7 +417,7 @@ final class DisjointArrayShapesTest extends TestCase
                     $l = [];
                     $m = array_merge($l, $l);',
                 'assertions' => [
-                    '$m===' => 'list<array{a?: int, b?: string}>',
+                    '$m===' => 'list<array<never, never>|array{a: int, b: string}>',
                 ],
             ],
             'arraysOfAShapeBesideTheEmptyArrayAreAccepted' => [

@@ -193,7 +193,7 @@ return array (
     ),
     'opcache_get_configuration' => 
     array (
-      0 => 'array<array-key, mixed>',
+      0 => 'array<array-key, mixed>|false',
     ),
     'opcache_get_status' => 
     array (

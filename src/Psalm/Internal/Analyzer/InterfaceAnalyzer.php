@@ -63,13 +63,16 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
 
         $class_storage = $codebase->classlike_storage_provider->get($fq_interface_name);
 
-        if ($this->class->name) {
-            self::checkDeprecatedName(
+        if ($this->class->name
+            && !self::checkClassLikeName(
                 $this,
                 'an interface',
                 $this->class->name,
+                $fq_interface_name,
                 $class_storage->suppressed_issues + $this->getSuppressedIssues(),
-            );
+            )
+        ) {
+            return;
         }
 
         $class_context = $this->createClassLikeContext($global_context);
@@ -95,7 +98,9 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                 }
 
                 try {
-                    $extended_interface_storage = $codebase->classlike_storage_provider->get($extended_interface_name);
+                    $extended_interface_storage = $codebase->classlike_storage_provider->get(
+                        $codebase->classlikes->getUnAliasedName($extended_interface_name),
+                    );
                 } catch (InvalidArgumentException) {
                     continue;
                 }
@@ -132,7 +137,7 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
                     $class_storage,
                     $extended_interface_storage,
                     $code_location,
-                    $class_storage->template_type_extends_count[strtolower($extended_interface_name)] ?? 0,
+                    $class_storage->template_type_extends_count[strtolower($extended_interface_storage->name)] ?? 0,
                 );
             }
         }
@@ -175,6 +180,13 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         self::reportDocblockIssues(
             $this,
             $class_storage,
+            $class_storage->suppressed_issues + $this->getSuppressedIssues(),
+        );
+
+        self::checkTemplateNames(
+            $this,
+            $class_storage,
+            new CodeLocation($this, $this->class),
             $class_storage->suppressed_issues + $this->getSuppressedIssues(),
         );
 
