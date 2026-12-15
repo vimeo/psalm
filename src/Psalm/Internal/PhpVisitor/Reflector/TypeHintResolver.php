@@ -238,8 +238,11 @@ final class TypeHintResolver
             [],
         );
 
+        $atomic_type = $type->getSingleAtomic();
+        /** @psalm-suppress InaccessibleProperty We just created this type, and its offsets are those of a docblock type */
+        $atomic_type->offset_start = $atomic_type->offset_end = null;
+
         if ($type_string) {
-            $atomic_type = $type->getSingleAtomic();
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $atomic_type->text = $type_string;
         }
