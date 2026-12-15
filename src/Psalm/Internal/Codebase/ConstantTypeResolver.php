@@ -580,12 +580,15 @@ final class ConstantTypeResolver
         }
 
         // the branch taken is unknown: resolve both to report cycles in either
-        if ($c->if) {
-            self::resolve($classlikes, $c->if, $statements_analyzer, $visited_constant_ids);
-        }
-        self::resolve($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
+        $if = $c->if ? self::resolve($classlikes, $c->if, $statements_analyzer, $visited_constant_ids) : null;
+        $else = self::resolve($classlikes, $c->else, $statements_analyzer, $visited_constant_ids);
 
-        return new TMixed;
+        // a short ternary may hold what is falsy in the condition: that is not a branch the resolver can type
+        if ($if === null) {
+            return new TMixed;
+        }
+
+        return self::toAtomic(Type::combineUnionTypes(new Union([$if]), new Union([$else])));
     }
 
     /**

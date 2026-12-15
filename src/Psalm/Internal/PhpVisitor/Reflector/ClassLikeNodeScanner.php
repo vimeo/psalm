@@ -1966,7 +1966,7 @@ final class ClassLikeNodeScanner
                     $exists = true;
                 } else {
                     $exists = false;
-                    $const_type ??= Type::getMixed();
+                    $const_type ??= $signature_type ?? Type::getMixed();
                 }
             }
             $storage->constants[$const->name->name] = $constant_storage = new ClassConstantStorage(
@@ -2109,7 +2109,13 @@ final class ClassLikeNodeScanner
                 $enum_value = $case_type->getSingleIntLiteral();
             } elseif ($case_type?->isSingleStringLiteral()) {
                 $enum_value = $case_type->getSingleStringLiteral();
-            } elseif ($case_type && !$case_type->allIntLiterals() && !$case_type->allStringLiterals()) {
+            } elseif ($case_type
+                && !$case_type->allIntLiterals()
+                && !$case_type->allStringLiterals()
+                // the type of what a ternary fetches may be declared, not the value it holds
+                && !($stmt->expr instanceof PhpParser\Node\Expr\Ternary
+                    && ($case_type->isInt() || $case_type->isString()))
+            ) {
                 $this->file_storage->scan_issues[] = new InvalidEnumCaseValue(
                     'Case of a backed enum should have either string or int value',
                     $case_location,
