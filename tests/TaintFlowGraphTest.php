@@ -1150,6 +1150,7 @@ final class TaintFlowGraphTest extends TestCase
 
     /**
      * @return iterable<string, array{string, int, string, list<int>}>
+     * @psalm-pure
      */
     public static function providerLaterTaintsOfConvergences(): iterable
     {
