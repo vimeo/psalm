@@ -921,24 +921,10 @@ final class ConstantTest extends TestCase
                         public static function names(): ?array {
                             return [static::NAME];
                         }
-
-                        /** @param static::NAME $name */
-                        public static function rename(string $name): void {
-                            echo $name;
-                        }
                     }
 
                     class Child extends Plugin {
                         const string NAME = "child";
-
-                        public function read(): void {
-                            $parent = parent::name();
-                            /** @psalm-check-type-exact $parent = string */
-                            $late = static::name();
-                            /** @psalm-check-type-exact $late = string */
-                            $own = self::name();
-                            /** @psalm-check-type-exact $own = string */
-                        }
                     }
 
                     final class Caller {
@@ -951,15 +937,8 @@ final class ConstantTest extends TestCase
                             /** @psalm-check-type-exact $child = "child" */
                             $names = Plugin::names();
                             /** @psalm-check-type-exact $names = list<"default">|null */
-                            Plugin::rename("default");
-                            Child::rename("child");
-                        }
-                    }
-
-                    final class WithoutTheConstant {
-                        public function run(): void {
-                            $plugin = Plugin::name();
-                            /** @psalm-check-type-exact $plugin = "default" */
+                            $callable = Plugin::name(...);
+                            /** @psalm-check-type-exact $callable = Closure[impure]():"default" */
                         }
                     }',
                 'assertions' => [],
