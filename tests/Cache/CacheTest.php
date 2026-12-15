@@ -608,6 +608,23 @@ final class CacheTest extends TestCase
         self::assertNull($cache->getItem(self::KEY, 'the hash'));
     }
 
+    /** A warm run takes what each library stub declares from the index of the run before, if the stubs are the same */
+    public function testLibraryStubIndexIsReadForTheSameStubs(): void
+    {
+        $index = ['/stubs/vendor/package.phpstub' => [['Vendor\Client'], ['vendor\get']]];
+        $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash of the stubs', $index);
+
+        // A fresh instance, so the in-memory cache cannot mask a bad disk read
+        $provider = $this->newParserCacheProvider();
+        self::assertSame($index, $provider->loadLibraryStubIndex('/stubs', 'hash of the stubs'));
+        self::assertNull($provider->loadLibraryStubIndex('/stubs', 'hash of other stubs'));
+        self::assertNull($provider->loadLibraryStubIndex('/other/stubs', 'hash of the stubs'));
+        self::assertNull(
+            (new ParserCacheProvider($this->newConfig(), '', CacheMode::Memory))
+                ->loadLibraryStubIndex('/stubs', 'hash of the stubs'),
+        );
+    }
+
     public function testMissesRaiseNoWarning(): void
     {
         $cache = $this->newCache();
@@ -1222,6 +1239,54 @@ final class CacheTest extends TestCase
                     ],
                 ],
             ],
+        ];
+
+        yield 'classAliasWinsOverACachedDeclarationThatNeverRuns' => [
+            [
+                [
+                    'files' => [
+                        'src/NewName.php' => <<<'PHP'
+                            <?php
+                            final class NewName {
+                                public function get(): string
+                                {
+                                    return 'new!';
+                                }
+                            }
+                            class_alias(NewName::class, 'OldName');
+                            PHP,
+                        'src/OldName.php' => <<<'PHP'
+                            <?php
+                            if (false) {
+                                final class OldName {}
+                            }
+                            PHP,
+                        'src/use.php' => <<<'PHP'
+                            <?php
+                            echo (new OldName())->get();
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/OldName.php' => [
+                            'TypeDoesNotContainType: Operand of type false is always falsy',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/use.php' => <<<'PHP'
+                            <?php
+                            echo (new OldName())->get() . 'changed';
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/OldName.php' => [
+                            'TypeDoesNotContainType: Operand of type false is always falsy',
+                        ],
+                    ],
+                ],
+            ],
+            false,
         ];
 
         yield 'classPropertyTypeChangeInvalidatesReferencingMethod' => [

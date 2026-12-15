@@ -12,7 +12,9 @@ use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -94,6 +96,57 @@ final class AssignmentInConditionalTest extends TestCase
                     => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from . ': ' . $issue->message,
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
+        );
+    }
+
+    public function testAnOffsetWrittenAfterAMixedAssignmentKeepsTheAssignmentReported(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return mixed */
+                function getMixed() {
+                    return $_GET["x"];
+                }
+
+                function secret(): string {
+                    return "s";
+                }
+
+                function storage(string $name): void {
+                    $configuration = [];
+                    $overrides = getMixed();
+                    if (isset($overrides[$name])) {
+                        $configuration = $overrides[$name];
+                    } elseif (isset($overrides["default"])) {
+                        $configuration = $overrides["default"];
+                    }
+                    if (!isset($configuration["secret"])) {
+                        $configuration["secret"] = secret();
+                    }
+                    echo count($configuration);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'MixedAssignment 13:21',
+                'MixedAssignment 15:25',
+                'MixedAssignment 17:25',
+            ],
+            array_values(array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from . ':' . $issue->column_from,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'MixedAssignment',
+                ),
+            )),
         );
     }
 
@@ -284,6 +337,53 @@ final class AssignmentInConditionalTest extends TestCase
                         if (isset($a) && $a === false) {
                             echo "false";
                         }
+                    }',
+            ],
+            'variableReassignedInAnElseifConditionKeepsTheValueOfTheBranch' => [
+                'code' => '<?php
+                    function validate(string $name): ?string {
+                        return $name === "" ? "The name is empty" : null;
+                    }
+
+                    function save(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        }
+
+                        if ($error !== null) {
+                            echo $error;
+                        }
+                    }
+
+                    function withElse(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        } else {
+                            /** @psalm-check-type-exact $error = null */;
+                            echo "valid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }
+
+                    function narrowedByALaterElseif(string $name, bool $force, bool $strict): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null && $strict) {
+                            return;
+                        } elseif ($error !== null) {
+                            echo "invalid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
                     }',
             ],
             'globalBoundToAVariableSomeBranchesDefineIsNullWhenUnset' => [
@@ -1018,6 +1118,50 @@ final class AssignmentInConditionalTest extends TestCase
                         echo "hello";
                     } elseif ($row = (rand(0, 10) ? [5] : null)) {
                         echo $row[0];
+                    }',
+            ],
+            'truthyValueAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = "x";
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                        }
+
+                        /** @psalm-check-type-exact $i = "x"|0|3 */
+                        echo $i;
+                    }',
+            ],
+            'intRangeAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function g(): int {
+                        return rand(0, 9);
+                    }
+
+                    function f(int $n): void {
+                        $i = 0;
+                        if ($n) {
+                        } elseif ($i = g()) {
+                        }
+
+                        /** @psalm-check-type-exact $i = int<0, max> */
+                        if ($i > 0) {
+                            echo $i;
+                        }
+                    }',
+            ],
+            'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = 5;
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 0|5 */
+                        echo $i;
                     }',
             ],
             'ifNotEqualsFalse' => [
