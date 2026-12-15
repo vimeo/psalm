@@ -21,6 +21,7 @@ use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Codebase\HardcodedSecretSearch;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
@@ -4665,6 +4666,25 @@ final class TaintTest extends TestCase
      * @return array<string, array{string, bool}>
      * @psalm-pure
      */
+    /**
+     * A function assigning a literal to $assignments variables, one after the other, and giving the last one as a key
+     *
+     * @psalm-pure
+     */
+    private static function getAssignedKey(string $function, int $assignments, bool $is_reported): string
+    {
+        $code = 'function ' . $function . '(): void {' . "\n" . '$k0 = "key";' . "\n";
+        for ($i = 1; $i <= $assignments; $i++) {
+            $code .= '$k' . $i . ' = $k' . ($i - 1) . ";\n";
+        }
+
+        return $code . 'hash_hmac("sha256", "data", $k' . $assignments . ');'
+            . ($is_reported ? ' // TaintedHardcodedSecret' : '') . "\n}\n";
+    }
+
+    /**
+     * @psalm-pure
+     */
     public static function providerHardcodedSecrets(): array
     {
         $cases = [
@@ -5327,12 +5347,74 @@ final class TaintTest extends TestCase
                         hash_hmac("sha256", "data", $keys[$name][$version]);
                     }
                 }',
-            // see HardcodedSecretSearch::MAX_KEYS
+            // see HardcodedSecretSearch::EXACT_KEYS
             'deeplyNestedArrays' => '
                 $a = [[[[[[[["key"]]]]]]]];
                 hash_hmac("sha256", "data", $a[0][0][0][0][0][0][0][0]); // TaintedHardcodedSecret
                 $b = [[[[[[[[["key"]]]]]]]]];
-                hash_hmac("sha256", "data", $b[0][0][0][0][0][0][0][0][0]);',
+                hash_hmac("sha256", "data", $b[0][0][0][0][0][0][0][0][0]); // TaintedHardcodedSecret',
+            // the sink, the argument and the literal are the other states
+            'statesOfTheSearch' => self::getAssignedKey('a', HardcodedSecretSearch::MAX_STATES - 3, true)
+                . self::getAssignedKey('b', HardcodedSecretSearch::MAX_STATES - 2, false),
+            'recursiveNesting' => '
+                function wrap(array $a, int $n): array {
+                    return $n === 0 ? $a : wrap([$a], $n - 1);
+                }
+                function unwrap(array $a, int $n): mixed {
+                    return $n === 0 ? $a : unwrap($a[0], $n - 1);
+                }
+                $w = wrap(["key"], 3);
+                hash_hmac("sha256", "data", $w[0][0][0][0]); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", (string) unwrap([[[["key"]]]], 4)); // TaintedHardcodedSecret
+                $e = wrap([(string) getenv("K")], 3);
+                hash_hmac("sha256", "data", $e[0][0][0][0]);',
+            'numbersArentKeys' => '
+                function keyOf(int $n): void {
+                    hash_hmac("sha256", "data", (string) $n);
+                }
+                keyOf("12345");
+                final class Ids {
+                    public int $id = 5;
+                    public function sign(): void {
+                        hash_hmac("sha256", "data", (string) $this->id);
+                    }
+                }
+                $ids = new Ids();
+                $ids->id = "12345";',
+            'stringConversions' => '
+                final class Key {
+                    public function __toString(): string {
+                        return "key";
+                    }
+                }
+                final class EnvKey {
+                    public function __toString(): string {
+                        return (string) getenv("K");
+                    }
+                }
+                function sign(Stringable $key): void {
+                    hash_hmac("sha256", "data", (string) $key);
+                }
+                function signAny(Stringable $key): void {
+                    hash_hmac("sha256", "data", (string) $key); // TaintedHardcodedSecret
+                }
+                sign(new EnvKey());
+                signAny(new Key());
+                hash_hmac("sha256", "data", (string) new Key()); // TaintedHardcodedSecret
+                hash_hmac("sha256", "data", (string) new EnvKey());
+                /** @psalm-immutable */
+                final class TypeName implements Stringable {
+                    public function __toString(): string {
+                        return "callable-string";
+                    }
+                }
+                final class Vault {
+                    public function __construct(private string|Stringable $key) {}
+                    public function open(string $sealed): void {
+                        $this->key = (string) $this->key;
+                        sodium_crypto_box_seal_open($sealed, $this->key);
+                    }
+                }',
         ];
 
         $data = [];
