@@ -18,6 +18,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureVariable;
+use Psalm\Issue\InvalidArrayAssignment;
+use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -112,6 +114,27 @@ final class UnsetAnalyzer
             ExpressionAnalyzer::analyze($statements_analyzer, $var, $context);
 
             $context->inside_general_use = $was_inside_general_use;
+
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $container_type = $statements_analyzer->node_data->getType($var->var);
+
+                if ($container_type !== null && $container_type->hasString()) {
+                    // PHP throws an Error for a string, whatever the offset is
+                    $issue_location = new CodeLocation($statements_analyzer->getSource(), $var);
+                    IssueBuffer::maybeAdd(
+                        $container_type->isString()
+                            ? new InvalidArrayAssignment(
+                                'Cannot unset an offset of a string, ' . $container_type->getId() . ' given',
+                                $issue_location,
+                            )
+                            : new PossiblyInvalidArrayAssignment(
+                                'Cannot unset an offset of a string, possibly given ' . $container_type->getId(),
+                                $issue_location,
+                            ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            }
 
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,

@@ -19,19 +19,29 @@ use function mb_strlen;
 final class IsType extends Assertion
 {
     use UnserializeMemoryUsageSuppressionTrait;
-    public function __construct(public readonly Atomic $type)
+    /**
+     * @param ?string $comparand when set, the check that says the value is of some unknown type within $type (the `T`
+     *  of a `Handler<covariant Node>`): not being of it says nothing
+     */
+    public function __construct(public readonly Atomic $type, public readonly ?string $comparand = null)
     {
     }
 
     #[Override]
     public function getNegation(): Assertion
     {
-        return new IsNotType($this->type);
+        return new IsNotType($this->type, $this->comparand);
     }
 
     public function __toString(): string
     {
-        return self::getTypeKey($this->type);
+        return self::getTypeKey($this->type) . ($this->comparand === null ? '' : '@' . $this->comparand);
+    }
+
+    #[Override]
+    public function hasEquality(): bool
+    {
+        return $this->comparand !== null;
     }
 
     /**
@@ -55,18 +65,18 @@ final class IsType extends Assertion
 
     /**
      * @return static
-     * @psalm-pure
      */
     #[Override]
     public function setAtomicType(Atomic $type): self
     {
-        return new static($type);
+        return new static($type, $this->comparand);
     }
 
     #[Override]
     public function isNegationOf(Assertion $assertion): bool
     {
         return $assertion instanceof IsNotType
-            && self::getTypeKey($this->type) === self::getTypeKey($assertion->type);
+            && self::getTypeKey($this->type) === self::getTypeKey($assertion->type)
+            && $this->comparand === $assertion->comparand;
     }
 }

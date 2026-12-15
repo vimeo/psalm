@@ -7,11 +7,15 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_column;
 use function array_map;
+use function implode;
+use function range;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -115,12 +119,49 @@ final class EnumTest extends TestCase
         self::assertSame([], IssueBuffer::getIssuesDataForFile($namespaced_file));
     }
 
+    public function testCasesPastMaxShapedArraySizeAreCounted(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $cases = static fn(int $count): string => implode(' ', array_map(
+            static fn(int $i): string => 'case C' . $i . ';',
+            range(1, $count),
+        ));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                enum AtTheLimit { ' . $cases(100) . ' }
+                enum PastTheLimit { ' . $cases(101) . ' }
+
+                $at = AtTheLimit::cases();
+                $past = PastTheLimit::cases();',
+        );
+
+        $context = new Context();
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', $context);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertStringStartsWith('list{', $context->vars_in_scope['$at']->getId());
+        $this->assertSame('non-empty-list<PastTheLimit>', $context->vars_in_scope['$past']->getId());
+        $this->assertNotNull($result);
+        $this->assertSame(['shaped_array.size' => 1], array_column($result['caps'], 'count', 'name'));
+    }
+
     /**
      * @psalm-pure
      */
     #[Override]
     public static function providerValidCodeParse(): iterable
     {
+        $hundred_cases = range(0, 99);
+
         return [
             'enumCaseValueOfAConstantWithANonLiteralType' => [
                 'code' => <<<'PHP'
@@ -144,6 +185,73 @@ final class EnumTest extends TestCase
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.2',
+            ],
+            'enumFromAndTryFromOfCasesWithAConstantOfANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    enum Os: string {
+                        case Name = PHP_OS;
+                    }
+
+                    function f(int $i, string $s): void {
+                        $a = Version::from($i);
+                        $b = Version::tryFrom($i);
+                        $c = Os::from($s);
+                        $d = Os::tryFrom($s);
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'getObjectVarsOfACaseWithAConstantOfANonLiteralTypeHasItsValue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version: int {
+                        case Current = PHP_VERSION_ID;
+                    }
+
+                    $vars = get_object_vars(Version::Current);
+                    PHP,
+                'assertions' => [
+                    '$vars===' => 'array{name: \'Current\', value: int}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'casesOfAnEnumWithAsManyCasesAsAShapeHoldsAreAShape' => [
+                'code' => '<?php
+                    enum Icon {
+                        ' . implode("\n", array_map(static fn(int $i): string => "case C$i;", $hundred_cases)) . '
+                    }
+
+                    $cases = Icon::cases();',
+                'assertions' => [
+                    '$cases===' => 'list{'
+                        . implode(', ', array_map(static fn(int $i): string => "enum(Icon::C$i)", $hundred_cases))
+                        . '}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'casesOfAnEnumWithMoreCasesThanAShapeHoldsAreAList' => [
+                'code' => '<?php
+                    enum Icon: string {
+                        ' . implode("\n", array_map(static fn(int $i): string => "case C$i = \"v$i\";", range(0, 100))) . '
+                    }
+
+                    $cases = Icon::cases();
+                    foreach (Icon::cases() as $case) {}',
+                'assertions' => [
+                    '$cases===' => 'non-empty-list<Icon>',
+                    '$case===' => 'Icon',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'classStringOfAnEnumCaseIsTheClassStringOfTheEnum' => [
                 'code' => '<?php
@@ -1543,6 +1651,28 @@ final class EnumTest extends TestCase
                     function takesCase(int $v): void {}',
                 'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:3:25 - Case of a backed enum should have either string or int value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAnIntTypeInANonBackedEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Version {
+                        case Current = PHP_VERSION_ID;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Case of a non-backed enum should not have a value',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'enumCaseValueOfAStringTypeInANonBackedEnumIsInvalid' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Os {
+                        case Name = PHP_OS;
+                    }
+                    PHP,
+                'error_message' => 'InvalidEnumCaseValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:5 - Case of a non-backed enum should not have a value',
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
