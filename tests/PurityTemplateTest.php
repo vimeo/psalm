@@ -2756,6 +2756,97 @@ final class PurityTemplateTest extends TestCase
                 'ignored_issues' => ['ImplicitToStringCast'],
                 'php_version' => '8.0',
             ],
+            'interfaceExtendingStringableIsAbsorbedByAStringableInAUnion' => [
+                'code' => '<?php
+                    interface UriLike extends Stringable {}
+
+                    function f(UriLike|Stringable|string $a): UriLike|Stringable|string {
+                        return $a;
+                    }
+
+                    $r = f("a");',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceExtendingStringableIsAbsorbedWhenTheUnionNamesItAfterTheStringable' => [
+                'code' => '<?php
+                    interface UriLike extends Stringable {}
+
+                    function f(Stringable|UriLike|string $a): Stringable|UriLike|string {
+                        return $a;
+                    }
+
+                    $r = f("a");',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classWithAToStringIsAbsorbedByAStringableInAUnion' => [
+                'code' => '<?php
+                    final class SomeStringable {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    function f(string|Stringable|SomeStringable $b): string|Stringable|SomeStringable {
+                        return $b;
+                    }
+
+                    $r = f("a");',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfaceDeclaringToStringIsAbsorbedByAStringableInAUnion' => [
+                'code' => '<?php
+                    interface HasToString {
+                        public function __toString(): string;
+                    }
+
+                    function f(HasToString|Stringable $c): HasToString|Stringable {
+                        return $c;
+                    }
+
+                    $r = f(new class implements Stringable {
+                        public function __toString(): string {
+                            return "";
+                        }
+                    });',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'classImplementingAPureStringableIsAbsorbedByAnImpureStringableInAUnion' => [
+                'code' => '<?php
+                    /** @implements Stringable[pure] */
+                    final class Name implements Stringable {
+                        /** @psalm-pure */
+                        public function __toString(): string {
+                            return "";
+                        }
+                    }
+
+                    function f(Name|Stringable $d): Name|Stringable {
+                        return $d;
+                    }
+
+                    $r = f(new Name());',
+                'assertions' => [
+                    '$r===' => 'Stringable[impure]',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classImplementingPureStringableIsAPureStringable' => [
                 'code' => '<?php
                     /** @implements Stringable[pure] */

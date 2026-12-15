@@ -748,6 +748,13 @@ final class BinaryOpAnalyzer
                 : TaintKind::ALL)
             : 0;
 
+        // those of strings give other characters than the ones they are given
+        $restored_taints = $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+            ? TaintShadows::ALL
+            : 0;
+
             $stmt_left_type = $statements_analyzer->node_data->getType($left);
             $stmt_right_type = $statements_analyzer->node_data->getType($right);
 
@@ -763,13 +770,13 @@ final class BinaryOpAnalyzer
 
         if ($stmt_left_type && $stmt_left_type->parent_nodes) {
             foreach ($stmt_left_type->parent_nodes as $parent_node) {
-                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints);
+                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints, 0, $restored_taints);
             }
         }
 
         if ($stmt_right_type && $stmt_right_type->parent_nodes) {
             foreach ($stmt_right_type->parent_nodes as $parent_node) {
-                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints);
+                $graph->addPath($parent_node, $new_parent_node, $type, 0, $removed_taints, 0, $restored_taints);
             }
         }
 
