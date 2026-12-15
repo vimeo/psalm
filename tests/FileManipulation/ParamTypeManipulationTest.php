@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -36,6 +37,32 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.0',
                 'issues_to_fix' => ['MismatchingDocblockParamType'],
                 'safe_types' => true,
+            ],
+            'dontFixMismatchingDocblockParamTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    /**
+                     * @param int $s
+                     */
+                    function foo(string $s): string {
+                        return "hello";
+                    }',
+                'output' => '<?php
+                    /**
+                     * @param int $s
+                     */
+                    function foo(string $s): string {
+                        return "hello";
+                    }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MismatchingDocblockParamType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MismatchingDocblockParamType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'fixMismatchingDocblockWithDescriptionParamType70' => [
                 'input' => '<?php
@@ -108,6 +135,30 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
+            ],
+            'dontAddMissingParamTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo("hello");',
+                'output' => '<?php
+                    class C {
+                        public function fooFoo($a): void {}
+                    }
+
+                    (new C)->fooFoo("hello");',
+                'php_version' => '7.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingParamType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'noParamTypeWhenAMixedArgumentIsPassed' => [
                 'input' => '<?php
@@ -423,6 +474,58 @@ final class ParamTypeManipulationTest extends FileManipulationTestCase
                 'php_version' => '7.1',
                 'issues_to_fix' => ['MissingParamType'],
                 'safe_types' => true,
+            ],
+            'paramTypeOfAGenericCallableInAClassOfATemplateOfTheSameName' => [
+                'input' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        public function run(): void {
+                            $this->m(id(...));
+                        }
+
+                        private function m($g): void {}
+                    }
+
+                    (new Box())->run();',
+                'output' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     * @return T
+                     */
+                    function id(mixed $x): mixed {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T
+                     */
+                    final class Box {
+                        public function run(): void {
+                            $this->m(id(...));
+                        }
+
+                        /**
+                         * @psalm-param Closure[impure]<T>(T):T $g
+                         */
+                        private function m(Closure $g): void {}
+                    }
+
+                    (new Box())->run();',
+                'php_version' => '8.1',
+                'issues_to_fix' => ['MissingParamType'],
+                'safe_types' => false,
             ],
             'StaticParamForbidden' => [
                 'input' => '<?php

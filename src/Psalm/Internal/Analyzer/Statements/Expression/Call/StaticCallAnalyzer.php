@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod\AtomicStaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -117,15 +118,14 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         // collected by the atomic analyzers; a call nothing describes may do anything
         $stmt->setAttribute(NewAnalyzer::CALLEE_CAPABILITIES_ATTRIBUTE, null);
-        $source = $statements_analyzer->getSource();
 
         $config = $codebase->config;
 
         if ($stmt->class instanceof PhpParser\Node\Name) {
             if (count($stmt->class->getParts()) === 1
-                && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             ) {
-                if ($stmt->class->getFirst() === 'parent') {
+                if ($stmt->class->toString() === 'parent') {
                     $child_fq_class_name = $context->self;
 
                     $class_storage = $child_fq_class_name
@@ -150,7 +150,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
                     $fq_class_name = $class_storage->name;
                 } elseif ($context->self) {
-                    if ($stmt->class->getFirst() === 'static' && isset($context->vars_in_scope['$this'])) {
+                    if ($stmt->class->toString() === 'static' && isset($context->vars_in_scope['$this'])) {
                         $lhs_type = $context->vars_in_scope['$this'];
                         $this_atomic = $lhs_type->isSingleAtomic() ? $lhs_type->getSingleAtomic() : null;
                         $fq_class_name = $this_atomic instanceof TNamedObject ? $this_atomic->value : $context->self;
@@ -173,22 +173,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     return true;
                 }
             } else {
-                $aliases = $statements_analyzer->getAliases();
-
-                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
+                $fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameReference(
+                    $statements_analyzer,
                     $stmt->class,
-                    $aliases,
+                    $context,
                 );
-
-                if ($context->calling_method_id
-                    && !$stmt->class instanceof PhpParser\Node\Name\FullyQualified
-                ) {
-                    $codebase->addReferenceToUseAlias(
-                        $stmt->class->getFirst(),
-                        $statements_analyzer->getFilePath(),
-                        $context,
-                    );
-                }
 
                 if ($context->isPhantomClass($fq_class_name)) {
                     self::analyzeMethodName($statements_analyzer, $stmt, $context);
@@ -229,7 +218,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $does_class_exist = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                         $statements_analyzer,
                         $fq_class_name,
-                        new CodeLocation($source, $stmt->class),
+                        new CodeLocation($statements_analyzer->getSource(), $stmt->class),
                         !$context->collect_initializations
                             ? $context
                             : null,
@@ -373,7 +362,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if (!$config->remember_property_assignments_after_call && !$context->collect_initializations) {
+        // creating a first-class callable runs nothing
+        if (!$config->remember_property_assignments_after_call
+            && !$context->collect_initializations
+            && !$stmt->isFirstClassCallable()
+        ) {
             // a method that cannot write properties or globals leaves every refinement in place
             $context->removeMutableObjectVars(
                 false,
@@ -383,6 +376,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         if (!$statements_analyzer->node_data->getType($stmt)) {
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
+        }
+
+        if ($statements_analyzer->node_data->getType($stmt)?->isNever()) {
+            ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
+            ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
         }
 
         return true;
@@ -409,18 +407,23 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $name = $stmt->name;
         $method_names = self::getLiteralMethodNames($statements_analyzer, $stmt) ?? [$name];
 
+        // the return type of each class and method is combined into the type of the call: a call analysed again, as
+        // in a finally block, starts without the type of the previous analysis
+        $statements_analyzer->node_data->clearNodeOfTypeAndAssertions($stmt);
+
         // a call to one of several methods asserts only what each method it can run asserts
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall(
-            $stmt,
-            $context,
-            count($lhs_type_parts) * count($method_names),
-        );
+        $target_count = count($lhs_type_parts) * count($method_names);
+
+        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
+        $targets_vars = CallTargetsVars::startCall($context, $target_count);
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
+                $targets_vars?->startTarget($context);
+
                 $union_receiver_assertions?->startReceiver();
 
                 $stmt->name = $method_name;
@@ -468,9 +471,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
                     $union_receiver_assertions?->endReceiver();
                 }
 
-                if (count($lhs_type_parts) * count($method_names) > 1) {
-                    // nor does a call of a class without the method return
-                    if ($found_method && !$never_returns) {
+                // nor does a call of a class without the method return
+                $returns = $found_method && !$never_returns;
+
+                $targets_vars?->endTarget($context, $returns);
+
+                if ($target_count > 1) {
+                    if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
                             ?? [];
                         $targets_if_false_assertions[] = $statements_analyzer->node_data->getIfFalseAssertions($stmt)
@@ -482,6 +489,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 }
             }
         }
+
+        $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
@@ -722,10 +731,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $get_return_node = null;
 
         if (!$method_storage) {
-            $method_source = DataFlowNode::getForCallableReturn(
-                'builtin',
-                $cased_method_id,
-            );
+            $method_source = DataFlowNode::getForCallableReturn($cased_method_id);
         } else {
             $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
             $cased_body_method_id = $declaring_method_id && $codebase->methods->hasStorage($declaring_method_id)

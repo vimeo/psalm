@@ -16,6 +16,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -81,6 +82,7 @@ use function ksort;
 use function preg_quote;
 use function preg_replace;
 use function str_contains;
+use function strcasecmp;
 use function stripos;
 use function strlen;
 use function strpos;
@@ -179,10 +181,12 @@ abstract class Type
 
             $candidate_parts = explode('\\', $candidate);
 
-            if (!isset($aliased_classes[strtolower($candidate_parts[0])])) {
+            if (!isset($aliased_classes[strtolower($candidate_parts[0])])
+                && !self::isAnAlias($candidate_parts[0], $aliased_classes)
+            ) {
                 return $candidate;
             }
-        } elseif (!$namespace && !str_contains($value, '\\')) {
+        } elseif (!$namespace && !str_contains($value, '\\') && !self::isAnAlias($value, $aliased_classes)) {
             return $value;
         }
 
@@ -203,6 +207,23 @@ abstract class Type
         }
 
         return '\\' . $value;
+    }
+
+    /**
+     * Whether an import gives $name to a class
+     *
+     * @param array<lowercase-string, string> $aliased_classes
+     * @psalm-pure
+     */
+    private static function isAnAlias(string $name, array $aliased_classes): bool
+    {
+        foreach ($aliased_classes as $alias) {
+            if (strcasecmp($alias, $name) === 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -321,9 +342,11 @@ abstract class Type
     {
         $config = Config::getInstance();
 
-        $event = new StringInterpreterEvent($value, ProjectAnalyzer::getInstance()->getCodebase());
-
-        $type = $config->eventDispatcher->dispatchStringInterpreter($event);
+        $type = $config->eventDispatcher->string_interpreters !== []
+            ? $config->eventDispatcher->dispatchStringInterpreter(
+                new StringInterpreterEvent($value, ProjectAnalyzer::getInstance()->getCodebase()),
+            )
+            : null;
 
         if (!$type) {
             if ($value === '' || strlen($value) < $config->max_string_length) {
@@ -681,8 +704,7 @@ abstract class Type
      * Combines an array with the array a write into it makes, which holds the written value
      *
      * @internal
-     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too,
-     *                               and not only an empty array
+     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too
      * @psalm-external-mutation-free
      */
     public static function combineArrayWithWrite(
@@ -744,7 +766,9 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = self::getMixed();
+            $combined_type = $type_1->had_template && $type_2->had_template
+                ? self::getMixed()->setProperties(['had_template' => true])
+                : self::getMixed();
         } else {
             $both_failed_reconciliation = false;
 
@@ -819,6 +843,10 @@ abstract class Type
                 $combined_type->possibly_filled_by_include = true;
             }
 
+            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+                $combined_type->possibly_missing_offset = true;
+            }
+
             if ($type_1->had_template && $type_2->had_template) {
                 $combined_type->had_template = true;
             }
@@ -833,6 +861,11 @@ abstract class Type
 
             if ($type_1->closure_state && $type_2->closure_state) {
                 $combined_type->closure_state = true;
+            }
+
+            // `$this` of a mutation-free method stays immutable in every branch
+            if (!$type_1->allow_mutations || !$type_2->allow_mutations) {
+                $combined_type->allow_mutations = false;
             }
 
             $combined_type->int_mask_bits = IntMask::combineBits($type_1, $type_2);
@@ -891,7 +924,6 @@ abstract class Type
 
         if ($held === null
             || $held::class !== $literal::class
-            || $held->getId() !== $literal->getId()
             || $held->from_docblock !== $literal->from_docblock
             || count($types) >= $literal_limit
         ) {
@@ -1232,10 +1264,10 @@ abstract class Type
         bool $allow_interface_equality,
         bool $allow_float_int_equality,
     ): TTemplateKeyOf|TTemplateValueOf|null {
-        if ($type_1->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_2)) {
+        if ($type_1->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_2)) {
             $template_of = $type_1->getSingleAtomic();
             $other_type = $type_2;
-        } elseif ($type_2->isSingleAtomic() && !self::hasTemplateKeyOrValueOf($type_1)) {
+        } elseif ($type_2->isSingleAtomic() && !UnionTypeComparator::hasTemplateKeyOrValueOf($type_1)) {
             $template_of = $type_2->getSingleAtomic();
             $other_type = $type_1;
         } else {
@@ -1275,37 +1307,7 @@ abstract class Type
             return $template_of;
         }
 
-        $narrowed_template = new Union([$template->replaceAs(new Union([new TArray(
-            $template_of instanceof TTemplateKeyOf ? [$narrowed_type, $value_type] : [$key_type, $narrowed_type],
-        )]))]);
-
-        return $template_of instanceof TTemplateKeyOf
-            ? new TTemplateKeyOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            )
-            : new TTemplateValueOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            );
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function hasTemplateKeyOrValueOf(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TTemplateKeyOf || $atomic_type instanceof TTemplateValueOf) {
-                return true;
-            }
-        }
-
-        return false;
+        return TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_type, $key_type, $value_type);
     }
 
     /**
@@ -1482,6 +1484,17 @@ abstract class Type
 
         if ($array_iterable_intersection !== null) {
             return $array_iterable_intersection;
+        }
+
+        if ($type_1_atomic instanceof TString
+            && $type_2_atomic instanceof TString
+            && StringRefinement::get($type_1_atomic) !== null
+            && StringRefinement::get($type_2_atomic) !== null
+        ) {
+            // e.g. literal-string and lowercase-string are literal-string, as Psalm has no type for both
+            return $type_2_atomic instanceof TNonspecificLiteralString
+                ? StringRefinement::intersectAsserted($type_2_atomic, $type_1_atomic)
+                : StringRefinement::intersectAsserted($type_1_atomic, $type_2_atomic);
         }
 
         if (($type_1_atomic instanceof TNonspecificLiteralString

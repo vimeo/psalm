@@ -10,6 +10,13 @@ All conditional types must be wrapped inside brackets e.g. `(...)`
 
 The condition can be negated with `is not`: `(T is not int ? string : int)` is the same as `(T is int ? int : string)`.
 
+The type after `is` needs no brackets, whatever it is:
+
+```php
+/** @return (T is int[] ? A : B) */ // same as (T is array<array-key, int> ? A : B)
+/** @return (T is callable(int): void ? A : B) */ // same as (T is (callable(int): void) ? A : B)
+```
+
 As the condition, `empty` and `falsy` both stand for the values PHP's `empty()` is true for, `false|0|0.0|''|'0'|null|array{}`, so `(T is falsy ? T : never)` only accepts such values.
 
 Instead of a template param, the condition can be on a type depending on one, e.g. `(value-of<T> is string ? string : int)`.
