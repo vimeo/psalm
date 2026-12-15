@@ -1480,6 +1480,27 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'assignmentCapturedByAClosureBeforeItIsPossiblyUndefinedIsUsed' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function clos(array $tokens, string $value): void {
+                        $state = "start";
+                        foreach ($tokens as $_) {
+                            switch ($state) {
+                                case "start":
+                                    $current = $value;
+                                    $state = "next";
+                                    break;
+                                case "next":
+                                    (function () use ($current): void { echo $current; })();
+                                    break;
+                            }
+                        }
+                    }
+
+                    clos(["a", "b"], "1");',
+                'ignored_issues' => ['PossiblyUndefinedVariable', 'MixedArgument', 'UnusedForeachValue'],
+            ],
             'resultOfARecursiveCallUsedOutsideOfTheReturnValue' => [
                 'code' => '<?php
                     final class Factorials {
@@ -4442,6 +4463,16 @@ final class UnusedCodeTest extends TestCase
                         $i = 0;
                         ++$i;
                     }',
+                'error_message' => 'UnusedVariable',
+            ],
+            'assignmentNotCapturedByAClosureStaysUnused' => [
+                'code' => '<?php
+                    function clos(int $other): void {
+                        $current = 2;
+                        (function () use ($other): void { echo $other; })();
+                    }
+
+                    clos(1);',
                 'error_message' => 'UnusedVariable',
             ],
             'undefinedClassStaticFirstClassCallable' => [

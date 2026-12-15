@@ -21,7 +21,7 @@ SECURITY: TaintedHtml - src/a.php:4:1 - Detected tainted HTML
   call to echo - src/a.php:4:6
 ```
 
-In a JSON report the same path is in `taint_trace`.
+In a JSON report the same path is in `taint_trace`, and the `github` format adds it to the annotation on the sink.
 
 ## Fixing
 
