@@ -37,6 +37,7 @@ final class TypeHintResolver
      * neither a trait nor anonymous, outside of closures (they can be bound to another class).
      *
      * @return array<string, string>
+     * @psalm-capabilities read-props
      */
     private static function getDuplicateKeysOfAUnionMember(
         PhpParser\NodeAbstract $hint,
@@ -45,7 +46,7 @@ final class TypeHintResolver
         int $analysis_php_version_id,
     ): array {
         if ($hint instanceof PhpParser\Node\Name && !$hint instanceof PhpParser\Node\Name\FullyQualified) {
-            $lower_hint = strtolower($hint->getFirst());
+            $lower_hint = strtolower($hint->toString());
 
             if ($lower_hint === 'static') {
                 return ['static' => 'static'];
@@ -220,7 +221,7 @@ final class TypeHintResolver
             $codebase->scanner->queueClassLikeForScanning($fq_type_string);
             $file_storage->referenced_classlikes[strtolower($fq_type_string)] = $fq_type_string;
         } else {
-            $lower_hint = strtolower($hint->getFirst());
+            $lower_hint = strtolower($hint->toString());
 
             if ($classlike_storage
                 && ($lower_hint === 'self' || $lower_hint === 'static')
@@ -246,8 +247,11 @@ final class TypeHintResolver
             [],
         );
 
+        $atomic_type = $type->getSingleAtomic();
+        /** @psalm-suppress InaccessibleProperty We just created this type, and its offsets are those of a docblock type */
+        $atomic_type->offset_start = $atomic_type->offset_end = null;
+
         if ($type_string) {
-            $atomic_type = $type->getSingleAtomic();
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $atomic_type->text = $type_string;
         }

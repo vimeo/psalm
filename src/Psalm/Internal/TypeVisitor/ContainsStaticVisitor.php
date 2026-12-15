@@ -14,6 +14,8 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\TypeNode;
 use Psalm\Type\TypeVisitor;
 
+use function strtolower;
+
 /**
  * @internal
  */
@@ -25,10 +27,12 @@ final class ContainsStaticVisitor extends TypeVisitor
 
     /**
      * @param bool $declared_only whether only `static` as declared counts, not a type it was resolved to
+     * @param bool $with_class_constants whether a constant of `static` (`static::NAME`) counts outside of an offset
      * @psalm-mutation-free
      */
     public function __construct(
         private readonly bool $declared_only = false,
+        private readonly bool $with_class_constants = false,
     ) {
     }
 
@@ -55,7 +59,10 @@ final class ContainsStaticVisitor extends TypeVisitor
             return $this->contains_static ? self::STOP_TRAVERSAL : self::DONT_TRAVERSE_CHILDREN;
         }
 
-        if ($this->in_offset && $type instanceof TClassConstant && $type->fq_classlike_name === 'static') {
+        if (($this->in_offset || $this->with_class_constants)
+            && $type instanceof TClassConstant
+            && strtolower($type->fq_classlike_name) === 'static'
+        ) {
             $this->contains_static = true;
             return self::STOP_TRAVERSAL;
         }

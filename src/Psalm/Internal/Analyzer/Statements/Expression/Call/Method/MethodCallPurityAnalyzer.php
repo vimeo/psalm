@@ -635,7 +635,7 @@ final class MethodCallPurityAnalyzer
                 && ((ReturnAnalyzer::mustReturnThis($statements_analyzer->getCodebase(), $method_storage, $method_id)
                         && !$method_storage->is_static
                         && $stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'parent')
+                        && strtolower($stmt->class->toString()) === 'parent')
                     || self::returnsThisArgument(
                         $statements_analyzer->getCodebase(),
                         $method_storage,
@@ -648,7 +648,7 @@ final class MethodCallPurityAnalyzer
             self::RETURNS_THIS_MEMBER,
             $stmt->getAttribute(self::RETURNS_THIS_MEMBER, true) === true
                 && $stmt->class instanceof PhpParser\Node\Name
-                && strtolower($stmt->class->getFirst()) === 'parent'
+                && strtolower($stmt->class->toString()) === 'parent'
                 && ReturnAnalyzer::findThisMemberStorage(
                     $statements_analyzer->getCodebase(),
                     $method_storage,
@@ -886,9 +886,14 @@ final class MethodCallPurityAnalyzer
             );
         }
 
-        if ($method_storage->static_property_mutations !== null) {
+        $static_property_mutations = ParamPropertyMutationResolver::getStaticPropertyMutations(
+            $statements_analyzer,
+            $method_storage,
+        );
+
+        if ($static_property_mutations !== []) {
             $context->resetMutatedStaticProperties(
-                $method_storage->static_property_mutations,
+                $static_property_mutations,
                 $method_id->fq_class_name,
                 $codebase->methods->getAppearingMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name,
                 $codebase,
@@ -920,6 +925,9 @@ final class MethodCallPurityAnalyzer
                 $callee_capabilities,
             );
 
+            // a builtin given `$this` changes what the methods return, not the properties user code declares
+            unset($this_property_mutations[ParamPropertyMutationResolver::UNKNOWN_PROPERTY]);
+
             // nothing is known of the properties of a receiver without a var id
             if ($lhs_var_id !== null) {
                 self::resetWrittenProperties(
@@ -929,6 +937,10 @@ final class MethodCallPurityAnalyzer
                     $lhs_var_id,
                     $method_storage,
                     $this_property_mutations,
+                    ParamPropertyMutationResolver::getThisPropertyMutationsOfCalls(
+                        $statements_analyzer,
+                        $method_storage,
+                    ),
                     $class_storage,
                     $class_template_params,
                     $runs_on_mixin,
@@ -1204,6 +1216,8 @@ final class MethodCallPurityAnalyzer
      * Resets what is known of the properties of the receiver the method writes, and of what they hold
      *
      * @param array<string, bool> $this_property_mutations
+     * @param array<string, bool> $mutations_of_calls those of them that calls the method makes write: what these write
+     *                                                of an object passed whole is not recorded
      * @param array<string, array<string, Union>> $class_template_params
      */
     private static function resetWrittenProperties(
@@ -1213,10 +1227,23 @@ final class MethodCallPurityAnalyzer
         string $lhs_var_id,
         MethodStorage $method_storage,
         array $this_property_mutations,
+        array $mutations_of_calls,
         ClassLikeStorage $class_storage,
         array $class_template_params,
         bool $runs_on_mixin,
     ): void {
+        $item_mutations_of_calls = [];
+
+        foreach ($this_property_mutations as $path => $writes_last) {
+            [$name, $sub_path] = explode('->', $path, 2) + [1 => null];
+
+            if ($sub_path !== null) {
+                unset($this_property_mutations[$path]);
+                $this_property_mutations[$name] ??= false;
+                $item_mutations_of_calls[$name][$sub_path] = $writes_last;
+            }
+        }
+
         foreach ($this_property_mutations as $name => $writes_property) {
             $mutation_var_id = $lhs_var_id . '->' . $name;
 
@@ -1227,7 +1254,15 @@ final class MethodCallPurityAnalyzer
             }
             $item_mutations = $method_storage->this_property_item_mutations[$name] ?? [];
 
-            if (!$writes_property && $item_mutations && !isset($item_mutations[''])) {
+            foreach ($item_mutations_of_calls[$name] ?? [] as $sub_path => $writes_last) {
+                $item_mutations[$sub_path] = $writes_last || ($item_mutations[$sub_path] ?? false);
+            }
+
+            if (!$writes_property
+                && $item_mutations
+                && !isset($item_mutations[''])
+                && !isset($mutations_of_calls[$name])
+            ) {
                 // for another type of the receiver, the call left the property holding another object
                 if (isset($result->property_types_after_call[$mutation_var_id])) {
                     $context->forgetPropertyDescendents($mutation_var_id);
@@ -1671,7 +1706,7 @@ final class MethodCallPurityAnalyzer
                 $context->forgetPropertyOfHeldObject($property_id);
 
                 if (isset($context->vars_in_scope[$property_id])) {
-                    $context->vars_in_scope[$property_id] = CallAnalyzer::forgetPropertyInCreationShape(
+                    $context->vars_in_scope[$property_id] = CallAnalyzer::replacePropertyInCreationShape(
                         $codebase,
                         $context->vars_in_scope[$property_id],
                         $name,

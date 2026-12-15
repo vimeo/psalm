@@ -466,7 +466,11 @@ final class ReceiverPropertyTaints
         $location = $offset === null ? null : $storage->params[$offset]->location;
 
         return $location !== null
-            && array_keys($type->parent_nodes) === [DataFlowNode::getForAssignment('$' . $name, $location)->id];
+            && count($type->parent_nodes) === 1
+            && DataFlowNode::mayHoldValueOf(
+                $type->parent_nodes,
+                DataFlowNode::getForAssignment('$' . $name, $location),
+            );
     }
 
     /**
