@@ -18,6 +18,8 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureVariable;
+use Psalm\Issue\InvalidArrayAssignment;
+use Psalm\Issue\PossiblyInvalidArrayAssignment;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
@@ -87,6 +89,7 @@ final class UnsetAnalyzer
 
         foreach ($stmt->vars as $var) {
             AssignmentAnalyzer::checkConstantObjectWrite($statements_analyzer, $var);
+            AssignmentAnalyzer::checkGlobalsWrite($statements_analyzer, $var);
 
             // unsetting an element of a variable captured by reference changes the array the reference shares, while
             // unsetting the variable only drops the closure's binding
@@ -111,6 +114,27 @@ final class UnsetAnalyzer
             ExpressionAnalyzer::analyze($statements_analyzer, $var, $context);
 
             $context->inside_general_use = $was_inside_general_use;
+
+            if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                $container_type = $statements_analyzer->node_data->getType($var->var);
+
+                if ($container_type !== null && $container_type->hasString()) {
+                    // PHP throws an Error for a string, whatever the offset is
+                    $issue_location = new CodeLocation($statements_analyzer->getSource(), $var);
+                    IssueBuffer::maybeAdd(
+                        $container_type->isString()
+                            ? new InvalidArrayAssignment(
+                                'Cannot unset an offset of a string, ' . $container_type->getId() . ' given',
+                                $issue_location,
+                            )
+                            : new PossiblyInvalidArrayAssignment(
+                                'Cannot unset an offset of a string, possibly given ' . $container_type->getId(),
+                                $issue_location,
+                            ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+            }
 
             $var_id = ExpressionIdentifier::getExtendedVarId(
                 $var,
@@ -154,11 +178,23 @@ final class UnsetAnalyzer
 
                 $context->forgetMethodResultsDependingOn($var_id);
                 $context->remove($var_id);
+                $context->forgetFoundProperty($var_id);
                 // unsetting `$o->{$p}` unsets one of the properties `$p` names
                 $context->forgetPropertiesAliasedBy($var_id);
                 // "possibly assigned" also stands for "possibly unset": either way it differs from the outer scope
                 $context->possibly_assigned_var_ids[$var_id] = true;
                 unset($context->references_possibly_from_confusing_scope[$var_id]);
+            } elseif ($var instanceof PhpParser\Node\Expr\PropertyFetch) {
+                $object_var_id = ExpressionIdentifier::getExtendedVarId(
+                    $var->var,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                );
+
+                if ($object_var_id !== null) {
+                    // a name that isn't known may be the name of any property of the object
+                    $context->forgetFoundProperty($object_var_id . '->{}');
+                }
             }
 
             if ($var instanceof PhpParser\Node\Expr\ArrayDimFetch && $var->dim) {

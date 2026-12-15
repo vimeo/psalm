@@ -87,6 +87,14 @@ final class TypeComparisonResult
     public array $type_variable_upper_bounds = [];
 
     /**
+     * What the container declares for the type arguments of objects built empty, by the name of their type variable:
+     * `string` for a `Bag<`_0>` compared with a `Bag<string>`.
+     *
+     * @var array<string, Union>
+     */
+    public array $empty_construction_types = [];
+
+    /**
      * Takes the type-variable bounds recorded by the comparison of a part (an array value, a shape entry).
      *
      * @psalm-external-mutation-free
@@ -102,6 +110,28 @@ final class TypeComparisonResult
             $this->type_variable_upper_bounds,
             $part_comparison_result->type_variable_upper_bounds,
         );
+
+        $this->empty_construction_types += $part_comparison_result->empty_construction_types;
+    }
+
+    /**
+     * Takes the types that every alternative accepting the same input declares: a `Bag<int>|Bag<string>` or a
+     * `Bag<int>|object` doesn't tell what the object holds.
+     *
+     * @param list<self> $alternatives
+     * @psalm-external-mutation-free
+     */
+    public function addCommonEmptyConstructionTypes(array $alternatives): void
+    {
+        foreach ($alternatives[0]->empty_construction_types ?? [] as $name => $type) {
+            foreach ($alternatives as $alternative) {
+                if (($alternative->empty_construction_types[$name] ?? null)?->getId() !== $type->getId()) {
+                    continue 2;
+                }
+            }
+
+            $this->empty_construction_types[$name] ??= $type;
+        }
     }
 
     /**
