@@ -1551,7 +1551,7 @@ final class EnumTest extends TestCase
                     function f(Status $any): void {
                         onlyOpen($any);
                     }',
-                'error_message' => 'ArgumentTypeCoercion',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:34 - Argument 1 of onlyOpen expects enum(Status::Open), but parent type Status provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -1608,6 +1608,26 @@ final class EnumTest extends TestCase
                 'error_levels' => ['MissingOverrideAttribute'],
                 'php_version' => '8.1',
             ],
+            'conditionalReturnOnAClassTheGuideTakesAndTheInterfaceAllows' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    interface Speaks {
+                        /** @return int */
+                        public function code(Animal $a): array|int;
+                    }
+
+                    final class Impl implements Speaks {
+                        /** @return ($a is Dog ? array : int) */
+                        public function code(Animal $a): array|int {
+                            return $a instanceof Dog ? [] : 1;
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch',
+                'error_levels' => ['MissingOverrideAttribute'],
+                'php_version' => '8.1',
+            ],
             'enumAssignedToAPropertyOfOneOfItsCases' => [
                 'code' => '<?php
                     enum Status {
@@ -1623,7 +1643,7 @@ final class EnumTest extends TestCase
                             $this->status = $any;
                         }
                     }',
-                'error_message' => 'PropertyTypeCoercion',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:45 - $this->status expects \'enum(Status::Open)\',  parent type \'Status\' provided',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
@@ -1638,7 +1658,7 @@ final class EnumTest extends TestCase
                     function hearts(Suit $s): Suit {
                         return $s;
                     }',
-                'error_message' => 'LessSpecificReturnStatement',
+                'error_message' => 'LessSpecificReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32 - The type \'Suit\' is more general than the declared return type \'enum(Suit::Hearts)\' for hearts',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
