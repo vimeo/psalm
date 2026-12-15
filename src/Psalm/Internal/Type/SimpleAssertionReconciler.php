@@ -202,7 +202,8 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $old_var_type_string = $existing_var_type->getId();
 
-        $is_equality = $assertion->hasEquality();
+        // a value of some type within the asserted one is of the asserted type, as any other
+        $is_equality = $assertion->hasEquality() && !$assertion instanceof IsType;
 
         if ($assertion instanceof IsIsset || $assertion instanceof IsEqualIsset) {
             return self::reconcileIsset(
@@ -854,6 +855,7 @@ final class SimpleAssertionReconciler extends Reconciler
     ): Union {
         $old_var_type_string = $existing_var_type->getId();
         $existing_var_type = $existing_var_type->getBuilder();
+        $has_other_types = count($existing_var_type->getAtomicTypes()) > 1;
 
         if ($existing_var_type->hasType('array')) {
             $array_atomic_type = $existing_var_type->getArray();
@@ -961,6 +963,11 @@ final class SimpleAssertionReconciler extends Reconciler
                     $existing_var_type->removeType('array');
                     $existing_var_type->addType($array_atomic_type->setNonEmpty());
                 }
+            }
+
+            // a Countable object next to the array may hold the items the array lacks
+            if ($has_other_types) {
+                $redundant = false;
             }
 
             if (!$is_equality
@@ -2167,6 +2174,14 @@ final class SimpleAssertionReconciler extends Reconciler
             } elseif ($type instanceof TObject) {
                 $iterable_types[] = new TNamedObject('Traversable');
                 $redundant = false;
+            } elseif ($type instanceof TNamedObject
+                && $codebase->classlike_storage_provider->has($type->value)
+                && !$codebase->classlike_storage_provider->get($type->value)->final
+                && !$codebase->classlike_storage_provider->get($type->value)->anonymous
+            ) {
+                // a class or an interface that isn't Traversable has children that are
+                $iterable_types[] = $type->addIntersectionType(new TNamedObject('Traversable'));
+                $redundant = false;
             } elseif (($parts = AtomicParts::split($type, new TIterable(), $codebase)) !== null) {
                 // e.g. the iterable callables are the callable-arrays and the Traversable objects
                 $parts_failed_reconciliation = Reconciler::RECONCILIATION_OK;
@@ -2895,7 +2910,9 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $array_types = [];
 
-        foreach (AtomicParts::splitIterables($existing_var_atomic_types, $codebase) as $type) {
+        $split_types = AtomicParts::splitIterablesAndCallables($existing_var_atomic_types, $codebase);
+
+        foreach (AtomicParts::splitKinds($split_types) as $type) {
             if ($type->isArrayAccessibleWithIntOrStringKey($codebase)) {
                 if ($type::class === TArray::class && !$type->isEmptyArray()) {
                     $array_types[] = new TNonEmptyArray($type->type_params);
@@ -3361,7 +3378,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
             if ($string_atomic_type::class === TString::class) {
                 unset($types['string']);
-                $types []= new TNonFalsyString();
+                $types []= new TNonFalsyString(is_php_binary: $string_atomic_type->is_php_binary);
             } elseif ($string_atomic_type::class === TLowercaseString::class
                 || $string_atomic_type::class === TNonEmptyLowercaseString::class
             ) {
@@ -3399,7 +3416,11 @@ final class SimpleAssertionReconciler extends Reconciler
                             $types []= new TIntRange($literal_type->min_bound, -1);
                         }
                         if ($literal_type->max_bound === null || $literal_type->max_bound >= 1) {
-                            $types []= new TIntRange(1, $literal_type->max_bound);
+                            $types []= new TIntRange(
+                                1,
+                                $literal_type->max_bound,
+                                dependent_list_key: $literal_type->dependent_list_key,
+                            );
                         }
                     }
                 }
