@@ -468,6 +468,11 @@ abstract class CallAnalyzer
             if (str_starts_with($item_id, $item_prefix)) {
                 $bound_ids[$referenced_id] = true;
             }
+
+            // the variable was bound to the item: `$e = &$context['k']`
+            if (str_starts_with($referenced_id, $item_prefix)) {
+                $bound_ids[$item_id] = true;
+            }
         }
 
         foreach ($context->references_possibly_bound_to as $item_id => $referenced_ids) {
