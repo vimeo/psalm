@@ -6028,6 +6028,101 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callUserFuncArrayForgetsAVariableACallableMayTakeByReference' => [
+                'code' => '<?php
+                    function emit(callable $listener): string
+                    {
+                        $stopped = false;
+                        call_user_func_array($listener, [\'event\', &$stopped]);
+
+                        return $stopped ? \'stopped\' : \'done\';
+                    }
+
+                    emit(static function (string $_event, bool &$stopped): void {
+                        $stopped = true;
+                    });',
+            ],
+            'callUserFuncArrayForgetsAVariableItPassesByReferenceToAByValueCallableParam' => [
+                'code' => '<?php
+                    /** @return callable(string, int): void */
+                    function getCallback(): callable {
+                        return static function (string $_event, int $_i): void {};
+                    }
+
+                    $event = "event";
+                    $n = 1;
+                    call_user_func_array(getCallback(), [$event, &$n]);',
+                'assertions' => [
+                    '$n===' => 'mixed',
+                    '$event===' => '\'event\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayForgetsAnArrayItemItPassesByReferenceToACallable' => [
+                'code' => '<?php
+                    /** @return callable(bool): void */
+                    function getCallback(): callable {
+                        return static function (bool $_b): void {};
+                    }
+
+                    $items = [false];
+                    call_user_func_array(getCallback(), [&$items[0]]);',
+                'assertions' => [
+                    '$items===' => 'list{mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceCallableParam' => [
+                'code' => '<?php
+                    /** @return callable(int&): void */
+                    function getCallback(): callable {
+                        return static function (int &$i): void {
+                            $i++;
+                        };
+                    }
+
+                    $n = 1;
+                    call_user_func_array(getCallback(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayKeepsTheTypeOfAVariableAFunctionTakesByValue' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    $n = 1;
+                    call_user_func_array("takesInt", [&$n]);
+
+                    $s = "x";
+                    call_user_func_array("ord", [&$s]);',
+                'assertions' => [
+                    '$n===' => '1',
+                    '$s===' => '\'x\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceParamOfInvoke' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function __invoke(int &$n): void {
+                            ++$n;
+                        }
+                    }
+
+                    $n = 1;
+                    call_user_func_array(new Counter(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'dateTest' => [
                 'code' => '<?php
                     $y = date("Y");
