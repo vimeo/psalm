@@ -390,6 +390,10 @@ final class InstancePropertyAssignmentAnalyzer
         StatementsAnalyzer $statements_analyzer,
         PropertyFetch $stmt,
     ): void {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            return;
+        }
+
         $object_type = $statements_analyzer->node_data->getType($stmt->var);
         $name_type = $statements_analyzer->node_data->getType($stmt->name);
 
