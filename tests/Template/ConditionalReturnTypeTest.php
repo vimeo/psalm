@@ -29,7 +29,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 <?php
                 /**
                  * @param int|float $n
-                 * @return ($n is INF ? 'a' : ($n is NAN ? 'b' : string))
+                 * @return ($n is MissInf ? 'a' : ($n is MissNan ? 'b' : string))
                  */
                 function twoCondDoc($n) { return 'a'; }
 
@@ -41,7 +41,7 @@ final class ConditionalReturnTypeTest extends TestCase
 
                 /**
                  * @param int|float $n
-                 * @return ($n is INF ? 'a' : ($n is NAN ? 'b' : string))
+                 * @return ($n is MissInf ? 'a' : ($n is MissNan ? 'b' : string))
                  */
                 function twoCondSig($n): string { return 'a'; }
                 PHP,
@@ -55,12 +55,12 @@ final class ConditionalReturnTypeTest extends TestCase
 
         $this->assertSame(
             [
-                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named INF does not exist',
-                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named NAN does not exist',
+                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissInf does not exist',
+                '4:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissNan does not exist',
                 '10:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissA does not exist',
                 '10:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissBranch does not exist',
-                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named INF does not exist',
-                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named NAN does not exist',
+                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissInf does not exist',
+                '16:UndefinedDocblockClass:Docblock-defined class, interface or enum named MissNan does not exist',
             ],
             $issues,
         );
@@ -1530,6 +1530,66 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'conditionalReturnTypeOfAnInterfaceIsBoundByTheArgumentOfAnUndocumentedImplementation' => [
+                'code' => '<?php
+                    interface Dispatcher {
+                        /** @return ($name is null ? array<string, int> : int) */
+                        public function listeners(?string $name = null): array|int;
+                    }
+
+                    final class SomeDispatcher implements Dispatcher {
+                        #[\\Override]
+                        public function listeners(?string $name = null): array|int {
+                            return $name === null ? [] : 1;
+                        }
+                    }
+
+                    $dispatcher = new SomeDispatcher();
+                    $named = $dispatcher->listeners("x");
+                    $all = $dispatcher->listeners();',
+                'assertions' => [
+                    '$named===' => 'int',
+                    '$all===' => 'array<string, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'conditionalReturnTypeOfAParentClassIsBoundByTheArgumentOfAnUndocumentedOverride' => [
+                'code' => '<?php
+                    class Base {
+                        /** @return ($name is null ? list<string> : string) */
+                        public function get(?string $name = null): array|string {
+                            return $name === null ? [] : "";
+                        }
+                    }
+
+                    final class Child extends Base {
+                        #[\\Override]
+                        public function get(?string $name = null): array|string {
+                            return $name === null ? [] : "x";
+                        }
+                    }
+
+                    final class Wider extends Base {
+                        #[\\Override]
+                        public function get(string|int|null $name = null): array|string {
+                            return [];
+                        }
+                    }
+
+                    $child = new Child();
+                    $wider = new Wider();
+                    $a = $child->get("x");
+                    $b = $child->get();
+                    $c = $wider->get("x");',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$b===' => 'list<string>',
+                    '$c===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'inheritConditional' => [
                 'code' => '<?php
                     /**
@@ -2176,6 +2236,212 @@ final class ConditionalReturnTypeTest extends TestCase
                     '$onlyFalsyNull===' => 'null',
                     '$onlyFalsyNullableObject===' => 'null',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'nonEmptyMixedConditionalKeepsTheElseBranchOfATypeThatMayBeFalsy' => [
+                'code' => '<?php
+                    /** @return ($value is non-empty-mixed ? "truthy" : "falsy") */
+                    function check(mixed $value): string {
+                        return $value ? "truthy" : "falsy";
+                    }
+
+                    /** @return ($value is not non-empty-mixed ? "falsy" : "truthy") */
+                    function checkNegated(mixed $value): string {
+                        return $value ? "truthy" : "falsy";
+                    }
+
+                    /** @return ($value is non-empty-mixed|null ? "truthy or null" : "other") */
+                    function checkOrNull(mixed $value): string {
+                        return $value || $value === null ? "truthy or null" : "other";
+                    }
+
+                    /** @return ($value is non-empty-mixed|false ? "truthy or false" : "other") */
+                    function checkOrFalse(mixed $value): string {
+                        return $value || $value === false ? "truthy or false" : "other";
+                    }
+
+                    /** @return ($value is non-empty-mixed|0|0.0|""|"0"|array{} ? "not null or false" : "other") */
+                    function checkOrEmpty(mixed $value): string {
+                        return $value !== null && $value !== false ? "not null or false" : "other";
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return (T is non-empty-mixed ? "truthy" : "falsy")
+                     */
+                    function checkTemplate(mixed $value): string {
+                        return $value ? "truthy" : "falsy";
+                    }
+
+                    /**
+                     * @template T of bool
+                     * @param T $value
+                     */
+                    function forwardBool(bool $value): string {
+                        $forwardedBool = checkOrFalse($value);
+                        /** @psalm-check-type-exact $forwardedBool = "truthy or false" */
+
+                        return $forwardedBool;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&Countable $value
+                     */
+                    function forwardObject(mixed $value): string {
+                        $forwardedObject = check($value);
+                        /** @psalm-check-type-exact $forwardedObject = "truthy" */
+
+                        return $forwardedObject;
+                    }
+
+                    function forwardType(mixed $value): string {
+                        $forwardedType = check(gettype($value));
+                        /** @psalm-check-type-exact $forwardedType = "truthy" */
+                        $forwardedDebugType = check(get_debug_type($value));
+                        /** @psalm-check-type-exact $forwardedDebugType = "truthy" */
+
+                        return $forwardedType . $forwardedDebugType;
+                    }
+
+                    /** @param iterable<int>&Countable $value */
+                    function forwardIterableObject(iterable $value): string {
+                        $forwardedIterable = check($value);
+                        /** @psalm-check-type-exact $forwardedIterable = "truthy" */
+
+                        return $forwardedIterable;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T $value
+                     */
+                    function forward(mixed $value): string {
+                        $forwarded = check($value);
+                        /** @psalm-check-type-exact $forwarded = "falsy"|"truthy" */
+
+                        return $forwarded;
+                    }
+
+                    function getBool(): bool { return (bool) rand(0, 1); }
+                    function getString(): string { return (string) rand(0, 1); }
+                    /** @return non-empty-string */
+                    function getNonEmptyString(): string { return "0"; }
+                    function getInt(): int { return rand(0, 1); }
+                    /** @return int<0, 5> */
+                    function getRange(): int { return rand(0, 5); }
+                    function getFloat(): float { return rand(0, 1) / 2; }
+                    function getArray(): array { return []; }
+                    /** @return iterable<int> */
+                    function getIterable(): iterable { return []; }
+                    function getMixed(): mixed { return rand(0, 1); }
+                    function getNullableObject(): ?object { return null; }
+
+                    $bool = check(getBool());
+                    $string = check(getString());
+                    $nonEmptyString = check(getNonEmptyString());
+                    $int = check(getInt());
+                    $range = check(getRange());
+                    $float = check(getFloat());
+                    $array = check(getArray());
+                    $iterable = check(getIterable());
+                    $mixed = check(getMixed());
+                    $nullableObject = check(getNullableObject());
+
+                    /** @return non-falsy-string */
+                    function getNonFalsyString(): string { return "a"; }
+                    /** @return int<1, 5> */
+                    function getPositiveRange(): int { return rand(1, 5); }
+                    /** @return non-empty-list<int> */
+                    function getNonEmptyList(): array { return [0]; }
+                    function getCallable(): callable { return "strlen"; }
+
+                    $true = check(true);
+                    $nonFalsyString = check(getNonFalsyString());
+                    $positiveRange = check(getPositiveRange());
+                    $nonEmptyList = check(getNonEmptyList());
+                    $callable = check(getCallable());
+                    $object = check(new stdClass());
+
+                    $false = check(false);
+                    $null = check(null);
+                    $emptyString = check("");
+                    $emptyArray = check([]);
+
+                    $negatedBool = checkNegated(getBool());
+                    $templateBool = checkTemplate(getBool());
+                    $stringOrNull = checkOrNull(getString());
+                    $trueOrNull = checkOrNull(true);
+                    $nullOrNull = checkOrNull(null);
+                    $boolOrFalse = checkOrFalse(getBool());
+                    $stringOrFalse = checkOrFalse(getString());
+                    $boolOrEmpty = checkOrEmpty(getBool());
+                    $stringOrEmpty = checkOrEmpty(getString());
+                    $intOrEmpty = checkOrEmpty(getInt());
+                    $floatOrEmpty = checkOrEmpty(getFloat());
+                    $arrayOrEmpty = checkOrEmpty(getArray());
+                    $iterableOrEmpty = checkOrEmpty(getIterable());',
+                'assertions' => [
+                    '$bool===' => "'falsy'|'truthy'",
+                    '$string===' => "'falsy'|'truthy'",
+                    '$nonEmptyString===' => "'falsy'|'truthy'",
+                    '$int===' => "'falsy'|'truthy'",
+                    '$range===' => "'falsy'|'truthy'",
+                    '$float===' => "'falsy'|'truthy'",
+                    '$array===' => "'falsy'|'truthy'",
+                    '$iterable===' => "'falsy'|'truthy'",
+                    '$mixed===' => "'falsy'|'truthy'",
+                    '$nullableObject===' => "'falsy'|'truthy'",
+                    '$true===' => "'truthy'",
+                    '$nonFalsyString===' => "'truthy'",
+                    '$positiveRange===' => "'truthy'",
+                    '$nonEmptyList===' => "'truthy'",
+                    '$callable===' => "'truthy'",
+                    '$object===' => "'truthy'",
+                    '$false===' => "'falsy'",
+                    '$null===' => "'falsy'",
+                    '$emptyString===' => "'falsy'",
+                    '$emptyArray===' => "'falsy'",
+                    '$negatedBool===' => "'falsy'|'truthy'",
+                    '$templateBool===' => "'falsy'|'truthy'",
+                    '$stringOrNull===' => "'other'|'truthy or null'",
+                    '$trueOrNull===' => "'truthy or null'",
+                    '$nullOrNull===' => "'truthy or null'",
+                    '$boolOrFalse===' => "'truthy or false'",
+                    '$stringOrFalse===' => "'other'|'truthy or false'",
+                    '$boolOrEmpty===' => "'not null or false'|'other'",
+                    '$stringOrEmpty===' => "'not null or false'",
+                    '$intOrEmpty===' => "'not null or false'",
+                    '$floatOrEmpty===' => "'not null or false'",
+                    '$arrayOrEmpty===' => "'not null or false'",
+                    '$iterableOrEmpty===' => "'not null or false'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'codeAfterACallThatNeverReturnsForANonEmptyMixedIsReachable' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $condition
+                     * @return ($condition is non-empty-mixed ? never : T)
+                     */
+                    function throw_if(mixed $condition): mixed {
+                        if ($condition) {
+                            throw new RuntimeException();
+                        }
+
+                        return $condition;
+                    }
+
+                    function half(int $n): int {
+                        throw_if($n % 2 === 1);
+
+                        return intdiv($n, 2);
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
@@ -4058,6 +4324,21 @@ final class ConditionalReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'elseBranchOfANonEmptyMixedConditionalKeepsAPossiblyFalsyTypeInTheBound' => [
+                'code' => '<?php
+                    /** @template TValue of false */
+                    interface Box {}
+
+                    interface Make {
+                        /**
+                         * @template T of string|false
+                         * @param T $t
+                         * @return Box<(T is non-empty-mixed ? false : T)>
+                         */
+                        public function toBox($t);
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
             'conditionalReturnTypeWithANonEmptyMixedBranchDoesNotTakeNull' => [
                 'code' => '<?php
                     /**
@@ -4254,7 +4535,7 @@ final class ConditionalReturnTypeTest extends TestCase
                 'code' => '<?php
                     /**
                      * @param int|float $n
-                     * @return ($n is INF ? \'a\' : string)
+                     * @return ($n is MissInf ? \'a\' : string)
                      */
                     function docOnly($n) {
                         return \'a\';
@@ -4266,7 +4547,7 @@ final class ConditionalReturnTypeTest extends TestCase
             'conditionTypeOfAConditionalReturnWithANativeReturnTypeIsChecked' => [
                 'code' => '<?php
                     /**
-                     * @return ($n is INF ? \'a\' : string)
+                     * @return ($n is MissInf ? \'a\' : string)
                      */
                     function withSig(int|float $n): string {
                         return \'a\';
