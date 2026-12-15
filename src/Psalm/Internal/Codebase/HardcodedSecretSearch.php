@@ -1524,8 +1524,13 @@ final class HardcodedSecretSearch
         ) ?? true);
     }
 
-    private function readString(int $state, WrittenExpr $value, Scalar\String_ $string, bool $is_whole, bool $is_part): void
-    {
+    private function readString(
+        int $state,
+        WrittenExpr $value,
+        Scalar\String_ $string,
+        bool $is_whole,
+        bool $is_part,
+    ): void {
         if (($is_whole && $string->value !== '' && !str_starts_with($string->value, self::FILE_SCHEME)) || $is_part) {
             $this->addFound($state, $value, "'" . mb_strimwidth($string->value, 0, 32, '...') . "'");
         } else {
