@@ -695,6 +695,11 @@ final class ScalarTypeComparator
                     $atomic_comparison_result->type_coerced = true;
                     $atomic_comparison_result->scalar_type_match_found = !$container_type_part->from_docblock;
                 }
+
+                // a numeric is a numeric-string for the values that are strings, so it is only coerced
+                if ($container_type_part instanceof TNumericString) {
+                    return false;
+                }
             }
         }
 
