@@ -65,7 +65,7 @@ trait UnserializeMemoryUsageSuppressionTrait
         }
 
         if ($special_keys === []) {
-            /** @psalm-suppress MixedAssignment */
+            /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
             foreach ($properties as $key => $value) {
                 $this->$key = $value;
             }
@@ -73,7 +73,7 @@ trait UnserializeMemoryUsageSuppressionTrait
             return;
         }
 
-        /** @psalm-suppress MixedAssignment */
+        /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($properties as $key => $value) {
             $special_key = $special_keys[$key] ?? $key;
 

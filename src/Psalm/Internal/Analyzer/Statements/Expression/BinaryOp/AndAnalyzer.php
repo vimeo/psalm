@@ -69,6 +69,8 @@ final class AndAnalyzer
 
         $pre_assigned_var_ids = $context->assigned_var_ids;
 
+        $context->calculateClauseNegations();
+
         $left_context = clone $context;
         $left_context->inside_logical_operand = true;
 
@@ -82,10 +84,15 @@ final class AndAnalyzer
             return false;
         }
 
+        $left_context->clauses = $left_context->getClausesForNextOperand(
+            $context->clauses,
+            $context->parent_remove_vars,
+        );
+
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
         $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left, $left_context);
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -123,6 +130,7 @@ final class AndAnalyzer
 
         // the left side always runs, so the offsets it read are read after the expression too
         $context->null_array_offsets_read = $left_context->null_array_offsets_read;
+        $context->released_references = $left_context->released_references;
 
         $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
         $context->cond_referenced_var_ids = array_merge($pre_referenced_var_ids, $left_referenced_var_ids);
@@ -236,9 +244,10 @@ final class AndAnalyzer
             return false;
         }
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->intersectNullArrayOffsets($right_context);
+        $context->intersectReleasedReferences($right_context);
         $context->removeClausesOfVarsChangedIn($left_context);
 
         // what a right side that never returns changes is never seen after the expression
@@ -313,6 +322,7 @@ final class AndAnalyzer
 
             // the body runs where both sides ran
             $if_body_context->null_array_offsets_read = $right_context->null_array_offsets_read;
+            $if_body_context->released_references = $right_context->released_references;
 
             $if_body_context->cond_referenced_var_ids = [
                 ...$if_body_context->cond_referenced_var_ids,
