@@ -188,6 +188,15 @@ final class TryAnalyzer
             }
         }
 
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+
+            if ($try_context->finally_scope) {
+                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
+            }
+        }
+
         if ($try_context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
@@ -574,6 +583,7 @@ final class TryAnalyzer
             }
 
             if ($catch_doesnt_leave_parent_scope) {
+                $context->mergeVariableChecks($catch_context);
                 $context->intersectNullArrayOffsets($catch_context);
                 $context->intersectReleasedReferences($catch_context);
 
@@ -615,6 +625,14 @@ final class TryAnalyzer
                             $type,
                         );
                     }
+                }
+
+                // what a catch that goes on forgot by assigning its object or array isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $catch_context,
+                    $original_context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
                 }
 
                 $context->vars_possibly_in_scope = array_merge(
@@ -742,6 +760,7 @@ final class TryAnalyzer
                 }
 
                 // the code after the try runs after the finally
+                $context->mergeVariableChecks($finally_context);
                 $context->intersectNullArrayOffsets($finally_context);
                 $context->intersectReleasedReferences($finally_context);
                 $context->removeClausesOfVarsChangedIn($finally_context);
