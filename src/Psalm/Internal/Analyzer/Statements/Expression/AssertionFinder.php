@@ -550,8 +550,9 @@ final class AssertionFinder
             while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                 if (($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
                         || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
-                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus)
-                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim) !== null
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\Cast)
+                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim, $source) !== null
                 ) {
                     $dim_type = $source instanceof StatementsAnalyzer
                         ? $source->node_data->getType($dim_fetch->dim)
