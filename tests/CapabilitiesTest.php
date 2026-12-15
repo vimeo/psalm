@@ -4244,6 +4244,30 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'overrideWithoutAReturnTypeSelectingTheThisBranchItInheritsReturnsThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($seconds is null ? int : $this) */
+                        public function lock($seconds = null) {
+                            return $seconds === null ? 0 : $this;
+                        }
+                    }
+
+                    final class CachedRoute extends Route {
+                        #[Override]
+                        public function lock($seconds = null) {
+                            return $seconds === null ? 1 : $this;
+                        }
+
+                        /** @return $this */
+                        public function withoutLock(): static {
+                            return $this->lock(0);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingParamType'],
+                'php_version' => '8.0',
+            ],
             'finalOverrideReturningAnObjectAnotherBranchOfItsParentAcceptsIsFine' => [
                 'code' => '<?php
                     class Route {
