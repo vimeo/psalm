@@ -41,6 +41,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AtomicKind;
+use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\PatternGroups;
@@ -549,8 +550,9 @@ final class AssertionFinder
             while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                 if (($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
                         || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
-                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus)
-                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim) !== null
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\Cast)
+                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim, $source) !== null
                 ) {
                     $dim_type = $source instanceof StatementsAnalyzer
                         ? $source->node_data->getType($dim_fetch->dim)
@@ -1570,17 +1572,19 @@ final class AssertionFinder
             ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
             : $first_var_type;
 
-        // an int is not a float for is_float()
+        $comparison_result = new TypeComparisonResult();
+
+        // an int is not a float for is_float(), and a Stringable object is not a string/scalar
         if (UnionTypeComparator::isContainedBy(
             $codebase,
             $compared_type,
             $expected_type,
             false,
             false,
-            null,
+            $comparison_result,
             false,
             false,
-        )) {
+        ) && !$comparison_result->to_string_cast) {
             $always_holds = true;
         } elseif ((!$assertion->type instanceof TNamedObject
                 || $codebase->classOrInterfaceOrEnumExists($assertion->type->value))
