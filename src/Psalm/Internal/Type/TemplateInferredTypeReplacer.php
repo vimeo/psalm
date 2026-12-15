@@ -1316,11 +1316,12 @@ final class TemplateInferredTypeReplacer
             return true;
         }
 
-        // a generic array is of a generic list type, or the reverse, only when one contains the other: that both
-        // can be the empty array, or have a key in common, does not choose the branch
+        // between a shape with a fallback (a list, or an unsealed shape) and a generic array the branch is only
+        // chosen when one contains the other: this keeps the conservative answer of the comparison, as the values of
+        // both can still be the same (`[1]` is a `non-empty-list<int|string>` and an `array<int, int>`)
         foreach ($overlapping_atomic_types as $offset => $conditional_atomic_type) {
-            if (self::isGenericList($candidate) && $conditional_atomic_type instanceof TArray
-                || $candidate instanceof TArray && self::isGenericList($conditional_atomic_type)
+            if (self::isShapeWithFallback($candidate) && $conditional_atomic_type instanceof TArray
+                || $candidate instanceof TArray && self::isShapeWithFallback($conditional_atomic_type)
             ) {
                 $candidate_result = new TypeComparisonResult();
                 $conditional_result = new TypeComparisonResult();
@@ -1365,7 +1366,7 @@ final class TemplateInferredTypeReplacer
     /**
      * @psalm-pure
      */
-    private static function isGenericList(Atomic $type): bool
+    private static function isShapeWithFallback(Atomic $type): bool
     {
         return $type instanceof TKeyedArray && $type->fallback_params !== null;
     }
