@@ -267,6 +267,11 @@ final class TypeExpander
                 continue;
             }
 
+            // T[K] is one of the values of T
+            if ($atomic instanceof TTemplateIndexedAccess) {
+                $atomic = $atomic->getValueOf() ?? $atomic;
+            }
+
             if (!$atomic instanceof TTemplateKeyOf && !$atomic instanceof TTemplateValueOf) {
                 continue;
             }
@@ -861,6 +866,7 @@ final class TypeExpander
                 ),
                 $return_type->defining_class,
                 $return_type->from_docblock,
+                $return_type->as,
             )];
         }
 
