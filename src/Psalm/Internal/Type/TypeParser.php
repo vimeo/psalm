@@ -1497,7 +1497,7 @@ final class TypeParser
                         ? self::getIntMaskMember($member_type, $member_tree, $from_docblock)
                         : null;
 
-                    if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member)) {
+                    if ($int_mask_member === null || !self::isIntMaskMember($int_mask_member, true)) {
                         throw new TypeParseTreeException('Union types are not allowed in value-of type');
                     }
 
@@ -1633,11 +1633,11 @@ final class TypeParser
      * @psalm-assert-if-true TLiteralInt|TGlobalConstant|TClassConstant $atomic_type
      * @psalm-pure
      */
-    private static function isIntMaskMember(Atomic $atomic_type): bool
+    private static function isIntMaskMember(Atomic $atomic_type, bool $allow_wildcard = false): bool
     {
         return $atomic_type instanceof TLiteralInt
             || (($atomic_type instanceof TGlobalConstant || $atomic_type instanceof TClassConstant)
-                && !str_contains($atomic_type->const_name, '*'));
+                && ($allow_wildcard || !str_contains($atomic_type->const_name, '*')));
     }
 
     /**
@@ -3265,6 +3265,13 @@ final class TypeParser
             $offset,
             $array_defining_class,
             $from_docblock,
+            new Union([new TTemplateParam(
+                $array_param_name,
+                $template_type_map[$array_param_name][$array_defining_class],
+                $array_defining_class,
+                [],
+                $from_docblock,
+            )]),
         );
     }
 
