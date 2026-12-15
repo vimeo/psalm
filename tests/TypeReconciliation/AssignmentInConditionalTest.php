@@ -157,6 +157,53 @@ final class AssignmentInConditionalTest extends TestCase
                         }
                     }',
             ],
+            'variableReassignedInAnElseifConditionKeepsTheValueOfTheBranch' => [
+                'code' => '<?php
+                    function validate(string $name): ?string {
+                        return $name === "" ? "The name is empty" : null;
+                    }
+
+                    function save(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        }
+
+                        if ($error !== null) {
+                            echo $error;
+                        }
+                    }
+
+                    function withElse(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        } else {
+                            /** @psalm-check-type-exact $error = null */;
+                            echo "valid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }
+
+                    function narrowedByALaterElseif(string $name, bool $force, bool $strict): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null && $strict) {
+                            return;
+                        } elseif ($error !== null) {
+                            echo "invalid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }',
+            ],
             'globalBoundToAVariableSomeBranchesDefineIsNullWhenUnset' => [
                 'code' => '<?php
                     if (rand(0, 1)) {
@@ -761,6 +808,35 @@ final class AssignmentInConditionalTest extends TestCase
                         $a->foo();
                     }',
             ],
+            'definedInOrRHSOfElseIfWithoutElse' => [
+                'code' => '<?php
+                    function find(string $k): ?string {
+                        return $k === "" ? null : $k;
+                    }
+
+                    function f(string $k, bool $skip): string {
+                        if ($skip) {
+                            return "";
+                        } elseif ($k === "" || ($v = find($k)) === null) {
+                            return "";
+                        }
+
+                        /** @psalm-check-type-exact $v = string */
+                        return $v;
+                    }
+
+                    function g(string $k, bool $skip): string {
+                        $v = null;
+                        if ($skip) {
+                            return "";
+                        } elseif ($k === "" || ($v = find($k)) === null) {
+                            return "";
+                        }
+
+                        /** @psalm-check-type-exact $v = string */
+                        return $v;
+                    }',
+            ],
             'possiblyDefinedVarInAssertion' => [
                 'code' => '<?php
                     class A {
@@ -860,6 +936,50 @@ final class AssignmentInConditionalTest extends TestCase
                         echo "hello";
                     } elseif ($row = (rand(0, 10) ? [5] : null)) {
                         echo $row[0];
+                    }',
+            ],
+            'truthyValueAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = "x";
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                        }
+
+                        /** @psalm-check-type-exact $i = "x"|0|3 */
+                        echo $i;
+                    }',
+            ],
+            'intRangeAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function g(): int {
+                        return rand(0, 9);
+                    }
+
+                    function f(int $n): void {
+                        $i = 0;
+                        if ($n) {
+                        } elseif ($i = g()) {
+                        }
+
+                        /** @psalm-check-type-exact $i = int<0, max> */
+                        if ($i > 0) {
+                            echo $i;
+                        }
+                    }',
+            ],
+            'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = 5;
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 0|5 */
+                        echo $i;
                     }',
             ],
             'ifNotEqualsFalse' => [
@@ -1385,6 +1505,34 @@ final class AssignmentInConditionalTest extends TestCase
                         /** @psalm-check-type-exact $b = int|null */
                     }',
             ],
+            'variableAssignedInAMiddleOperandOfALogicalOrChainIsTypedInTheNextOperands' => [
+                'code' => '<?php
+                    final class User {
+                        public function isActive(): bool {
+                            return true;
+                        }
+                    }
+
+                    function find(int $id): ?User {
+                        return $id > 0 ? new User() : null;
+                    }
+
+                    function chain(?int $id): string {
+                        if ($id === null or !($user = find($id)) or !$user->isActive()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }
+
+                    function innerOr(?int $id): string {
+                        if (($id === null or !($user = find($id))) || !$user->isActive()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }',
+            ],
         ];
     }
 
@@ -1710,6 +1858,23 @@ final class AssignmentInConditionalTest extends TestCase
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],
+            'variableAssignedInSkippedPartOfOrOperandOfElseIfIsUndefinedAfterIt' => [
+                'code' => '<?php
+                    function find(string $k): ?string {
+                        return $k === "" ? null : $k;
+                    }
+
+                    function f(string $k, bool $skip, bool $b): string {
+                        if ($skip) {
+                            return "";
+                        } elseif ($k === "" || ($b && ($v = find($k)) === null)) {
+                            return "";
+                        }
+
+                        return $v;
+                    }',
+                'error_message' => 'UndefinedVariable',
+            ],
             'variableAssignedInSkippedOperandOfOrInMiddleAndOperandIsPossiblyUndefinedInNextOne' => [
                 'code' => '<?php
                     function check(string $s): bool {
@@ -1840,6 +2005,23 @@ final class AssignmentInConditionalTest extends TestCase
                         return $b && !($c && ($x = $s) === "b") && $x === "a";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'variableAssignedInAMiddleOperandOfALogicalOrChainIsCheckedInTheNextOperands' => [
+                'code' => '<?php
+                    final class User {}
+
+                    function find(int $id): ?User {
+                        return $id > 0 ? new User() : null;
+                    }
+
+                    function chain(?int $id): string {
+                        if ($id === null or !($user = find($id)) or $user->nope()) {
+                            return "no";
+                        }
+
+                        return "yes";
+                    }',
+                'error_message' => 'UndefinedMethod',
             ],
         ];
     }

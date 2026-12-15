@@ -124,6 +124,7 @@ final class DoAnalyzer
             static fn(Clause $c): Clause => $c->forgetItemsOfMixedVars(
                 array_diff_key($mixed_vars, $c->possibilities),
                 $cond_id,
+                [],
             ),
             $while_clauses,
         );

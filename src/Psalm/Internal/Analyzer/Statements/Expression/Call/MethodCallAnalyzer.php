@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAn
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -31,7 +32,6 @@ use Psalm\Issue\PossiblyFalseReference;
 use Psalm\Issue\PossiblyInvalidMethodCall;
 use Psalm\Issue\PossiblyNullReference;
 use Psalm\Issue\PossiblyUndefinedMethod;
-use Psalm\Issue\TooFewArguments;
 use Psalm\Issue\TooManyArguments;
 use Psalm\Issue\UndefinedInterfaceMethod;
 use Psalm\Issue\UndefinedMagicMethod;
@@ -39,6 +39,7 @@ use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
@@ -48,6 +49,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -293,12 +295,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
         if ($method_var_id !== null) {
-            // the initialization pass skips the purity analysis that decides it,
-            // so it relies on what the normal pass of this call found
-            $was_memoizable = $context->collect_initializations
-                && $stmt->getAttribute('memoizable', false);
-
-            if ($codebase->config->memoize_method_calls || $result->can_memoize || $was_memoizable) {
+            if ($codebase->config->memoize_method_calls || $result->can_memoize) {
                 if (isset($context->vars_in_scope[$method_var_id])) {
                     $result->return_type = $context->vars_in_scope[$method_var_id];
                 } elseif ($memoized_type !== null) {
@@ -308,7 +305,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 } elseif ($result->return_type !== null) {
                     // forgotten by calls that may mutate the receiver, unless the class is immutable
                     $context->vars_in_scope[$method_var_id] = $result->return_type->setProperties([
-                        'has_mutations' => $result->can_memoize && $result->memoized_result_has_mutations,
+                        'has_mutations' => !$result->can_memoize || $result->memoized_result_has_mutations,
                     ]);
                 }
 
@@ -328,7 +325,11 @@ final class MethodCallAnalyzer extends CallAnalyzer
         $magic_args_analyzed = null;
 
         // issues from the arguments precede the issues of the call itself
-        if ($result->non_existent_magic_method_ids && !$result->existent_method_ids && !$stmt->isFirstClassCallable()) {
+        if ($result->non_existent_magic_method_ids
+            && !$result->existent_method_ids
+            && !$result->arguments_analyzed
+            && !$stmt->isFirstClassCallable()
+        ) {
             $magic_args_analyzed = self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
@@ -457,19 +458,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             );
         }
 
-        if ($result->too_few_arguments && $result->too_few_arguments_method_ids) {
-            $error_method_id = $result->too_few_arguments_method_ids[0];
-
-            IssueBuffer::maybeAdd(
-                new TooFewArguments(
-                    'Too few arguments for method ' . $error_method_id . ' saw ' . count($stmt->getArgs()),
-                    new CodeLocation($source, $stmt->name),
-                    (string) $error_method_id,
-                ),
-                $statements_analyzer->getSuppressedIssues(),
-            );
-        }
-
         $stmt_type = $result->return_type;
 
         // `$a?->b->c()` short-circuits the whole chain, so null from the nullsafe hop survives the call
@@ -493,6 +481,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             // a method of a receiver that is never is not known: the call is never, but nothing says it exits
             if ($stmt_type->isNever() && !$class_type->isNever()) {
                 $context->has_returned = true;
+                ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
+                ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
         }
 
@@ -509,6 +499,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
         }
 
         if (!$result->existent_method_ids) {
+            if ($result->arguments_analyzed) {
+                return !$result->arguments_analysis_failed;
+            }
+
             return $stmt->isFirstClassCallable() || ($magic_args_analyzed ?? self::checkMethodArgs(
                 null,
                 $stmt->getArgs(),
@@ -613,7 +607,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $method_names = $literal_method_names !== null
                 && ($lhs_type_part instanceof TNamedObject
                     || $lhs_type_part instanceof TTemplateParam
-                    || $lhs_type_part instanceof TObjectWithProperties)
+                    || $lhs_type_part instanceof TObjectWithProperties
+                    || $lhs_type_part instanceof TCallableObject)
                 ? $literal_method_names
                 : [$name];
 
@@ -636,10 +631,20 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
+        $union_receiver_assertions = UnionReceiverAssertions::startCall(
+            $stmt,
+            $context,
+            $call_count,
+            array_any($lhs_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+        );
+
+        $targets_vars = CallTargetsVars::startCall($context, $call_count);
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
+                $targets_vars?->startTarget($context, $result->arguments_analyzed);
+                $arguments_analyzed_before = $result->arguments_analyzed;
+
                 $aside = $result->setAsideFoundMethods();
 
                 $union_receiver_assertions?->startReceiver();
@@ -707,6 +712,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // a correlated call's missing methods are reported once every receiver is known
                 $result->addBackFoundMethods($aside, $correlated_call);
 
+                $targets_vars?->endTarget(
+                    $context,
+                    $returns,
+                    !$arguments_analyzed_before && $result->arguments_analyzed,
+                );
+
                 if ($call_count > 1) {
                     if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
@@ -726,6 +737,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 $possible_new_class_types[] = $context->vars_in_scope[$lhs_var_id];
             }
         }
+
+        $targets_vars?->endCall($context, $codebase);
 
         $union_receiver_assertions?->endCall($context, $codebase);
 

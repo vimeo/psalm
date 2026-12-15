@@ -42,7 +42,6 @@ use ReflectionFunction;
 
 use function array_merge;
 use function array_values;
-use function assert;
 use function class_exists;
 use function count;
 use function defined;
@@ -189,20 +188,20 @@ final class ExpressionResolver
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $part0_lc = strtolower($stmt->name->getFirst());
-            if ($part0_lc === 'false') {
+            $name_lc = $stmt->name->toLowerString();
+            if ($name_lc === 'false') {
                 return new ScalarValue(false);
             }
 
-            if ($part0_lc === 'true') {
+            if ($name_lc === 'true') {
                 return new ScalarValue(true);
             }
 
-            if ($part0_lc === 'null') {
+            if ($name_lc === 'null') {
                 return new ScalarValue(null);
             }
 
-            if ($part0_lc === '__namespace__') {
+            if ($name_lc === '__namespace__') {
                 return new ScalarValue($aliases->namespace);
             }
 
@@ -215,6 +214,15 @@ final class ExpressionResolver
             if ($stmt->name instanceof PhpParser\Node\Name\Relative) {
                 return new Constant(
                     Type::getFQCLNFromString($stmt->name->toCodeString(), $aliases),
+                    true,
+                    $aliases->namespace ?? '',
+                );
+            }
+
+            // a qualified name is resolved with the imports of the file declaring it, as PHP does
+            if ($stmt->name->isQualified()) {
+                return new Constant(
+                    Type::getFQCLNFromString($stmt->name->toString(), $aliases),
                     true,
                     $aliases->namespace ?? '',
                 );
@@ -254,23 +262,16 @@ final class ExpressionResolver
         if ($stmt instanceof PhpParser\Node\Expr\ClassConstFetch) {
             if ($stmt->class instanceof PhpParser\Node\Name
                 && $stmt->name instanceof PhpParser\Node\Identifier
-                && $stmt->class->getParts() !== ['static']
-                && ($stmt->class->getParts() !== ['self'] || $fq_classlike_name !== null)
-                && ($stmt->class->getParts() !== ['parent'] || $parent_fq_class_name !== null)
             ) {
-                if ($stmt->class->getParts() === ['self']) {
-                    assert($fq_classlike_name !== null);
-                    $const_fq_class_name = $fq_classlike_name;
-                } else {
-                    if ($stmt->class->getParts() === ['parent']) {
-                        assert($parent_fq_class_name !== null);
-                        $const_fq_class_name = $parent_fq_class_name;
-                    } else {
-                        $const_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                            $stmt->class,
-                            $aliases,
-                        );
-                    }
+                $const_fq_class_name = self::resolveClassName(
+                    $stmt->class,
+                    $aliases,
+                    $fq_classlike_name,
+                    $parent_fq_class_name,
+                );
+
+                if ($const_fq_class_name === null) {
+                    return null;
                 }
 
                 return new ClassConstant($const_fq_class_name, $stmt->name->name);
@@ -368,24 +369,18 @@ final class ExpressionResolver
             && $stmt->var->name instanceof PhpParser\Node\Identifier
             && $stmt->name instanceof PhpParser\Node\Identifier
             && in_array($stmt->name->name, ['name', 'value'], true)
-            && ($stmt->var->class->getParts() !== ['self'] || $fq_classlike_name !== null)
-            && $stmt->var->class->getParts() !== ['static']
-            && ($stmt->var->class->getParts() !== ['parent'] || $parent_fq_class_name !== null)
         ) {
-            if ($stmt->var->class->getParts() === ['self']) {
-                assert($fq_classlike_name !== null);
-                $enum_fq_class_name = $fq_classlike_name;
-            } else {
-                if ($stmt->var->class->getParts() === ['parent']) {
-                    assert($parent_fq_class_name !== null);
-                    $enum_fq_class_name = $parent_fq_class_name;
-                } else {
-                    $enum_fq_class_name = ClassLikeAnalyzer::getFQCLNFromNameObject(
-                        $stmt->var->class,
-                        $aliases,
-                    );
-                }
+            $enum_fq_class_name = self::resolveClassName(
+                $stmt->var->class,
+                $aliases,
+                $fq_classlike_name,
+                $parent_fq_class_name,
+            );
+
+            if ($enum_fq_class_name === null) {
+                return null;
             }
+
             if ($stmt->name->name === 'value') {
                 return new EnumValueFetch($enum_fq_class_name, $stmt->var->name->name);
             } else /*if ($stmt->name->name === 'name')*/ {
@@ -394,6 +389,23 @@ final class ExpressionResolver
         }
 
         return null;
+    }
+
+    /**
+     * The class the name stands for, null when it is not known before the analysis
+     */
+    private static function resolveClassName(
+        PhpParser\Node\Name $name,
+        Aliases $aliases,
+        ?string $fq_classlike_name,
+        ?string $parent_fq_class_name,
+    ): ?string {
+        return match ($name->toString()) {
+            'static' => null,
+            'self' => $fq_classlike_name,
+            'parent' => $parent_fq_class_name,
+            default => ClassLikeAnalyzer::getFQCLNFromNameObject($name, $aliases),
+        };
     }
 
     /**
@@ -458,36 +470,34 @@ final class ExpressionResolver
             return $enter_conditional_left === false && $enter_conditional_right === false ? false : null;
         }
 
-        if ($codebase->register_autoload_files) {
-            if ((
-                    $expr instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
-                    || $expr instanceof PhpParser\Node\Expr\BinaryOp\Greater
-                    || $expr instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
-                    || $expr instanceof PhpParser\Node\Expr\BinaryOp\Smaller
-                ) && (
-                    (
-                        $expr->left instanceof PhpParser\Node\Expr\ConstFetch
-                        && $expr->left->name->getParts() === ['PHP_VERSION_ID']
-                        && $expr->right instanceof PhpParser\Node\Scalar\Int_
-                    ) || (
-                        $expr->right instanceof PhpParser\Node\Expr\ConstFetch
-                        && $expr->right->name->getParts() === ['PHP_VERSION_ID']
-                        && $expr->left instanceof PhpParser\Node\Scalar\Int_
-                    )
+        if ((
+                $expr instanceof PhpParser\Node\Expr\BinaryOp\GreaterOrEqual
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\Greater
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\SmallerOrEqual
+                || $expr instanceof PhpParser\Node\Expr\BinaryOp\Smaller
+            ) && (
+                (
+                    $expr->left instanceof PhpParser\Node\Expr\ConstFetch
+                    && $expr->left->name->getParts() === ['PHP_VERSION_ID']
+                    && $expr->right instanceof PhpParser\Node\Scalar\Int_
+                ) || (
+                    $expr->right instanceof PhpParser\Node\Expr\ConstFetch
+                    && $expr->right->name->getParts() === ['PHP_VERSION_ID']
+                    && $expr->left instanceof PhpParser\Node\Scalar\Int_
                 )
-            ) {
-                $php_version_id = $codebase->analysis_php_version_id;
-                $evaluator = new ConstExprEvaluator(static function (Expr $expr) use ($php_version_id) {
-                    if ($expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION_ID']) {
-                        return $php_version_id;
-                    }
-                    throw new ConstExprEvaluationException('unexpected');
-                });
-                try {
-                    return (bool) $evaluator->evaluateSilently($expr);
-                } catch (ConstExprEvaluationException) {
-                    return null;
+            )
+        ) {
+            $php_version_id = $codebase->analysis_php_version_id;
+            $evaluator = new ConstExprEvaluator(static function (Expr $expr) use ($php_version_id) {
+                if ($expr instanceof ConstFetch && $expr->name->getParts() === ['PHP_VERSION_ID']) {
+                    return $php_version_id;
                 }
+                throw new ConstExprEvaluationException('unexpected');
+            });
+            try {
+                return (bool) $evaluator->evaluateSilently($expr);
+            } catch (ConstExprEvaluationException) {
+                return null;
             }
         }
 

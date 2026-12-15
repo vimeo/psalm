@@ -263,6 +263,28 @@ final class MagicMethodAnnotationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
     }
 
+    public function testOverridePdoExceptionMethodReturn(): void
+    {
+        Config::getInstance()->use_phpdoc_method_without_magic_or_parent = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                /**
+                 * @method int getCode()
+                 */
+                class MyException extends PDOException {}
+
+                function foo(MyException $e): int {
+                    return $e->getCode();
+                }',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile('somefile.php', $context);
+    }
+
     public function testPseudoMethodOfAStubbedParentOverridesItsInheritedMethod(): void
     {
         $this->addFile(
@@ -450,6 +472,353 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        /**
+                         * @method native(): \DateTime
+                         * @method nativeList(): list<\DateTime>
+                         * @method imported(): DateTime
+                         */
+                        final class Clock {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->native();
+                        $native_list = $clock->nativeList();
+                        $imported = $clock->imported();
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$native_list===' => 'list<DateTime>',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsIsATemplateOfTheClass' => [
+                'code' => '<?php
+                    namespace App {
+                        /**
+                         * @template T
+                         * @method get(): T
+                         * @method all(): list<T>
+                         * @method make(): \Closure(int): T
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @var Box<int> $box */
+                        $box = new Box();
+                        $get = $box->get();
+                        $all = $box->all();
+                        $make = $box->make();
+                    }',
+                'assertions' => [
+                    '$get===' => 'int',
+                    '$all===' => 'list<int>',
+                    '$make===' => 'Closure[impure](int):int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAClassInANamespaceNamedLikeATemplateAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\\Package\\Item {
+                        final class Marker {}
+                    }
+
+                    namespace Vendor\\Package {
+                        final class Item {}
+                    }
+
+                    namespace App\\T {
+                        final class Item {}
+                    }
+
+                    namespace App {
+                        use Vendor\\Package as T;
+
+                        /**
+                         * @template T
+                         * @method item(): \\App\\T\\Item
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $box = new Box();
+                        $item = $box->item();
+                    }',
+                'assertions' => [
+                    '$item===' => 'App\\T\\Item',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAClassNamedLikeATemplateOfTheClass' => [
+                'code' => '<?php
+                    namespace App {
+                        final class T {}
+
+                        /**
+                         * @template T
+                         * @method get(): \\App\\T
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @var Box<int> $box */
+                        $box = new Box();
+                        $got = $box->get();
+                    }',
+                'assertions' => [
+                    '$got===' => 'App\\T',
+                ],
+                'ignored_issues' => ['ReservedWord'],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadowsOutsideANamespace' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\I18n\DateTime;
+
+                        /**
+                         * @method native(): \DateTime
+                         * @method imported(): DateTime
+                         */
+                        final class Clock {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->native();
+                        $imported = $clock->imported();
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callKeepsTheByRefParamOfAMethodItsMethodTagDeclaresByValue' => [
+                'code' => '<?php
+                    class Base {
+                        public function fill(?int &$a): object {
+                            $a = 1;
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @method stdClass fill(?int $a)
+                     */
+                    final class Child extends Base {}
+
+                    (new Child)->fill($r);',
+                'assertions' => ['$r===' => 'int|null'],
+                'ignored_issues' => ['MethodSignatureMismatch'],
+            ],
+            'callTakesTheParamsOfTheMethodAfterThoseOfAShorterMethodTag' => [
+                'code' => '<?php
+                    interface Meta {}
+                    interface OrmMeta extends Meta {}
+
+                    interface Manager {
+                        /** @param class-string $className */
+                        public function get(string $className, int $depth = 0): Meta;
+                    }
+
+                    /**
+                     * @method OrmMeta get(string $className)
+                     */
+                    interface OrmManager extends Manager {}
+
+                    function f(OrmManager $m): void {
+                        $m->get("hello", 1);
+                        $m->get(className: "hello", depth: 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MethodSignatureMismatch'],
+                'php_version' => '8.0',
+            ],
+            'callTakesTheParamsOfAMethodTagThatWidensAParentMethod' => [
+                'code' => '<?php
+                    interface ClassMetadata {}
+
+                    interface ORMClassMetadata extends ClassMetadata {
+                        public function foo(): void;
+                    }
+
+                    interface ObjectManager {
+                        /** @param class-string $className */
+                        public function getClassMetadata(string $className): ClassMetadata;
+                    }
+
+                    /**
+                     * @method ORMClassMetadata getClassMetadata(string $className)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(stdClass::class)->foo();
+                        $em->getClassMetadata("hello");
+                    }',
+            ],
+            'callTakesTheParamsOfAMethodTagOfTheClassUsingTheTraitOfTheMethod' => [
+                'code' => '<?php
+                    trait FindsByClass {
+                        /** @param class-string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @method string find(string $name)
+                     */
+                    final class Finder {
+                        use FindsByClass;
+                    }
+
+                    (new Finder)->find("hello");',
+            ],
+            'callTakesTheWiderParamsOfAMethodImplementingAnInterfaceWithAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(non-empty-string $name)
+                     */
+                    interface Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    final class Finder implements Finds {
+                        /** @param string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    (new Finder)->find("");',
+            ],
+            'callToAMethodDeclaredInAParentKeepsItsParamWhenTheMethodTagUsesATemplateOfTheClass' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Box {
+                        /** @param mixed $v */
+                        public function set($v): object {
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @template T
+                     * @extends Box<T>
+                     * @method stdClass set(T $v)
+                     */
+                    final class TBox extends Box {}
+
+                    /** @param TBox<int> $b */
+                    function a(TBox $b): void {
+                        $b->set(1);
+                        $b->set("a");
+                    }',
+            ],
+            'namedArgumentTakesTheParamTypeOfAMethodTagThatRenamesTheParam' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        /** @param class-string $className */
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(string $name)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(className: "hello");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodOverridingAParentPseudoMethodCompatiblyOrNotPublicly' => [
+                'code' => '<?php
+                    /**
+                     * @method static int fine(string $s)
+                     * @method string wider(int $i)
+                     * @method void hidden(int $i)
+                     * @method void viaTrait(int $i)
+                     */
+                    class Base {
+                        public static function __callStatic(string $m, array $a) {}
+                        public function __call(string $m, array $a) {}
+                    }
+
+                    trait T {
+                        public function viaTrait(object $x): void {}
+                    }
+
+                    final class Child extends Base {
+                        use T { viaTrait as protected; }
+
+                        public static function fine(string $s): int {
+                            return 1;
+                        }
+
+                        /** @param int|string $i */
+                        public function wider($i): string {
+                            return "";
+                        }
+
+                        protected function hidden(array $x): void {}
+                    }',
+            ],
+            'abstractMethodRedeclaringAParentPseudoMethod' => [
+                'code' => '<?php
+                    /**
+                     * @method void create(array $a)
+                     * @method static void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $m, array $a): mixed { return null; }
+                        public static function __callStatic(string $m, array $a): mixed { return null; }
+                    }
+
+                    abstract class AbstractModel extends Model {
+                        abstract public function create(array $a): void;
+                        abstract public static function make(array $a): void;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'overloadAcceptingTheArgumentExactlyWinsOverAStaticOneAcceptingItByCoercion' => [
                 'code' => '<?php
                     /**
@@ -2861,6 +3230,244 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'callChecksAnArgumentAfterTheParamsOfAShorterMethodTagAgainstTheMethod' => [
+                'code' => '<?php
+                    interface Meta {}
+                    interface OrmMeta extends Meta {}
+
+                    interface Manager {
+                        /** @param class-string $className */
+                        public function get(string $className, int $depth = 0): Meta;
+                    }
+
+                    /**
+                     * @method OrmMeta get(string $className)
+                     */
+                    interface OrmManager extends Manager {}
+
+                    function f(OrmManager $m): void {
+                        $m->get("hello", "deep");
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:42',
+                'error_levels' => ['MethodSignatureMismatch'],
+            ],
+            'callKeepsTheParamTypeOfAMethodWhoseMethodTagLeavesItUntyped' => [
+                'code' => '<?php
+                    class Base {
+                        public function get(int $a): object {
+                            return new stdClass;
+                        }
+                    }
+
+                    /**
+                     * @method stdClass get($a)
+                     */
+                    final class Child extends Base {}
+
+                    (new Child)->get("x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodTagOverridingAParentMethod' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(non-empty-string $className)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata("");
+                    }',
+                'error_message' => 'InvalidArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    (new ForeignKey)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:48',
+            ],
+            'callIsCheckedAgainstTheParamsOfAParentMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    final class ForeignId extends ForeignKey {}
+
+                    (new ForeignId)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:47',
+            ],
+            'callIsCheckedAgainstTheParamsOfAnInterfaceMethodDeclaredBelowItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(string $name)
+                     */
+                    interface Finds {
+                        public function find(string $name): string;
+                    }
+
+                    interface FindsByClass extends Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    function f(FindsByClass $finder): void {
+                        $finder->find("");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:39',
+                'error_levels' => ['MoreSpecificImplementedParamType'],
+            ],
+            'namedArgumentOfAMethodTagThatRenamesTheParamIsNotAParamOfTheMethod' => [
+                'code' => '<?php
+                    interface ObjectManager {
+                        public function getClassMetadata(string $className): object;
+                    }
+
+                    /**
+                     * @method stdClass getClassMetadata(string $name)
+                     */
+                    interface EntityManagerInterface extends ObjectManager {}
+
+                    function f(EntityManagerInterface $em): void {
+                        $em->getClassMetadata(name: "hello");
+                    }',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodTagThatSwapsThem' => [
+                'code' => '<?php
+                    interface Pair {
+                        public function set(string $key, int $value): void;
+                    }
+
+                    /**
+                     * @method void set(int $value, string $key)
+                     */
+                    interface SwappedPair extends Pair {}
+
+                    function f(SwappedPair $p): void {
+                        $p->set("key", 1);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:33 - Argument 1 of SwappedPair::set expects int',
+                'error_levels' => ['ImplementedParamTypeMismatch'],
+            ],
+            'staticMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static void create(array $a)
+                     */
+                    class Model {
+                        public static function __callStatic(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public static function create(object $x): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:62',
+            ],
+            'methodOverridingAParentPseudoMethodWithAnotherReturnType' => [
+                'code' => '<?php
+                    /**
+                     * @method int count()
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class FooModel extends Model {
+                        public function count(): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'ImplementedReturnTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50',
+            ],
+            'traitMethodOverridingAParentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void make(array $a)
+                     */
+                    class Model {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    trait T {
+                        public function make(object $x): void {}
+                    }
+
+                    final class FooModel extends Model {
+                        use T;
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch',
+            ],
+            'methodOverridingAParentPseudoMethodWithFewerParameters' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int $days = 0, ?int $anchor_day = null)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:25 - Method MyDate::plus has fewer parameters than parent method Date::plus',
+            ],
+            'methodOverridingAGrandparentPseudoMethodWithAnotherParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method void send(string $s)
+                     */
+                    class Base {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    class Middle extends Base {}
+
+                    final class Child extends Middle {
+                        public function send(int $s): void {}
+                    }',
+                'error_message' => 'ImplementedParamTypeMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:50',
+            ],
+            'methodOverridingAParentPseudoMethodWithANarrowerParamType' => [
+                'code' => '<?php
+                    /**
+                     * @method static plus(int|float $days = 0)
+                     */
+                    class Date {
+                        public function __call(string $method, array $params) {}
+                    }
+
+                    final class MyDate extends Date {
+                        public function plus(int $days = 0): static {
+                            return $this;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificImplementedParamType - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:50 - Argument 1 of MyDate::plus has the more specific type \'int\', expecting \'float|int\' as defined by Date::plus',
+            ],
             'methodParamWithTheByReferenceMarkerIsPassedByReference' => [
                 'code' => '<?php
                     interface I1 {}
@@ -3041,6 +3648,24 @@ final class MagicMethodAnnotationTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodParamOfACallableWithASpreadFirstKeepsTheSpreadInTheCallable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @method void register(callable(...$args) $callback)
+                     */
+                    final class A {
+                        public function __call(string $n, array $a): void {}
+                    }
+
+                    function f(A $o): void {
+                        $o->register(1);
+                    }
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:18 - Argument 1 of register expects callable[impure](mixed...), but 1 provided',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

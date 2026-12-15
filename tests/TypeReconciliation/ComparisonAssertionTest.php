@@ -861,6 +861,111 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeOfANonFinalClassIsTheExactClass' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+
+                    function f(A $x): void {
+                        if (get_debug_type($x) === A::class) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function g(A|int $x): void {
+                        if (get_debug_type($x) !== A::class) {
+                            /** @psalm-check-type-exact $x = A|int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getClassComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class scalar {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|scalar $y): void {
+                        if (is_object($y) && get_class($y) === scalar::class) {
+                            $y->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeComparisonOfAClassNamedLikeAPseudoTypeNarrowsToTheClass' => [
+                'code' => '<?php
+                    final class numeric {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|numeric $x): void {
+                        if (get_debug_type($x) === "numeric") {
+                            $x->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'enumCaseNarrowedToItsEnumIsStillThatCase' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                        case Z;
+                    }
+
+                    enum F: string {
+                        case A = "a";
+                        case B = "b";
+                    }
+
+                    function viaGetClass(E $e): string {
+                        if (($e === E::X || $e === E::Y) && get_class($e) === E::class) {
+                            return match ($e) {
+                                E::X => "x",
+                                E::Y => "y",
+                            };
+                        }
+
+                        return "";
+                    }
+
+                    function viaGetDebugType(E|F $e): string {
+                        if ($e !== E::X && $e !== F::A) {
+                            return "";
+                        }
+
+                        if (get_debug_type($e) === F::class) {
+                            return match ($e) {
+                                F::A => "a",
+                            };
+                        }
+
+                        return match ($e) {
+                            E::X => "x",
+                        };
+                    }
+
+                    function viaIsA(?E $e): string {
+                        if (($e === E::X || $e === null) && is_a($e, E::class)) {
+                            return match ($e) {
+                                E::X => "x",
+                            };
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'getDebugTypeComparedWithSelfParentStaticClass' => [
                 'code' => '<?php
                     class Base {}
@@ -1022,6 +1127,20 @@ final class ComparisonAssertionTest extends TestCase
                         if (count($a) === 2) {
                             /** @psalm-check-type-exact $a = never */;
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
+            ],
+            'countOfAnEmptyArrayIdenticalToANonEmptyOneIsTheCountOfThatOne' => [
+                'code' => '<?php
+                    function f(): void {
+                        $errors = [];
+
+                        if ($errors === ["name", "email"]) {
+                            echo count($errors);
+                            /** @psalm-check-type-exact $errors = list{"name", "email"} */;
+                        }
+                        /** @psalm-check-type-exact $errors = array<never, never> */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['TypeDoesNotContainType'],
@@ -1291,6 +1410,24 @@ final class ComparisonAssertionTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeIdenticalToANamespacedReservedName' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "App\\iterable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeIdenticalToAKeywordInAnotherCase' => [
+                'code' => '<?php
+                    function f(mixed $m): void {
+                        if (get_debug_type($m) === "Callable") {}
+                    }',
+                'error_message' => 'UnevaluatedCode',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'getDebugTypeIdenticalToAScalarNameInAnotherCase' => [
                 'code' => '<?php
                     function f(mixed $m): void {
@@ -1475,6 +1612,47 @@ final class ComparisonAssertionTest extends TestCase
                         if ($s != "") {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+            ],
+            'getDebugTypeOfAFinalClassComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    final class F {}
+
+                    function f(F $x): void {
+                        if (get_debug_type($x) === F::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'enumCaseNarrowedToItsEnumNamedInAnotherCaseIsStillThatCase' => [
+                'code' => '<?php
+                    enum Status {
+                        case Open;
+                        case Closed;
+                    }
+
+                    function f(?Status $s): void {
+                        if ($s !== Status::Closed && is_a($s, "status")) {
+                            /** @psalm-trace $s */;
+                        }
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:51 - $s: enum(Status::Open',
+                'error_levels' => ['ArgumentTypeCoercion'],
+                'php_version' => '8.1',
+            ],
+            'getDebugTypeOfAnEnumComparedWithItsClassIsRedundant' => [
+                'code' => '<?php
+                    enum E {
+                        case X;
+                        case Y;
+                    }
+
+                    function g(E $e): void {
+                        if (get_debug_type($e) === E::class) {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
         ];
     }
