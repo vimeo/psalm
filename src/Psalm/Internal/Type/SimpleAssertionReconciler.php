@@ -3874,7 +3874,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function withTemplatesAsTheirBounds(Union $type): Union
+    public static function withTemplatesAsTheirBounds(Union $type): Union
     {
         if (!$type->hasTemplate()) {
             return $type;
