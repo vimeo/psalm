@@ -194,20 +194,20 @@ final class ExpressionResolver
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $part0_lc = strtolower($stmt->name->getFirst());
-            if ($part0_lc === 'false') {
+            $name_lc = $stmt->name->toLowerString();
+            if ($name_lc === 'false') {
                 return new ScalarValue(false);
             }
 
-            if ($part0_lc === 'true') {
+            if ($name_lc === 'true') {
                 return new ScalarValue(true);
             }
 
-            if ($part0_lc === 'null') {
+            if ($name_lc === 'null') {
                 return new ScalarValue(null);
             }
 
-            if ($part0_lc === '__namespace__') {
+            if ($name_lc === '__namespace__') {
                 return new ScalarValue($aliases->namespace);
             }
 
