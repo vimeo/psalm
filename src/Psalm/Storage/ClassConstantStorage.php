@@ -8,10 +8,14 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
+use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TLiteralFloat;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TLiteralString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
 use function array_values;
-use function property_exists;
 
 /**
  * @psalm-immutable
@@ -114,8 +118,12 @@ final class ClassConstantStorage implements HasAttributesInterface
         if ($this->type) {
             $types = $this->type->getAtomicTypes();
             $type = array_values($types)[0];
-            if (property_exists($type, 'value')) {
+            if ($type instanceof TLiteralInt || $type instanceof TLiteralFloat || $type instanceof TLiteralString) {
                 $value = " = {$type->value};";
+            } elseif ($type instanceof TTrue) {
+                $value = ' = true;';
+            } elseif ($type instanceof TFalse) {
+                $value = ' = false;';
             }
         }
 

@@ -45,6 +45,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_diff;
@@ -498,7 +499,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         $statements_analyzer,
                     );
 
-                    $context->vars_in_scope[$var_id] = $new_type;
+                    $context->releaseKeysBoundToList($var_id);
+                    $context->vars_in_scope[$var_id] = $context->assignKeyOfList($var_id, $new_type);
                 }
             }
         }
@@ -703,6 +705,34 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * The function-likes whose bodies a closure is created in (see TaintFlowGraph::addClosure())
+     *
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    private static function getCreators(StatementsAnalyzer $statements_analyzer): array
+    {
+        $creators = [];
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof FunctionLikeAnalyzer) {
+            if ($source->body_taint_id !== null) {
+                $creators[] = (string) DataFlowNode::getFunctionLikeOfArgument(
+                    DataFlowNode::getForMethodArgument($source->body_taint_id, 0, $source->getStorage())->id,
+                );
+            }
+
+            $source = $source instanceof ClosureAnalyzer ? $source->getSource() : null;
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        return $creators;
+    }
+
+    /**
      * @param PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $stmt
      */
     public static function analyzeExpression(
@@ -894,6 +924,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         // a closure runs on the PHP version and in the SAPI of the code creating it
+        $use_context->in_cli_only_anonymous_class = $context->in_cli_only_anonymous_class;
+
         foreach ([
             Context::PHP_VERSION_ID_VAR_ID,
             Context::PHP_SYMBOL_GUARD_VAR_ID,
@@ -982,9 +1014,27 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $closure_analyzer->getMutationNodeId(),
         );
 
-        if (!$statements_analyzer->node_data->getType($stmt)) {
-            $statements_analyzer->node_data->setType($stmt, Type::getClosure());
+        $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null) {
+            // the closure holds what calling it gives, for the calls that don't know which closure they call, e.g.
+            // of one a function-like returns (see FunctionCallAnalyzer::taintCallOfUnknownCallable()). That isn't
+            // what is called: the code of the closure isn't user input.
+            $closure_return_node = DataFlowNode::getForMethodReturn(
+                $closure_analyzer->getClosureId(),
+                $closure_analyzer->storage,
+            );
+            $closure_node = DataFlowNode::getForAssignment('closure', new CodeLocation($statements_analyzer, $stmt));
+            $graph->addNode($closure_return_node);
+            $graph->addNode($closure_node);
+            $graph->addClosure($closure_node, self::getCreators($statements_analyzer));
+            $statements_analyzer->variable_use_graph?->addTaintOnlySource($closure_node);
+            $graph->addPath($closure_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
+            $closure_type = $closure_type->addParentNodes([$closure_node->id => $closure_node]);
         }
+
+        $statements_analyzer->node_data->setType($stmt, $closure_type);
 
         return true;
     }
@@ -1225,6 +1275,19 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+
+                    // the closure reads what the enclosing scope assigned to the variable on some path
+                    if ($statements_analyzer->data_flow_graph) {
+                        foreach ($statements_analyzer->getUnusedVarLocations() as [$var_id, $original_location]) {
+                            if ($var_id === $use_var_id) {
+                                $statements_analyzer->data_flow_graph->addPath(
+                                    DataFlowNode::getForAssignment($var_id, $original_location),
+                                    DataFlowNode::getForClosureUse(),
+                                    'closure-use',
+                                );
+                            }
+                        }
+                    }
 
                     continue;
                 }
