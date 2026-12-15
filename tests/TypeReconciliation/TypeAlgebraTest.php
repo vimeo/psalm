@@ -646,7 +646,14 @@ final class TypeAlgebraTest extends TestCase
                             return 0;
                         }
                     }
-',
+
+                    /** @param "a"|"b" $s */
+                    function impossibleAndSuppressed(string $s): void {
+                        /** @psalm-suppress DocblockTypeContradiction */
+                        if ($s === "a" || $s === "a") {
+                            echo "reached";
+                        }
+                    }',
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
                 'php_version' => '8.2',
