@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Tests\FileManipulation;
 
 use Override;
+use Psalm\Tests\TestConfig;
 
 /**
  * @psalm-immutable
@@ -57,6 +58,91 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                         throw new Exception();
                     }',
                 'php_version' => '8.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeWritesInFullAClassOfTheNamespaceNamedLikeAnImport' => [
+                'input' => '<?php
+                    namespace App\\Entity {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        use App\\Entity\\User;
+
+                        function makeServiceUser() {
+                            return new \\App\\Service\\User();
+                        }
+
+                        function makeEntityUser() {
+                            return new User();
+                        }
+
+                        function serviceUserClass() {
+                            return \\App\\Service\\User::class;
+                        }
+                    }',
+                'output' => '<?php
+                    namespace App\\Entity {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        final class User {}
+                    }
+
+                    namespace App\\Service {
+                        use App\\Entity\\User;
+
+                        function makeServiceUser(): \\App\\Service\\User {
+                            return new \\App\\Service\\User();
+                        }
+
+                        function makeEntityUser(): User {
+                            return new User();
+                        }
+
+                        /**
+                         * @psalm-return \\App\\Service\\User::class
+                         */
+                        function serviceUserClass(): string {
+                            return \\App\\Service\\User::class;
+                        }
+                    }',
+                'php_version' => '7.3',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => false,
+            ],
+            'returnTypeWritesInFullAGlobalClassNamedLikeAnImport' => [
+                'input' => '<?php
+                    namespace Vendor {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\\DateTime;
+
+                        function makeNativeDateTime() {
+                            return new \\DateTime();
+                        }
+                    }',
+                'output' => '<?php
+                    namespace Vendor {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\\DateTime;
+
+                        function makeNativeDateTime(): \\DateTime {
+                            return new \\DateTime();
+                        }
+                    }',
+                'php_version' => '7.3',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => false,
             ],
@@ -240,6 +326,22 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                 'php_version' => '7.0',
                 'issues_to_fix' => ['MissingReturnType'],
                 'safe_types' => true,
+            ],
+            'dontAddMissingReturnTypeSuppressedByTheConfig' => [
+                'input' => '<?php
+                    function foo() { }',
+                'output' => '<?php
+                    function foo() { }',
+                'php_version' => '7.0',
+                'issues_to_fix' => ['MissingReturnType'],
+                'safe_types' => true,
+                'allow_backwards_incompatible_changes' => true,
+                'other_files' => [],
+                'configure' => static function (TestConfig $config): void {
+                    $config->setAdvancedErrorLevel('MissingReturnType', [
+                        ['type' => TestConfig::REPORT_SUPPRESS, 'directory' => [['name' => 'src']]],
+                    ]);
+                },
             ],
             'addMissingVoidReturnType71' => [
                 'input' => '<?php
@@ -852,7 +954,7 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
                      *
                      * @psalm-return list<list<Baz&Qux>>
                      */
-                    function foo(array $s) {
+                    function foo(array $s): array {
                         return $s;
                     }',
                 'php_version' => '8.1',
@@ -1946,11 +2048,11 @@ final class MissingReturnTypeTest extends FileManipulationTestCase
             'returnIntOrFalse80' => [
                 'input' => '<?php
                     function a() {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'output' => '<?php
                     function a(): int|false {
-                        return rand(0, 1) ? rand() : false;
+                        return rand(0, 1) ? (int) uniqid() : false;
                     }',
                 'php_version' => '8.0',
                 'issues_to_fix' => ['MissingReturnType'],
