@@ -8,6 +8,7 @@ use Override;
 use Psalm\CodeLocation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\CodeIssue;
 use Psalm\Issue\FalsableReturnStatement;
 use Psalm\Issue\InvalidReturnStatement;
@@ -55,7 +56,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         $after = $this->getMoreGeneralMessageEnd();
         $explanation = $this->explain();
         $issue = new MixedReturnTypeCoercion(
-            'The type \'' . $this->returned_type->getId() . $after . $explanation->lines,
+            'The type \'' . $this->getReturnedTypeId() . $after . $explanation->lines,
             $this->location,
         );
         return self::explained($issue, $explanation, 'The type \'', $after);
@@ -67,7 +68,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         $after = $this->getMoreGeneralMessageEnd();
         $explanation = $this->explain();
         $issue = new LessSpecificReturnStatement(
-            'The type \'' . $this->returned_type->getId() . $after . $explanation->lines,
+            'The type \'' . $this->getReturnedTypeId() . $after . $explanation->lines,
             $this->location,
         );
         return self::explained($issue, $explanation, 'The type \'', $after);
@@ -92,34 +93,28 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
         $explanation = $this->explain();
 
         $issue = new InvalidReturnStatement(
-            'The inferred type \'' . $this->value_type->getId() . $after . $explanation->lines,
+            'The inferred type \'' . $this->getValueTypeId() . $after . $explanation->lines,
             $this->location,
         );
         return self::explained($issue, $explanation, 'The inferred type \'', $after);
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function possiblyNullIssue(): ?CodeIssue
     {
         return new NullableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
-                . ' is not nullable, but the function returns \'' . $this->value_type->getId() . '\'',
+                . ' is not nullable, but the function returns \'' . $this->getValueTypeId() . '\'',
             $this->location,
         );
     }
 
-    /**
-     * @psalm-capabilities read-props
-     */
     #[Override]
     protected function possiblyFalseIssue(): ?CodeIssue
     {
         return new FalsableReturnStatement(
             'The declared return type \'' . $this->expected_type->getId() . '\' for ' . $this->cased_method_id
-                . ' does not allow false, but the function returns \'' . $this->value_type->getId() . '\'',
+                . ' does not allow false, but the function returns \'' . $this->getValueTypeId() . '\'',
             $this->location,
         );
     }
@@ -145,7 +140,7 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     #[Override]
     protected function acceptsNull(): bool
     {
-        return parent::acceptsNull() || $this->expected_type->hasTemplate();
+        return parent::acceptsNull() || $this->expected_type->hasUnconstrainedMixedTemplate();
     }
 
     /**
@@ -155,5 +150,13 @@ final class ReturnTypeMismatchReporter extends TypeMismatchReporter
     {
         return '\' is more general than the declared return type \'' . $this->expected_type->getId() . '\' for '
             . $this->cased_method_id;
+    }
+
+    private function getReturnedTypeId(): string
+    {
+        return TypeVariableResolver::resolveForMessage(
+            $this->returned_type,
+            $this->statements_analyzer->getCodebase(),
+        )->getId();
     }
 }
