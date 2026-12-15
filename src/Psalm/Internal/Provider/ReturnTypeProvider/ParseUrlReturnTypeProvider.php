@@ -12,6 +12,7 @@ use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
+use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TNull;
@@ -48,7 +49,7 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
     private static ?Union $acceptable_string_component_type = null;
     private static ?Union $nullable_falsable_int = null;
     private static ?Union $nullable_falsable_string = null;
-    private static ?Union $nullable_string_or_int = null;
+    private static ?Union $nullable_falsable_string_or_int = null;
     private static ?Union $return_type = null;
 
     #[Override]
@@ -62,6 +63,8 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
 
         if (isset($call_args[1])) {
             $is_default_component = false;
+            // a negative component returns all of them
+            $may_be_default_component = true;
             if ($component_type = $statements_source->node_data->getType($call_args[1]->value)) {
                 if (!$component_type->hasMixed()) {
                     $codebase = $statements_source->getCodebase();
@@ -120,22 +123,45 @@ final class ParseUrlReturnTypeProvider implements FunctionReturnTypeProviderInte
                         $component_type_type = $component_type->getSingleIntLiteral();
                         $is_default_component = $component_type_type->value <= -1;
                     }
+
+                    $may_be_default_component = !UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        $component_type,
+                        new Union([new TIntRange(0, null)]),
+                    );
                 }
             }
 
             if (!$is_default_component) {
-                self::$nullable_string_or_int ??= new Union([
+                // false for a seriously malformed URL, whatever the component
+                self::$nullable_falsable_string_or_int ??= new Union([
                     new TString,
                     new TInt,
                     new TNull,
+                    new TFalse,
                 ], [
                     'ignore_nullable_issues' => $statements_source->getCodebase()
                         ->config->ignore_internal_nullable_issues,
+                    'ignore_falsable_issues' => $statements_source->getCodebase()
+                        ->config->ignore_internal_falsable_issues,
                 ]);
-                return self::$nullable_string_or_int;
+
+                if (!$may_be_default_component) {
+                    return self::$nullable_falsable_string_or_int;
+                }
+
+                return Type::combineUnionTypes(
+                    self::$nullable_falsable_string_or_int,
+                    self::getAllComponentsType($statements_source),
+                );
             }
         }
 
+        return self::getAllComponentsType($statements_source);
+    }
+
+    private static function getAllComponentsType(StatementsAnalyzer $statements_source): Union
+    {
         if (!self::$return_type) {
             $component_types = array_fill_keys(
                 [
