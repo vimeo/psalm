@@ -79,6 +79,58 @@ final class ReadonlyPropertyTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'mutablePropertyReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public int $x, public readonly int $y) {}
+                    }
+
+                    function f(A $a): void {
+                        $r = [&$a->x, $a->y];
+                        $r[0] = 2;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mutablePropertyOfAnotherClassReferencedInAnArrayLiteralOfAClassWithAReadonlyOneOfTheSameName' => [
+                'code' => '<?php
+                    final class B {
+                        public int $y = 0;
+                    }
+
+                    final class C {
+                        public function __construct(public readonly int $y = 1) {}
+
+                        public function run(B $b): array {
+                            return [&$b->y];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mutablePropertyOfAnotherClassPassedByReferenceInAClassWithAReadonlyOneOfTheSameName' => [
+                'code' => '<?php
+                    final class B {
+                        public int $y = 0;
+                    }
+
+                    function change(int &$i): void {
+                        $i = 2;
+                    }
+
+                    final class C {
+                        public function __construct(public readonly int $y = 1) {}
+
+                        public function run(B $b): void {
+                            change($b->y);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'readonlyPropertyRedeclaredWhereItIsAllowed' => [ // #7767
                 'code' => '<?php
                     class A {
@@ -895,6 +947,89 @@ final class ReadonlyPropertyTest extends TestCase
                         }
                     }',
                 'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    function f(A $a): void {
+                        $r = [&$a->x];
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:32 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyReferencedWithAKeyInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+                    }
+
+                    function f(A $a): void {
+                        $r = ["k" => &$a->x];
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyNamedByALiteralReferencedInAnArrayLiteral' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+
+                        public function run(): void {
+                            $r = [&$this->{"x"}];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - A::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyOfAnotherClassReferencedInAnArrayLiteralInsideAClass' => [
+                'code' => '<?php
+                    final class D {
+                        public function __construct(public readonly int $x = 1) {}
+                    }
+
+                    final class C {
+                        public function run(D $d): array {
+                            return [&$d->x];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:38 - D::$x is marked readonly',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'mutablePropertyReferencedInAnArrayLiteralInAMutationFreeMethod' => [
+                'code' => '<?php
+                    final class A {
+                        public int $x = 0;
+
+                        /**
+                         * @psalm-mutation-free
+                         */
+                        public function run(): array {
+                            return [&$this->x];
+                        }
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - The context is read-props but property assignment to A::$x requires write-this-props',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'readonlyPropertyReferencedInAnArrayLiteralOfItsClass' => [
+                'code' => '<?php
+                    final class A {
+                        public function __construct(public readonly int $x) {}
+
+                        public function run(): void {
+                            $r = [&$this->x];
+                        }
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36 - A::$x is marked readonly',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

@@ -298,6 +298,14 @@ final class StaticPropertyAssignmentAnalyzer
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
                 $context->vars_in_scope[$var_id] = $stored_type;
             }
+
+            if ($type_match_found) {
+                InstancePropertyAssignmentAnalyzer::bindObjectsBuiltEmpty(
+                    $codebase,
+                    $context,
+                    $union_comparison_results,
+                );
+            }
         }
 
         if ($is_converted) {
