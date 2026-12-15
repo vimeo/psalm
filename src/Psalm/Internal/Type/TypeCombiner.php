@@ -2108,6 +2108,13 @@ final class TypeCombiner
                     );
                 } elseif ($string_type instanceof TDecimalIntString || $string_type instanceof TNonDecimalIntString) {
                     $combination->value_types['string'] = self::combineDecimalIntString($string_type, $type);
+                } elseif ($string_type instanceof TCallableString && $literals !== []) {
+                    // the literals kept beside a callable-string have no room left: they all join it
+                    foreach ([...$literals, $type] as $literal) {
+                        $string_type = self::combineRefinedStrings($string_type, $literal);
+                    }
+
+                    $combination->value_types['string'] = $string_type;
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNumericString
                     && !$type instanceof TLiteralClassString
