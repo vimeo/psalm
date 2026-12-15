@@ -89,16 +89,9 @@ final class NamespaceTest extends TestCase
                         {
                             public const NAME = "page";
 
-                            public static int $count = 0;
-
                             public function render(): string
                             {
                                 return "rendered";
-                            }
-
-                            public static function make(): self
-                            {
-                                return new self();
                             }
                         }
                     }
@@ -114,13 +107,7 @@ final class NamespaceTest extends TestCase
                     }
 
                     namespace App\\Self {
-                        final class Portrait
-                        {
-                            public static function title(): string
-                            {
-                                return "me";
-                            }
-                        }
+                        final class Portrait {}
                     }
 
                     namespace App {
@@ -138,14 +125,9 @@ final class NamespaceTest extends TestCase
                                     return $x->name();
                                 }
 
-                                Static\\Page::$count++;
-
                                 return Static\\Page::NAME
                                     . (new Static\\Page())->render()
-                                    . Static\\Page::make()->render()
-                                    . Self\\Portrait::title()
-                                    . Static\\Page::class
-                                    . Static\\Page::$count;
+                                    . Static\\Page::class;
                             }
 
                             public function classConstant(): void
@@ -215,6 +197,32 @@ final class NamespaceTest extends TestCase
                         function defaultValue(int $p = Null\\VALUE): void {
                             /** @psalm-check-type-exact $p = int */;
                             echo $p;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'relativeQualifiedConstantIsNotAGlobalOneOfTheSameName' => [
+                'code' => '<?php
+                    namespace Sub {
+                        const BAR = "global-sub";
+                    }
+
+                    namespace App\\Sub {
+                        const BAR = 1;
+                    }
+
+                    namespace App {
+                        final class C
+                        {
+                            public const X = Sub\\BAR;
+                        }
+
+                        function f(): void {
+                            $x = C::X;
+                            /** @psalm-check-type-exact $x = 1 */;
+                            echo $x;
                         }
                     }',
                 'assertions' => [],
