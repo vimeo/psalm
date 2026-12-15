@@ -630,6 +630,31 @@ final class CallSiteVarianceTest extends TestCase
                     '$mapped===' => 'Node',
                 ],
             ],
+            'covariantArgumentForAParameterOfAFunctionTemplateBoundsTheTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @return T
+                     */
+                    function first(Coll $c) {
+                        throw new Exception();
+                    }
+
+                    /** @var Coll<covariant Dog> */
+                    $cov = new Coll();
+                    $first = first($cov);',
+                'assertions' => [
+                    '$first===' => 'Dog',
+                ],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
             'firstClassCallableGivenToAContravariantArgumentTakesTheBound' => [
                 'code' => '<?php
                     class Node {}
@@ -1131,6 +1156,52 @@ final class CallSiteVarianceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'covariantArgumentForAParameterOfAFunctionTemplateIsACoercionToTheBound' => [
+                'code' => '<?php
+                    class Animal {}
+                    class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @return T
+                     */
+                    function first(Coll $c) {
+                        throw new Exception();
+                    }
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        first($cov);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:31 - Argument 1 of first expects Coll<Dog>, but parent type Coll<covariant Dog> provided',
+            ],
+            'projectedArgumentBoundsTheTemplateAnotherArgumentBindsFromBelow' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+                    final class Cat extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /**
+                     * @template T
+                     * @param Coll<T> $c
+                     * @param T $v
+                     */
+                    function add(Coll $c, $v): void {}
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        add($cov, new Cat());
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:25 - Type Cat should be a subtype of Dog',
+                'error_levels' => ['ArgumentTypeCoercion'],
+            ],
             'boundTakingACallableOfAContravariantSiblingTakesNoWiderValue' => [
                 'code' => '<?php
                     class Animal {}
@@ -1250,6 +1321,23 @@ final class CallSiteVarianceTest extends TestCase
                         $h(new Dog());
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:28',
+            ],
+            'projectedArgumentForAParameterOfAConcreteTypeArgumentIsInvalid' => [
+                'code' => '<?php
+                    class Animal {}
+                    final class Dog extends Animal {}
+
+                    /** @template T */
+                    final class Coll {}
+
+                    /** @param Coll<Animal> $c */
+                    function plain(Coll $c): void {}
+
+                    /** @param Coll<covariant Dog> $cov */
+                    function test(Coll $cov): void {
+                        plain($cov);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:31',
             ],
             'contravariantArgumentOfAWrappedUnboundedTemplateIsUnknown' => [
                 'code' => '<?php

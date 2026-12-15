@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ReturnTypeVariables;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -225,35 +226,27 @@ final class MethodCallReturnTypeFetcher
             return Type::getClosure();
         }
 
-        if ($codebase->methods->return_type_provider->has($premixin_method_id->fq_class_name)) {
-            $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
-                $statements_analyzer,
-                $premixin_method_id->fq_class_name,
-                $premixin_method_id->method_name,
-                $stmt,
-                $context,
-                new CodeLocation($statements_analyzer->getSource(), $stmt->name),
-                $premixin_type_params,
-            );
+        $return_type_candidate = self::getReturnTypeOfProvider(
+            $statements_analyzer,
+            $codebase,
+            $stmt,
+            $context,
+            $method_id,
+            $declaring_method_id,
+            $premixin_method_id,
+            $cased_method_id,
+            $args,
+            $template_result,
+            $premixin_type_params,
+        );
 
-            if ($return_type_candidate) {
-                return self::taintReturnType(
-                    $statements_analyzer,
-                    $stmt,
-                    $context,
-                    $method_id,
-                    $declaring_method_id,
-                    $cased_method_id,
-                    $args,
-                    $template_result,
-                    $return_type_candidate,
-                );
-            }
+        if ($return_type_candidate) {
+            return $return_type_candidate;
         }
 
         // the code of an exception is an int, unless a provider of its class says otherwise: through a `@mixin`, also
         // a provider of the mixin or of the class declaring the method
-        $get_code_is_an_int = $method_name === 'getcode' && self::hasIntCode($codebase, $fq_class_name);
+        $get_code_is_an_int = self::isGetCodeOfIntCode($codebase, $method_id, $static_type);
 
         if ($get_code_is_an_int && $premixin_method_id === $method_id) {
             return Type::getInt();
@@ -387,21 +380,102 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
-     * Whether the exceptions of a class have an int code: those of `Exception` and `RuntimeException` themselves, and
-     * of `PDOException` and its children, can have another
+     * The return type a return type provider of the class of the method gives, if there is one
      *
-     * @psalm-pure
+     * @param list<PhpParser\Node\Arg> $args
+     * @param ?non-empty-list<Union> $premixin_type_params
      */
-    private static function hasIntCode(Codebase $codebase, string $fq_class_name): bool
+    private static function getReturnTypeOfProvider(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        PhpParser\Node\Expr\MethodCall $stmt,
+        Context $context,
+        MethodIdentifier $method_id,
+        ?MethodIdentifier $declaring_method_id,
+        MethodIdentifier $premixin_method_id,
+        string $cased_method_id,
+        array $args,
+        TemplateResult $template_result,
+        ?array $premixin_type_params,
+    ): ?Union {
+        if (!$codebase->methods->return_type_provider->has($premixin_method_id->fq_class_name)) {
+            return null;
+        }
+
+        $return_type_candidate = $codebase->methods->return_type_provider->getReturnType(
+            $statements_analyzer,
+            $premixin_method_id->fq_class_name,
+            $premixin_method_id->method_name,
+            $stmt,
+            $context,
+            new CodeLocation($statements_analyzer->getSource(), $stmt->name),
+            $premixin_type_params,
+        );
+
+        if (!$return_type_candidate) {
+            return null;
+        }
+
+        return self::taintReturnType(
+            $statements_analyzer,
+            $stmt,
+            $context,
+            $method_id,
+            $declaring_method_id,
+            $cased_method_id,
+            $args,
+            $template_result,
+            $return_type_candidate,
+        );
+    }
+
+    /**
+     * Whether the receiver is an intersection with a PDOException or one of its children
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isIntersectedWithPdoException(Codebase $codebase, ?Atomic $static_type): bool
     {
-        return $fq_class_name !== Exception::class
+        if (!$static_type instanceof TNamedObject || !$static_type->extra_types) {
+            return false;
+        }
+
+        foreach ([$static_type, ...$static_type->getIntersectionTypes()] as $part) {
+            if ($part instanceof TNamedObject
+                && (strtolower($part->value) === strtolower(PDOException::class)
+                    || ($codebase->classlike_storage_provider->has($part->value)
+                        && $codebase->classExtends($part->value, PDOException::class)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the call is of getCode() on exceptions with an int code: those of `Exception` and `RuntimeException`
+     * themselves, of `PDOException` and its children, and of an intersection with one of them, can have another
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isGetCodeOfIntCode(
+        Codebase $codebase,
+        MethodIdentifier $method_id,
+        ?Atomic $static_type,
+    ): bool {
+        $fq_class_name = $method_id->fq_class_name;
+
+        return $method_id->method_name === 'getcode'
+            && $fq_class_name !== Exception::class
             && $fq_class_name !== RuntimeException::class
             && $fq_class_name !== PDOException::class
             && (
                 $codebase->classImplements($fq_class_name, Throwable::class)
                 || $codebase->interfaceExtends($fq_class_name, Throwable::class)
             )
-            && !$codebase->classExtends($fq_class_name, PDOException::class);
+            && !$codebase->classExtends($fq_class_name, PDOException::class)
+            && !self::isIntersectedWithPdoException($codebase, $static_type);
     }
 
     /**
@@ -548,20 +622,25 @@ final class MethodCallReturnTypeFetcher
             && ($var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $var_type->parent_nodes
             && ($sent_type = $statements_analyzer->node_data->getType($args[0]->value))
-            && $sent_type->parent_nodes
         ) {
             $sent_node = DataFlowNode::getForAssignment(
                 'sent to the generator',
                 new CodeLocation($statements_analyzer, $args[0]->value),
             );
 
-            $taint_flow_graph->addNode($sent_node);
+            if ($sent_type->parent_nodes === []) {
+                $taint_flow_graph->addLiteralGeneratorSend($sent_node, $var_type->parent_nodes);
+            } else {
+                $taint_flow_graph->addNode($sent_node);
+            }
 
             foreach ($sent_type->parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $sent_node, 'arg');
             }
 
-            $taint_flow_graph->addGeneratorSend($sent_node, $var_type->parent_nodes);
+            if ($sent_type->parent_nodes !== []) {
+                $taint_flow_graph->addGeneratorSend($sent_node, $var_type->parent_nodes);
+            }
         }
 
         return NativeClassTaintAnalyzer::taint(
@@ -1639,6 +1718,29 @@ final class MethodCallReturnTypeFetcher
     }
 
     /**
+     * The value of `func_num_args()` in the method for a call
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function getPassedArgCount(
+        Codebase $codebase,
+        PhpParser\Node\Expr\CallLike $call,
+        MethodIdentifier $method_id,
+    ): int {
+        if ($call->isFirstClassCallable()) {
+            return 0;
+        }
+
+        $args = $call->getArgs();
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $params = $codebase->methods->hasStorage($declaring_method_id)
+            ? $codebase->methods->getStorage($declaring_method_id)->params
+            : null;
+
+        return ($params !== null ? FunctionCallAnalyzer::getFuncNumArgs($args, $params) : null) ?? count($args);
+    }
+
+    /**
      * The return type of a called method with its templates replaced by what the call binds them to
      */
     public static function getCallReturnType(
@@ -1660,7 +1762,7 @@ final class MethodCallReturnTypeFetcher
             ),
             $template_result,
             $method_id,
-            count($stmt->getArgs()),
+            self::getPassedArgCount($statements_analyzer->getCodebase(), $stmt, $method_id),
             $statements_analyzer->getCodebase(),
             $static_call_class_storage,
         );

@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\PropertyItem;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -41,6 +40,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Issue\DynamicPropertyAssignment;
 use Psalm\Issue\ImpurePropertyAssignment;
 use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\InvalidPropertyAssignment;
@@ -92,7 +92,6 @@ use function array_values;
 use function count;
 use function explode;
 use function implode;
-use function in_array;
 use function reset;
 use function str_ends_with;
 use function strtolower;
@@ -382,6 +381,68 @@ final class InstancePropertyAssignmentAnalyzer
     }
 
     private const MAX_POSSIBLE_PROPERTY_NAMES = 8;
+
+    /**
+     * Reports `$object->$name = ...` if `$name` can be any string: the value isn't checked against the type of the
+     * property
+     */
+    public static function checkAssignmentUnderUnknownName(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+    ): void {
+        if ($stmt->name instanceof PhpParser\Node\Identifier) {
+            return;
+        }
+
+        $object_type = $statements_analyzer->node_data->getType($stmt->var);
+        $name_type = $statements_analyzer->node_data->getType($stmt->name);
+
+        if ($object_type === null
+            || ($name_type !== null && array_all(
+                $name_type->getAtomicTypes(),
+                static fn(Atomic $type): bool => $type instanceof TLiteralString || $type instanceof TInt,
+            ))
+        ) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $object_atomic_types = $object_type->getAtomicTypes();
+
+        while ($object_atomic_types) {
+            $object_atomic_type = array_pop($object_atomic_types);
+
+            if ($object_atomic_type instanceof TTemplateParam) {
+                $object_atomic_types = [...$object_atomic_types, ...$object_atomic_type->as->getAtomicTypes()];
+            } elseif ($object_atomic_type instanceof TNamedObject
+                && !self::takesAnyPropertyName($codebase, $object_atomic_type->value)
+            ) {
+                // no class in the message: a trait is reported once, not for each class that uses it
+                IssueBuffer::maybeAdd(
+                    new DynamicPropertyAssignment(
+                        'The name of the assigned property can be any string, so the value cannot be checked',
+                        new CodeLocation($statements_analyzer->getSource(), $stmt),
+                    ),
+                    $statements_analyzer->getSuppressedIssues(),
+                );
+
+                return;
+            }
+        }
+    }
+
+    /**
+     * Whether an object of the class is made to be written under any name, or the class is unknown
+     */
+    private static function takesAnyPropertyName(Codebase $codebase, string $class_name): bool
+    {
+        return !$codebase->classOrInterfaceOrEnumExists($class_name)
+            || $codebase->classlikes->isUniversalObjectCrate($class_name)
+            || ExpressionAnalyzer::isMock($class_name)
+            || $codebase->methodExists(new MethodIdentifier($class_name, '__set'))
+            || $codebase->classlike_storage_provider->get($class_name)
+                ->hasAttributeIncludingParents('AllowDynamicProperties', $codebase);
+    }
 
     /**
      * @param non-empty-list<AssignedProperty> $assigned_properties
@@ -1525,15 +1586,6 @@ final class InstancePropertyAssignmentAnalyzer
         // Hack has a similar issue: https://github.com/facebook/hhvm/issues/5164
         if ($lhs_type_part instanceof TObject
             || $codebase->classlikes->isUniversalObjectCrate($lhs_type_part->value, $prop_name)
-            || in_array(
-                strtolower($lhs_type_part->value),
-                Config::getInstance()->getUniversalObjectCrates() + [
-                    'dateinterval',
-                    'domdocument',
-                    'domnode',
-                ],
-                true,
-            )
         ) {
             if ($var_id) {
                 if (($lhs_type_part instanceof TNamedObject
