@@ -145,6 +145,7 @@ final class OrAnalyzer
             self::applyVarsOfLeftOperand($context, $left_context, $codebase);
 
             $context->null_array_offsets_read = $left_context->null_array_offsets_read;
+            $context->released_references = $left_context->released_references;
 
             $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
             $left_context->cond_referenced_var_ids = [
@@ -420,6 +421,7 @@ final class OrAnalyzer
         }
 
         $context->intersectNullArrayOffsets($right_context);
+        $context->intersectReleasedReferences($right_context);
 
         $context->cond_referenced_var_ids = [
             ...$right_context->cond_referenced_var_ids,
@@ -461,6 +463,10 @@ final class OrAnalyzer
             $if_body_context->null_array_offsets_read = array_intersect_key(
                 $left_context->null_array_offsets_read,
                 $right_context->null_array_offsets_read,
+            );
+            $if_body_context->released_references = array_intersect_key(
+                $left_context->released_references,
+                $right_context->released_references,
             );
 
             $if_body_context->cond_referenced_var_ids = [
