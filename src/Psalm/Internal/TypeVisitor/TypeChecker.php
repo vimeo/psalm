@@ -118,6 +118,14 @@ final class TypeChecker extends TypeVisitor
     private ?TemplateVariance $bound_position = null;
 
     /**
+     * The templates of functions whose bound is being checked: a template named inside its own bound
+     * (`Q of Model<Q>`) is declared there without the bound it is declared with
+     *
+     * @var array<string, TTemplateParam>
+     */
+    private array $templates_in_their_bound = [];
+
+    /**
      * @param array<string>    $suppressed_issues
      * @param array<string, bool> $phantom_classes
      * @param ?TemplateVariance $position the variance a template must have to be where the type is: covariant for
@@ -250,7 +258,17 @@ final class TypeChecker extends TypeVisitor
 
                 $outer_bound_position = $this->bound_position;
                 $this->bound_position = TemplateVariance::Contravariant;
+                $template_key = $type->param_name . ':' . $type->defining_class;
+                $outer_template = $this->templates_in_their_bound[$template_key] ?? null;
+                $this->templates_in_their_bound[$template_key] = $type;
                 $this->traverse($type->as);
+
+                if ($outer_template === null) {
+                    unset($this->templates_in_their_bound[$template_key]);
+                } else {
+                    $this->templates_in_their_bound[$template_key] = $outer_template;
+                }
+
                 $this->bound_position = $outer_bound_position;
 
                 return self::DONT_TRAVERSE_CHILDREN;
@@ -626,6 +644,17 @@ final class TypeChecker extends TypeVisitor
                         null,
                         null,
                     );
+
+                    // a template inside its own bound is the template with that bound
+                    $self_template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                    if ($self_template instanceof TTemplateParam) {
+                        $self_template_key = $self_template->param_name . ':' . $self_template->defining_class;
+
+                        if (isset($this->templates_in_their_bound[$self_template_key])) {
+                            $type_param = new Union([$this->templates_in_their_bound[$self_template_key]]);
+                        }
+                    }
 
                     $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
 
