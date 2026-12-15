@@ -1,6 +1,6 @@
 # MissingClassConstType
 
-Emitted when a class constant doesn't have a declared type. Constants of `final` classes and `final` constants are exempt, since their type can't be changed by an override.
+Emitted when a class constant doesn't have a declared type. Constants of `final` classes, `final` constants and `private` constants are exempt, since their type can't be changed by an override.
 
 ```php
 <?php
@@ -15,6 +15,10 @@ final class C {
 
 class E {
     final public const F = 0; // no issue
+}
+
+class G {
+    private const H = 0; // no issue
 }
 ```
 
