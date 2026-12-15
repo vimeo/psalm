@@ -908,6 +908,33 @@ function f(Box $cats, Box $animals): void {
 
 Both fit a `Box<*>` parameter. A keyword that contradicts `@template-covariant` or `@template-contravariant` is reported as [InvalidTemplateParam](../running_psalm/issues/InvalidTemplateParam.md), and one in `@extends`, `@implements` or `@use` as [InvalidDocblock](../running_psalm/issues/InvalidDocblock.md).
 
+An assertion on such a template says nothing when it fails, since the type checked is not known:
+
+```php
+<?php
+interface Node {}
+
+/** @template T of Node */
+interface Handler {
+    /** @psalm-assert-if-true T $node */
+    public function supports(Node $node): bool;
+}
+
+/** @param Handler<covariant Node> $handler */
+function some(Node $node, Handler $handler): void {
+    if (!$handler->supports($node)) { // no issue, as with Handler<*>
+        echo "unsupported";
+    }
+}
+
+/** @param Handler<Node> $handler */
+function every(Node $node, Handler $handler): void {
+    if (!$handler->supports($node)) { // TypeDoesNotContainType
+        echo "unsupported";
+    }
+}
+```
+
 The keyword comes once, before a type argument of a class:
 
 ```php

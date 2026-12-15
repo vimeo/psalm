@@ -50,9 +50,8 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
             && ($array_arg_type = $type_provider->getType($call_args[0]->value))
             && ($size_arg_type = $type_provider->getType($call_args[1]->value))
             && ($value_arg_type = $type_provider->getType($call_args[2]->value))
-            && $array_arg_type->isSingleAtomic()
-            && $array_arg_type->hasArray()
-            && ($array_type = ArrayType::infer($array_arg_type->getArray()))
+            && ($array_atomic = ArrayType::getOnlyArray($array_arg_type))
+            && ($array_type = ArrayType::infer($array_atomic))
         ) {
             $codebase = $statements_source->getCodebase();
             $key_type = Type::combineUnionTypes($array_type->key, Type::getInt(), $codebase);
@@ -61,8 +60,6 @@ final class ArrayPadReturnTypeProvider implements FunctionReturnTypeProviderInte
                 !$size_arg_type->isSingleIntLiteral()
                 || $size_arg_type->getSingleIntLiteral()->value === 0
             );
-
-            $array_atomic = $array_arg_type->getArray();
 
             if ($array_atomic instanceof TKeyedArray
                 && $array_atomic->is_list

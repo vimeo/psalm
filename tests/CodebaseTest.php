@@ -317,6 +317,29 @@ final class CodebaseTest extends TestCase
     }
 
     #[Test]
+    public function theMainProcessSharesNoEqualTypesWithSeveralThreads(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                class A {
+                    public function f(string $a): void {}
+                    public function g(string $b): void {}
+                }
+            ',
+        );
+        $this->codebase->scanner->addFileToDeepScan('somefile.php');
+
+        // too few files to fork a worker
+        $this->codebase->scanFiles(2);
+
+        $methods = $this->codebase->classlike_storage_provider->get('a')->methods;
+
+        self::assertEquals($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+        self::assertNotSame($methods['f']->params[0]->type, $methods['g']->params[0]->type);
+    }
+
+    #[Test]
     public function equalIdTablesShareOneArray(): void
     {
         $this->addFile(
