@@ -1270,6 +1270,82 @@ final class ForeachTest extends TestCase
                         return $sum;
                     }',
             ],
+            'foreachIntArgumentOfAnObjectRebuiltByATemplateMethodIsWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    function up(): void {
+                        $m = new Collection([1]);
+                        foreach ([1, 2, 3, 4, 5] as $_) {
+                            $m = $m->map(fn(int $i): int => $i + 1);
+                        }
+                        $item = $m->first();
+                        /** @psalm-check-type-exact $item = int<2, max>|null */;
+                        if ($item === 4) {}
+                    }
+
+                    function down(): void {
+                        $m = new Collection([1]);
+                        foreach ([1, 2, 3, 4, 5] as $_) {
+                            $m = $m->map(fn(int $i): int => $i - 1);
+                        }
+                        $item = $m->first();
+                        if ($item === -4) {}
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachIntArgumentOfAnObjectRebuiltToAFewValuesIsNotWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    function f(): void {
+                        $m = new Collection([1]);
+                        foreach ([1, 2, 3] as $_) {
+                            if (rand(0, 1)) {
+                                $m = $m->map(fn(int $i): int => 2);
+                            }
+                        }
+                        $item = $m->first();
+                        /** @psalm-check-type-exact $item = 1|2|null */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'foreachIntRangeSummedInArrayValuesIsWidened' => [
                 'code' => '<?php
                     /**
