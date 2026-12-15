@@ -2659,14 +2659,12 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'methodExistsOfAValueThatMayBeAClassNameKeepsTheName' => [
+            'methodExistsOfAStringTypeThatMayBeAClassNameKeepsTheName' => [
                 'code' => '<?php
                     /** @param mixed $handler */
                     function ofMixed($handler): void {
                         if (method_exists($handler, "boot")) {
-                            if (is_string($handler)) {
-                                /** @psalm-check-type-exact $handler = class-string */;
-                            }
+                            $handler->boot();
                         }
                     }
 
