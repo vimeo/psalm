@@ -435,6 +435,71 @@ final class ForeachTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'clauseOnAVariableTheBodyIteratesInANestedForeachIsKept' => [
+                'code' => '<?php
+                    final class Block {
+                        public string $name = "";
+
+                        /**
+                         * @param list<string> $selectors
+                         * @param array<string, string> $names
+                         */
+                        public function replace(array $selectors, array $names): void {
+                            if ("core/button" === $this->name) {
+                                $attrs = [];
+                                foreach ($names as $n => $v) {
+                                    $attrs[$n] = $v;
+                                }
+                            }
+
+                            foreach ($selectors as $_) {
+                                if ("core/button" === $this->name) {
+                                    foreach ($attrs as $k => $v) {
+                                        echo $k, $v;
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'clauseOnAVariablePassedToAnUnknownCallableInTheBodyIsKept' => [
+                'code' => '<?php
+                    interface Stoppable {
+                        public function isStopped(): bool;
+                    }
+
+                    /** @param iterable<callable> $listeners */
+                    function dispatch(iterable $listeners, object $event): void {
+                        $stoppable = $event instanceof Stoppable;
+
+                        foreach ($listeners as $listener) {
+                            if ($stoppable && $event->isStopped()) {
+                                break;
+                            }
+                            $listener($event);
+                        }
+                    }',
+            ],
+            'clauseOnAVariableACallInTheBodyWritesByReferenceIsDropped' => [
+                'code' => '<?php
+                    /** @param-out int $p */
+                    function set(?int &$p): void {
+                        $p = 1;
+                    }
+
+                    /** @param list<string> $xs */
+                    function f(array $xs, ?int $n): void {
+                        $unset = $n === null;
+
+                        foreach ($xs as $_) {
+                            if ($unset && $n !== null) {
+                                echo "set before";
+                            }
+                            set($n);
+                        }
+                    }',
+            ],
             'arrayAnItemIsWrittenToInAForeachOverANonEmptyArrayIsDefinedAfterIt' => [
                 'code' => '<?php
                     foreach ([1, 2, 3, 4] as $_b) {
@@ -1204,6 +1269,82 @@ final class ForeachTest extends TestCase
                         /** @psalm-check-type-exact $sum = int<0, max> */;
                         return $sum;
                     }',
+            ],
+            'foreachIntArgumentOfAnObjectRebuiltByATemplateMethodIsWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    function up(): void {
+                        $m = new Collection([1]);
+                        foreach ([1, 2, 3, 4, 5] as $_) {
+                            $m = $m->map(fn(int $i): int => $i + 1);
+                        }
+                        $item = $m->first();
+                        /** @psalm-check-type-exact $item = int<2, max>|null */;
+                        if ($item === 4) {}
+                    }
+
+                    function down(): void {
+                        $m = new Collection([1]);
+                        foreach ([1, 2, 3, 4, 5] as $_) {
+                            $m = $m->map(fn(int $i): int => $i - 1);
+                        }
+                        $item = $m->first();
+                        if ($item === -4) {}
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'foreachIntArgumentOfAnObjectRebuiltToAFewValuesIsNotWidened' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param list<T> $items */
+                        public function __construct(private array $items) {}
+                        /** @return T|null */
+                        public function first(): mixed { return $this->items[0] ?? null; }
+                        /**
+                         * @template R
+                         * @param callable(T): R $callback
+                         * @return Collection<R>
+                         */
+                        public function map(callable $callback): Collection {
+                            return new Collection(array_map($callback, $this->items));
+                        }
+                    }
+
+                    function f(): void {
+                        $m = new Collection([1]);
+                        foreach ([1, 2, 3] as $_) {
+                            if (rand(0, 1)) {
+                                $m = $m->map(fn(int $i): int => 2);
+                            }
+                        }
+                        $item = $m->first();
+                        /** @psalm-check-type-exact $item = 1|2|null */;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'foreachIntRangeSummedInArrayValuesIsWidened' => [
                 'code' => '<?php

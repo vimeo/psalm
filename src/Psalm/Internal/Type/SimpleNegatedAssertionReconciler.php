@@ -688,6 +688,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 }
             }
 
+            // a Countable object next to the array may hold the items the array lacks
+            if (count($existing_var_atomic_types) > 1) {
+                $redundant = false;
+            }
+
             if (!$is_equality
                 && !$existing_var_type->hasMixed()
                 && ($redundant || $existing_var_type->isUnionEmpty())
