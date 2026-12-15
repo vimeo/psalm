@@ -9639,6 +9639,66 @@ final class FunctionCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'extractInABranchThatContinuesDoesNotDefineVariablesLaterInTheIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(array $vars): void {
+                        foreach ([1, 2] as $i) {
+                            if ($i === 1) {
+                                extract($vars);
+                                continue;
+                            }
+
+                            echo $title;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+                'php_version' => '8.3',
+            ],
+            'extractInABranchThatBreaksDoesNotDefineVariablesLaterInTheIteration' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(array $vars, int $i): void {
+                        while (true) {
+                            if ($i) {
+                                extract($vars);
+                                break;
+                            }
+
+                            echo $title;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+                'php_version' => '8.3',
+            ],
+            'extractInASwitchCaseThatContinuesDoesNotDefineVariablesAfterTheSwitch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param array<string, string> $vars */
+                    function f(array $vars, int $i): void {
+                        foreach ([1, 2] as $_) {
+                            switch ($i) {
+                                case 1:
+                                    extract($vars);
+                                    continue 2;
+                                case 2:
+                                    break;
+                            }
+
+                            echo $title;
+                        }
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+                'error_levels' => ['MixedArgument'],
+                'php_version' => '8.3',
+            ],
             'extractVarCheckInvalid' => [
                 'code' => '<?php
                     function takesInt(int $i): void {}

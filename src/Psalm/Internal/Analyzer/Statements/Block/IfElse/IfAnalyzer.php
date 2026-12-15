@@ -341,7 +341,7 @@ final class IfAnalyzer
             }
         }
 
-        if (!$has_ending_statements) {
+        if (!$has_leaving_statements) {
             $outer_context->mergeVariableChecks($if_context);
         }
 

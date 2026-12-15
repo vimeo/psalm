@@ -444,7 +444,7 @@ final class ElseIfAnalyzer
             }
         }
 
-        if (!$has_ending_statements) {
+        if (!$has_leaving_statements) {
             $outer_context->mergeVariableChecks($elseif_context);
         }
 

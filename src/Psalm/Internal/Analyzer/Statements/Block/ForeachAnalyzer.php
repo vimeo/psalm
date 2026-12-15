@@ -518,6 +518,10 @@ final class ForeachAnalyzer
 
         $context->mergeVariableChecks($inner_loop_context);
 
+        if ($loop_scope->jumps_skip_variable_checks) {
+            $context->check_variables = false;
+        }
+
         if ($context->collect_exceptions) {
             $context->mergeExceptions($foreach_context);
             $context->mergeExceptions($inner_loop_context);
