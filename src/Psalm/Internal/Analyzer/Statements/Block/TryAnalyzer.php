@@ -200,6 +200,15 @@ final class TryAnalyzer
             }
         }
 
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+
+            if ($try_context->finally_scope) {
+                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
+            }
+        }
+
         if ($try_context->finally_scope) {
             $vars_entering_finally = $enters_finally_from_body_end ? $try_end_vars_in_scope : $context->vars_in_scope;
 
@@ -639,6 +648,14 @@ final class TryAnalyzer
                             $type,
                         );
                     }
+                }
+
+                // what a catch that goes on forgot by assigning its object or array isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $catch_context,
+                    $original_context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
                 }
 
                 $context->vars_possibly_in_scope = array_merge(
