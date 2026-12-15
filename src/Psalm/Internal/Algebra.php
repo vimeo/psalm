@@ -484,6 +484,32 @@ final class Algebra
     }
 
     /**
+     * @psalm-pure
+     */
+    private static function getCommonInArrayHaystack(Clause $clause): ?string
+    {
+        $haystack = null;
+        foreach ($clause->possibilities as $var => $assertions) {
+            if ($var[0] === '*') {
+                return null;
+            }
+
+            foreach ($assertions as $assertion) {
+                if (!$assertion instanceof InArray
+                    || $assertion->haystack === null
+                    || $assertion->haystack[0] === '*'
+                    || ($haystack !== null && $haystack !== $assertion->haystack)
+                ) {
+                    return null;
+                }
+                $haystack = $assertion->haystack;
+            }
+        }
+
+        return $haystack;
+    }
+
+    /**
      * Look for clauses with only one possible value
      *
      * doesn't infer the "unset" correctly
@@ -509,7 +535,17 @@ final class Algebra
         }
 
         foreach ($clauses as $clause) {
-            if (!$clause->reconcilable || count($clause->possibilities) !== 1) {
+            if (!$clause->reconcilable) {
+                continue;
+            }
+
+            // If every alternative looks for a value in the same array, a match implies that array is not empty.
+            $haystack = self::getCommonInArrayHaystack($clause);
+            if ($haystack !== null) {
+                $truths[$haystack][] = [new NonEmptyCountable(false)];
+            }
+
+            if (count($clause->possibilities) !== 1) {
                 continue;
             }
 
@@ -534,15 +570,6 @@ final class Algebra
                         }
 
                         $active_truths[$var][count($truths[$var]) - 1] = [$possible_type];
-                    }
-
-                    // an array that holds a value isn't empty, while one that doesn't may be: only said here, so that
-                    // the negation of the clause says nothing about the array
-                    if ($possible_type instanceof InArray
-                        && $possible_type->haystack !== null
-                        && $possible_type->haystack[0] !== '*'
-                    ) {
-                        $truths[$possible_type->haystack][] = [new NonEmptyCountable(false)];
                     }
                 } else {
                     // if there's only one active clause, return all the non-negation clause members ORed together
@@ -903,7 +930,6 @@ final class Algebra
                 foreach ($possibilities as $var_possibilities) {
                     if (count($var_possibilities) === 2) {
                         $vals = array_values($var_possibilities);
-                        /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                         if ($vals[0]->isNegationOf($vals[1])) {
                             continue 2;
                         }
