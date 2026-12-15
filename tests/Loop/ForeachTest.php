@@ -489,8 +489,7 @@ final class ForeachTest extends TestCase
                     }
 
                     /** @param list<string> $xs */
-                    function f(array $xs): void {
-                        $n = null;
+                    function f(array $xs, ?int $n): void {
                         $unset = $n === null;
 
                         foreach ($xs as $_) {
