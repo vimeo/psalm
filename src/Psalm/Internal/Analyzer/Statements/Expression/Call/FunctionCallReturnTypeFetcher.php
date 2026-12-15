@@ -189,7 +189,13 @@ final class FunctionCallReturnTypeFetcher
                                 $template_result->lower_bounds[$template_name] = [
                                     'fn-' . strtolower($function_id) => [
                                         new TemplateBound(
-                                            Type::getInt(false, count($stmt->getArgs())),
+                                            Type::getInt(
+                                                false,
+                                                FunctionCallAnalyzer::getFuncNumArgs(
+                                                    $stmt->getArgs(),
+                                                    $function_storage->params,
+                                                ) ?? count($stmt->getArgs()),
+                                            ),
                                         ),
                                     ],
                                 ];
@@ -239,7 +245,13 @@ final class FunctionCallReturnTypeFetcher
                             );
 
                             $return_type = TemplateInferredTypeReplacer::replace(
-                                $return_type,
+                                ReturnTypeVariables::open(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $function_storage,
+                                    $return_type,
+                                    $template_result,
+                                ),
                                 $template_result,
                                 $codebase,
                             );

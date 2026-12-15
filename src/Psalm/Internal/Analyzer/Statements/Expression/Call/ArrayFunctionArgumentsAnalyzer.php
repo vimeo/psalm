@@ -491,8 +491,24 @@ final class ArrayFunctionArgumentsAnalyzer
                 return false;
             }
 
-            // the keys of an item pushed to are evaluated with its first value only
-            $evaluated_operands = [];
+            // the array is read as it is before the call: unlike `$a[] = 1`, array_push() does not create it
+            $was_inside_call = $context->inside_call;
+            $context->inside_call = true;
+
+            if (ExpressionAnalyzer::analyze($statements_analyzer, $array_arg, $context) === false) {
+                $context->inside_call = $was_inside_call;
+
+                return false;
+            }
+
+            $context->inside_call = $was_inside_call;
+            $array_arg_type_before_call = $node_data->getType($array_arg);
+
+            // the keys of an item pushed to are evaluated by the read above
+            $evaluated_operands = $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch
+                ? ArrayAssignmentAnalyzer::getOperands($array_arg)
+                : [];
+            $node_data->markEvaluated($evaluated_operands);
 
             try {
                 for ($i = 1; $i < $nb_args; $i++) {
@@ -523,14 +539,14 @@ final class ArrayFunctionArgumentsAnalyzer
                         $args[$i]->value,
                         $statements_analyzer->node_data->getType($args[$i]->value) ?? Type::getMixed(),
                     );
-
-                    if ($i === 1 && $array_arg instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                        $evaluated_operands = ArrayAssignmentAnalyzer::getOperands($array_arg);
-                        $node_data->markEvaluated($evaluated_operands);
-                    }
                 }
             } finally {
                 $node_data->unmarkEvaluated($evaluated_operands);
+            }
+
+            // the arguments are checked with the array the call was given
+            if ($array_arg_type_before_call) {
+                $node_data->setType($array_arg, $array_arg_type_before_call);
             }
 
             return null;
@@ -794,6 +810,8 @@ final class ArrayFunctionArgumentsAnalyzer
                     : new TArray($array_type->type_params);
             }
         }
+        // the array of a loop's first pass is not known yet: what it becomes is not an array of unknown items
+        $unknown_array_type = $array_arg_type?->isNever() ? Type::getNever() : Type::getArray();
         $offset_arg = $args[1]->value;
 
         if (ExpressionAnalyzer::analyze(
@@ -816,7 +834,7 @@ final class ArrayFunctionArgumentsAnalyzer
         if (!isset($args[2])) {
             $spliced_type = $offset_arg_is_zero
                 ? Type::getEmptyArray()
-                : ($array_type ? new Union([$array_type]) : Type::getArray());
+                : ($array_type ? new Union([$array_type]) : $unknown_array_type);
 
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
@@ -873,7 +891,7 @@ final class ArrayFunctionArgumentsAnalyzer
         if (!isset($args[3])) {
             $spliced_type = $cover_whole_arr
                 ? Type::getEmptyArray()
-                : ($array_type ? new Union([$array_type]) : Type::getArray());
+                : ($array_type ? new Union([$array_type]) : $unknown_array_type);
 
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
@@ -994,7 +1012,7 @@ final class ArrayFunctionArgumentsAnalyzer
                 false,
             );
         } else {
-            $default_array_type = Type::getArray();
+            $default_array_type = $unknown_array_type;
             AssignmentAnalyzer::assignByRefParam(
                 $statements_analyzer,
                 $array_arg,
