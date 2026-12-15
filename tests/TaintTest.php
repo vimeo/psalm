@@ -44,6 +44,7 @@ use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function basename;
 use function explode;
@@ -80,7 +81,7 @@ final class TaintTest extends TestCase
         'InvalidReturnStatement', 'ArgumentTypeCoercion', 'UnresolvableInclude', 'UndefinedClass', 'RedundantCast',
         'MixedArrayAssignment', 'InvalidReturnStatement', 'InvalidArrayOffset', 'UndefinedFunction', 'ImplicitToStringCast',
         'InvalidArgument', 'UndefinedVariable', 'WeakHash', 'InsecureCookie',
-        'DeprecatedFunction', 'DeprecatedMethod', 'DeprecatedSyntax',
+        'DeprecatedFunction', 'DeprecatedMethod', 'DeprecatedSyntax', 'DynamicPropertyAssignment',
     ];
     public function testTheResultOfAValidationRemovesTheTaintsOfTheValueValidated(): void
     {
@@ -2158,6 +2159,91 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * Base64url holds no character of a path nor of the syntax of a URL, until its characters are replaced or decoded
+     */
+    public function testBase64UrlHoldsNoPathNorUrlSyntax(): void
+    {
+        $file = ['TaintedFile'];
+        $component = ['TaintedUrlComponent'];
+        $url = 'file_get_contents("https://a.com/" . ';
+        $cases = [
+            'unlink(encode($x));' => [],
+            'unlink(conf() . "/" . encode($x));' => [],
+            'unlink(keep(conf() . substr(encode($x), 0, 8)));' => [],
+            'unlink(rtrim(strtr(base64_encode($x), ["+" => "-", "/" => "_"]), "="));' => [],
+            'unlink(str_replace(["+", "/", "="], ["-", "_", ""], base64_encode($x)));' => [],
+            'unlink(strtr(rtrim(base64_encode($x), "="), "+/", "-_"));' => [],
+            'header("Location: https://a.com/" . encode($x));' => [],
+            $url . 'encode($x));' => [],
+            'echo encode($x);' => [],
+            // the characters of base64
+            'unlink(base64_encode($x));' => $file,
+            $url . 'base64_encode($x));' => $component,
+            $url . 'strtr(base64_encode($x), "+/", "-_"));' => $component,
+            // other characters than those of base64url
+            'unlink(rtrim(strtr(base64_encode($x), "+/", "./"), "="));' => $file,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "&_"), "="));' => $component,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "=_"), "="));' => $component,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "-."), "="));' => ['TaintedUrlPath'],
+            'echo rtrim(strtr(base64_encode($x), "+/", "<>"), "=");' => ['TaintedHtml', 'TaintedTextWithQuotes'],
+            'unlink(strtr(base64_encode($x), "+/", $y));' => $file,
+            'unlink(strtr(base64_encode($x), $y, "-_"));' => $file,
+            'unlink(rtrim(strtr(base64_encode($x) . $y, "+/", "-_"), "="));' => $file,
+            // replaced or decoded again
+            'unlink(strtr(encode($x), "-_", "+/"));' => $file,
+            'unlink(keep(conf() . strtr(keep(encode($x)), "-_", "+/")));' => $file,
+            'unlink(str_replace("_", "/", encode($x)));' => $file,
+            'unlink((string) preg_replace("~_~", "/", encode($x)));' => $file,
+            'unlink(encode($x) ^ "abc");' => $file,
+            $url . 'strtr(encode($x), "-_", "+/"));' => $component,
+            'unlink(decode(encode($x)));' => $file,
+            $url . 'decode(encode($x)));' => $component,
+            'echo decode(encode($x));' => ['TaintedHtml', 'TaintedTextWithQuotes'],
+            // what needs none of the characters base64url doesn't have
+            'shell_exec("ls " . encode($x));' => ['TaintedShell'],
+            '(new PDO("sqlite:"))->query("SELECT " . encode($x));' => ['TaintedSql'],
+            'fsockopen(encode($x), 80);' => ['TaintedSSRF'],
+            'include encode($x);' => ['TaintedInclude'],
+        ];
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            function encode(string $s): string { return rtrim(strtr(base64_encode($s), "+/", "-_"), "="); }
+            function decode(string $s): string { return (string) base64_decode(strtr($s, "-_", "+/")); }
+            /** @psalm-taint-specialize */
+            function keep(string $s): string { return $s; }
+            function conf(): string { return __DIR__ . (string) rand(0, 9); }
+            $x = (string) $_GET["x"];
+            $y = (string) $_GET["y"];';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, array_values(array_unique($issues)));
+    }
+
+    /**
      * The calls of an encoder a stub of the project declares impure share the node of its parameter, and a decoder it
      * declares can return what its other parameters are given.
      */
@@ -3025,6 +3111,151 @@ final class TaintTest extends TestCase
             [[4, 'TaintedHtml']],
             array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
         );
+    }
+
+    /**
+     * What a closure holds is only for the taint graph: the paths only closures flow into don't count towards the
+     * complexity of a method
+     */
+    public function testClosuresDontMakeAMethodComplex(): void
+    {
+        $this->trackUnusedVariables();
+
+        $config = $this->project_analyzer->getConfig();
+        $config->limit_method_complexity = true;
+        $config->max_graph_size = 0;
+        $config->max_avg_path_length = 0;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Handlers {
+                /** @return array<string, array<string, Closure(): string>> */
+                public static function get(): array {
+                    return [
+                        "a" => [
+                            "b" => fn(): string => "c",
+                            "d" => fn(): string => "e",
+                        ],
+                        "f" => [
+                            "g" => fn(): string => "h",
+                            "i" => fn(): string => "j",
+                        ],
+                    ];
+                }
+
+                /** @return Closure(): string */
+                private static function make(): Closure {
+                    return fn(): string => "k";
+                }
+
+                /** @return array<string, array<string, string>> */
+                public static function run(): array {
+                    return [
+                        "a" => [
+                            "b" => self::make()(),
+                            "d" => self::make()(),
+                        ],
+                        "f" => [
+                            "g" => self::make()(),
+                            "i" => self::make()(),
+                        ],
+                    ];
+                }
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertNotContains('ComplexMethod', array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * A flow that gets out of a specialized call through a property and reaches a closure another function creates
+     * leaves the call there, rather than going on in the call through what the flows outside of it take too: each
+     * issue is reported once, and still is if the call is the only way to it
+     *
+     * @param list<array{int, string, string|null}> $expected_issues
+     */
+    #[DataProvider('providerClosuresReachedInASpecializedCall')]
+    public function testClosuresReachedInASpecializedCall(
+        string $writes,
+        array $expected_issues,
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class Proxy {
+                public function __construct(private string $target) {}
+                public function get(): string { return $this->target; }
+            }
+
+            function tap(string $value): Proxy { return new Proxy($value); }
+
+            class Request {
+                private ?Closure $resolver = null;
+                public function setResolver(Closure $resolver): void { $this->resolver = $resolver; }
+                public function resolve(): string { $f = $this->resolver; return $f ? (string) $f() : ""; }
+            }
+
+            function handle(Request $request, Proxy $proxy): void {
+                $route = $proxy->get();
+                $request->setResolver(fn (): string => $route);
+            }
+
+            function show(Request $request): void { echo $request->resolve(); }
+
+            ' . $writes);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $source = $issue->taint_trace[0] ?? null;
+                $issues[] = [
+                    $issue->line_from,
+                    $issue->type,
+                    $source instanceof DataFlowNodeData ? $source->label : null,
+                ];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<array{int, string, string|null}>, bool}>
+     * @psalm-pure
+     */
+    public static function providerClosuresReachedInASpecializedCall(): iterable
+    {
+        $cases = [
+            'throughTheCallAndOutsideOfIt' => [
+                'new Proxy((string) $_COOKIE["c"]); tap((string) $_GET["a"]);',
+                [[20, 'TaintedHtml', '$_COOKIE'], [20, 'TaintedTextWithQuotes', '$_COOKIE']],
+            ],
+            'onlyThroughTheCall' => [
+                'tap((string) $_GET["a"]);',
+                [[20, 'TaintedHtml', '$_GET'], [20, 'TaintedTextWithQuotes', '$_GET']],
+            ],
+        ];
+
+        foreach ($cases as $name => [$writes, $expected_issues]) {
+            yield $name => [$writes, $expected_issues, false];
+            yield $name . 'TrackingUnusedVariables' => [$writes, $expected_issues, true];
+        }
     }
 
     public function testTaintFlowThroughNestedSpecializedCallsAndStaticProperty(): void
@@ -6450,6 +6681,16 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $data = (string) $_GET["data"];
                     file_get_contents("https://cdn.example.com/files/" . rawurlencode(base64_encode($data)));',
+            ],
+            'base64UrlInAPathAndAUrl' => [
+                'code' => '<?php
+                    function base64UrlEncode(string $data): string {
+                        return rtrim(strtr(base64_encode($data), "+/", "-_"), "=");
+                    }
+
+                    $token = base64UrlEncode((string) $_GET["data"]);
+                    unlink("/data/" . $token);
+                    file_get_contents("https://cdn.example.com/files/" . $token . "?token=" . $token);',
             ],
             'valueMatchingAPatternFormattedWithoutAPrecisionInThePathOfAUrl' => [
                 'code' => '<?php
@@ -11651,6 +11892,78 @@ final class TaintTest extends TestCase
                     show((string) $_GET["a"]);
                     show(new Link("https://example.com/"));',
             ],
+            'dontTaintAnImmutableObjectWithAnArrayReturnedByTheSameFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayOrAStringReturnedByTheSameMethod' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Finder {
+                        /** @return Link|array<string, string>|string|null */
+                        public function find(string $title): Link|array|string|null {
+                            if (rand(0, 1)) {
+                                return new Link("https://example.com/");
+                            }
+                            if (rand(0, 1)) {
+                                return $title;
+                            }
+                            return rand(0, 1) ? null : ["title" => $title];
+                        }
+                    }
+
+                    final class LinkFinder extends Finder {}
+
+                    function show(LinkFinder $finder): void {
+                        $found = $finder->find((string) $_GET["a"]);
+                        if ($found === null || is_array($found) || is_string($found)) {
+                            return;
+                        }
+                        echo $found->url;
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayReturnedBySpecializedCalls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /**
+                     * @return Link|array<string, string>
+                     * @psalm-taint-specialize
+                     */
+                    function find(string $title): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => $title];
+                    }
+
+                    if (($found = find((string) $_GET["a"])) instanceof Link) {
+                        echo $found->url;
+                    }',
+            ],
             'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameterOfAClosure' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-immutable */
@@ -14386,6 +14699,80 @@ final class TaintTest extends TestCase
                     $query = new Query("msk");
                     echo $query->getCityName() . $query->getUpperCityName();',
             ],
+            'closureCapturingInputIsNotATaintedCallable' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    $v = (string) $_GET["x"];
+                    run(fn (): string => $v);',
+            ],
+            'returnedClosuresOfDifferentCallsStayApart' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): string => $v;
+                    }
+
+                    make((string) $_GET["x"]);
+                    echo make("safe")();',
+            ],
+            'closuresReturnedByDifferentCallsOfATraitMethodStayApart' => [
+                'code' => '<?php
+                    trait Makes {
+                        private static function make(string $v): Closure {
+                            return fn (): string => $v;
+                        }
+                    }
+
+                    final class Maker {
+                        use Makes;
+
+                        public static function run(): void {
+                            self::make((string) $_GET["x"]);
+                            echo self::make("safe")();
+                        }
+                    }',
+            ],
+            'closuresReturnedByClosuresOfDifferentCallsStayApart' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): Closure => fn (): string => $v;
+                    }
+
+                    make((string) $_GET["x"]);
+                    $inner = make("safe")();
+                    if ($inner instanceof Closure) {
+                        echo $inner();
+                    }',
+            ],
+            'closureCreatedInAClosureBoundToAnotherClass' => [
+                'code' => '<?php
+                    final class Builder {
+                        /** @param-closure-this self $macro */
+                        public function macro(Closure $macro): void {
+                            $macro("");
+                        }
+                    }
+
+                    final class Scope {
+                        public static function extend(Builder $builder): void {
+                            $builder->macro(function (string $v): Closure {
+                                return fn (): string => $v;
+                            });
+                        }
+                    }',
+            ],
+            'returnedClosureNotReturningWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return function () use ($v): string {
+                            return strlen($v) > 3 ? "long" : "short";
+                        };
+                    }
+
+                    echo make((string) $_GET["x"])();',
+            ],
             'specializedCallsStayApartThroughAnImpureHelper' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
@@ -15789,6 +16176,15 @@ final class TaintTest extends TestCase
 
                     $printer = new Printer();
                     call_user_func_array([$printer, "show"], [(string) $_GET["x"]]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedVariableACallableMayLeaveAsItWasAfterCallUserFuncArrayPassesItByReference' => [
+                'code' => '<?php
+                    function show(callable $cb): void {
+                        $s = (string) $_GET["s"];
+                        call_user_func_array($cb, [&$s]);
+                        echo $s;
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedArgumentOfACallableArray' => [
@@ -17967,6 +18363,160 @@ final class TaintTest extends TestCase
 
                     show("https://example.com/", 1);
                     show(new Link((string) $_GET["a"]), 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArrayReturnedByAFunctionReturningAnObjectToo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    $found = find();
+                    if (!$found instanceof Link) {
+                        echo $found["title"] ?? "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputReturnedByAFunctionReturningArraysToo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link((string) $_GET["a"]);
+                        }
+                        return ["title" => "Home"];
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectReturnedAsTheVariableThatIsAnArrayElsewhere' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /**
+                     * @param Link|array<string, string> $found
+                     * @return Link|array<string, string>
+                     */
+                    function check(Link|array $found): Link|array {
+                        if (is_array($found)) {
+                            return $found;
+                        }
+                        return $found;
+                    }
+
+                    $found = check(new Link((string) $_GET["a"]));
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAReturnedArrayIsConvertedToBeforeItIsReturned' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    function convert(): object|string {
+                        return rand(0, 1) ? "" : (object) find();
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }
+
+                    $converted = convert();
+                    if ($converted instanceof stdClass) {
+                        echo (string) $converted->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAFunctionConvertsTheArrayItIsGivenTo' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param array<string, string> $values
+                     * @psalm-flow ($values) -> return
+                     */
+                    function convert(array $values): stdClass|string {
+                        return $values === [] ? "" : new stdClass();
+                    }
+
+                    $converted = convert(["title" => (string) $_GET["a"]]);
+                    if ($converted instanceof stdClass) {
+                        echo (string) $converted->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectACallConvertsTheArrayReturnedTo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function find(): mixed {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    function convert(mixed &$value): void {
+                        $value = (object) $value;
+                    }
+
+                    $found = find();
+                    convert($found);
+                    if (is_object($found)) {
+                        /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                        echo $found->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAGeneratorReturnedWithOtherValuesReturns' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return Generator<int, int, mixed, string>|string */
+                    function generate() {
+                        yield 1;
+                        return (string) $_GET["a"];
+                    }
+
+                    $generator = generate();
+                    if ($generator instanceof Generator) {
+                        foreach ($generator as $_) {
+                        }
+                        echo $generator->getReturn();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheParameterOfAClosureACallableParameterNarrowedToAClosureIsGiven' => [
@@ -22537,6 +23087,36 @@ final class TaintTest extends TestCase
 
                     function show(): void {
                         global $value;
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintGlobalVariableReadAfterAYieldWhileAnotherFunctionWritesIt' => [
+                'code' => '<?php
+                    function stash(): void {
+                        global $value;
+                        $value = (string) $_GET["a"];
+                    }
+
+                    /** @return Generator<int, int, mixed, void> */
+                    function gen(): Generator {
+                        global $value;
+                        $value = "safe";
+                        yield 1;
+                        echo (string) $value;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintGlobalVariableReadAfterACallThatWritesIt' => [
+                'code' => '<?php
+                    function stash(): void {
+                        global $value;
+                        $value = (string) $_GET["a"];
+                    }
+
+                    function show(): void {
+                        global $value;
+                        stash();
                         echo (string) $value;
                     }',
                 'error_message' => 'TaintedHtml',
@@ -35607,6 +36187,59 @@ final class TaintTest extends TestCase
                     $a->setX((string) $_GET["x"]);
                     echo $b->getX();',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'returnedClosureKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): string => $v;
+                    }
+
+                    $f = make((string) $_GET["x"]);
+                    echo $f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'returnedUseClosureKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return function () use ($v): string {
+                            return $v;
+                        };
+                    }
+
+                    echo make((string) $_GET["x"])();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureReturnedByAMethodKeepsThePropertyItReads' => [
+                'code' => '<?php
+                    final class Holder {
+                        public function __construct(private string $s) {}
+
+                        public function getter(): Closure {
+                            return fn (): string => $this->s;
+                        }
+                    }
+
+                    echo (new Holder((string) $_GET["x"]))->getter()();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureStoredInAStaticPropertyKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<Closure(): string> */
+                        public static array $handlers = [];
+                    }
+
+                    function register(): void {
+                        $v = (string) $_GET["x"];
+                        Registry::$handlers[] = fn (): string => $v;
+                    }
+
+                    function runAll(): void {
+                        foreach (Registry::$handlers as $handler) {
+                            echo $handler();
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'specializedInstanceCannotChangeAnotherObject' => [
                 'code' => '<?php
