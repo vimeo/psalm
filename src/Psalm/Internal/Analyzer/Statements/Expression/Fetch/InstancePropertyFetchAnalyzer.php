@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\InvalidPropertyFetch;
@@ -569,7 +570,7 @@ final class InstancePropertyFetchAnalyzer
     /**
      * The members of the type an array created by writing one of its offsets can be
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function getArrayParts(Union $type): ?Union
     {
@@ -580,7 +581,10 @@ final class InstancePropertyFetchAnalyzer
             if ($atomic instanceof TArray || $atomic instanceof TKeyedArray || $atomic instanceof TClassStringMap) {
                 $array_types[] = $atomic;
             } elseif ($atomic instanceof TIterable) {
-                $array_types[] = new TArray([$atomic->type_params[0], $atomic->type_params[1]]);
+                $array_types[] = new TArray([
+                    ArrayType::refineKeyType($atomic->type_params[0]),
+                    $atomic->type_params[1],
+                ]);
                 $changed = true;
             } else {
                 $changed = true;
