@@ -73,7 +73,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
-use function strtolower;
 use function substr;
 use function var_export;
 
@@ -856,7 +855,7 @@ final class SwitchCaseAnalyzer
 
         $is_switch_true = $case->cond !== null
             && $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($stmt->cond->name->getFirst()) === 'true';
+            && $stmt->cond->name->toLowerString() === 'true';
 
         $changed_var_ids = [];
 

@@ -1407,7 +1407,7 @@ final class ReferenceConstraintTest extends TestCase
                         $x = 2;
                     }',
             ],
-            'referenceToItemOfTypedArrayPropertyHasTheItemType' => [
+            'referenceToItemOfTypedArrayPropertyHasTheItemTypeOrNull' => [
                 'code' => '<?php
                     final class A {
                         /** @var array<string, list<int>> */
@@ -1418,7 +1418,7 @@ final class ReferenceConstraintTest extends TestCase
                     $key = str_repeat("a", rand(1, 2));
                     $x = &$a->map[$key];',
                 'assertions' => [
-                    '$x===' => 'list<int>',
+                    '$x===' => 'list<int>|null',
                 ],
                 'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
             ],

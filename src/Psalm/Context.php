@@ -8,6 +8,7 @@ use Closure;
 use InvalidArgumentException;
 use PhpParser;
 use Psalm\Internal\Analyzer\ConstructorExits;
+use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
@@ -2097,6 +2098,40 @@ final class Context
         }
 
         return false;
+    }
+
+    /**
+     * The properties and offsets known here that $branch_context, a way to the code after this one, forgot since the
+     * stamps $parent_remove_vars were taken: it assigned their object or array. A property it only narrowed the object
+     * of, which the narrowing dropped, is not forgotten.
+     *
+     * @param array<string, int> $parent_remove_vars the stamps before the branch
+     * @return list<string>
+     * @psalm-mutation-free
+     */
+    public function getItemsForgottenIn(Context $branch_context, array $parent_remove_vars): array
+    {
+        if ($branch_context->parent_remove_vars === $parent_remove_vars) {
+            return [];
+        }
+
+        $forgotten = [];
+
+        foreach ($this->vars_in_scope as $var_id => $_) {
+            if (!isset($branch_context->vars_in_scope[$var_id])
+                && (str_contains($var_id, '->') || str_contains($var_id, '['))
+                && IfElseAnalyzer::isForgottenSince(
+                    $branch_context->parent_remove_vars,
+                    $parent_remove_vars,
+                    $var_id,
+                    isset($branch_context->vars_possibly_in_scope[$var_id]),
+                )
+            ) {
+                $forgotten[] = $var_id;
+            }
+        }
+
+        return $forgotten;
     }
 
     /**
