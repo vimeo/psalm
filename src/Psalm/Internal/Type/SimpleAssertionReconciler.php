@@ -2086,7 +2086,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
 
-        if ($existing_var_type->hasMixed() || self::hasIntersectedTemplate($existing_var_type)) {
+        if ($existing_var_type->hasMixed() || self::hasNestedTemplate($existing_var_type)) {
             return new Union([
                 Type::getArrayAtomic(),
                 new TNamedObject('Countable'),
@@ -2099,20 +2099,23 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof TTemplateParam) {
                 $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
-                $bound = self::reconcileCountable(
-                    $assertion,
-                    $codebase,
-                    $type->as,
-                    null,
-                    $negated,
-                    null,
-                    $suppressed_issues,
-                    $bound_failed_reconciliation,
-                    $is_equality,
+                $narrowed = self::withNarrowedBound(
+                    $type,
+                    self::reconcileCountable(
+                        $assertion,
+                        $codebase,
+                        $type->as,
+                        null,
+                        $negated,
+                        null,
+                        $suppressed_issues,
+                        $bound_failed_reconciliation,
+                        $is_equality,
+                    ),
                 );
 
-                if (!$bound->isNever()) {
-                    $iterable_types[] = $type->replaceAs($bound);
+                if ($narrowed) {
+                    $iterable_types[] = $narrowed;
                 }
 
                 $redundant = false;
@@ -2192,7 +2195,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
-        if ($existing_var_type->hasMixed() || self::hasIntersectedTemplate($existing_var_type)) {
+        if ($existing_var_type->hasMixed() || self::hasNestedTemplate($existing_var_type)) {
             return new Union([$assertion_type]);
         }
 
@@ -2202,21 +2205,24 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof TTemplateParam) {
                 $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
-                $bound = self::reconcileIterable(
-                    $assertion,
-                    $assertion_type,
-                    $codebase,
-                    $type->as,
-                    null,
-                    $negated,
-                    null,
-                    $suppressed_issues,
-                    $bound_failed_reconciliation,
-                    $is_equality,
+                $narrowed = self::withNarrowedBound(
+                    $type,
+                    self::reconcileIterable(
+                        $assertion,
+                        $assertion_type,
+                        $codebase,
+                        $type->as,
+                        null,
+                        $negated,
+                        null,
+                        $suppressed_issues,
+                        $bound_failed_reconciliation,
+                        $is_equality,
+                    ),
                 );
 
-                if (!$bound->isNever()) {
-                    $iterable_types[] = $type->replaceAs($bound);
+                if ($narrowed) {
+                    $iterable_types[] = $narrowed;
                 }
 
                 $redundant = false;
@@ -2458,7 +2464,7 @@ final class SimpleAssertionReconciler extends Reconciler
 
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
-        if ($existing_var_type->hasMixed() || self::hasIntersectedTemplate($existing_var_type)) {
+        if ($existing_var_type->hasMixed() || self::hasNestedTemplate($existing_var_type)) {
             return new Union([new TNamedObject('Traversable')]);
         }
 
@@ -2468,20 +2474,23 @@ final class SimpleAssertionReconciler extends Reconciler
         foreach ($existing_var_atomic_types as $type) {
             if ($type instanceof TTemplateParam) {
                 $bound_failed_reconciliation = Reconciler::RECONCILIATION_OK;
-                $bound = self::reconcileTraversable(
-                    $assertion,
-                    $codebase,
-                    $type->as,
-                    null,
-                    $negated,
-                    null,
-                    $suppressed_issues,
-                    $bound_failed_reconciliation,
-                    $is_equality,
+                $narrowed = self::withNarrowedBound(
+                    $type,
+                    self::reconcileTraversable(
+                        $assertion,
+                        $codebase,
+                        $type->as,
+                        null,
+                        $negated,
+                        null,
+                        $suppressed_issues,
+                        $bound_failed_reconciliation,
+                        $is_equality,
+                    ),
                 );
 
-                if (!$bound->isNever()) {
-                    $traversable_types[] = $type->replaceAs($bound);
+                if ($narrowed) {
+                    $traversable_types[] = $narrowed;
                 }
 
                 $redundant = false;
@@ -3973,6 +3982,16 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
+     * The template with its bound replaced by the narrowed one, or null where nothing of the bound is left
+     *
+     * @psalm-pure
+     */
+    private static function withNarrowedBound(TTemplateParam $template, Union $narrowed_bound): ?TTemplateParam
+    {
+        return $narrowed_bound->isNever() ? null : $template->replaceAs($narrowed_bound);
+    }
+
+    /**
      * A list check of a union with templates narrows the bound of each of them, or null without a template
      *
      * @param string[] $suppressed_issues
@@ -3991,7 +4010,7 @@ final class SimpleAssertionReconciler extends Reconciler
     ): ?Union {
         if (!$existing_var_type->hasTemplate()
             || $existing_var_type->hasMixed()
-            || self::hasIntersectedTemplate($existing_var_type)
+            || self::hasNestedTemplate($existing_var_type)
         ) {
             return null;
         }
@@ -4050,11 +4069,12 @@ final class SimpleAssertionReconciler extends Reconciler
     }
 
     /**
-     * Whether a template is part of an intersection: such a member isn't narrowed through its bound
+     * Whether a template is nested in a part that is not a template (an intersection member, `array<int, V>`): such a
+     * part isn't narrowed through its bound
      *
      * @psalm-pure
      */
-    private static function hasIntersectedTemplate(Union $type): bool
+    private static function hasNestedTemplate(Union $type): bool
     {
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TTemplateParam && (new Union([$atomic_type]))->hasTemplate()) {

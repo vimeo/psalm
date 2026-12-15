@@ -129,6 +129,40 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'negatedChecksOfATemplateLeaveTheOtherBranchNarrowedThroughItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     */
+                    function countable($a): int {
+                        if (!is_countable($a)) {
+                            return 0;
+                        }
+
+                        return count($a);
+                    }
+
+                    /**
+                     * @template T of list<int>|int
+                     * @param T $a
+                     * @return list<int>
+                     */
+                    function aList($a): array {
+                        if (is_int($a)) {
+                            return [$a];
+                        }
+
+                        if (!array_is_list($a)) {
+                            return [];
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'listIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate' => [
                 'code' => '<?php
                     /**
