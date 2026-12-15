@@ -116,6 +116,30 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'conditionalOnAGenericArrayKeepsBothBranchesForAShapeWithAFallbackOnly' => [
+                'code' => '<?php
+                    /**
+                     * @param array<array-key, mixed> $array
+                     * @return ($array is array<int, int> ? 1 : 2)
+                     */
+                    function pick(array $array): int {
+                        return 1;
+                    }
+
+                    /**
+                     * @param list{int|string} $shape
+                     * @param non-empty-list<int|string> $list
+                     */
+                    function check(array $shape, array $list): void {
+                        $fromShape = pick($shape);
+                        /** @psalm-check-type-exact $fromShape = 1|2 */;
+                        $fromList = pick($list);
+                        /** @psalm-check-type-exact $fromList = 2 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'conditionalOnASealedShapeThatSharesOnlyTheEmptyArrayTakesTheElseBranch' => [
                 'code' => '<?php
                     /**
