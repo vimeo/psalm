@@ -20,7 +20,6 @@ use function chdir;
 use function explode;
 use function fwrite;
 use function gc_disable;
-use function is_array;
 use function is_numeric;
 use function is_string;
 use function setlocale;
@@ -112,10 +111,7 @@ final class LanguageServer
             'root' => 'r',
         ]);
 
-        if (isset($options['c']) && is_array($options['c'])) {
-            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
-            exit(1);
-        }
+        CliUtils::rejectSeveralConfigs($options);
 
         if (array_key_exists('h', $options)) {
             echo <<<HELP
@@ -411,7 +407,6 @@ final class LanguageServer
                 );
                 exit(1);
             }
-            /** @psalm-suppress PossiblyUndefinedArrayOffset we just checked that we have the separator*/
             [$server_dir, $client_dir] = explode(':', $map_folder, 2);
             if (!strlen($server_dir) || !strlen($client_dir)) {
                 fwrite(
