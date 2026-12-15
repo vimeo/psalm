@@ -27,6 +27,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnal
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -55,6 +56,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -3730,6 +3732,9 @@ final class AssignmentAnalyzer
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
 
+        // a template is destructured as what bounds it
+        $assign_value_type = SimpleAssertionReconciler::withTemplatesAsTheirBounds($assign_value_type);
+
         // an iterable is destructured as the array and the Traversable it may be, a callable as the string, the array
         // and the object
         if ($assign_value_type->hasIterable() || $assign_value_type->getCallableTypes()) {
@@ -4573,8 +4578,19 @@ final class AssignmentAnalyzer
                 $codebase->getInputTaints(),
             );
 
-            // the start of a string assigned, for the keys of the keyed stores it is used as
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+            // what a call returned, once narrowed to an object, isn't what it returns that is none
+            if ($taint_flow_graph
+                && $assign_value instanceof PhpParser\Node\Expr\CallLike
+                && ArgumentAnalyzer::mayBeObjectOrOther($context->vars_in_scope[$var_id])
+            ) {
+                foreach ($context->vars_in_scope[$var_id]->parent_nodes as $var_node) {
+                    $taint_flow_graph->addObjectParameter($var_node);
+                }
+            }
+
+            // the start of a string assigned, for the keys of the keyed stores it is used as
             if ($assign_value && $taint_flow_graph) {
                 $assigned_type = $statements_analyzer->node_data->getType($assign_value);
                 foreach ($context->vars_in_scope[$var_id]->parent_nodes as $var_node) {

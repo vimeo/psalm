@@ -10850,6 +10850,52 @@ final class PropertyTypeTest extends TestCase
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
             ],
+            'possiblyBadStaticFetchOnAnObjectOrFalse' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(A|false $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot fetch property on possible non-object $m of type false',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'possiblyBadStaticFetchOnMixedOrAnInt' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Cannot fetch property on possible non-object $m of type 5',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'possiblyNullStaticFetchOnAnObjectOrNull' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(?A $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type null',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'badStaticFetchOnFalseIsStillInvalid' => [
+                'code' => '<?php
+                    function f(false $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Cannot fetch property on non-object $m of type false',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'possiblyBadFetchOnObjectShapeUnionUnnamedProperty' => [
                 'code' => '<?php
                     /** @param array<array-key, mixed>|false|object{response: string} $cur */
