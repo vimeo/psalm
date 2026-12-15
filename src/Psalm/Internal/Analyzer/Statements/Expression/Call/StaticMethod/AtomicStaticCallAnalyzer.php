@@ -404,15 +404,7 @@ final class AtomicStaticCallAnalyzer
             && isset($class_storage->declaring_method_ids['__callstatic'])
             && $stmt->getAttribute(ClassAnalyzer::FAKE_CONSTRUCTOR_CALL_ATTRIBUTE) !== true;
 
-        // the class a `class-string<Host<int>>` names, with its template params; a `class-string<T>` holds only the
-        // first class of the bound of `T` (`T of A<int>|B`), and the method of an intersection can be found on another
-        // of its classes
-        $receiver = $lhs_type_part instanceof TClassString
-            && !$lhs_type_part instanceof TTemplateParamClass
-            && $lhs_type_part->as_type !== null
-            && strtolower($lhs_type_part->as_type->value) === strtolower($fq_class_name)
-                ? $lhs_type_part->as_type->setIntersectionTypes([])
-                : $lhs_type_part;
+        $receiver = self::getReceiver($lhs_type_part, $fq_class_name, $statements_analyzer->getTemplateTypeMap());
         $type_params = $receiver instanceof TGenericObject
             && strtolower($receiver->value) === strtolower($fq_class_name)
                 ? $receiver->type_params
@@ -724,7 +716,7 @@ final class AtomicStaticCallAnalyzer
                 MethodAnalyzer::checkStatic(
                     $method_id,
                     ($stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'self')
+                        && in_array(strtolower($stmt->class->getFirst()), ['self', 'static'], true))
                     || $context->self === $fq_class_name,
                     !$statements_analyzer->isStatic(),
                     $codebase,
@@ -777,6 +769,19 @@ final class AtomicStaticCallAnalyzer
                             $stmt,
                             $method_id,
                             $context,
+                            $found_method_and_class_storage
+                                ? static fn(): array|false => self::analyzePseudoMethodArgs(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $method_id,
+                                    $args,
+                                    $found_method_and_class_storage[1],
+                                    $class_storage,
+                                    $lhs_type_part,
+                                    $found_method_and_class_storage[0],
+                                    $context,
+                                )
+                                : null,
                         );
 
                         // what __callStatic() does
@@ -1018,6 +1023,7 @@ final class AtomicStaticCallAnalyzer
             $context,
             $class_storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
@@ -1138,23 +1144,23 @@ final class AtomicStaticCallAnalyzer
     }
 
     /**
+     * The arguments of a call of a `@method static`, matched against the overload the call selects, with the template
+     * params of the class it's called on
+     *
      * @param  list<PhpParser\Node\Arg> $args
-     * @param CapabilitySet|null $magic_method_capabilities
-     * @return false|null
+     * @return array{MethodStorage, TemplateResult}|false
      */
-    private static function checkPseudoMethod(
+    private static function analyzePseudoMethodArgs(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticCall $stmt,
         MethodIdentifier $method_id,
-        string $static_fq_class_name,
         array $args,
         ClassLikeStorage $class_storage,
         ClassLikeStorage $static_class_storage,
         Atomic $lhs_type_part,
         MethodStorage $pseudo_method_storage,
         Context $context,
-        ?int $magic_method_capabilities,
-    ): ?bool {
+    ): array|false {
         $codebase = $statements_analyzer->getCodebase();
 
         $pseudo_method_storage = MissingMethodCallHandler::selectOverload(
@@ -1241,6 +1247,47 @@ final class AtomicStaticCallAnalyzer
             $lhs_type_part,
             $found_generic_params,
         );
+
+        return [$pseudo_method_storage, $template_result];
+    }
+
+    /**
+     * @param  list<PhpParser\Node\Arg> $args
+     * @param CapabilitySet|null $magic_method_capabilities
+     * @return false|null
+     */
+    private static function checkPseudoMethod(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        MethodIdentifier $method_id,
+        string $static_fq_class_name,
+        array $args,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $static_class_storage,
+        Atomic $lhs_type_part,
+        MethodStorage $pseudo_method_storage,
+        Context $context,
+        ?int $magic_method_capabilities,
+    ): ?bool {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $analyzed = self::analyzePseudoMethodArgs(
+            $statements_analyzer,
+            $stmt,
+            $method_id,
+            $args,
+            $class_storage,
+            $static_class_storage,
+            $lhs_type_part,
+            $pseudo_method_storage,
+            $context,
+        );
+
+        if ($analyzed === false) {
+            return false;
+        }
+
+        [$pseudo_method_storage, $template_result] = $analyzed;
 
         // what `__callStatic` does (if it implements the pseudo-method), and what the purity
         // templates of the pseudo-method (`@method static int run(Closure[_](): int $f)`) are bound to
@@ -1440,7 +1487,6 @@ final class AtomicStaticCallAnalyzer
         );
 
         $found_generic_params = ExistingAtomicStaticCallAnalyzer::collectClassTemplateParams(
-            $statements_analyzer,
             $codebase,
             $stmt,
             $context,
@@ -1521,6 +1567,46 @@ final class AtomicStaticCallAnalyzer
         }
 
         return null;
+    }
+
+    /**
+     * The class a static call is made on, with its template params: the one a `class-string<Host<int>>` names, or the
+     * class of an object (`get_class($host)`) or of a template (`T of Host<int>`) bound to it. A template with several
+     * classes in its bound (`T of A<int>|B`) is not typed by the first one, and the method of an intersection can be
+     * found on another of its classes.
+     *
+     * @param array<string, array<string, Union>>|null $template_type_map
+     * @psalm-pure
+     */
+    private static function getReceiver(
+        Atomic $lhs_type_part,
+        string $fq_class_name,
+        ?array $template_type_map,
+    ): Atomic {
+        // a `class-string<T>` only holds the first class of the bound of `T`
+        $template_bound = $lhs_type_part instanceof TTemplateParamClass
+            ? $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null
+            : null;
+
+        $bound = match (true) {
+            $lhs_type_part instanceof TTemplateParamClass
+                => $template_bound !== null && $template_bound->isSingleAtomic()
+                    ? $template_bound->getAtomicTypes()
+                    : [],
+            $lhs_type_part instanceof TClassString => $lhs_type_part->as_type !== null ? [$lhs_type_part->as_type] : [],
+            $lhs_type_part instanceof TDependentGetClass => $lhs_type_part->as_type->getAtomicTypes(),
+            $lhs_type_part instanceof TTemplateParam && $lhs_type_part->as->isSingleAtomic()
+                => $lhs_type_part->as->getAtomicTypes(),
+            default => [],
+        };
+
+        foreach ($bound as $atomic) {
+            if ($atomic instanceof TNamedObject && strtolower($atomic->value) === strtolower($fq_class_name)) {
+                return $atomic->setIntersectionTypes([]);
+            }
+        }
+
+        return $lhs_type_part;
     }
 
     /**
