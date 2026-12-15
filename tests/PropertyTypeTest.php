@@ -122,6 +122,76 @@ final class PropertyTypeTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testFirstClassCallableOfAStaticMethodKeepsPropertyRefinements(): void
+    {
+        Config::getInstance()->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Job {
+                    private ?string $value = null;
+
+                    public function set(string $value): void {
+                        $this->value = $value;
+                    }
+
+                    public static function notify(): void {
+                        echo "done";
+                    }
+
+                    public function load(): string {
+                        if ($this->value === null) {
+                            throw new Exception();
+                        }
+
+                        $callback = self::notify(...);
+                        echo get_class($callback);
+
+                        return $this->value;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testStaticCallStillForgetsPropertyRefinements(): void
+    {
+        $this->expectExceptionMessage('NullableReturnStatement');
+        $this->expectException(CodeException::class);
+        Config::getInstance()->remember_property_assignments_after_call = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                final class Job {
+                    private ?string $value = null;
+
+                    public function set(string $value): void {
+                        $this->value = $value;
+                    }
+
+                    public static function notify(): void {
+                        echo "done";
+                    }
+
+                    public function load(): string {
+                        if ($this->value === null) {
+                            throw new Exception();
+                        }
+
+                        self::notify();
+
+                        return $this->value;
+                    }
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testForgetPropertyAssignmentsPassesNormally(): void
     {
         $this->addFile(
@@ -1228,6 +1298,40 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testReportsAVariablePropertyAssignmentOfATraitOnce(): void
+    {
+        Config::getInstance()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                trait Sets {
+                    public function set(string $name): void {
+                        $this->$name = 5;
+                    }
+                }
+                final class A {
+                    use Sets;
+                    public int $a = 0;
+                }
+                final class B {
+                    use Sets;
+                    public int $b = 0;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            ['DynamicPropertyAssignment:4'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @return iterable<string, array{string}>
      * @psalm-pure
@@ -1334,6 +1438,18 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
+            ],
+            'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
+                'code' => '<?php
+                    function f(DateInterval $i, DOMDocument $d, DOMNode $n, DOMElement $e, stdClass $s): void {
+                        $i->d = 3;
+                        $i->f = 0.5;
+                        $i->invert = 1;
+                        $d->formatOutput = true;
+                        $n->nodeValue = "x";
+                        $e->nodeValue = "y";
+                        $s->anything = 1;
+                    }',
             ],
             'initializationCheckInUnserialize' => [
                 'code' => '<?php
@@ -2050,7 +2166,119 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAnUninitializedIterablePropertyCreatesAnArrayWithArrayKeys' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        public iterable $values;
+
+                        public function __construct()
+                        {
+                            $this->values["a"] = 1;
+                            /** @psalm-check-type-exact $values = array{a: 1, ...<array-key, mixed>} */
+                            $values = $this->values;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfAUnionWithFalse' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWritesInitializeAnUninitializedPropertyOfAUnionWithInt' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                            $this->values["other"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'appendAndNestedOffsetWriteInitializeAnUninitializedNullableArrayProperty' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var list<string>|null */
+                        public ?array $items;
+
+                        /** @var array<string, array<string, string>>|false */
+                        public array|false $nested;
+
+                        public function __construct(string $x)
+                        {
+                            $this->items[] = $x;
+                            $this->nested["a"]["b"] = $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfATrait' => [
+                'code' => '<?php
+                    trait HasValues
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+                    }
+
+                    final class Bag
+                    {
+                        use HasValues;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInATryInitializesAnUninitializedPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+
+                        public function __construct(string $name)
+                        {
+                            try {
+                                $this->values["name"] = $name;
+                            } catch (Exception $e) {
+                                $this->values = false;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
@@ -2408,6 +2636,16 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyExistsGuardsTheReadOfAnUndeclaredPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->zz);
+                        }
+                    }',
+            ],
             'propertyExistsGuardsTheAssignmentAfterATryWhoseCatchLeaves' => [
                 'code' => '<?php
                     final class B {
@@ -2552,6 +2790,45 @@ final class PropertyTypeTest extends TestCase
                      */
                     function f(object $o) {
                         return property_exists($o, "zz") ? $o->zz : null;
+                    }',
+            ],
+            'propertyExistsGuardsTheReadOnceTheObjectIsPassedToABuiltinThatWritesNoProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public function __toString(): string {
+                            return "a";
+                        }
+                    }
+
+                    function f(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ForbiddenCode */
+                            var_dump($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
+                    }
+
+                    function g(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            /** @psalm-suppress ImplicitToStringCast */
+                            $path = realpath($b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $path, $b->zz;
+                        }
+                    }
+
+                    /** @psalm-pure */
+                    function nothing(B $_b): int {
+                        return 1;
+                    }
+
+                    function h(B $b): void {
+                        if (property_exists($b, "zz")) {
+                            forward_static_call("nothing", $b);
+                            /** @psalm-suppress MixedArgument */
+                            echo $b->zz;
+                        }
                     }',
             ],
             'propertyExistsGuardsTheAssignmentsOfAnUndeclaredPropertyInAClassWithAMagicSetter' => [
@@ -2778,7 +3055,7 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
+                'ignored_issues' => ['DynamicPropertyAssignment'],
                 'php_version' => '8.0',
             ],
             'finalClassInitialisesThePropertyThroughAnAliasedTraitMethod' => [
@@ -3605,6 +3882,522 @@ final class PropertyTypeTest extends TestCase
                             }
 
                             return false;
+                        }
+                    }',
+            ],
+            'propertyPassedByReferenceToABuiltinByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function pop(): void {
+                            array_pop($this->q);
+                        }
+
+                        public function viaIsset(): void {
+                            if (isset($this->q[0])) {
+                                $this->pop();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+
+                        public function viaCompare(): void {
+                            if ($this->q !== []) {
+                                $this->pop();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyPassedByReferenceToANamedParameterOfABuiltinIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var array<array-key, string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            preg_match(subject: "a", pattern: "/b/", matches: $this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyPassedByReferenceToAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function change(): void {
+                            self::clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyPassedByReferenceToAFunctionThroughAnotherMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    /** @param list<string> ...$items */
+                    function clear(int $count, array &...$items): void {
+                        $items[$count] = [];
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            $this->inner();
+                        }
+
+                        private function inner(): void {
+                            clear(0, $this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyWrittenThroughAReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            $items = &$this->q;
+                            $items = [];
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyAMethodBindsToAPropertyOfAnotherObjectKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Entity {
+                        private ?string $label = null;
+
+                        private function share(): self {
+                            $translation = clone $this;
+                            $translation->label = &$this->label;
+
+                            return $translation;
+                        }
+
+                        public function run(): string {
+                            if ($this->label === null) {
+                                return "";
+                            }
+
+                            $this->share();
+
+                            return $this->label;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnsupportedPropertyReferenceUsage'],
+            ],
+            'propertyWrittenThroughAReferenceInAnArrayByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            $holder = [&$this->q];
+                            $holder[0] = [];
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'itemOfAPropertyPassedByReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var array{a: list<string>} */
+                        private array $q = ["a" => []];
+
+                        private function pop(): void {
+                            array_pop($this->q["a"]);
+                        }
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function clearItem(): void {
+                            self::clear($this->q["a"]);
+                        }
+
+                        public function run(): void {
+                            if ($this->q["a"] !== []) {
+                                $this->pop();
+                                if (!$this->q["a"]) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if ($this->q["a"] !== []) {
+                                $this->clearItem();
+                                if (!$this->q["a"]) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'propertyIteratedByReferenceByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Numbers {
+                        /** @var array{a: int} */
+                        private array $q = ["a" => 0];
+
+                        private function increment(): void {
+                            foreach ($this->q as &$number) {
+                                $number++;
+                            }
+                        }
+
+                        public function run(): void {
+                            $this->q = ["a" => 0];
+                            $this->increment();
+                            if ($this->q["a"] === 1) {
+                                echo "incremented";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfAnArgumentPassedByReferenceByAFunctionIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    function pop(Queue $queue): void {
+                        array_pop($queue->q);
+                    }
+
+                    function clear(Queue $queue): void {
+                        $queue->clear($queue->q);
+                    }
+
+                    function run(Queue $queue): void {
+                        if ($queue->q !== []) {
+                            pop($queue);
+                            if (!$queue->q) {
+                                echo "empty";
+                            }
+                        }
+
+                        if ($queue->q !== []) {
+                            clear($queue);
+                            if (!$queue->q) {
+                                echo "empty";
+                            }
+                        }
+                    }',
+            ],
+            'propertyOfAnObjectHeldByAnObjectMadeFromAnArrayPassedByReferenceIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    function clear(array &$items): void {
+                        $items = [];
+                    }
+
+                    function clearList(stdClass $x): void {
+                        clear($x->o->list);
+                    }
+
+                    $x = (object) ["o" => (object) ["list" => ["a"]]];
+                    clearList($x);
+                    if ($x->o->list === []) {
+                        echo "empty";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch', 'MixedArgument', 'MixedAssignment', 'MixedPropertyAssignment'],
+            ],
+            'propertyOfACapturedVariablePassedByReferenceByAClosureIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    function run(Queue $queue): void {
+                        $clear = function () use ($queue): void {
+                            $queue->clear($queue->q);
+                        };
+
+                        if ($queue->q !== []) {
+                            $clear();
+                            if (!$queue->q) {
+                                echo "empty";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyPassedByReferenceToABuiltinByAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private static array $q = [];
+
+                        private static function pop(): void {
+                            array_pop(self::$q);
+                        }
+
+                        public static function run(): void {
+                            if (self::$q !== []) {
+                                self::pop();
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'nullablePropertyPassedToAByReferenceArrayParameterByAMethodStaysNotNullAfterTheCall' => [
+                'code' => '<?php
+                    final class Numbers {
+                        /** @var list<int>|null */
+                        private ?array $list = null;
+
+                        private function sortBuiltin(): void {
+                            if ($this->list !== null) {
+                                sort($this->list);
+                            }
+                        }
+
+                        /** @param list<int> $list */
+                        private static function reverse(array &$list): void {
+                            $list = array_reverse($list);
+                        }
+
+                        private function reverseList(): void {
+                            if ($this->list !== null) {
+                                self::reverse($this->list);
+                            }
+                        }
+
+                        /** @return list<int> */
+                        public function sorted(): array {
+                            if ($this->list === null) {
+                                $this->list = [2, 1];
+                            }
+                            $this->sortBuiltin();
+
+                            return $this->list;
+                        }
+
+                        /** @return list<int> */
+                        public function reversed(): array {
+                            if ($this->list === null) {
+                                $this->list = [2, 1];
+                            }
+                            $this->reverseList();
+
+                            return $this->list;
+                        }
+                    }',
+            ],
+            'propertyOfAHeldObjectPassedByReferenceByAMethodAssigningAnotherOneIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Data {
+                        public int $a = 0;
+
+                        /** @var list<string> */
+                        public array $list = [];
+                    }
+
+                    final class Holder {
+                        private Data $data;
+
+                        public function __construct() {
+                            $this->data = new Data();
+                        }
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function change(): void {
+                            $this->data->a = 1;
+                            self::clear($this->data->list);
+                        }
+
+                        public function run(): void {
+                            if ($this->data->list !== []) {
+                                $this->change();
+                                if (!$this->data->list) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'otherPropertyOfAHeldObjectIsKeptAfterACallThatPassesOneByReference' => [
+                'code' => '<?php
+                    final class Data {
+                        public ?int $n = null;
+
+                        /** @var list<string> */
+                        public array $list = [];
+                    }
+
+                    final class Holder {
+                        private Data $data;
+
+                        public function __construct() {
+                            $this->data = new Data();
+                        }
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private function change(): void {
+                            self::clear($this->data->list);
+                        }
+
+                        public function run(): int {
+                            if ($this->data->n !== null) {
+                                $this->change();
+
+                                return $this->data->n;
+                            }
+
+                            return 0;
+                        }
+                    }',
+            ],
+            'propertyWhoseItemsAMethodDestructuresByReferenceIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Letters {
+                        /** @var array{string} */
+                        private array $q = ["a"];
+
+                        /** @var list<array{string}> */
+                        private array $rows = [["a"]];
+
+                        private function change(): void {
+                            [&$letter] = $this->q;
+                            $letter = "b";
+                        }
+
+                        private function changeRows(): void {
+                            foreach ($this->rows as [&$letter]) {
+                                $letter = "b";
+                            }
+                        }
+
+                        public function run(): void {
+                            $this->q = ["a"];
+                            $this->change();
+                            if ($this->q[0] === "b") {
+                                echo "changed";
+                            }
+
+                            $this->rows = [["a"]];
+                            $this->changeRows();
+                            if ($this->rows === [["b"]]) {
+                                echo "changed";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyPassedByReferenceToAMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private static array $q = [];
+
+                        /** @param list<string> $items */
+                        private static function clear(array &$items): void {
+                            $items = [];
+                        }
+
+                        private static function change(): void {
+                            self::clear(self::$q);
+                        }
+
+                        private function changeFromAnInstance(): void {
+                            self::clear(static::$q);
+                        }
+
+                        public function run(): void {
+                            if (self::$q !== []) {
+                                self::change();
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+
+                            if (self::$q !== []) {
+                                $this->changeFromAnInstance();
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
                         }
                     }',
             ],
@@ -4695,6 +5488,50 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [
                     '$b===' => '5',
                 ],
+            ],
+            'variablePropertyAssignmentOnAnObjectThatTakesAnyName' => [
+                'code' => '<?php
+                    final class Magic
+                    {
+                        public int $p = 0;
+
+                        public function __set(string $_name, mixed $_value): void {}
+                    }
+
+                    #[AllowDynamicProperties]
+                    class Allowed {}
+                    final class AllowedChild extends Allowed {}
+
+                    function f(string $name, stdClass $std, Magic $magic, AllowedChild $allowed): void
+                    {
+                        $std->$name = 5;
+                        $magic->$name = 5;
+                        $allowed->$name = 5;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'variablePropertyAssignmentUnderMoreLiteralNamesThanAreChecked' => [
+                'code' => '<?php
+                    final class A
+                    {
+                        public int $a = 0;
+                        public int $b = 0;
+                        public int $c = 0;
+                        public int $d = 0;
+                        public int $e = 0;
+                        public int $f = 0;
+                        public int $g = 0;
+                        public int $h = 0;
+                        public int $i = 0;
+                    }
+
+                    /** @param "a"|"b"|"c"|"d"|"e"|"f"|"g"|"h"|"i" $name */
+                    function f(A $a, string $name): void
+                    {
+                        $a->$name = 5;
+                    }',
             ],
             'variablePropertyAssignmentOnArrayElementOrMethodCall' => [
                 'code' => '<?php
@@ -8245,6 +9082,41 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantPropertyInitializationCheck',
             ],
+            'daysOfDateIntervalAreNotWritable' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->days = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - DateInterval::$days is marked readonly',
+            ],
+            'undefinedPropertyIsNotWritableOnDateInterval' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DateInterval::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMDocument' => [
+                'code' => '<?php
+                    function f(DOMDocument $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMDocument::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMNode' => [
+                'code' => '<?php
+                    function f(DOMNode $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMNode::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMElement' => [
+                'code' => '<?php
+                    function f(DOMElement $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMElement::$undefinedProperty is not defined',
+            ],
             'initializationCheckInAMethodNamedUnserializeOfAClassThatIsNotSerializable' => [
                 'code' => '<?php
                     final class Cache {
@@ -8665,6 +9537,78 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAPropertyOfAUnionAssignedItsOtherTypeInABranch' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name, bool $count)
+                        {
+                            if ($count) {
+                                $this->values = 0;
+                            }
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAPropertyOfAUnionAssignedItsOtherType' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values = 0;
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'InvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInAClosureOfTheConstructorToAPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values = 0;
+                            $add = function () use ($name): void {
+                                $this->values["name"] = $name;
+                            };
+                            $add();
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteOutsideTheConstructorToAPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values = 0;
+
+                        public function add(string $name): void
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -9352,6 +10296,75 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Operand of type false is always falsy',
+            ],
+            'propertyWhosePointerAMethodMovesKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            end($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:',
+            ],
+            'propertyWhosePointerAMethodMovesWithEachKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var array<array-key, mixed> */
+                        private array $q = [];
+
+                        private function change(): void {
+                            each($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:',
+            ],
+            'propertyPassedByValueByAMethodKeepsItsTypeAfterTheCall' => [
+                'code' => '<?php
+                    final class Queue {
+                        /** @var list<string> */
+                        private array $q = [];
+
+                        /** @param list<string> $items */
+                        private static function show(array $items, int &$count): void {
+                            $count = count($items);
+                        }
+
+                        private function change(): void {
+                            $count = 0;
+                            self::show($this->q, $count);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->change();
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:',
             ],
             'privateTemplatedPropertyNotInitializedByAFinalParentConstructorChain' => [
                 'code' => '<?php
@@ -10098,6 +11111,69 @@ final class PropertyTypeTest extends TestCase
                     $a = rand(0, 5) > 3 ? "hello" : new stdClass;
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'possiblyBadStaticFetchOnAnObjectOrFalse' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(A|false $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot fetch property on possible non-object $m of type false',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'possiblyBadStaticFetchOnMixedOrAnInt' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Cannot fetch property on possible non-object $m of type 5',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'possiblyNullStaticFetchOnAnObjectOrNull' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(?A $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type null',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'badStaticFetchOnFalseIsStillInvalid' => [
+                'code' => '<?php
+                    function f(false $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Cannot fetch property on non-object $m of type false',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'possiblyBadFetchOnObjectShapeUnionUnnamedProperty' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): void {
+                        echo (string) $cur->current;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'unnamedPropertyOnObjectShapeInUnionGivesMixed' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): string {
+                        return $cur->current;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['PossiblyInvalidPropertyFetch'],
             ],
             'possiblyBadFetchOnMixedOrFalse' => [
                 'code' => '<?php
@@ -11381,6 +12457,56 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['DynamicPropertyAssignment'],
+            ],
+            'variablePropertyAssignmentUnderAnyName' => [
+                'code' => '<?php
+                    final class User {
+                        public int $id = 0;
+                        public string $name = "";
+                    }
+
+                    function set(User $user, string $property): void {
+                        $user->$property = "x";
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:25',
+            ],
+            'variablePropertyAssignmentUnderAnyNameOnNullableTemplate' => [
+                'code' => '<?php
+                    class User {
+                        public int $id = 0;
+                    }
+
+                    /**
+                     * @template T of User
+                     * @param T|null $user
+                     */
+                    function set(?User $user, string $property): void {
+                        if ($user !== null) {
+                            $user->$property = 5;
+                        }
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:29',
+            ],
+            'variablePropertyAssignmentUnderAnyNameOnAnInterface' => [
+                'code' => '<?php
+                    interface Entity {}
+
+                    function set(Entity $entity, string $property): void {
+                        $entity->$property = 5;
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:25',
+            ],
+            'variablePropertyAssignmentUnderAConcatenatedName' => [
+                'code' => '<?php
+                    final class User {
+                        public int $user_id = 0;
+                    }
+
+                    function set(User $user, string $suffix): void {
+                        $user->{"user_" . $suffix} = 5;
+                    }',
+                'error_message' => 'DynamicPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25',
             ],
             'variablePropertyAssignmentUnderOneOfSeveralLiteralNamesOneUndefined' => [
                 'code' => '<?php
@@ -11671,6 +12797,47 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
             ],
+            'issetDoesNotGuardTheAssignmentOnceABuiltinCallsAFunctionThatUnsetsThePropertyOfTheObject' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function forget(B $b): void {
+                        /** @psalm-suppress UndefinedPropertyFetch */
+                        unset($b->zz);
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            call_user_func("forget", $b);
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:29 - Instance property B::$zz is not defined',
+            ],
+            'issetDoesNotGuardTheAssignmentOnceArrayReducePassesTheObjectToAClosureThatUnsetsTheProperty' => [
+                'code' => '<?php
+                    final class B {
+                        public string $a = "";
+                    }
+
+                    function f(B $b): void {
+                        if (isset($b->zz)) {
+                            array_reduce(
+                                [1],
+                                function (B $c, int $_i): B {
+                                    /** @psalm-suppress UndefinedPropertyFetch */
+                                    unset($c->zz);
+                                    return $c;
+                                },
+                                $b,
+                            );
+                            $b->zz = "x";
+                        }
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:29 - Instance property B::$zz is not defined',
+            ],
             'issetDoesNotGuardTheAssignmentOnceAPropertyOfAnyNameIsUnset' => [
                 'code' => '<?php
                     class B {
@@ -11749,6 +12916,41 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UndefinedThisPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Instance property A::$zz is not defined',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnotherPropertyOfAnInterface' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($i->yy);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAPropertyOfAnotherInterfaceObject' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i, I $j): void {
+                        if (property_exists($i, "zz")) {
+                            echo gettype($j->zz);
+                        }
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:42 - Interfaces cannot have properties',
+            ],
+            'propertyExistsDoesNotGuardTheReadOfAnInterfacePropertyOutsideTheCheckedBranch' => [
+                'code' => '<?php
+                    interface I {}
+
+                    function read(I $i): void {
+                        if (property_exists($i, "zz")) {
+                            echo 1;
+                        }
+
+                        echo gettype($i->zz);
+                    }',
+                'error_message' => 'NoInterfaceProperties - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:38 - Interfaces cannot have properties',
             ],
             'propertyExistsDoesNotGuardTheReadOfAPropertyOfAMixedValue' => [
                 'code' => '<?php

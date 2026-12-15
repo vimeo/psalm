@@ -57,7 +57,10 @@ final class BinaryOperationTest extends TestCase
                 $q = $a * 6;
                 $r = $a / 6;
                 $s = $a ** 6;
-                $t = $a % 6;',
+                $t = $a % 6;
+
+                $u = -$a;
+                $v = +$a;',
         );
 
         $assertions = [
@@ -80,6 +83,8 @@ final class BinaryOperationTest extends TestCase
             '$r' => 'GMP',
             '$s' => 'GMP',
             '$t' => 'GMP',
+            '$u' => 'GMP',
+            '$v' => 'GMP',
         ];
 
         $context = new Context();
@@ -306,6 +311,25 @@ final class BinaryOperationTest extends TestCase
                 /** @var float */
                 $b = 4.1;
                 $a = 5 + $b;',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('InvalidOperand');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testModuloOfAFloatByZeroStillReportsTheStrictOperandIssue(): void
+    {
+        Config::getInstance()->strict_binary_operands = true;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(float $x, int $n): void {
+                    $a = $x % 0;
+                    $b = $n / -0.0;
+                }',
         );
 
         $this->expectException(CodeException::class);
@@ -3158,6 +3182,133 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'bitwiseOperationOfValuesThatMayBeIntsOrStringsMayGiveEither' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int|string */
+                    function intOrString() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    /** @return array-key */
+                    function arrayKey() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    $a = intOrString();
+                    $b = intOrString();
+                    $and = $a & $b;
+                    $or = $a | $b;
+                    $xor = $a ^ $b;
+                    $keys = arrayKey() & arrayKey();
+                    $assigned = intOrString();
+                    $assigned |= intOrString();
+                    $strings = (string) $a & (string) $b;
+                    $with_string_on_the_right = $a ^ (string) $b;
+                    $with_string_on_the_left = (string) $a & $b;
+
+                    /** @return numeric-string|int */
+                    function numericStringOrInt() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    /** @return int|numeric-string */
+                    function intOrNumericString() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    $numeric_strings_first = numericStringOrInt() & numericStringOrInt();
+                    $ints_first = intOrNumericString() & intOrNumericString();
+                    PHP,
+                'assertions' => [
+                    '$and===' => 'int|string',
+                    '$or===' => 'int|string',
+                    '$xor===' => 'int|string',
+                    '$keys===' => 'int|string',
+                    '$assigned===' => 'int|string',
+                    '$strings===' => 'string',
+                    '$with_string_on_the_right===' => 'int|string',
+                    '$with_string_on_the_left===' => 'int|string',
+                    '$numeric_strings_first===' => 'int|string',
+                    '$ints_first===' => 'int|string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
+            'postIncrementOfAnIntCastToAStringIsThatString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $i): string {
+                        $s = (string) $i;
+                        return $s++;
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOnStringsOfAnyKindGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-decimal-int-string $a
+                     * @param non-decimal-int-string $b
+                     * @param interface-string $i
+                     * @param enum-string $e
+                     * @return list<string>
+                     */
+                    function f(int $id, string $mask, string $a, string $b, string $i, string $e): array {
+                        return [(string) $id | $mask, $a | $b, $i ^ $mask, $e & $mask];
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOnTemplatesBoundByAStringGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of string
+                     * @param T|'x' $t
+                     */
+                    function unionWithALiteral(string $t, string $s): string {
+                        return $t & $s;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     */
+                    function template(string $t, string $s): string {
+                        return $t | $s;
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOfAFloatAndAStringThatMayBeNumericMayGiveAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var float|string $a */
+                    $a = 1.0;
+                    /** @var string $s */
+                    $s = "3";
+
+                    $r = $a & $s;
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'int|string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
+            'incrementOfANonDecimalIntStringIsAStringIncrement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return non-decimal-int-string */
+                    function column() {
+                        return "A";
+                    }
+
+                    $a = column();
+                    $a++;
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['StringIncrement'],
+            ],
             'bitwiseOperationsOfNonNumbersGiveIntsOrStrings' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3195,6 +3346,34 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => ['MixedAssignment', 'MixedOperand', 'InvalidOperand'],
                 'php_version' => '8.3',
             ],
+            'moduloOfAStringOrABoolIsAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var string $digits */
+                    $digits = "12";
+                    /** @var bool $flag */
+                    $flag = true;
+                    /** @var int $int */
+                    $int = 5;
+                    /** @var string|int $either */
+                    $either = 5;
+
+                    $string = $digits % 97;
+                    $bool = $flag % 2;
+                    $divisor = $int % $flag;
+                    $union = $either % 3;
+                    $concatenated = ($int . $digits) % 97;
+                    PHP,
+                'assertions' => [
+                    '$string===' => 'int',
+                    '$bool===' => 'int',
+                    '$divisor===' => 'int',
+                    '$union===' => 'int<-2, 2>',
+                    '$concatenated===' => 'int',
+                ],
+                'ignored_issues' => ['InvalidOperand', 'PossiblyInvalidOperand'],
+                'php_version' => '8.3',
+            ],
             'bitwiseOperationsOfIntegralFloatsAreNotReported' => [
                 'code' => '<?php
                     /** @var float $f */
@@ -3226,6 +3405,21 @@ final class BinaryOperationTest extends TestCase
                     '$b===' => '1',
                 ],
                 'ignored_issues' => ['ImplicitFloatToIntCast'],
+            ],
+            'divisionAndModuloByANonZeroDivisorAreUnchanged' => [
+                'code' => '<?php
+                    function f(int $n, float $x, bool $b): void {
+                        $a = $n / 2;
+                        $c = $n % 3;
+                        $d = $x / 0.5;
+                        $e = $n % ($b ? 0 : 3);
+                        $g = $n / ($b ? 0 : 2);
+                        /** @psalm-check-type-exact $a = float|int */;
+                        /** @psalm-check-type-exact $c = int<-2, 2> */;
+                        /** @psalm-check-type-exact $d = float|int */;
+                        /** @psalm-check-type-exact $e = int<-2, 2> */;
+                        /** @psalm-check-type-exact $g = float|int */;
+                    }',
             ],
             'bitwiseNot' => [
                 'code' => '<?php
@@ -4382,6 +4576,81 @@ final class BinaryOperationTest extends TestCase
                     '$a===' => 'float(9.223372036854776E+18)',
                 ],
             ],
+            'unaryOperatorsOfAValueThatMayBeAFloat' => [
+                'code' => '<?php
+                    /** @return numeric */
+                    function getNumeric() {
+                        return 1.5;
+                    }
+
+                    /** @return scalar */
+                    function getScalar() {
+                        return 1.5;
+                    }
+
+                    /** @return array-key */
+                    function getArrayKey() {
+                        return "1.5";
+                    }
+
+                    /**
+                     * @template T of float
+                     * @param T $x
+                     */
+                    function negateTemplate($x): float {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = float */
+                        return $r;
+                    }
+
+                    $a = -getNumeric();
+                    $b = +getNumeric();
+                    $c = -getScalar();
+                    $d = -getArrayKey();
+                    $e = -true;',
+                'assertions' => [
+                    '$a===' => 'float|int',
+                    '$b===' => 'float|int',
+                    '$c===' => 'float|int',
+                    '$d===' => 'float|int',
+                    '$e===' => 'int',
+                ],
+            ],
+            'unaryOperatorsOfAMixedOperandAreMixed' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $x
+                     */
+                    function negateTemplate($x): void {
+                        $r = -$x;
+                        /** @psalm-check-type-exact $r = mixed */
+                    }
+',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'unaryOperatorsOfConstantsGiveANumber' => [
+                'code' => '<?php
+                    class C {
+                        /** @var numeric */
+                        const NUMERIC = 1.5;
+                        const NEGATED_STRING = -"1.5";
+                        const NEGATED_NUMERIC = -self::NUMERIC;
+                        const NEGATED_INT = -5;
+                    }
+
+                    $a = C::NEGATED_STRING;
+                    $b = C::NEGATED_NUMERIC;
+                    $c = C::NEGATED_INT;',
+                'assertions' => [
+                    '$a===' => 'float(-1.5)',
+                    '$b===' => 'float|int',
+                    '$c===' => '-5',
+                ],
+                'ignored_issues' => ['MissingClassConstType'],
+                'php_version' => '8.0',
+            ],
             'bitwiseOperationsOfIntRanges' => [
                 'code' => <<<'PHP'
                     <?php
@@ -4587,9 +4856,9 @@ final class BinaryOperationTest extends TestCase
                     '$e1' => 'float|int',
                     '$e2' => 'float|int',
                     '$e3' => 'float|int',
-                    '$f1' => 'float|int',
-                    '$f2' => 'float|int',
-                    '$f3' => 'float|int',
+                    '$f1' => 'int',
+                    '$f2' => 'int',
+                    '$f3' => 'int',
                 ],
                 'ignored_issues' => ['InvalidOperand'],
             ],
@@ -5263,6 +5532,90 @@ final class BinaryOperationTest extends TestCase
                     echo $a;',
                 'error_message' => 'NoValue',
             ],
+            'moduloOfANonLiteralByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n % 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionOfANonLiteralByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n / 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionOfAFloatByAFloatZeroIsNever' => [
+                'code' => '<?php
+                    function f(float $x): void {
+                        $a = $x / 0.0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'compoundModuloByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $n %= 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'moduloByAFractionThatIsZeroAsAnIntIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n % 0.5;
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['ImplicitFloatToIntCast'],
+            ],
+            'moduloOfAnIntOrStringByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int|string $u): void {
+                        $a = $u % 0;
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['PossiblyInvalidOperand'],
+                'php_version' => '8.0',
+            ],
+            'moduloOfANumericStringByZeroIsNever' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function f(string $s): void {
+                        $a = $s % 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionOfANumericStringByZeroIsNever' => [
+                'code' => '<?php
+                    /** @param numeric-string $s */
+                    function f(string $s): void {
+                        $a = $s / 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'compoundDivisionByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $n /= 0;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionByAZeroIntRangeIsNever' => [
+                'code' => '<?php
+                    /** @param int<0, 0> $z */
+                    function f(int $n, int $z): void {
+                        $a = $n / $z;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'divisionByAUnionOfZerosIsNever' => [
+                'code' => '<?php
+                    function f(int $n, bool $b): void {
+                        $z = $b ? 0 : 0.0;
+                        $a = $n / $z;
+                    }',
+                'error_message' => 'NoValue',
+            ],
             'moduloOfABigFloatLiteralByZeroIsNever' => [
                 'code' => '<?php
                     $a = 1e30 % 0;',
@@ -5345,6 +5698,15 @@ final class BinaryOperationTest extends TestCase
                     echo $b + 5;',
                 'error_message' => 'PossiblyInvalidOperand',
             ],
+            'bitwiseOperationOfAnIntOrStringWithAnIntOrStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): void {
+                        echo $a & $b;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyInvalidConcat' => [
                 'code' => '<?php
                     $b = rand(0, 1) ? [] : "hello";
@@ -5387,6 +5749,15 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'StringIncrement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Incrementing a non-alphanumeric string is deprecated since PHP 8.3',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'bitwiseOperationOfAnIntAndAStringThatMayNotBeNumericIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): void {
+                        echo $a & $b;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'incrementOfANumericStringOffsetMakesItANumber' => [
                 'code' => '<?php
@@ -5844,7 +6215,9 @@ final class BinaryOperationTest extends TestCase
                 $e = 2 * $b;
                 $f = $a / "3";
                 $g = $a % $b;
-                $h = $a ** 2;',
+                $h = $a ** 2;
+                $i = -$a;
+                $j = +$a;',
         );
 
         $context = new Context();
@@ -5852,13 +6225,14 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', $context);
 
         $actual_vars = [];
-        foreach (['$c', '$d', '$e', '$f', '$g', '$h'] as $var) {
+        foreach (['$c', '$d', '$e', '$f', '$g', '$h', '$i', '$j'] as $var) {
             $actual_vars[$var] = (string) $context->vars_in_scope[$var];
         }
 
         $this->assertSame(
             ['$c' => 'BcMath\\Number', '$d' => 'BcMath\\Number', '$e' => 'BcMath\\Number',
-                '$f' => 'BcMath\\Number', '$g' => 'BcMath\\Number', '$h' => 'BcMath\\Number'],
+                '$f' => 'BcMath\\Number', '$g' => 'BcMath\\Number', '$h' => 'BcMath\\Number',
+                '$i' => 'BcMath\\Number', '$j' => 'BcMath\\Number'],
             $actual_vars,
         );
     }

@@ -125,7 +125,7 @@ final class ByRefArgumentAnalyzer
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    private static function getParam(array $params, Arg $arg, int $index): ?FunctionLikeParameter
+    public static function getParam(array $params, Arg $arg, int $index): ?FunctionLikeParameter
     {
         if ($arg->name !== null) {
             $name = $arg->name->toString();
