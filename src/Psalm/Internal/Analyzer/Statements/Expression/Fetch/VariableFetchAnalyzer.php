@@ -909,18 +909,7 @@ final class VariableFetchAnalyzer
             ]);
         }
 
-        if ($var_id === '$_COOKIE') {
-            $type = new TArray(
-                [
-                    new Union([new TNonEmptyString(), new TInt()]),
-                    Type::getString(),
-                ],
-            );
-
-            return new Union([$type]);
-        }
-
-        if (in_array($var_id, ['$_GET', '$_POST', '$_REQUEST'], true)) {
+        if (in_array($var_id, ['$_GET', '$_POST', '$_COOKIE', '$_REQUEST'], true)) {
             $array_key = new Union([new TNonEmptyString(), new TInt()]);
             $array = new TNonEmptyArray(
                 [
