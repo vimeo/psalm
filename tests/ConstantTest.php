@@ -1077,6 +1077,70 @@ final class ConstantTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'staticConstantAsTheConditionOfAStaticMethodCalledOnAClassName' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public static function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+
+                        /**
+                         * @param list<string> $names
+                         * @return ($names is list<static::NAME> ? int : string)
+                         */
+                        public static function inList(array $names): int|string {
+                            return $names === [static::NAME] ? 1 : "";
+                        }
+
+                        public static function forwarded(): int|string {
+                            return static::get("other");
+                        }
+                    }
+
+                    final class Seo extends Plugin {
+                        const string NAME = "seo";
+                    }
+
+                    final class Feed extends Plugin {}
+
+                    final class P {
+                        const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public static function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+                    }
+
+                    function check(): void {
+                        $final = P::get("default");
+                        /** @psalm-check-type-exact $final = int */
+                        $final_other = P::get("other");
+                        /** @psalm-check-type-exact $final_other = string */
+                        $named = Plugin::get("default");
+                        /** @psalm-check-type-exact $named = int */
+                        $named_other = Plugin::get("other");
+                        /** @psalm-check-type-exact $named_other = string */
+                        $redefined = Seo::get("seo");
+                        /** @psalm-check-type-exact $redefined = int */
+                        $redefined_other = Seo::get("default");
+                        /** @psalm-check-type-exact $redefined_other = string */
+                        $inherited = Feed::get("default");
+                        /** @psalm-check-type-exact $inherited = int */
+                        $nested = Seo::inList(["seo"]);
+                        /** @psalm-check-type-exact $nested = int */
+                        $nested_other = Seo::inList(["default"]);
+                        /** @psalm-check-type-exact $nested_other = string */
+                        $forwarded = Plugin::forwarded();
+                        /** @psalm-check-type-exact $forwarded = int|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
             'staticConstantOfADocblockOfAMethodWithATemplateCalledOnANewObject' => [
                 'code' => '<?php
                     class Plugin {
