@@ -7919,6 +7919,21 @@ final class ClassTemplateExtendsTest extends TestCase
                     function f(Graph $graph): void {}',
                 'error_message' => 'InvalidTemplateParam',
             ],
+            'argumentWrittenForAnUnboundedTemplateIsComparedWithTheBoundThatNamesIt' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface AType {}
+
+                    /**
+                     * @template T
+                     * @template B of AType<T>
+                     */
+                    final class BType {}
+
+                    /** @param BType<string, AType<int>> $_value */
+                    function f(BType $_value): void {}',
+                'error_message' => 'expects type AType<string>, type AType<int> given',
+            ],
             'classImplementingADiamondOfInterfacesDoesNotFitTheirParentOfAnotherArgument' => [
                 'code' => '<?php
                     /** @template A */

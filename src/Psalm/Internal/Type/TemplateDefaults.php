@@ -439,7 +439,9 @@ final class TemplateDefaults
                 return true;
             }
 
+            // a template without a bound is left to itself, so any other type written there was chosen
             return $bound_atomic->defining_class === $class_name
+                && !$bound_atomic->as->isMixed()
                 && self::isBoundOfTemplatesFilledIn($type_argument, $bound_atomic->as, $class_name);
         }
 
