@@ -63,6 +63,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -580,8 +581,12 @@ final class TypeCombiner
                     return null;
                 }
 
-                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string
-                if ($class !== TString::class || !isset($value_types[$type_key])) {
+                // combineRelated() keeps the last of equal types in the first one/x27s place, but the first string,
+                // or that of PHP_BINARY
+                if (!isset($value_types[$type_key])
+                    || !$type instanceof TString
+                    || $type->is_php_binary
+                ) {
                     $value_types[$type_key] = $type;
                 }
             } else {
@@ -1130,7 +1135,6 @@ final class TypeCombiner
             } else {
                 foreach ($combination->array_type_params as $i => $array_type_param) {
                     $iterable_type_param = $combination->builtin_type_params['iterable'][$i];
-                    /** @psalm-suppress PropertyTypeCoercion */
                     $combination->builtin_type_params['iterable'][$i] = Type::combineUnionTypes(
                         $iterable_type_param,
                         $array_type_param,
@@ -1164,7 +1168,6 @@ final class TypeCombiner
             } elseif ($traversable_params !== null) {
                 foreach ($traversable_params as $i => $array_type_param) {
                     $iterable_type_param = $combination->builtin_type_params['iterable'][$i];
-                    /** @psalm-suppress PropertyTypeCoercion */
                     $combination->builtin_type_params['iterable'][$i] = Type::combineUnionTypes(
                         $iterable_type_param,
                         $array_type_param,
@@ -1562,8 +1565,8 @@ final class TypeCombiner
                 return null;
             }
 
-            // an object with properties is a shape, which a named object doesn't have to match
-            if (!$type instanceof TObjectWithProperties) {
+            // only a plain object holds every named object: a shape or a callable object holds some
+            if (!$type instanceof TObjectWithProperties && !$type instanceof TCallableObject) {
                 $combination->named_object_types = null;
             }
 
@@ -1623,6 +1626,30 @@ final class TypeCombiner
                     $type->defining_class,
                     Type::combineUnionTypes($type->as, $existing_type->as, $codebase, false, false),
                     $type->from_docblock,
+                );
+            }
+
+            $combination->value_types[$type_key] = $type;
+
+            return null;
+        }
+
+        if ($type instanceof TTemplateIndexedAccess) {
+            $existing_type = $combination->value_types[$type_key] ?? null;
+
+            // the narrowed values of the array template are joined
+            if ($existing_type instanceof TTemplateIndexedAccess
+                && $existing_type->defining_class === $type->defining_class
+                && $existing_type->as !== null
+                && $type->as !== null
+                && !$existing_type->as->equals($type->as)
+            ) {
+                $type = new TTemplateIndexedAccess(
+                    $type->array_param_name,
+                    $type->offset,
+                    $type->defining_class,
+                    $type->from_docblock,
+                    Type::combineUnionTypes($type->as, $existing_type->as, $codebase, false, false),
                 );
             }
 
@@ -2117,7 +2144,11 @@ final class TypeCombiner
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonspecificLiteralString
                 ) {
-                    // do nothing
+                    if ($type->value === ''
+                        && $combination->value_types['string'] instanceof TNonEmptyNonspecificLiteralString
+                    ) {
+                        $combination->value_types['string'] = new TNonspecificLiteralString();
+                    }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TLowercaseString
                     && strtolower($type->value) === $type->value
@@ -2272,6 +2303,8 @@ final class TypeCombiner
                     // the literals beside this string type were placed when it was first added
                     return;
                 }
+            } elseif ($type instanceof TString && $type->is_php_binary) {
+                $combination->value_types['string'] = new TString(is_php_binary: true);
             }
 
             $literals = $had_string_type ? $combination->strings : null;
@@ -2688,10 +2721,28 @@ final class TypeCombiner
             ) {
                 $merged[] = $last;
                 $last = $range;
-            } elseif ($last->max_bound !== null
-                && ($range->max_bound === null || $range->max_bound > $last->max_bound)
-            ) {
-                $last = new TIntRange($last->min_bound, $range->max_bound);
+
+                continue;
+            }
+
+            $max_bound = TIntRange::getNewHighestBound($last->max_bound, $range->max_bound);
+
+            if ($max_bound !== $last->max_bound || $range->dependent_list_key !== $last->dependent_list_key) {
+                $last = new TIntRange(
+                    $last->min_bound,
+                    $max_bound,
+                    false,
+                    // the keys of a list merged with other ints are no keys of it, except 0: a write under it, even
+                    // in an empty list, keeps a list
+                    match (true) {
+                        $last->min_bound === 0 && $max_bound === 0
+                            => $last->dependent_list_key ?? $range->dependent_list_key,
+                        $last->min_bound === 0 && $last->max_bound === 0 => $range->dependent_list_key,
+                        $range->min_bound === 0 && $range->max_bound === 0,
+                        $range->dependent_list_key === $last->dependent_list_key => $last->dependent_list_key,
+                        default => null,
+                    },
+                );
             }
         }
 
@@ -3386,6 +3437,7 @@ final class TypeCombiner
                 /** @psalm-suppress ArgumentTypeCoercion */
                 $array_type = new TNonEmptyArray(
                     $generic_type_params,
+                    null,
                     $combination->array_min_counts
                         ? min(array_keys($combination->array_min_counts))
                         : null,
