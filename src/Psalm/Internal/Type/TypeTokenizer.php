@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Aliases;
 use Psalm\Exception\TypeParseTreeException;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
 use Psalm\Type;
 
@@ -434,9 +435,14 @@ final class TypeTokenizer
     ): string {
         $type_string_lc = strtolower($type_string);
         return match ($type_string_lc) {
-            'int', 'void', 'float', 'string', 'bool',
-            'callable', 'iterable', 'array', 'object',
-            'true', 'false', 'null', 'mixed' => $type_string_lc,
+            'int', 'float', 'string', 'bool',
+            'callable', 'array',
+            'true', 'false', 'null' => $type_string_lc,
+            // a class name in the PHP versions before the type
+            'void', 'iterable', 'object', 'mixed' => $analysis_php_version_id !== null
+                && $analysis_php_version_id < ClassLikeAnalyzer::RESERVED_CLASS_NAMES[$type_string_lc]
+                ? $type_string
+                : $type_string_lc,
             default => match ($type_string) {
                 'boolean' => $analysis_php_version_id !== null ? $type_string : 'bool',
                 'integer' => $analysis_php_version_id !== null ? $type_string : 'int',
