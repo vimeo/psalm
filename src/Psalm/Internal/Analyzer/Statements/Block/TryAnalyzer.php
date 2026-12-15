@@ -34,6 +34,8 @@ use function array_filter;
 use function array_intersect_key;
 use function array_map;
 use function array_merge;
+use function array_merge_recursive;
+use function array_unique;
 use function array_values;
 use function in_array;
 use function is_string;
@@ -156,6 +158,11 @@ final class TryAnalyzer
             $newly_assigned_var_ids,
         );
 
+        // the try body and each catch going on may leave a mixed variable with the value of another assignment
+        $mixed_assignment_offsets = in_array(ScopeAnalyzer::ACTION_NONE, $try_block_control_actions, true)
+            ? StatementsAnalyzer::getMixedAssignmentOffsets($context)
+            : [];
+
         $checks_of_try = [];
 
         foreach ($context->vars_in_scope as $var_id => $type) {
@@ -178,6 +185,15 @@ final class TryAnalyzer
                     $try_context->vars_in_scope[$var_id],
                     $type,
                 );
+            }
+        }
+
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+
+            if ($try_context->finally_scope) {
+                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
             }
         }
 
@@ -570,6 +586,11 @@ final class TryAnalyzer
                 $context->intersectNullArrayOffsets($catch_context);
                 $context->intersectReleasedReferences($catch_context);
 
+                $mixed_assignment_offsets = array_merge_recursive(
+                    $mixed_assignment_offsets,
+                    StatementsAnalyzer::getMixedAssignmentOffsets($catch_context),
+                );
+
                 $definitely_newly_assigned_var_ids = array_intersect_key(
                     $new_catch_assigned_var_ids,
                     $definitely_newly_assigned_var_ids,
@@ -603,6 +624,14 @@ final class TryAnalyzer
                             $type,
                         );
                     }
+                }
+
+                // what a catch that goes on forgot by assigning its object or array isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $catch_context,
+                    $original_context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
                 }
 
                 $context->vars_possibly_in_scope = array_merge(
@@ -754,6 +783,21 @@ final class TryAnalyzer
                     if ($type_after_finally !== null) {
                         $context->vars_in_scope[$var_id] = $type_after_finally;
                     }
+                }
+            }
+        }
+
+        if (!$stmt->finally) {
+            foreach ($mixed_assignment_offsets as $var_id => $offsets) {
+                unset($context->branch_assigned_var_offsets[$var_id]);
+
+                if (isset($context->assigned_var_ids[$var_id], $context->vars_in_scope[$var_id])
+                    && $context->vars_in_scope[$var_id]->hasMixed()
+                ) {
+                    $context->branch_assigned_var_offsets[$var_id] = [
+                        $context->assigned_var_ids[$var_id],
+                        array_values(array_unique($offsets)),
+                    ];
                 }
             }
         }
