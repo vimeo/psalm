@@ -418,7 +418,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         if ($inner_value_types) {
-            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase);
         }
 
         $generic_property_count = count($generic_properties);
@@ -459,7 +459,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             $inner_value_types = array_merge($inner_value_types, array_values($shape_value_type->getAtomicTypes()));
 
             $inner_key_type = TypeCombiner::combine($inner_key_types, $codebase, true);
-            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase);
         }
 
         if ($all_empty) {
