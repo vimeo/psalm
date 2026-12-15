@@ -65,6 +65,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TVoid;
 
+use function array_all;
 use function array_any;
 use function array_diff;
 use function array_filter;
@@ -1066,6 +1067,30 @@ trait UnionTrait
                 return true;
             }
         }
+        return false;
+    }
+
+    /**
+     * Whether a template of the type is bounded by `mixed`, directly or through another template, and so takes null.
+     * isNullable() tells about a template whose bound has null.
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnconstrainedMixedTemplate(): bool
+    {
+        foreach ($this->types as $type) {
+            // a template intersected with a class is an object
+            if ($type instanceof TTemplateParam
+                && array_all(
+                    [$type, ...$type->extra_types],
+                    static fn(Atomic $part): bool => $part instanceof TTemplateParam
+                        && ($part->as->hasUnconstrainedMixed() || $part->as->hasUnconstrainedMixedTemplate()),
+                )
+            ) {
+                return true;
+            }
+        }
+
         return false;
     }
 
