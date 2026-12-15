@@ -538,6 +538,17 @@ final class ConditionalTest extends TestCase
                         return $m;
                     }
 
+                    function nestedIfReturns(string $m): string {
+                        if ("" !== $m) {
+                            if ($m === "0") {
+                                return "zero";
+                            }
+                        }
+                        /** @psalm-check-type-exact $m = string */;
+
+                        return $m ?: "default";
+                    }
+
                     function nullable(?string $m): string {
                         if ($m !== null && $m !== "") {
                             if ($m === "0") {
@@ -547,6 +558,16 @@ final class ConditionalTest extends TestCase
                         /** @psalm-check-type-exact $m = null|string */;
 
                         return (string) $m;
+                    }
+
+                    function intRange(int $i): int {
+                        if ($i > 0) {
+                            if ($i === 5) {
+                                throw new Exception("five");
+                            }
+                        }
+
+                        return $i < 0 ? 0 : $i;
                     }',
             ],
             'classOfAnObjectOfAClassThatIsNotFinalMayBeAnotherOne' => [
@@ -890,6 +911,79 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'countComparedToAPositiveIntIsNotZero' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param positive-int $p
+                     * @param int<0, max> $z
+                     * @param int<2, 5> $r
+                     */
+                    function f(array $l, int $p, int $z, int $r): void {
+                        if (count($l) === $p) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if ($p === count($l)) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if (count($l) == $r) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if (count($l) >= $p) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if ($p <= count($l)) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if (count($l) > $z) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if ($z < count($l)) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+                    }',
+            ],
+            'countComparedToAnIntThatMayBeZeroDoesNotNarrowTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param positive-int $p
+                     * @param int<0, max> $z
+                     */
+                    function f(array $l, int $p, int $z, int $any): void {
+                        if (count($l) === $z) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) >= $z) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) > $any) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) === $p) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        } else {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) !== $p) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) < $p) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+                    }',
+            ],
             'countComparedToAClassConstantNarrowsTheArray' => [
                 'code' => '<?php
                     final class Terms {
@@ -1142,6 +1236,30 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'falsyLowercaseString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return ''|'0' */
+                    function lower(string $s): string {
+                        $lower = strtolower($s);
+                        if (!$lower) {
+                            return $lower;
+                        }
+                        return '';
+                    }
+                    PHP,
+            ],
+            'falsyLiteralString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param literal-string $s */
+                    function check(string $s): void {
+                        if (!$s) {
+                            /** @psalm-check-type-exact $s = ''|'0' */;
+                        }
+                    }
+                    PHP,
             ],
             'multibyteLengthOfZeroIsNotAnEmptyString' => [
                 'code' => '<?php
@@ -3051,6 +3169,71 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
+            'redundantOperandDoesNotNarrowTheTypeAfterTheIf' => [
+                'code' => '<?php
+                    function int_(int $i): void {
+                        if (is_int($i) && $i > 0) {
+                            echo "positive";
+                        }
+                        if ($i === 0) {
+                            echo "zero";
+                        }
+                    }
+
+                    /** @param string $name */
+                    function string_($name): void {
+                        if (is_string($name) && $name !== "") {
+                            echo $name;
+                        } else {
+                            /** @psalm-check-type-exact $name = "" */;
+                            echo "empty";
+                        }
+                        /** @psalm-check-type-exact $name = string */;
+                    }
+
+                    /** @param "a"|"b"|"" $option */
+                    function literal($option): void {
+                        if (!is_string($option) || $option === "") {
+                            echo "empty";
+                        }
+                        /** @psalm-check-type-exact $option = ""|"a"|"b" */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [
+                    'RedundantCondition',
+                    'RedundantConditionGivenDocblockType',
+                    'DocblockTypeContradiction',
+                ],
+            ],
+            'redundantNotInArrayDoesNotDiscardTheBranchWhereItHolds' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function strings(): array {
+                        return [];
+                    }
+
+                    function number(): int {
+                        return 0;
+                    }
+
+                    $strings = strings();
+                    $i = number();
+
+                    $a = (in_array($i, $strings, true) || $i > 0) ? 1 : $i;
+                    $b = ($i > 0 || in_array($i, $strings, true)) ? 1 : $i;
+
+                    if (in_array($i, $strings, true) || $i > 0) {
+                        $c = 1;
+                    } else {
+                        $c = $i;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int<min, 1>',
+                    '$b===' => 'int<min, 1>',
+                    '$c===' => 'int<min, 1>',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'typeResolutionFromDocblockInside' => [
                 'code' => '<?php
                     /**
@@ -4394,6 +4577,77 @@ final class ConditionalTest extends TestCase
                             return new \ReflectionMethod($callable, "__invoke");
                         }
                     }',
+            ],
+            'callableOffsetIsset' => [
+                'code' => '<?php
+                    function a(callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object|string */
+                        }
+
+                        if (isset($h[1])) {
+                            $y = $h[1];
+                            /** @psalm-check-type-exact $y = string */
+                        }
+
+                        if (!isset($h[0])) {
+                            return;
+                        }
+
+                        $z = $h[0];
+                        /** @psalm-check-type $z = non-empty-string|object */
+                    }
+
+                    function nullableCallable(?callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object|string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableOffsetCoalesce' => [
+                'code' => '<?php
+                    function b(callable $h): void {
+                        $x = $h[0] ?? null;
+                        /** @psalm-check-type-exact $x = null|object|string */
+
+                        $y = $h[1] ?? null;
+                        /** @psalm-check-type-exact $y = null|string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableOffsetAssertion' => [
+                'code' => '<?php
+                    function c(callable $h): void {
+                        if (is_object($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type-exact $x = object */
+                        } else {
+                            $y = $h[0];
+                            /** @psalm-check-type $y = non-empty-string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'callableTemplateOffsetIsset' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $h
+                     */
+                    function d(callable $h): void {
+                        if (isset($h[0])) {
+                            $x = $h[0];
+                            /** @psalm-check-type $x = non-empty-string|object */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
             'noLeakyClassType' => [
                 'code' => '<?php
@@ -6792,6 +7046,89 @@ final class ConditionalTest extends TestCase
                     }
                     ',
             ],
+            'intersectionWithAnObjectIsTruthyUnlessTheObjectMayBeFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param (T&Countable)|null $value
+                     */
+                    function object(mixed $value): void {
+                        if (!$value) {
+                            /** @psalm-check-type-exact $value = null */
+                            echo "null";
+                        }
+                    }
+
+                    /**
+                     * @template T of SimpleXMLElement
+                     * @param T&Countable $value
+                     */
+                    function boundedByXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }
+
+                    /**
+                     * @template T
+                     * @param T&SimpleXMLElement&Countable $value
+                     */
+                    function intersectedWithXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }
+
+                    /** @param Countable&SimpleXMLElement $value */
+                    function countableXml($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'falsyObjectIntersectionWithTruthyTemplateBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Countable
+                     * @param T&SimpleXMLElement $value
+                     */
+                    function xmlCount($value): int {
+                        if (!$value) {
+                            return 0;
+                        }
+
+                        return count($value);
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param T&SimpleXMLIterator $value
+                     */
+                    function emptyIterator($value): bool {
+                        return empty($value);
+                    }
+
+                    /**
+                     * @template T of non-empty-mixed
+                     * @param T&SimpleXMLElement $value
+                     * @return true
+                     */
+                    function truthyXml($value): bool {
+                        return (bool) $value;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'SimpleXMLElementNotAlwaysTruthy' => [
                 'code' => '<?php
                     $lilstring = "";
@@ -8277,6 +8614,23 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'getDebugTypeOfAClassWhoseNameALaterPhpVersionReserves' => [
+                'code' => '<?php
+                    namespace A;
+
+                    final class never {
+                        public function foo(): void {}
+                    }
+
+                    function f(int|never $x): void {
+                        if (get_debug_type($x) === "A\\\\never") {
+                            $x->foo();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'gettypeSwitchDefaultIsNarrowed' => [
                 'code' => '<?php
                     function f(int|string|null $x): void {
@@ -9736,6 +10090,20 @@ final class ConditionalTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'possiblyEmptyLiteralStringAfterFalsyBranch' => [
+                'code' => '<?php
+                    /**
+                     * @param literal-string $s
+                     * @return non-empty-string
+                     */
+                    function f(string $s): string {
+                        if (!$s) {
+                            echo "empty";
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'LessSpecificReturnStatement',
+            ],
             'classOfAFinalClassObjectIsNeverAnotherOne' => [
                 'code' => '<?php
                     final class A {}
