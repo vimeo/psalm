@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
@@ -25,6 +26,8 @@ use function array_diff;
 use function array_keys;
 use function array_map;
 use function array_reverse;
+use function array_unique;
+use function array_values;
 use function hrtime;
 use function implode;
 use function in_array;
@@ -1073,5 +1076,144 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame([$sink_line, $sink_line], $html_lines);
         $this->assertSame(2 * 21, $taint_issues);
         $this->assertLessThan(2_000_000_000, $nanoseconds);
+    }
+
+    private const BAG = <<<'CODE'
+        <?php
+        /** @psalm-taint-source user_secret */
+        function secret(): string { return ''; }
+        class Bag {
+            /** @var array<string, mixed> */
+            public array $p0 = [];
+            /** @var array<string, mixed> */
+            public array $p1 = [];
+            public function set(string $key, string $value): void { $this->p0[$key] = $value; }
+            public function get(string $key): mixed { return $this->p0[$key]; }
+            public static function pass(array $a): array { return $a; }
+        }
+
+        CODE;
+
+    /**
+     * Flows with many keys converge at the property of a class many functions set and read. Past the states a node
+     * widens the flows at, a convergence knows nothing of the flows entering it: each place all the convergences
+     * reach must report a source once, not once per convergence.
+     */
+    public function testFlowsThroughManyConvergencesAreReportedOnce(): void
+    {
+        $functions = 30;
+        $code = self::BAG;
+        $first_line = substr_count($code, "\n") + 1;
+
+        for ($i = 0; $i < $functions; $i++) {
+            $code .= "function f$i(Bag \$bag): void {"
+                . " \$in = Bag::pass(['k$i' => (string) \$_GET['a$i'], 'other' => '']);"
+                . " \$bag->set('q$i', (string) \$in['k$i']);"
+                . " foreach (Bag::pass(['w$i' => \$bag->get('r')]) as \$value) { echo (string) \$value; }"
+                . " }\n";
+        }
+
+        $lines = $this->getLinesOfTaintIssues($code, 'TaintedHtml');
+
+        $this->assertSame(range($first_line, $first_line + $functions - 1), $lines);
+    }
+
+    /**
+     * The flows that leave a convergence, as they know nothing of those entering it anymore, get the taints of those
+     * entering it later too: here that of a source many steps away.
+     *
+     * @param list<int> $expected_functions the numbers of the functions echoing the secret
+     */
+    #[DataProvider('providerLaterTaintsOfConvergences')]
+    public function testFlowsLeavingAConvergenceGetItsLaterTaints(
+        string $key,
+        int $steps,
+        string $functions,
+        array $expected_functions,
+    ): void {
+        $code = self::BAG . 'function late(Bag $bag): void { $x0 = secret();';
+
+        for ($i = 1; $i <= $steps; $i++) {
+            $code .= " \$x$i = \$x" . ($i - 1) . " . '';";
+        }
+
+        $code .= " \$bag->p0['$key'] = \$x$steps; }\n";
+        $first_line = substr_count($code, "\n") + 1;
+
+        $lines = array_values(array_unique($this->getLinesOfTaintIssues($code . $functions, 'TaintedUserSecret')));
+
+        $this->assertSame(
+            $expected_functions,
+            array_map(static fn(int $line): int => $line - $first_line, $lines),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{string, int, string, list<int>}>
+     */
+    public static function providerLaterTaintsOfConvergences(): iterable
+    {
+        yield 'reaching a node with many states' => ['k0', 34, <<<'CODE'
+            function f0(Bag $bag): void { $v = (string) $_GET['a']; $bag->p0['k2'] = $v; echo (string) $v; }
+            function f1(Bag $bag): void { $v = (string) $_GET['a']; $bag->set('k9', (string) $v); $v = $bag->get('k8'); $bag->p1['k9'] = $v; echo (string) $v; }
+            function f2(Bag $bag): void { $v = (string) $_GET['a']; $bag->p0 = ['k0' => $bag->p1]; $bag->p0['k3'] = $v; echo (string) $v; }
+            function f3(Bag $bag): void { $v = (string) $_GET['a']; $bag->p0 = $bag->p1; echo (string) $v; }
+            function f4(Bag $bag): void { $v = (string) $_GET['a']; $bag->p1['k3'] = $v; $bag->p1['k9'] = $v; echo (string) $v; }
+            function f5(Bag $bag): void { $v = (string) $_GET['a']; $bag->p1['k4'] = $v; echo (string) $v; }
+            function f6(Bag $bag): void { $v = (string) $_GET['a']; $bag->p0 = ['k2' => $bag->p0]; echo (string) $v; }
+            function f7(Bag $bag): void { $v = (string) $_GET['a']; $v = $bag->p0['k9']; echo (string) $v; }
+            function f8(Bag $bag): void { $v = (string) $_GET['a']; $bag->p0['k7'] = $v; echo (string) $v; }
+            function f9(Bag $bag): void { $v = (string) $_GET['a']; $v = $bag->get('k1'); echo (string) $v; }
+            CODE, [1, 7, 9]];
+
+        yield 'converging again at a node with many states' => ['k3', 38, <<<'CODE'
+            function f0(Bag $bag): void { $v = (string) $_GET['a']; $a2 = Bag::pass(['k8' => $v]); echo (string) $v; }
+            function f1(Bag $bag): void { $v = (string) $_GET['a']; $a0 = Bag::pass(['k24' => $v]); $v = $bag->get('k3'); $bag->p0['k5'] = $v; echo (string) $v; }
+            function f2(Bag $bag): void { $v = (string) $_GET['a']; $a1 = Bag::pass(['k9' => $v]); echo (string) $v; }
+            function f3(Bag $bag): void { $v = (string) $_GET['a']; $a1 = Bag::pass(['k20' => $v]); echo (string) $v; }
+            function f4(Bag $bag): void { $v = (string) $_GET['a']; foreach ($bag->p0 as $w0) { $v = $w0; } $a1 = Bag::pass(['k4' => $v]); echo (string) $v; }
+            function f5(Bag $bag): void { $v = (string) $_GET['a']; $a0 = Bag::pass(['k17' => $v]); $a2 = Bag::pass(['k6' => $v]); $a3 = Bag::pass(['k1' => $v]); $v = $a3['k7'] ?? ''; echo (string) $v; }
+            function f6(Bag $bag): void { $v = (string) $_GET['a']; $v = $bag->p0['k5']; $a2 = Bag::pass(['k7' => $v]); echo (string) $v; }
+            function f7(Bag $bag): void { $v = (string) $_GET['a']; $a1 = Bag::pass(['k7' => $v]); $a2 = Bag::pass(['k10' => $v]); echo (string) $v; }
+            function f8(Bag $bag): void { $v = (string) $_GET['a']; $a0 = Bag::pass(['k18' => $v]); echo (string) $v; }
+            function f9(Bag $bag): void { $v = (string) $_GET['a']; $a2 = Bag::pass(['k15' => $v]); $v = $a2['k2'] ?? ''; echo (string) $v; }
+            CODE, [1, 4, 5, 6]];
+    }
+
+    /**
+     * @return list<int> the lines of the issues of type $type, sorted
+     */
+    private function getLinesOfTaintIssues(string $code, string $type): array
+    {
+        IssueBuffer::clear();
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $path = self::$src_dir_path . 'somefile.php';
+        $this->file_provider->registerFile($path, $code);
+        $codebase->addFilesToAnalyze([$path => $path]);
+        $codebase->scanFiles();
+        $this->project_analyzer->getConfig()->visitStubFiles($codebase);
+
+        $graph = new TaintFlowGraph();
+        $codebase->taint_flow_graph = $graph;
+        (new FileAnalyzer($this->project_analyzer, $path, $codebase->config->shortenFileName($path)))
+            ->analyze(new Context());
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesData() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                if ($issue->type === $type) {
+                    $lines[] = $issue->line_from;
+                }
+            }
+        }
+
+        sort($lines);
+
+        return $lines;
     }
 }
