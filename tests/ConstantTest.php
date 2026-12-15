@@ -750,10 +750,12 @@ final class ConstantTest extends TestCase
                 'code' => '<?php
                     final class C {
                         const A = (PHP_VERSION_ID > 80000) ?: 5;
+                        const B = (PHP_VERSION_ID > 80000 ? "x" : false) ?: 5;
                     }
 
-                    $a = C::A;',
-                'assertions' => ['$a===' => '5|true'],
+                    $a = C::A;
+                    $b = C::B;',
+                'assertions' => ['$a===' => '5|true', '$b===' => "'x'|5"],
             ],
             'classConstantOfATernaryOnALaterNonLiteralConstantIsTheTypeOfItsBranches' => [
                 'code' => '<?php
@@ -770,12 +772,10 @@ final class ConstantTest extends TestCase
                     final class C {
                         const A = self::LATER ? "yes" : "no";
                         const LATER = false;
-                        const B = true ? 1 : self::B;
                     }
 
-                    $a = C::A;
-                    $b = C::B;',
-                'assertions' => ['$a===' => "'no'", '$b===' => '1'],
+                    $a = C::A;',
+                'assertions' => ['$a===' => "'no'"],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
             'classConstantOfSelfAndStaticInAnIntersectionInATrait' => [

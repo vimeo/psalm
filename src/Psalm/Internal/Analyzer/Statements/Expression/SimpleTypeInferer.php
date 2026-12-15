@@ -318,7 +318,8 @@ final class SimpleTypeInferer
                 $fq_classlike_name,
             );
 
-            // an unknown condition may be a constant resolved later, which picks the branch
+            // an unknown condition is left to ConstantTypeResolver, which takes the branch of a literal one and
+            // combines both otherwise, once the constants it names are scanned
             if ($cond_type === null) {
                 return null;
             }
@@ -1022,11 +1023,11 @@ final class SimpleTypeInferer
         $parts = [];
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            if ($atomic instanceof TBool) {
-                $parts[] = new TTrue();
-            } elseif (!$atomic->isFalsy() && !$atomic instanceof TNull) {
-                $parts[] = $atomic;
+            if ($atomic->isFalsy() || $atomic instanceof TNull) {
+                continue;
             }
+
+            $parts[] = $atomic instanceof TBool ? new TTrue() : $atomic;
         }
 
         return $parts === [] ? null : new Union($parts);
