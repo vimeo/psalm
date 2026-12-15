@@ -21,6 +21,7 @@ use SplFixedArray;
 
 use function array_intersect_key;
 use function array_merge;
+use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
@@ -225,6 +226,11 @@ final class SwitchAnalyzer
 
         // only update vars if there is a default or all possible cases accounted for
         // if the default has a throw/return/continue, that should be handled above
+        // a value matching no case leaves the variables as they were
+        $assignment_offsets_before = $all_options_matched
+            ? []
+            : StatementsAnalyzer::getMixedAssignmentOffsets($context);
+
         if ($all_options_matched) {
             foreach ($switch_scope->unknown_offsets as $var_id => $_) {
                 unset($context->vars_in_scope[$var_id], $context->vars_possibly_in_scope[$var_id]);
@@ -283,6 +289,20 @@ final class SwitchAnalyzer
             $context->assigned_var_ids += $switch_scope->new_assigned_var_ids;
         }
 
+        // each way out of the switch may leave a mixed variable with the value of another assignment
+        foreach ($switch_scope->mixed_assignment_offsets as $var_id => $offsets) {
+            unset($context->branch_assigned_var_offsets[$var_id]);
+
+            if (isset($context->assigned_var_ids[$var_id], $context->vars_in_scope[$var_id])
+                && $context->vars_in_scope[$var_id]->hasMixed()
+            ) {
+                $context->branch_assigned_var_offsets[$var_id] = [
+                    $context->assigned_var_ids[$var_id],
+                    array_values(array_unique([...$offsets, ...$assignment_offsets_before[$var_id] ?? []])),
+                ];
+            }
+        }
+
         // the offsets read on every way out of the cases, and, when a value may match no case, on the way past them
         if ($switch_scope->null_array_offsets_read !== null) {
             $context->null_array_offsets_read = $all_options_matched
@@ -290,10 +310,31 @@ final class SwitchAnalyzer
                 : array_intersect_key($context->null_array_offsets_read, $switch_scope->null_array_offsets_read);
         }
 
+        if ($switch_scope->released_references !== null) {
+            $context->keepReferencesReleasedOnEveryPath(
+                $all_options_matched
+                    ? $switch_scope->released_references
+                    : array_intersect_key($context->released_references, $switch_scope->released_references),
+            );
+        }
+
         $context->vars_possibly_in_scope = [
             ...$context->vars_possibly_in_scope,
             ...$switch_scope->new_vars_possibly_in_scope,
         ];
+
+        // a variable only some cases define keeps the type they give it, possibly undefined,
+        // unless it was possibly defined, with no type, before the switch
+        foreach ($switch_scope->partial_new_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id])
+                && !isset($original_context->vars_possibly_in_scope[$var_id])
+                && !str_contains($var_id, '[')
+                && !str_contains($var_id, '->')
+                && !str_contains($var_id, '::')
+            ) {
+                $context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true);
+            }
+        }
 
         if ($temporary_switch_var_id !== null) {
             unset($context->vars_in_scope[$temporary_switch_var_id]);
