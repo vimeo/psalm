@@ -115,7 +115,8 @@ enum NullsafeChainState
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
-                || ($atomic_type instanceof TTemplateParam && $atomic_type->canBeNull())
+                || ($atomic_type instanceof TTemplateParam
+                    && ($atomic_type->canBeNull() || (!$atomic_type->extra_types && self::canBeNull($atomic_type->as))))
                 || ($atomic_type instanceof TTemplateValueOf
                     && ($value_type = self::getArrayValueType($atomic_type->as))
                     && self::canBeNull($value_type))
@@ -141,7 +142,8 @@ enum NullsafeChainState
         }
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
-            if (($atomic_type instanceof TTemplateParam && $atomic_type->canBeNull())
+            if (($atomic_type instanceof TTemplateParam
+                    && ($atomic_type->canBeNull() || (!$atomic_type->extra_types && self::holdsNull($atomic_type->as))))
                 || ($atomic_type instanceof TTemplateValueOf
                     && ($value_type = self::getArrayValueType($atomic_type->as))
                     && self::holdsNull($value_type))
