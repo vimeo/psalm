@@ -407,8 +407,6 @@ When `false`, Psalm will disable usage of the array cache.
 
 The array cache is used together with the file cache to avoid re-loading cache entries when re-scanning the same file, which offers a nice performance improvement.
 
-A cache created by [`--consolidate-cache`](./command_line_usage.md#consolidating-the-cache) is only read when the array cache is enabled.
-
 Defaults to `true`.
 
 #### disallowLiteralKeysOnUnshapedArrays
@@ -765,6 +763,15 @@ Please note that changing this setting might introduce unwanted side effects and
 ```
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
+
+`cases()` of an enum with more cases than this is a `non-empty-list` of the enum, not a shape of its cases:
+```php
+enum Small { case A; case B; }
+enum Big { /* 101 cases */ }
+
+$small = Small::cases(); // list{enum(Small::A), enum(Small::B)}
+$big = Big::cases(); // non-empty-list<Big>
+```
 
 A `count()` check on a list adds at most this many keys to its shape:
 ```php
