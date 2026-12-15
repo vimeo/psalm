@@ -871,7 +871,7 @@ final class FunctionLikeDocblockScanner
      * @param  array<string, TypeAlias>|null   $type_aliases
      * @param  array<string, non-empty-array<string, Union>> $function_template_types
      * @return array{
-     *     array<int, array{0: string, 1: int, 2?: string}>,
+     *     array<int, array{0: string, 1: int, 2?: string, 3?: string}>,
      *     array<string, non-empty-array<string, Union>>
      * }
      */
@@ -1017,10 +1017,6 @@ final class FunctionLikeDocblockScanner
             $assertion_type = substr($assertion_type, 1);
         }
 
-        $class_template_types = !$stmt instanceof PhpParser\Node\Stmt\ClassMethod || !$stmt->isStatic()
-            ? $class_template_types
-            : [];
-
         if ($assertion_type === 'array-key-exists') {
             return [$is_negation ? new ArrayKeyDoesNotExist() : new ArrayKeyExists()];
         }
@@ -1142,10 +1138,6 @@ final class FunctionLikeDocblockScanner
         $cased_method_id = $base . $storage->cased_name;
 
         $unused_docblock_params = [];
-
-        $class_template_types = !$function instanceof PhpParser\Node\Stmt\ClassMethod || !$function->isStatic()
-            ? $class_template_types
-            : [];
 
         foreach ($docblock_params as $docblock_param) {
             $param_name = $docblock_param['name'];
@@ -1301,7 +1293,10 @@ final class FunctionLikeDocblockScanner
                 $storage_param->description = $docblock_param['description'];
             }
 
-            if (!$storage_param->type || $storage_param->type->hasMixed() || $storage->template_types) {
+            if (!$storage_param->type
+                || $storage_param->type->hasMixed()
+                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+            ) {
                 if ($existing_param_type_nullable
                     && !$new_param_type->isNullable()
                     && !$new_param_type->hasTemplate()
@@ -1317,6 +1312,18 @@ final class FunctionLikeDocblockScanner
                     && (!$storage_param->type || !$storage_param->type->hasMixed())
                 ) {
                     $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type);
+                }
+
+                // a part the native type has too is declared by the signature, not only by the docblock
+                if ($storage_param->type && !$storage_param->type->hasMixed()) {
+                    $native_atomic_types = $storage_param->type->getAtomicTypes();
+
+                    foreach ($new_param_type->getAtomicTypes() as $key => $type) {
+                        if (isset($native_atomic_types[$key])) {
+                            /** @psalm-suppress InaccessibleProperty We just created this type */
+                            $type->from_docblock = false;
+                        }
+                    }
                 }
 
                 $storage_param->type = $new_param_type;

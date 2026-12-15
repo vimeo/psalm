@@ -21,7 +21,7 @@ SECURITY: TaintedHtml - src/a.php:4:1 - Detected tainted HTML
   call to echo - src/a.php:4:6
 ```
 
-In a JSON report the same path is in `taint_trace`.
+In a JSON report the same path is in `taint_trace`, and the `github` format adds it to the annotation on the sink.
 
 ## Fixing
 
@@ -34,11 +34,14 @@ Fix the flow at the sink, for the kind of sink:
 | `TaintedHtmlAttribute` | quote the attribute value: `src="' . htmlspecialchars($v, ENT_QUOTES) . '"` |
 | `TaintedUrlScheme` | start the URL with a literal path or origin, or check `str_starts_with($url, 'https://')` |
 | `TaintedRedirect` | redirect to a path of the application or a fixed server, or check against an allow-list |
-| `TaintedShell` | `escapeshellarg()` per argument, or pass an array command to `proc_open()` |
+| `TaintedShell` | `escapeshellarg()` per argument, or pass an array command to `proc_open()` (not `["bash", "-c", $command]`) |
+| `TaintedEval` | no input after the `-r` of `php` or the `-c` of `python`: run a script and pass it the input as an argument |
 | `TaintedFile`, `TaintedInclude` | resolve against a fixed directory and check the result, or map input to a whitelist |
 | `TaintedHeader`, `TaintedCookie` | validate the value against the expected format |
 | `TaintedSSRF` | check the URL's host against an allow-list |
 | `TaintedTimingComparison` | compare with `hash_equals($secret, $input)` instead of `===` or `strcmp()` |
+| `TaintedHardcodedSecret` | load keys from the configuration, the environment or a secret store, and private keys from files (`file://` and a path); generate IVs, nonces and salts with `random_bytes()` for each message or password |
+| `TaintedStackTrace` | mark the parameter that takes the secret `#[\SensitiveParameter]` |
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']` carries no SQL or HTML, and after
 `in_array($sort, ['name', 'date'], true)` the value is one of the literals and carries nothing. A pattern

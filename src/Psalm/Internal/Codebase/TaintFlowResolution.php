@@ -1088,11 +1088,19 @@ final class TaintFlowResolution
 
     /**
      * Node => node an edge of it leads to past a chain of pass-through nodes (see contractPassThroughNodes()) => the
-     * first node of the chain
+     * first node of the chain; or the first node of its only chain, whose end is in $skipped_chain_ends: most nodes
+     * skip one chain, and an array for each would take tens of MB
      *
-     * @var array<string, array<string, string>>
+     * @var array<string, string|array<string, string>>
      */
     private array $skipped_chains = [];
+
+    /**
+     * First node of a chain of pass-through nodes in $skipped_chains => the node the chain leads to
+     *
+     * @var array<string, string>
+     */
+    private array $skipped_chain_ends = [];
 
     /**
      * Pass-through node (see isPassThroughNode()) => the node its edge leads to
@@ -1135,6 +1143,7 @@ final class TaintFlowResolution
      *                                              call leaves in a property or a global variable, another call can
      *                                              read
      * @param array<string, true> $shared_state see TaintFlowGraph::addSharedState()
+     * @param array<string, list<string>> $closures see TaintFlowGraph::addClosure()
      * @psalm-capabilities read-props
      */
     public function __construct(
@@ -1148,6 +1157,7 @@ final class TaintFlowResolution
         private readonly array $despecialized_calls,
         private readonly array $impure_functions,
         private readonly array $shared_state,
+        private readonly array $closures,
         private readonly NodeTable $table,
         private readonly Config $config,
         private readonly ProjectAnalyzer $project_analyzer,
@@ -1485,7 +1495,18 @@ final class TaintFlowResolution
 
                 unset($destinations[$to_id]);
                 $destinations[$end_id] = $path;
-                $this->skipped_chains[$from_id][$end_id] = $to_id;
+                $chain = $this->skipped_chains[$from_id] ?? null;
+
+                if ($chain === null) {
+                    $this->skipped_chains[$from_id] = $to_id;
+                } elseif (is_string($chain)) {
+                    $this->skipped_chains[$from_id] = [$this->skipped_chain_ends[$chain] => $chain, $end_id => $to_id];
+                } else {
+                    $chain[$end_id] = $to_id;
+                    $this->skipped_chains[$from_id] = $chain;
+                }
+
+                $this->skipped_chain_ends[$to_id] = $end_id;
                 $changed = true;
             }
 
@@ -1587,6 +1608,7 @@ final class TaintFlowResolution
             || isset($this->sinks[$to_id])
             || isset($this->sources[$id])
             || isset($this->shared_state[$id])
+            || isset($this->closures[$id])
             || isset($this->specializations[$id])
             || $this->path_type_effects[$path_type] !== [-1, null, -1, -1, null, false]
             || isset($this->decoded_taints[$path_type])
@@ -1610,14 +1632,30 @@ final class TaintFlowResolution
     }
 
     /**
-     * The open assignments $open_assignments of a flow taking the edge from $from_id to $to_id, scoped to the
-     * element slot of each node of the chain it skips (see scopeSlot())
+     * The first node of the chain of pass-through nodes the edge from $from_id to $to_id skips, if it skips one
+     *
+     * @psalm-mutation-free
+     */
+    private function getSkippedChain(string $from_id, string $to_id): ?string
+    {
+        $chains = $this->skipped_chains[$from_id] ?? null;
+
+        if (is_string($chains)) {
+            return $this->skipped_chain_ends[$chains] === $to_id ? $chains : null;
+        }
+
+        return $chains[$to_id] ?? null;
+    }
+
+    /**
+     * The open assignments $open_assignments of a flow taking an edge to $to_id, scoped to the element slot of each
+     * node of the chain it skips from $first_id (see scopeSlot())
      *
      * @psalm-external-mutation-free
      */
-    private function scopeSlotThroughChain(int $open_assignments, string $from_id, string $to_id): int
+    private function scopeSlotThroughChain(int $open_assignments, string $first_id, string $to_id): int
     {
-        for ($id = $this->skipped_chains[$from_id][$to_id]; $id !== $to_id; $id = $this->pass_through_next[$id]) {
+        for ($id = $first_id; $id !== $to_id; $id = $this->pass_through_next[$id]) {
             $slot = $this->open_assignment_slots[$open_assignments];
 
             // the nodes of the chain have a location: only an element slot can change there
@@ -2618,9 +2656,10 @@ final class TaintFlowResolution
         // the edge taken may skip a chain of pass-through nodes (see contractPassThroughNodes())
         if ($slot >= 0
             && $path_type !== -1
-            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]][$node_id])
+            && isset($this->skipped_chains[$from_id = $this->state_nodes[$predecessor]])
+            && ($first_id = $this->getSkippedChain($from_id, $node_id)) !== null
         ) {
-            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $from_id, $node_id);
+            $open_assignments = $this->scopeSlotThroughChain($open_assignments, $first_id, $node_id);
             $slot = $this->open_assignment_slots[$open_assignments];
         }
 
@@ -2736,6 +2775,16 @@ final class TaintFlowResolution
                 // What a specialized call leaves in shared state (see TaintFlowGraph::addSharedState()), any other
                 // call may read: the flow leaves the calls there (see leaveCalls()), rather than staying in the call
                 // until it reaches an exit of it, which would then only lead back to the call site.
+                $this->leaveCalls($state, $id);
+
+                return;
+            }
+
+            if (isset($this->closures[$id])
+                && !in_array($this->entry_functions[$this->entry_bases[$context]], $this->closures[$id], true)
+            ) {
+                // the call only calls the closure, which is held where it was created: past it, the flow isn't in the
+                // call anymore
                 $this->leaveCalls($state, $id);
 
                 return;
@@ -5193,6 +5242,12 @@ final class TaintFlowResolution
             $taints = ($secrets & -$secrets) | ($input_taints & -$input_taints);
         }
 
+        // a flow into a parameter stack traces print is reported once whatever secrets it carries, as the first of
+        // user secret, system secret and secret key (see TaintFlowGraph::reportTaintedFlow())
+        if (DataFlowNode::isStackTrace($sink_id)) {
+            $taints &= -$taints;
+        }
+
         $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);
         $predecessor_id = $this->state_nodes[$state];
 
@@ -5571,7 +5626,7 @@ final class TaintFlowResolution
 
             if ($path_type !== -1 && !$stable_origin) {
                 $to_id = $this->state_nodes[$state];
-                $skipped_id = $this->skipped_chains[$this->state_nodes[$predecessor]][$to_id] ?? null;
+                $skipped_id = $this->getSkippedChain($this->state_nodes[$predecessor], $to_id);
 
                 if ($skipped_id === null) {
                     $steps[] = [$to_id, $path_type];
