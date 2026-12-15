@@ -1094,10 +1094,6 @@ final class ConstantTest extends TestCase
                         public static function inList(array $names): int|string {
                             return $names === [static::NAME] ? 1 : "";
                         }
-
-                        public static function forwarded(): int|string {
-                            return static::get("other");
-                        }
                     }
 
                     final class Seo extends Plugin {
@@ -1134,11 +1130,33 @@ final class ConstantTest extends TestCase
                         /** @psalm-check-type-exact $nested = int */
                         $nested_other = Seo::inList(["default"]);
                         /** @psalm-check-type-exact $nested_other = string */
-                        $forwarded = Plugin::forwarded();
-                        /** @psalm-check-type-exact $forwarded = int|string */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantInAnOverloadOfANonFinalClassIsNotNarrowedByAForwardingCall' => [
+                'code' => '<?php
+                    class Reg {
+                        const string NAME = "reg";
+
+                        /**
+                         * @psalm-overload (static::NAME $a): int
+                         * @psalm-overload (string $a): string
+                         */
+                        public static function pick(string $a): int|string {
+                            return $a === static::NAME ? 1 : "";
+                        }
+
+                        public static function inside(string $any): void {
+                            $self = self::pick("zzz");
+                            /** @psalm-check-type-exact $self = string */
+                            $forwarded = static::pick($any);
+                            /** @psalm-check-type-exact $forwarded = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
                 'php_version' => '8.3',
             ],
             'staticConstantOfADocblockOfAMethodWithATemplateCalledOnANewObject' => [
