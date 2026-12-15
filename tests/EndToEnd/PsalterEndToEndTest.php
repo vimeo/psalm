@@ -30,6 +30,9 @@ use const PHP_MINOR_VERSION;
  */
 final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 {
+    use CachesPsalmInit;
+    use FastPsalterProcesses;
+
     private const A_F_CALLED_IN_MATCH = "function match(int \$a): int\n{\n    return \$a;\n}\n\n"
         . "final class A\n{\n    public static function f(): int\n    {\n        return 1;\n    }\n}\n\n"
         . "final class B\n{\n}\n\n"
@@ -53,6 +56,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 
     public function testPsalter(): void
     {
+        self::asAUserWould();
         $this->runPsalmInit();
         $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
         $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
@@ -153,6 +157,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 
     public function testRefactorPrintsNoProgressBarOnAPipedStderr(): void
     {
+        self::asAUserWould();
         $this->runPsalmInit();
         $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
         $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
@@ -181,6 +186,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
     #[DataProvider('provideInvalidRefactorDestinations')]
     public function testRefactorReportsAnInvalidDestinationWithoutCrashing(array $args, string $message): void
     {
+        self::asAUserWould();
         $this->runPsalmInit();
         $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
         $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
@@ -690,6 +696,7 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
 
     public function testPsalterRealRunThatChangesFilesExitsWithCode0(): void
     {
+        self::asAUserWould();
         $process = $this->runPsalterOnAFileWithAMissingReturnType([]);
 
         $this->assertSame(0, $process->getExitCode());
