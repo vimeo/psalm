@@ -27,6 +27,7 @@ use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\MixedMethodCall;
 use Psalm\IssueBuffer;
@@ -68,6 +69,108 @@ use function strtolower;
  */
 final class AtomicMethodCallAnalyzer extends CallAnalyzer
 {
+    /**
+     * The generic bound of a template of the trait a method is declared in, with the type arguments the type the
+     * `@use` of the class gives the template has for it: the receiver still has only the methods of the bound
+     */
+    private static function bindBoundOfTraitTemplateToUse(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        TTemplateParam $template,
+        TNamedObject $bound,
+    ): TNamedObject {
+        $source = $statements_analyzer->getSource();
+
+        if (!$source instanceof FunctionLikeAnalyzer) {
+            return $bound;
+        }
+
+        if (!$codebase->classlike_storage_provider->has($template->defining_class)) {
+            return $bound;
+        }
+
+        $declared_bound = $codebase->classlike_storage_provider->get($template->defining_class)
+            ->template_types[$template->param_name][$template->defining_class] ?? null;
+
+        if ($declared_bound === null) {
+            return $bound;
+        }
+
+        $use_type = FunctionLikeAnalyzer::bindTraitTemplatesToUse(
+            $codebase,
+            $source->getFunctionLikeStorage($statements_analyzer),
+            $context,
+            new Union([$template->replaceAs($declared_bound)]),
+        );
+
+        if (!$use_type->isSingleAtomic()) {
+            return $bound;
+        }
+
+        $use_atomic_type = $use_type->getSingleAtomic();
+
+        if (!$use_atomic_type instanceof TNamedObject
+            || !$codebase->classOrInterfaceExists($use_atomic_type->value)
+        ) {
+            return $bound;
+        }
+
+        $extra_types = [];
+
+        foreach ($bound->extra_types as $key => $extra_type) {
+            $extra_types[$key] = $extra_type instanceof TNamedObject
+                ? self::mapBoundMemberToUse($codebase, $use_atomic_type, $extra_type)
+                : $extra_type;
+        }
+
+        $mapped_bound = self::mapBoundMemberToUse($codebase, $use_atomic_type, $bound);
+
+        return $extra_types === [] ? $mapped_bound : $mapped_bound->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * The member of a bound of a trait template with the type arguments the type of the `@use` has for it, or the
+     * member itself where the type is not one of its subtypes or says nothing certain about its arguments
+     */
+    private static function mapBoundMemberToUse(
+        Codebase $codebase,
+        TNamedObject $use_atomic_type,
+        TNamedObject $member,
+    ): TNamedObject {
+        if (strtolower($use_atomic_type->value) !== strtolower($member->value)
+            && !$codebase->classExtendsOrImplements($use_atomic_type->value, $member->value)
+            && !$codebase->interfaceExtends($use_atomic_type->value, $member->value)
+        ) {
+            return $member;
+        }
+
+        $input_star_offsets = [];
+        $input_unbound_offsets = [];
+
+        $type_params = TemplateStandinTypeReplacer::getMappedGenericTypeParams(
+            $codebase,
+            $use_atomic_type,
+            $member,
+            input_star_offsets: $input_star_offsets,
+            input_unbound_offsets: $input_unbound_offsets,
+        );
+
+        if ($type_params === [] || $input_star_offsets !== [] || $input_unbound_offsets !== []) {
+            return $member;
+        }
+
+        return $member instanceof TGenericObject
+            ? $member->setTypeParams($type_params)
+            : new TGenericObject(
+                $member->value,
+                $type_params,
+                is_static: $member->is_static,
+                extra_types: $member->extra_types,
+                from_docblock: $member->from_docblock,
+            );
+    }
+
     /**
      * @param  TNamedObject|TTemplateParam|null $static_type
      * @param  list<Atomic> $intersection_siblings the other members of the intersection the receiver is a member of
@@ -161,10 +264,21 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             $extra_types = $lhs_type_part->extra_types;
+            $template = $lhs_type_part;
 
             $lhs_type_part = array_values(
                 $lhs_type_part->as->getAtomicTypes(),
             )[0];
+
+            if ($lhs_type_part instanceof TNamedObject) {
+                $lhs_type_part = self::bindBoundOfTraitTemplateToUse(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $template,
+                    $lhs_type_part,
+                );
+            }
 
             // a template bounded by another template is bounded by that one's bound, and by what the outer one was
             // narrowed to
@@ -338,6 +452,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $result->check_visibility = $result->check_visibility && !$class_storage->override_method_visibility;
 
         $intersection_types = $lhs_type_part->getIntersectionTypes();
+        // the receiver is a member of the intersection the other members are analysed next to, even when the call
+        // goes through its mixin
+        $receiver_type_part = $lhs_type_part;
 
         if (!$stmt->name instanceof PhpParser\Node\Identifier) {
             if (!$context->ignore_variable_method) {
@@ -464,7 +581,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
             // a `@method` of the class, of its parent classes or of its interfaces, a method an existence provider
             // adds to the class, or a return type a provider of the class gives the call through __call(), wins over
-            // its mixins
+            // its mixins, and so does a method another member of an intersection receiver declares, as PHP calls it
+            // without reaching __call()
             if (!$fake_method_exists
                 && MissingMethodCallHandler::findPseudoMethodAndClassStorages(
                     $codebase,
@@ -472,6 +590,13 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $method_name_lc,
                 ) === null
                 && $provided_return_type === null
+                && !self::hasVisibleIntersectionMethod(
+                    $statements_analyzer,
+                    $codebase,
+                    $context,
+                    $method_id,
+                    [...$intersection_siblings, ...array_values($intersection_types)],
+                )
             ) {
                 [$mixin, $mixin_method_exists] = self::findMixinWithMethod(
                     $statements_analyzer,
@@ -540,6 +665,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context,
                     $lhs_type,
                     $lhs_type_part,
+                    $receiver_type_part,
                     $lhs_var_id,
                     $result,
                     $intersection_types,
@@ -746,6 +872,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
     /**
      * @param  TNamedObject|TTemplateParam $lhs_type_part
+     * @param  TNamedObject|TTemplateParam $receiver_type_part
      * @param   array<string, Atomic> $intersection_types
      * @param   list<Atomic> $intersection_siblings
      * @return  array{?Union, array<string, bool>}
@@ -757,6 +884,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         Context $context,
         Union $lhs_type,
         Atomic $lhs_type_part,
+        Atomic $receiver_type_part,
         ?string $lhs_var_id,
         AtomicMethodCallAnalysisResult $result,
         array $intersection_types,
@@ -791,7 +919,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $intersection_result,
                 null,
                 [
-                    $lhs_type_part->setIntersectionTypes([]),
+                    $receiver_type_part->setIntersectionTypes([]),
                     ...array_values($siblings),
                     ...$intersection_siblings,
                 ],
@@ -827,6 +955,27 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         return [$all_intersection_return_type, $all_intersection_existent_method_ids];
+    }
+
+    /**
+     * Whether another member of an intersection receiver declares the method, visible from the call
+     *
+     * @param list<Atomic> $intersection_siblings
+     */
+    private static function hasVisibleIntersectionMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Codebase $codebase,
+        Context $context,
+        MethodIdentifier $method_id,
+        array $intersection_siblings,
+    ): bool {
+        foreach (self::getIntersectionMethodIds($codebase, $method_id, $intersection_siblings) as $sibling_method_id) {
+            if (MethodAnalyzer::isMethodVisible($sibling_method_id, $context, $statements_analyzer->getSource())) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
