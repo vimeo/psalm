@@ -371,6 +371,35 @@ final class ClassStringMapTest extends TestCase
                         return $i;
                     }',
             ],
+            'foreachOverClassStringMapWithItsTemplateLastInAnIntersection' => [
+                'code' => '<?php
+                    interface Mock {}
+
+                    function takesMock(Mock $_mock): void {}
+
+                    /** @param class-string-map<T, Mock&T> $mocks */
+                    function f(array $mocks): void {
+                        foreach ($mocks as $mock) {
+                            takesMock($mock);
+                        }
+                    }',
+            ],
+            'classStringMapWithItsTemplateLastInAnIntersectionCombinedWithAnotherArray' => [
+                'code' => '<?php
+                    interface Mock {}
+                    class Foo {}
+
+                    /** @param array<class-string, Mock> $_mocks */
+                    function takesMocks(array $_mocks): void {}
+
+                    /**
+                     * @param class-string-map<T, Mock&T> $mocks
+                     * @param array<class-string<Foo>, Mock&Foo> $fooMocks
+                     */
+                    function f(array $mocks, array $fooMocks): void {
+                        takesMocks(rand(0, 1) ? $mocks : $fooMocks);
+                    }',
+            ],
             'classStringMapBoundWithOfInANamespace' => [
                 'code' => '<?php
                     namespace NS;
