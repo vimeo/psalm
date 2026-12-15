@@ -63,6 +63,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1564,8 +1565,8 @@ final class TypeCombiner
                 return null;
             }
 
-            // an object with properties is a shape, which a named object doesn't have to match
-            if (!$type instanceof TObjectWithProperties) {
+            // only a plain object holds every named object: a shape or a callable object holds some
+            if (!$type instanceof TObjectWithProperties && !$type instanceof TCallableObject) {
                 $combination->named_object_types = null;
             }
 
@@ -1625,6 +1626,30 @@ final class TypeCombiner
                     $type->defining_class,
                     Type::combineUnionTypes($type->as, $existing_type->as, $codebase, false, false),
                     $type->from_docblock,
+                );
+            }
+
+            $combination->value_types[$type_key] = $type;
+
+            return null;
+        }
+
+        if ($type instanceof TTemplateIndexedAccess) {
+            $existing_type = $combination->value_types[$type_key] ?? null;
+
+            // the narrowed values of the array template are joined
+            if ($existing_type instanceof TTemplateIndexedAccess
+                && $existing_type->defining_class === $type->defining_class
+                && $existing_type->as !== null
+                && $type->as !== null
+                && !$existing_type->as->equals($type->as)
+            ) {
+                $type = new TTemplateIndexedAccess(
+                    $type->array_param_name,
+                    $type->offset,
+                    $type->defining_class,
+                    $type->from_docblock,
+                    Type::combineUnionTypes($type->as, $existing_type->as, $codebase, false, false),
                 );
             }
 
@@ -2119,7 +2144,11 @@ final class TypeCombiner
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TNonspecificLiteralString
                 ) {
-                    // do nothing
+                    if ($type->value === ''
+                        && $combination->value_types['string'] instanceof TNonEmptyNonspecificLiteralString
+                    ) {
+                        $combination->value_types['string'] = new TNonspecificLiteralString();
+                    }
                 } elseif (isset($combination->value_types['string'])
                     && $combination->value_types['string'] instanceof TLowercaseString
                     && strtolower($type->value) === $type->value

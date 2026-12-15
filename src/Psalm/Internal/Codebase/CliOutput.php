@@ -100,11 +100,11 @@ final class CliOutput
      * Whether the code being analyzed only runs from the command line: that of a function-like with `@psalm-cli-only`
      * or requiring an instance of a class with `@psalm-cli-only-instances`, of a method of a class with the former, of
      * an instance method of a class with the latter, the top-level code of a file a plugin marked (or included from
-     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure in them
+     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure or an anonymous class in them
      */
     public static function isInCliOnlyCode(StatementsAnalyzer $statements_analyzer, Context $context): bool
     {
-        if (self::isNarrowedToCli($context)) {
+        if (self::isNarrowedToCli($context) || $context->in_cli_only_anonymous_class) {
             return true;
         }
 
