@@ -6974,6 +6974,14 @@ final class CallableTest extends TestCase
 
                     foo("notACallable");',
             ],
+            'functionNamesAcceptingExtraArguments' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):void $cb */
+                    function takesVariadic(callable $cb): void { $cb(1, 2); }
+                    function printFirst(int $n): void { echo $n; }
+                    takesVariadic("printFirst");
+                    takesVariadic("var_dump");',
+            ],
             'arrayAndStringCallablesWithAVariadicParam' => [
                 'code' => '<?php
                     /** @param callable():string $function */
@@ -9628,6 +9636,20 @@ final class CallableTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'staticBuiltinMethodNameForVariadicCallable' => [
+                'code' => '<?php
+                    /** @param callable(int...):mixed $cb */
+                    function takesVariadic(callable $cb): void { $cb(1); }
+                    takesVariadic("DateTime::getLastErrors");',
+                'error_message' => 'InvalidArgument',
+            ],
+            'fixedBuiltinNameForVariadicCallable' => [
+                'code' => '<?php
+                    /** @param callable(int, int...):bool $cb */
+                    function takesVariadic(callable $cb): void { $cb(1, 2); }
+                    takesVariadic("is_int");',
+                'error_message' => 'InvalidArgument',
             ],
             'fixedBuiltinForVariadicCallable' => [
                 'code' => '<?php
