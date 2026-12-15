@@ -543,6 +543,19 @@ final class MissingExtensionRequirementTest extends TestCase
                     }',
                 'php_version' => '8.2',
             ],
+            'namespacedCurlHandleDoesNotHideNativeClass' => [
+                'code' => '<?php
+                    namespace Example;
+
+                    final class CurlHandle {}
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'php_version' => '8.2',
+            ],
             'objectIsAnOpaqueCurlHandle' => [
                 'code' => '<?php
                     function f(object $handle): void {
@@ -868,6 +881,36 @@ final class MissingExtensionRequirementTest extends TestCase
                             return;
                         }
                         curl_init();
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'php_version' => '8.2',
+            ],
+            'opaqueCurlHandleIsPolyfilled' => [
+                'code' => '<?php
+                    if (!class_exists("CurlHandle")) {
+                        final class CurlHandle {}
+                    }
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'php_version' => '8.2',
+            ],
+            'opaqueCurlHandleIsAliased' => [
+                'code' => '<?php
+                    final class CurlFallback {}
+
+                    if (!class_exists("CurlHandle")) {
+                        class_alias(CurlFallback::class, "CurlHandle");
+                    }
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
                     }',
                 'error_message' => 'curl_init is part of the ext-curl extension',
                 'php_version' => '8.2',

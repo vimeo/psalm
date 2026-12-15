@@ -142,6 +142,13 @@ final class FileStorage
     public array $never_declared_classlikes = [];
 
     /**
+     * Opaque extension class names the file may declare, including in branches skipped on the current host.
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $possible_opaque_class_declarations = [];
+
+    /**
      * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips
      *
      * @var array<lowercase-string, true>

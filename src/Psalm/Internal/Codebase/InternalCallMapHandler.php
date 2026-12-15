@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -561,7 +562,9 @@ final class InternalCallMapHandler
 
         if ($extensions === [] && $is_class && isset(self::OPAQUE_CLASS_EXTENSIONS[$key])) {
             [$extension, $introduced] = self::OPAQUE_CLASS_EXTENSIONS[$key];
-            if ($introduced <= $codebase->analysis_php_version_id) {
+            if ($introduced <= $codebase->analysis_php_version_id
+                && !self::canProjectDeclareOpaqueExtensionClass($codebase, $key)
+            ) {
                 return [$extension => max($introduced, $lowest_version_id)];
             }
         }
@@ -579,6 +582,28 @@ final class InternalCallMapHandler
         }
 
         return $extensions;
+    }
+
+    /** @psalm-pure */
+    public static function isOpaqueExtensionClass(string $name_lc): bool
+    {
+        return isset(self::OPAQUE_CLASS_EXTENSIONS[$name_lc]);
+    }
+
+    /** @param lowercase-string $name_lc */
+    private static function canProjectDeclareOpaqueExtensionClass(Codebase $codebase, string $name_lc): bool
+    {
+        $scanned_files = $codebase->scanner->getScannedFiles();
+        foreach (FileStorageProvider::getAll() as $storage) {
+            if (isset($scanned_files[$storage->file_path])
+                && (isset($storage->possible_opaque_class_declarations[$name_lc])
+                    || isset($storage->possible_class_aliases[$name_lc]))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
