@@ -1558,6 +1558,102 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'callAssignedInAConditionKeepsItsAssertIfFalseAssertionsWhereItIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-true null $i
+                     * @psalm-assert-if-false null $s
+                     * @psalm-assert-if-false int $i
+                     */
+                    function hasString(?string $s, ?int $i): bool {
+                        return $s !== null;
+                    }
+
+                    function inElse(?string $s, ?int $i): int {
+                        if ($r = hasString($s, $i)) {
+                            return strlen($s);
+                        }
+
+                        /** @psalm-check-type-exact $r = false */;
+                        return $i;
+                    }
+
+                    function negated(?string $s, ?int $i): int {
+                        if (!($r = hasString($s, $i))) {
+                            return $i;
+                        }
+
+                        /** @psalm-check-type-exact $r = true */;
+                        return strlen($s);
+                    }
+
+                    function comparedWithFalse(?string $s, ?int $i): int {
+                        if (($r = hasString($s, $i)) === false) {
+                            return $i;
+                        }
+
+                        return strlen($s);
+                    }',
+            ],
+            'assertIfFalseOfAVariableTheConditionOverwritesSaysNothingOfTheNewValue' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-false string $x
+                     */
+                    function rejects($x): bool {
+                        return !is_string($x);
+                    }
+
+                    /** @param mixed $x */
+                    function overwritten($x): string {
+                        if (!($x = rejects($x))) {
+                            return (string) $x;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'callWithSeveralAssertIfTrueComparedWithFalseAssertsThemWhereItIsNotFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $a
+                     * @psalm-assert-if-true string $b
+                     */
+                    function both(?string $a, ?string $b): bool {
+                        return $a !== null && $b !== null;
+                    }
+
+                    function identicalToFalse(?string $a, ?string $b): string {
+                        if (false === both($a, $b)) {
+                            throw new Exception();
+                        }
+
+                        return $a . $b;
+                    }
+
+                    final class Builder {
+                        private ?string $id = null;
+                        private ?string $handles = null;
+
+                        public function build(): string {
+                            if (false === $this->isValid()) {
+                                throw new Exception();
+                            }
+
+                            return $this->id . $this->handles;
+                        }
+
+                        /**
+                         * @psalm-assert-if-true string $this->id
+                         * @psalm-assert-if-true string $this->handles
+                         */
+                        private function isValid(): bool {
+                            return $this->id !== null && $this->handles !== null;
+                        }
+                    }',
+            ],
             'assertIfTrueAndIfFalseOfAUnionTypeKeepEveryMember' => [
                 'code' => <<<'PHP'
                     <?php
@@ -7657,6 +7753,24 @@ final class AssertAnnotationTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfTrueOfACallThatIsAlwaysTrueComparedWithFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true int $a
+                     * @psalm-assert-if-true int $b
+                     * @return true
+                     */
+                    function checked(?int $a, ?int $b): bool {
+                        return true;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        if (false === checked($a, $b)) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
                 'code' => '<?php

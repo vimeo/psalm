@@ -154,15 +154,16 @@ final class CallableTypeComparator
 
         $input_variadic_param_idx = null;
 
-        // Unlike user-defined closures, first-class builtins reject excess arguments.
-        if ($input_type_part instanceof TClosure
-            && $input_type_part->callable_id !== null
-            && $input_type_part->params !== null
-            && $container_type_part->params !== null
-            && $container_type_part->params !== []
-            && (count($container_type_part->params) > count($input_type_part->params)
-                || end($container_type_part->params)->is_variadic)
-            && ($input_type_part->params === [] || !end($input_type_part->params)->is_variadic)
+        // Fixed-arity builtins reject excess arguments, including through a variadic callable signature.
+        $input_params = $input_type_part->params;
+        $container_params = $container_type_part->params;
+        if ($input_type_part->callable_id !== null
+            && $input_params !== null
+            && $container_params !== null
+            && $container_params !== []
+            && (end($container_params)->is_variadic
+                || ($input_type_part instanceof TClosure && count($container_params) > count($input_params)))
+            && ($input_params === [] || !end($input_params)->is_variadic)
             && self::shouldCheckBuiltinArity($codebase, $input_type_part->callable_id)
         ) {
             return false;
