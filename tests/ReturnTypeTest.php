@@ -4773,6 +4773,108 @@ final class ReturnTypeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.3',
             ],
+            'returnByReferenceCallFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->getRange();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferencePropertyFurtherDownANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()->range;
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
+            'returnByReferenceStaticCallOfANullsafeChain' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Query {
+                        /** @var array<string, int> */
+                        public array $range = ['start' => 1];
+                        public ?Query $inner = null;
+                        /** @var array<string, int> */
+                        public static array $shared = [];
+
+                        public function self(): self {
+                            return $this;
+                        }
+
+                        /** @return array<string, int> */
+                        public function &getRange(): array {
+                            return $this->range;
+                        }
+
+                        /** @return array<string, int> */
+                        public static function &shared(): array {
+                            return self::$shared;
+                        }
+                    }
+
+                    /** @return array<string, int>|null */
+                    function &f(?Query $q): ?array {
+                        return $q?->self()::shared();
+                    }
+                    PHP,
+                'error_message' => 'NonVariableReferenceReturn - src' . DIRECTORY_SEPARATOR . 'somefile.php:26:12',
+                'error_levels' => [],
+                'php_version' => '8.3',
+            ],
             'returnByReferenceItemThroughANullsafeChain' => [
                 'code' => <<<'PHP'
                     <?php

@@ -314,14 +314,15 @@ final class ReturnAnalyzer
                 && $storage->signature_return_type->by_ref
                 && $stmt->expr !== null
                 && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
-                    || $stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-                    || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
-                    || ($stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                    || (($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
+                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                            || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch)
                         && !self::isNullsafeChain($stmt->expr))
                     // the result of a call keeps being a reference if the function returns one
                     || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
                             || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
                             || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
+                        && !self::isNullsafeChain($stmt->expr)
                         && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
                 )
             ) {
@@ -1222,6 +1223,12 @@ final class ReturnAnalyzer
                 || $expr instanceof PhpParser\Node\Expr\MethodCall
             ) {
                 $expr = $expr->var;
+
+                continue;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\StaticCall && $expr->class instanceof PhpParser\Node\Expr) {
+                $expr = $expr->class;
 
                 continue;
             }
