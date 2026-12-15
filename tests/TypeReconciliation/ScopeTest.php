@@ -690,6 +690,38 @@ final class ScopeTest extends TestCase
                     $this->bar = "baz";
                     echo $this->getBar();',
             ],
+            'laterPsalmVarThisOutsideAClassReplacesTheScope' => [
+                'code' => '<?php
+                    final class Foo {
+                        protected int $a = 1;
+                    }
+
+                    final class Bar {
+                        protected int $b = 2;
+                    }
+
+                    /** @var Foo $this */
+                    echo $this->a;
+
+                    $f = function (): int {
+                        /** @var Bar $this */
+                        return $this->b;
+                    };
+
+                    /** @var Bar $this */
+                    echo $this->b;',
+            ],
+            'psalmVarThisInAClassKeepsTheScopeOfTheClass' => [
+                'code' => '<?php
+                    class Foo {
+                        protected int $a = 1;
+
+                        public function f(): int {
+                            /** @var static $this */
+                            return $this->a;
+                        }
+                    }',
+            ],
             'psalmVarThisOnAReturnOfAClosure' => [
                 'code' => '<?php
                     class Foo {
