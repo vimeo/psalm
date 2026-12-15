@@ -165,6 +165,37 @@ final class CoreStubsTest extends TestCase
             'ignored_issues' => [],
             'php_version' => '8.1',
         ];
+        yield 'ReflectionEnum subclass with @extends ReflectionEnum<Suit> is a ReflectionClass of the enum' => [
+            'code' => '<?php
+            enum Suit: string
+            {
+                case Hearts = "H";
+            }
+
+            /**
+             * @extends ReflectionEnum<Suit>
+             * @psalm-immutable
+             */
+            final class SuitReflection extends ReflectionEnum
+            {
+                public function __construct()
+                {
+                    parent::__construct(Suit::class);
+                }
+            }
+
+            /** @param ReflectionClass<UnitEnum> $class */
+            function takesClass(ReflectionClass $class): string
+            {
+                return $class->getName();
+            }
+
+            $name = (new SuitReflection())->getName();
+            $same = takesClass(new SuitReflection());',
+            'assertions' => ['$name===' => 'class-string<Suit>'],
+            'ignored_issues' => [],
+            'php_version' => '8.1',
+        ];
         yield 'ReflectionEnum takes a string, also one checked with enum_exists' => [
             'code' => '<?php
             function f(string $name): bool
