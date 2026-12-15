@@ -2812,6 +2812,92 @@ final class TaintTest extends TestCase
         );
     }
 
+    /**
+     * Their sinks are those of dictionaries/InternalTaintSinkMap.php, which their stubs don't repeat
+     */
+    public function testSinksOfBuiltinsDeclaredByStubs(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $url = ['TaintedFile', 'TaintedSSRF'];
+        $cases = [
+            'exec($x);' => ['TaintedShell'],
+            '$f = "exec"; $f($x);' => ['TaintedShell'],
+            'highlight_file($x);' => ['TaintedFile'],
+            '$f = "highlight_file"; $f($x);' => ['TaintedFile'],
+            'show_source($x);' => ['TaintedFile'],
+            '$f = "show_source"; $f($x);' => ['TaintedFile'],
+            'simplexml_load_file($x);' => $url,
+            '$f = "simplexml_load_file"; $f($x);' => $url,
+            '$d->load($x);' => $url,
+            '$f = [$d, "load"]; $f($x);' => $url,
+            '$d->loadHTMLFile($x);' => $url,
+            '$f = [$d, "loadHTMLFile"]; $f($x);' => $url,
+            'new SoapClient($x);' => $url,
+        ];
+        $code = '<?php
+            $x = (string) $_GET["x"];
+            $d = new DOMDocument();';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    public function testCallsOfImpureBuiltinsDontShareTheirTaints(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            $x = (string) $_GET["x"];
+            $shuffle = "str_shuffle";
+            echo str_shuffle($x);
+            echo str_shuffle("a");
+            echo realpath($x);
+            echo realpath("a");
+            echo uniqid($x);
+            echo uniqid("a");
+            echo $shuffle($x);
+            echo $shuffle("a");
+            echo pg_escape_string($x);
+            echo pg_escape_string("a");
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'TaintedHtml') {
+                $lines[] = $issue->line_from;
+            }
+        }
+
+        self::assertEqualsCanonicalizing([4, 6, 8, 10, 12], $lines);
+    }
+
     public function testAnInheritedSinkReportsEachCallOnce(): void
     {
         $this->testConfig->throw_exception = false;
@@ -3432,6 +3518,7 @@ final class TaintTest extends TestCase
 
         foreach ([
             '$f = new Coll(["o" => new Box("b")]); fillBox($f); $x = $f->get("o"); if ($x) { echo $x->get(); }',
+            '$b = new Box("ab"); setBox($b); $y = strrev($b->get()); echo $y;',
             '$f = made(); fill($f); $x = $f->get("k"); echo (string) $x;',
             'echo (string) filled();',
             '$f = new Coll(["a" => "b"]); fill($f); foreach ($f->all() as $x) { $y = $x; echo $y; }',
@@ -3506,6 +3593,7 @@ final class TaintTest extends TestCase
             function fillObject(object $c): void { if ($c instanceof Coll) { $c->add("k", (string) $_GET["x"]); } }
             function fillArray(Coll $c): void { $c->add("k", ["b" => (string) $_GET["x"], (string) $_GET["x"] => 1]); }
             function fillBox(Coll $c): void { $b = $c->get("o"); if ($b instanceof Box) { $b->set($_GET["x"]); } }
+            function setBox(Box $b): void { $b->set((string) $_GET["x"]); }
             function made() { return new Coll(["a" => "b"]); }
             function filled() { $f = new Coll(["a" => "b"]); fill($f); return $f->get("k"); }
             /** @param Coll<int> $c */
@@ -4973,6 +5061,8 @@ final class TaintTest extends TestCase
                 echo (string) filter_var($given, 513, FILTER_FLAG_NO_ENCODE_QUOTES); // TaintedTextWithQuotes',
             // the variables the server sets don't take from the arrays whose keys are followed
             'serverFilterKeys' => '<?php
+                /** @var int $flags */
+                $flags = FILTER_REQUIRE_ARRAY;
                 $values = (array) filter_input_array(INPUT_SERVER, [
                     "DOCUMENT_ROOT" => FILTER_DEFAULT,
                     "SERVER_NAME" => FILTER_DEFAULT,
@@ -4986,7 +5076,7 @@ final class TaintTest extends TestCase
                     "REQUEST_TIME" => FILTER_DEFAULT,
                     "HTTPS" => FILTER_DEFAULT,
                     "GATEWAY_INTERFACE" => FILTER_DEFAULT,
-                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => $flags],
                 ]);
                 shell_exec((string) $values["DOCUMENT_ROOT"]);
                 foreach ((array) $values["argv"] as $name => $inner) {
@@ -4995,6 +5085,13 @@ final class TaintTest extends TestCase
                         shell_exec((string) $inner_name); // TaintedShell
                         shell_exec((string) $value);
                     }
+                }
+                // argv is a list
+                $known = (array) filter_input_array(INPUT_SERVER, [
+                    "argv" => ["filter" => FILTER_VALIDATE_INT, "flags" => FILTER_REQUIRE_ARRAY],
+                ]);
+                foreach ((array) $known["argv"] as $name => $_) {
+                    shell_exec((string) $name);
                 }',
             'filterVarArrayDefaults' => '<?php
                 $values = (array) filter_var_array(["a" => "x", "b" => "y"], [
@@ -5312,6 +5409,18 @@ final class TaintTest extends TestCase
                     }
 
                     $dirty = proxy((string) $_GET["input"]); echo proxy("safe");',
+            ],
+            'unaryMinusOfATemplateTypedValueIsANumber' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $t
+                     */
+                    function negate($t): void {
+                        echo -$t;
+                    }
+
+                    negate($_GET["x"]);',
             ],
             'taintFlowProxyUsesTheDefaultForAnOmittedArgument' => [
                 'code' => '<?php
@@ -5857,8 +5966,8 @@ final class TaintTest extends TestCase
                     $others = ["k" => (string) $_GET["a"], "b" => "c"];
                     asort($others);
                     echo $others["b"];
-                    $ordered = ["a", (string) $_GET["a"]];
-                    echo merge([]) . array_slice($ordered, 1, null, true)[0];
+                    $ordered = ["a", "b", (string) $_GET["a"]];
+                    echo merge([]) . array_slice($ordered, 1, null, true)[1];
                     $pairs = [[(string) $_GET["a"], "x"], ["b", "c"]];
                     usort($pairs, fn(array $a, array $b): int => 0);
                     echo $pairs[1][1];',
@@ -5870,6 +5979,12 @@ final class TaintTest extends TestCase
 
                     echo implode("", array_map(fn(string $a, string $b): string => $a, ["a"], ...matrix()));
                     echo implode("", array_map(fn(string ...$row): string => "x", ...matrix()));',
+            ],
+            'arraySliceKeepsTheElementsOfAListApart' => [
+                'code' => '<?php // --taint-analysis
+                    $l = ["a", (string) $_GET["a"], "c"];
+                    echo array_slice($l, 1)[1];
+                    echo implode("", array_slice($l, 0, 1));',
             ],
             'builtinsPutNamedArraysUnderOtherKeys' => [
                 'code' => '<?php // --taint-analysis
@@ -5913,6 +6028,13 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $lists = [["a"], ["b"]];
                     echo implode("", array_merge(...$lists));',
+            ],
+            'spreadKeepsTheItemsAtKnownKeysApart' => [
+                'code' => '<?php
+                    $a = ["safe" => "lit", "bad" => (string) $_GET["x"]];
+                    $r = [...$a];
+                    echo $r["safe"];',
+                'php_version' => '8.1',
             ],
             'noTaintOfStrvalAndImplodeOfObjectsWhoseToStringEscapesTheirProperty' => [
                 'code' => '<?php // --taint-analysis
@@ -10496,6 +10618,18 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     echo (bool) $_GET["flag"];',
             ],
+            'scalarsOfSettypeHoldNoText' => [
+                'code' => '<?php // --taint-analysis
+                    $id = (string) $_GET["id"];
+                    $price = $id;
+                    $enabled = $id;
+                    $nothing = $id;
+                    settype($id, "int");
+                    settype($price, "float");
+                    settype($enabled, "bool");
+                    settype($nothing, "null");
+                    echo $id, $price, $enabled, $nothing;',
+            ],
             'scalarsOfCastFunctionsHoldNoText' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-sink sql $q */
@@ -10518,6 +10652,14 @@ final class TaintTest extends TestCase
                     }
 
                     f(["a" => (string) $_GET["a"]]);',
+            ],
+            'intvalOfUnpackedNestedArrayDoesNotReturnElementTaints' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [[(string) $_GET["seconds"]]]));',
+            ],
+            'intvalOfUnpackedArrayDoesNotInheritBaseTaint' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [1, (int) $_GET["base"]]));',
             ],
             'nosqlFilterEscapedByStringCast' => [
                 'code' => '<?php
@@ -17719,15 +17861,56 @@ final class TaintTest extends TestCase
                         public function __construct(public string $url) {}
                     }
 
-                    function show(mixed $data): void {
-                        settype($data, "object");
+                    function show(mixed $data, string $type): void {
+                        settype($data, $type);
                         if (is_object($data)) {
                             /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
                             echo $data->scalar;
                         }
                     }
 
+                    show((string) $_GET["a"], "object");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAStringGivenToAMixedParameterIsConvertedToByALiteralTypeName' => [
+                'code' => '<?php // --taint-analysis
+                    function show(mixed $data): void {
+                        settype($data, "object");
+                        /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                        echo $data->scalar;
+                    }
+
                     show((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAStringConvertedBySettype' => [
+                'code' => '<?php // --taint-analysis
+                    $name = $_GET["name"];
+                    settype($name, "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnItemConvertedBySettypeAfterIsset' => [
+                'code' => '<?php // --taint-analysis
+                    $row = $_GET;
+                    if (isset($row["name"])) {
+                        settype($row["name"], "string");
+                        echo $row["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAVariableTheTypeNameGivenToSettypeAssigns' => [
+                'code' => '<?php // --taint-analysis
+                    $name = "safe";
+                    settype($name, ($name = (string) $_GET["name"]) ? "string" : "string");
+                    echo $name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnArrayMadeBySettype' => [
+                'code' => '<?php // --taint-analysis
+                    $names = (string) $_GET["name"];
+                    settype($names, "array");
+                    echo $names[0];',
                 'error_message' => 'TaintedHtml',
             ],
             'taintAnImmutableObjectBuiltInTheBodyFromAStringGivenToTheParameter' => [
@@ -35035,6 +35218,30 @@ final class TaintTest extends TestCase
                     echo $b[1];',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintThroughSpreadOfAnArrayWithAMaybeMissingTaintedItemAndAStringKey' => [
+                'code' => '<?php
+                    function f(bool $cond, string $safe): void {
+                        $a = ["named" => $safe, 3 => "x"];
+                        if ($cond) {
+                            $a[5] = (string) $_GET["b"];
+                        }
+                        $r = [...$a];
+                        echo $r[1];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfAnArrayOfUnknownKeysBesideATaintedItem' => [
+                'code' => '<?php
+                    /** @param array<int, string> $a */
+                    function f(array $a): void {
+                        $a[] = (string) $_GET["b"];
+                        $r = [...$a, "k" => (string) $_GET["c"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintThroughForeachOverSpread' => [
                 'code' => '<?php
                     foreach ([...explode(",", (string) $_GET["a"])] as $v) {
@@ -37301,6 +37508,32 @@ final class TaintTest extends TestCase
                     sleep($toInt((string) $_GET["seconds"]));',
                 'error_message' => 'TaintedSleep',
                 'php_version' => '8.1',
+            ],
+            'sleepSurvivesIntvalInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    sleep(call_user_func_array("intval", [(string) $_GET["seconds"]]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesIntvalOfAnUnpackedArray' => [
+                'code' => '<?php // --taint-analysis
+                    $args = [];
+                    foreach ([0, 1] as $_) {
+                        $args[] = (string) $_GET["seconds"];
+                    }
+                    sleep(intval(...$args));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'sleepSurvivesIntvalOfAnUnpackedMixedItem' => [
+                'code' => '<?php // --taint-analysis
+                    /** @var mixed */
+                    $seconds = $_GET["seconds"];
+                    sleep(call_user_func_array("intval", [$seconds]));',
+                'error_message' => 'TaintedSleep',
+            ],
+            'taintThroughMbStrSplitInCallUserFuncArray' => [
+                'code' => '<?php // --taint-analysis
+                    echo call_user_func_array("mb_str_split", [(string) $_GET["text"]])[1];',
+                'error_message' => 'TaintedHtml',
             ],
             'sleepSurvivesNumericNarrowing' => [
                 'code' => '<?php

@@ -895,6 +895,8 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         }
 
         // a closure runs on the PHP version and in the SAPI of the code creating it
+        $use_context->in_cli_only_anonymous_class = $context->in_cli_only_anonymous_class;
+
         foreach ([
             Context::PHP_VERSION_ID_VAR_ID,
             Context::PHP_SYMBOL_GUARD_VAR_ID,
@@ -1226,6 +1228,19 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
+
+                    // the closure reads what the enclosing scope assigned to the variable on some path
+                    if ($statements_analyzer->data_flow_graph) {
+                        foreach ($statements_analyzer->getUnusedVarLocations() as [$var_id, $original_location]) {
+                            if ($var_id === $use_var_id) {
+                                $statements_analyzer->data_flow_graph->addPath(
+                                    DataFlowNode::getForAssignment($var_id, $original_location),
+                                    DataFlowNode::getForClosureUse(),
+                                    'closure-use',
+                                );
+                            }
+                        }
+                    }
 
                     continue;
                 }

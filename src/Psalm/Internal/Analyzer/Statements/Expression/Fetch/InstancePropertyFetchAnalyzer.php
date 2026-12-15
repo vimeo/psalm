@@ -93,6 +93,8 @@ final class InstancePropertyFetchAnalyzer
         Context $context,
         bool $in_assignment = false,
         bool $is_static_access = false,
+        bool $other_parts_are_valid = false,
+        ?string $name_in_messages = null,
     ): bool {
         NullsafeChainState::reset($stmt);
 
@@ -136,6 +138,8 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
+        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var);
+        $var_id_in_message = $name_in_messages ?? $stmt_var_id;
 
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
             $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
@@ -179,11 +183,24 @@ final class InstancePropertyFetchAnalyzer
         $stmt_var_type = TypeVariableResolver::resolveTopLevel($stmt_var_type, $codebase);
         $stmt_var_type = TypeExpander::expandTemplateKeyOfAndValueOf($codebase, $stmt_var_type);
 
+        if ($stmt_var_type->isNull() && $other_parts_are_valid) {
+            IssueBuffer::maybeAdd(
+                new PossiblyNullPropertyFetch(
+                    'Cannot get property on possibly null variable ' . $name_in_message . ' of type null',
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+
+            $statements_analyzer->node_data->setType($stmt, Type::getNull());
+
+            return true;
+        }
+
         if ($stmt_var_type->isNull()) {
             return !IssueBuffer::accepts(
                 new NullPropertyFetch(
-                    'Cannot get property on null variable '
-                        . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var),
+                    'Cannot get property on null variable ' . $name_in_message,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -215,7 +232,7 @@ final class InstancePropertyFetchAnalyzer
 
             IssueBuffer::maybeAdd(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on mixed var ' . $stmt_var_id,
+                    'Cannot fetch property on mixed var ' . $var_id_in_message,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -247,8 +264,7 @@ final class InstancePropertyFetchAnalyzer
         ) {
             IssueBuffer::maybeAdd(
                 new PossiblyNullPropertyFetch(
-                    'Cannot get property on possibly null variable '
-                    . ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var)
+                    'Cannot get property on possibly null variable ' . $name_in_message
                     . ' of type ' . $stmt_var_type,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
@@ -295,7 +311,8 @@ final class InstancePropertyFetchAnalyzer
         }
 
         $invalid_fetch_types = [];
-        $has_valid_fetch_type = false;
+        // a static fetch is analysed in parts: the other types of the variable it is on may be objects
+        $has_valid_fetch_type = $other_parts_are_valid;
         $missing_in_isset = false;
 
         // a name that is one of several literals reads the property of each of them
@@ -410,7 +427,8 @@ final class InstancePropertyFetchAnalyzer
             if ($has_valid_fetch_type) {
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidPropertyFetch(
-                        'Cannot fetch property on possible non-object ' . $stmt_var_id . ' of type ' . $lhs_type_part,
+                        'Cannot fetch property on possible non-object ' . $var_id_in_message . ' of type '
+                            . $lhs_type_part,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -418,7 +436,7 @@ final class InstancePropertyFetchAnalyzer
             } else {
                 IssueBuffer::maybeAdd(
                     new InvalidPropertyFetch(
-                        'Cannot fetch property on non-object ' . $stmt_var_id . ' of type ' . $lhs_type_part,
+                        'Cannot fetch property on non-object ' . $var_id_in_message . ' of type ' . $lhs_type_part,
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -614,9 +632,9 @@ final class InstancePropertyFetchAnalyzer
                 && !$context->inside_unset
             ) {
                 if ($context->inside_isset
-                    // PHP creates an uninitialized array property when an offset of it is written, not a readonly one
+                    // writing an offset creates an uninitialized property that accepts an array, unless it is readonly
                     || ($in_assignment
-                        && $stmt_type->isArray()
+                        && ($stmt_type->hasArray() || $stmt_type->hasIterable())
                         && $codebase->properties->hasStorage($property_id)
                         && !$codebase->properties->getStorage($property_id)->native_readonly
                     )
