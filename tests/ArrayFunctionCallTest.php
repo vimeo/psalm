@@ -5049,6 +5049,23 @@ final class ArrayFunctionCallTest extends TestCase
                     function f(array $list, array $map): void {
                         array_splice($list, 1, 0, $map);
                         takesList($list);
+                        /** @psalm-check-type-exact $list = list<Foo|int> */
+                    }',
+            ],
+            'arraySpliceOfTwoClassStringMapsKeepsOnlyTheirBounds' => [
+                'code' => '<?php
+                    class Foo {}
+                    class Bar {}
+
+                    /**
+                     * @param list<int> $list
+                     * @param class-string-map<T of Foo, T> $foos
+                     * @param class-string-map<U of Bar, U> $bars
+                     */
+                    function f(array $list, array $foos, array $bars): void {
+                        array_splice($list, 1, 0, $foos);
+                        array_splice($list, 0, 0, $bars);
+                        /** @psalm-check-type-exact $list = list<Bar|Foo|int> */
                     }',
             ],
             'arraySpliceAndShiftKeepWhatTheyKnow' => [
