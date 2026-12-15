@@ -1405,6 +1405,18 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['DeprecatedSyntax'],
             ],
+            'declaredPropertiesOfDomAndDateIntervalAreWritableAndStdClassTakesAnyProperty' => [
+                'code' => '<?php
+                    function f(DateInterval $i, DOMDocument $d, DOMNode $n, DOMElement $e, stdClass $s): void {
+                        $i->d = 3;
+                        $i->f = 0.5;
+                        $i->invert = 1;
+                        $d->formatOutput = true;
+                        $n->nodeValue = "x";
+                        $e->nodeValue = "y";
+                        $s->anything = 1;
+                    }',
+            ],
             'initializationCheckInUnserialize' => [
                 'code' => '<?php
                     final class Some {
@@ -2120,7 +2132,119 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAnUninitializedIterablePropertyCreatesAnArrayWithArrayKeys' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        public iterable $values;
+
+                        public function __construct()
+                        {
+                            $this->values["a"] = 1;
+                            /** @psalm-check-type-exact $values = array{a: 1, ...<array-key, mixed>} */
+                            $values = $this->values;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfAUnionWithFalse' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWritesInitializeAnUninitializedPropertyOfAUnionWithInt' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                            $this->values["other"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'appendAndNestedOffsetWriteInitializeAnUninitializedNullableArrayProperty' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var list<string>|null */
+                        public ?array $items;
+
+                        /** @var array<string, array<string, string>>|false */
+                        public array|false $nested;
+
+                        public function __construct(string $x)
+                        {
+                            $this->items[] = $x;
+                            $this->nested["a"]["b"] = $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInitializesAnUninitializedPropertyOfATrait' => [
+                'code' => '<?php
+                    trait HasValues
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+                    }
+
+                    final class Bag
+                    {
+                        use HasValues;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInATryInitializesAnUninitializedPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|false */
+                        public array|false $values;
+
+                        public function __construct(string $name)
+                        {
+                            try {
+                                $this->values["name"] = $name;
+                            } catch (Exception $e) {
+                                $this->values = false;
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertyNamedByOneOfSeveralLiteralsHasTheTypeOfEach' => [
                 'code' => '<?php
@@ -8880,6 +9004,41 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'RedundantPropertyInitializationCheck',
             ],
+            'daysOfDateIntervalAreNotWritable' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->days = 3;
+                    }',
+                'error_message' => 'InaccessibleProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - DateInterval::$days is marked readonly',
+            ],
+            'undefinedPropertyIsNotWritableOnDateInterval' => [
+                'code' => '<?php
+                    function f(DateInterval $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DateInterval::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMDocument' => [
+                'code' => '<?php
+                    function f(DOMDocument $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMDocument::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMNode' => [
+                'code' => '<?php
+                    function f(DOMNode $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMNode::$undefinedProperty is not defined',
+            ],
+            'undefinedPropertyIsNotWritableOnDOMElement' => [
+                'code' => '<?php
+                    function f(DOMElement $o): void {
+                        $o->undefinedProperty = 1;
+                    }',
+                'error_message' => 'UndefinedPropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:25 - Instance property DOMElement::$undefinedProperty is not defined',
+            ],
             'initializationCheckInAMethodNamedUnserializeOfAClassThatIsNotSerializable' => [
                 'code' => '<?php
                     final class Cache {
@@ -9300,6 +9459,78 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'UninitializedProperty',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAPropertyOfAUnionAssignedItsOtherTypeInABranch' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name, bool $count)
+                        {
+                            if ($count) {
+                                $this->values = 0;
+                            }
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteToAPropertyOfAUnionAssignedItsOtherType' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values = 0;
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'InvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteInAClosureOfTheConstructorToAPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values;
+
+                        public function __construct(string $name)
+                        {
+                            $this->values = 0;
+                            $add = function () use ($name): void {
+                                $this->values["name"] = $name;
+                            };
+                            $add();
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'offsetWriteOutsideTheConstructorToAPropertyOfAUnion' => [
+                'code' => '<?php
+                    final class Bag
+                    {
+                        /** @var array<string, string>|int */
+                        public array|int $values = 0;
+
+                        public function add(string $name): void
+                        {
+                            $this->values["name"] = $name;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -10802,6 +11033,69 @@ final class PropertyTypeTest extends TestCase
                     $a = rand(0, 5) > 3 ? "hello" : new stdClass;
                     echo $a->foo;',
                 'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'possiblyBadStaticFetchOnAnObjectOrFalse' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(A|false $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot fetch property on possible non-object $m of type false',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'possiblyBadStaticFetchOnMixedOrAnInt' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(mixed $m, bool $b): void {
+                        if ($b) {
+                            $m = 5;
+                        }
+
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Cannot fetch property on possible non-object $m of type 5',
+                'error_levels' => ['MixedPropertyFetch'],
+                'php_version' => '8.0',
+            ],
+            'possiblyNullStaticFetchOnAnObjectOrNull' => [
+                'code' => '<?php
+                    class A { public static int $foo = 1; }
+
+                    function f(?A $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Cannot get property on possibly null variable $m of type null',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'badStaticFetchOnFalseIsStillInvalid' => [
+                'code' => '<?php
+                    function f(false $m): void {
+                        echo $m::$foo;
+                    }',
+                'error_message' => 'InvalidPropertyFetch - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30 - Cannot fetch property on non-object $m of type false',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'possiblyBadFetchOnObjectShapeUnionUnnamedProperty' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): void {
+                        echo (string) $cur->current;
+                    }',
+                'error_message' => 'PossiblyInvalidPropertyFetch',
+            ],
+            'unnamedPropertyOnObjectShapeInUnionGivesMixed' => [
+                'code' => '<?php
+                    /** @param array<array-key, mixed>|false|object{response: string} $cur */
+                    function f($cur): string {
+                        return $cur->current;
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['PossiblyInvalidPropertyFetch'],
             ],
             'possiblyBadFetchOnMixedOrFalse' => [
                 'code' => '<?php
