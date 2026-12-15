@@ -64,8 +64,9 @@ final class TemplateBound
     public bool $from_invariant_argument = false;
 
     /**
-     * True for an upper bound an argument of the constructor imposed on the type
-     * variable of the new object: the parameter of a callback, a class-string.
+     * True for an upper bound the construction or the call imposed on the type
+     * variable of its object: the parameter of a callback, a class-string, the
+     * constraint of the template of the called function.
      */
     public bool $from_constructor_argument = false;
 
