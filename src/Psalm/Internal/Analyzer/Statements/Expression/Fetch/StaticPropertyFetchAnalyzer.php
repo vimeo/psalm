@@ -12,6 +12,7 @@ use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeNameOptions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -564,16 +565,21 @@ final class StaticPropertyFetchAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
-        self::checkNullClass(
-            $statements_analyzer,
-            $stmt,
-            $stmt_class_type,
-            ExpressionIdentifier::getExtendedVarId(
-                $stmt_class,
-                $statements_analyzer->getFQCLN(),
+        $receiver_state = NullsafeChainState::of($stmt_class);
+
+        // the null of a `?->` short-circuit is added to the result below, it is not a fetch on null
+        if (!$receiver_state->isNullOnlyByShortCircuit()) {
+            self::checkNullClass(
                 $statements_analyzer,
-            ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class),
-        );
+                $stmt,
+                $stmt_class_type,
+                ExpressionIdentifier::getExtendedVarId(
+                    $stmt_class,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                ) ?? ExpressionIdentifier::getNameForMessage(null, $stmt_class),
+            );
+        }
 
         foreach ($stmt_class_type->getAtomicTypes() as $class_atomic_type) {
             // a fetch on null is an error, reported above
@@ -693,7 +699,18 @@ final class StaticPropertyFetchAnalyzer
                 : $fake_stmt_type;
         }
 
-        $statements_analyzer->node_data->setType($stmt, $stmt_type ?? Type::getMixed());
+        $stmt_type ??= Type::getMixed();
+
+        // `?->` short-circuits the static fetch on its result too
+        if ($receiver_state !== NullsafeChainState::None && $stmt_class_type->isNullable()) {
+            $receiver_state->afterLink($stmt_type)->markOn($stmt);
+
+            if (!$stmt_type->isNullable() && !$stmt_type->hasMixed()) {
+                $stmt_type = $stmt_type->getBuilder()->addType(new TNull)->freeze();
+            }
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
     }
 
     /**
