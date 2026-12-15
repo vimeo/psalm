@@ -189,7 +189,13 @@ final class CoalesceAnalyzer
             $stmt->getAttributes(),
         );
 
+        // the right operand is read normally even in isset mode: `($a ?? $b->c)->d ?? 1` warns for a null `$b`
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
         ExpressionAnalyzer::analyze($statements_analyzer, $ternary, $context);
+
+        $context->inside_isset = $was_inside_isset;
 
         $ternary_type = $statements_analyzer->node_data->getType($ternary) ?? Type::getMixed();
 
