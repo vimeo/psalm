@@ -344,7 +344,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 && $stmt->expr->name instanceof PhpParser\Node\Name
                 && $stmt->expr->name->getParts() === ['define']
                 && !CallAnalyzer::isPartialFunctionApplication($stmt->expr)
-                && isset($stmt->expr->getArgs()[1])
+                && isset($stmt->expr->getArgs()[0], $stmt->expr->getArgs()[1])
             ) {
                 $const_name = ConstFetchAnalyzer::getConstName(
                     $stmt->expr->getArgs()[0]->value,

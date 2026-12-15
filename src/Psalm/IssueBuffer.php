@@ -48,6 +48,7 @@ use function array_keys;
 use function array_merge;
 use function array_pop;
 use function array_search;
+use function array_slice;
 use function array_splice;
 use function array_sum;
 use function array_values;
@@ -140,6 +141,33 @@ final class IssueBuffer
         }
 
         return self::add($e, $is_fixable);
+    }
+
+    /**
+     * Like accepts(), but also true for an error recorded for later emission.
+     *
+     * @param string[] $suppressed_issues
+     */
+    public static function acceptsOrRecords(CodeIssue $e, array $suppressed_issues = []): bool
+    {
+        $recorded_count = self::$recording_level > 0 ? count(self::$recorded_issues[self::$recording_level]) : null;
+
+        if (self::accepts($e, $suppressed_issues)) {
+            return true;
+        }
+
+        // A plugin may report other issues while this one is checked.
+        if ($recorded_count === null
+            || !in_array($e, array_slice(self::$recorded_issues[self::$recording_level], $recorded_count), true)
+        ) {
+            return false;
+        }
+
+        $project_analyzer = ProjectAnalyzer::getInstance();
+
+        return $project_analyzer->show_issues
+            && (!$project_analyzer->getCodebase()->taint_flow_graph || str_starts_with($e::getIssueType(), 'Tainted'))
+            && Config::getInstance()->getReportingLevelForIssue($e) === Config::REPORT_ERROR;
     }
 
     /**
