@@ -569,7 +569,10 @@ final class TryAnalyzer
                 }
 
                 // an offset or property named by a variable the catch assigned may hold another value after it
-                $context->forgetWhatAssignmentsMadeStale($catch_context->vars_in_scope, $new_catch_assigned_var_ids);
+                $context->forgetWhatAssignmentsMadeStale(
+                    $catch_context->vars_in_scope,
+                    [...$new_catch_assigned_var_ids, ...$catch_context->possibly_assigned_var_ids],
+                );
 
                 $context->vars_possibly_in_scope = array_merge(
                     $catch_context->vars_possibly_in_scope,
