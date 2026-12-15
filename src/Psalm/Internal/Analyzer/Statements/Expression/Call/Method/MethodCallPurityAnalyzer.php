@@ -439,7 +439,11 @@ final class MethodCallPurityAnalyzer
         $has_this_arg = false;
 
         foreach ($args as $arg) {
-            if (self::isReceiverThis($arg->value) || self::callableReturnsThis($arg->value)) {
+            if (self::isReceiverThis($arg->value)
+                || (($arg->value instanceof Expr\ArrowFunction || $arg->value instanceof Expr\Closure)
+                    && !$arg->value->static)
+                || $arg->value->getAttribute(self::CALLABLE_RETURNS_THIS, false) === true
+            ) {
                 $has_this_arg = true;
 
                 break;
@@ -560,7 +564,7 @@ final class MethodCallPurityAnalyzer
     /**
      * Whether a callable of this type returns values of the template
      *
-     * @psalm-pure
+     * @psalm-capabilities read-props
      */
     private static function isTemplateReturningCallable(Union $type, TTemplateParam $template): bool
     {
@@ -572,7 +576,28 @@ final class MethodCallPurityAnalyzer
 
         return ($callable instanceof TCallable || $callable instanceof TClosure)
             && $callable->return_type !== null
-            && self::isTemplate($callable->return_type, $template);
+            && self::isTemplate($callable->return_type, $template)
+            && !self::callableParamsProvideTemplate($callable, $template);
+    }
+
+    /**
+     * Whether a callable can hand the callee values of the template through its parameters: by reference, or inside
+     * another type
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function callableParamsProvideTemplate(TCallable|TClosure $callable, TTemplateParam $template): bool
+    {
+        foreach ($callable->params ?? [] as $callable_param) {
+            if ($callable_param->type
+                && ($callable_param->by_ref || !self::isTemplate($callable_param->type, $template))
+                && self::containsTemplate($callable_param->type, $template)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -603,9 +628,22 @@ final class MethodCallPurityAnalyzer
     private static function selectsThisBranch(
         Codebase $codebase,
         MethodStorage $storage,
+        MethodIdentifier $method_id,
         ?TemplateResult $template_result,
     ): bool {
-        if ($template_result === null || $storage->conditional_this_return_type === null) {
+        // the method only has to return its receiver for an object no other branch accepts
+        if ($template_result === null
+            || $storage->conditional_this_return_type === null
+            || UnionTypeComparator::isContainedBy(
+                $codebase,
+                new Union([new TNamedObject($method_id->fq_class_name, true)]),
+                ReturnAnalyzer::getOtherThanThisBranches(
+                    $codebase,
+                    $storage->conditional_this_return_type,
+                    $method_id,
+                ),
+            )
+        ) {
             return false;
         }
 
@@ -639,17 +677,10 @@ final class MethodCallPurityAnalyzer
                 }
             } elseif ($atomic instanceof TCallable || $atomic instanceof TClosure) {
                 // a callable taking the template receives values from the callee, it does not provide any
-                if ($atomic->return_type && self::containsTemplate($atomic->return_type, $template)) {
+                if (($atomic->return_type && self::containsTemplate($atomic->return_type, $template))
+                    || self::callableParamsProvideTemplate($atomic, $template)
+                ) {
                     return true;
-                }
-
-                foreach ($atomic->params ?? [] as $callable_param) {
-                    if ($callable_param->type
-                        && ($callable_param->by_ref || !self::isTemplate($callable_param->type, $template))
-                        && self::containsTemplate($callable_param->type, $template)
-                    ) {
-                        return true;
-                    }
                 }
             } elseif (self::containsTemplate($atomic, $template)) {
                 return true;
@@ -749,6 +780,7 @@ final class MethodCallPurityAnalyzer
                             || self::selectsThisBranch(
                                 $statements_analyzer->getCodebase(),
                                 $method_storage,
+                                $method_id,
                                 $template_result,
                             ))
                         && !$method_storage->is_static
@@ -829,7 +861,7 @@ final class MethodCallPurityAnalyzer
             $stmt->getAttribute(self::RETURNS_THIS, true) === true
                 && !$stmt->isFirstClassCallable()
                 && (((ReturnAnalyzer::mustReturnThis($codebase, $method_storage, $method_id)
-                            || self::selectsThisBranch($codebase, $method_storage, $template_result))
+                            || self::selectsThisBranch($codebase, $method_storage, $method_id, $template_result))
                         && self::isReceiverThis($stmt->var))
                     || self::returnsThisArgument($codebase, $method_storage, $stmt->getArgs(), $template_result)),
         );

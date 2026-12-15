@@ -682,12 +682,16 @@ and so does writing a property of what the chain returns. `@return static` is no
 method may return another instance of the class.
 
 `@return $this` is a promise, checked like a return type: the method and every override of it may
-only return `$this`, a call on it of another method returning its receiver or of a method whose
-conditional return type selects a `$this` branch, or a call giving back its `$this` argument or what
-its callback returning `$this` returns (the callee returns a template of its own that only these
-arguments bind); any other return is an [InvalidReturnStatement](../running_psalm/issues/InvalidReturnStatement.md).
-Psalm trusts the callee's template signature here: a templated function returning a clone of its
-argument is not caught.
+only return `$this`, a call on it of another method returning its receiver, a call on it whose
+arguments select the `$this` branch of the method's conditional return type, or a call giving back
+its `$this` argument or what its callback returning `$this` returns (the callee returns a template
+of its own that only these arguments bind); any other return is an
+[InvalidReturnStatement](../running_psalm/issues/InvalidReturnStatement.md). A `$this` branch is
+only trusted when no other branch accepts an instance of the class, and the method and its
+overrides may then only return their receiver for an object no other branch accepts.
+Psalm trusts the callee's signatures here: a conditional return type is not checked branch by
+branch, a templated function returning a clone of its argument is not caught, and neither is a
+callee that rebinds the callback to another object with `Closure::bind()`.
 
 ```php
 <?php
@@ -752,7 +756,7 @@ final class Config {
 final class Route {
     /** @return ($seconds is null ? int : $this) */
     public function lock(?int $seconds = null): int|static {
-        return $seconds ?? $this;
+        return $seconds === null ? 0 : $this;
     }
 
     /** @return $this */

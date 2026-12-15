@@ -52,11 +52,13 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -929,7 +931,8 @@ final class ReturnAnalyzer
         $method_id = MethodIdentifier::wrap($cased_method_id);
         $declared_type = self::mustReturnThis($codebase, $storage, $method_id)
             ? '$this'
-            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id);
+            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id)
+                ?? self::returnsOtherThanThisBranch($statements_analyzer, $expr, $storage, $method_id);
 
         if ($declared_type !== null) {
             IssueBuffer::maybeAdd(
@@ -998,6 +1001,106 @@ final class ReturnAnalyzer
         return self::mayReturnObjectOutside($statements_analyzer, $expr, $other_members)
             ? $declaring_storage->this_member_return_type
             : null;
+    }
+
+    /**
+     * The declared conditional return type, if the return may give back an object that only its `$this` branch
+     * accepts. Overrides keep the promise of the method they override.
+     */
+    private static function returnsOtherThanThisBranch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): ?string {
+        $codebase = $statements_analyzer->getCodebase();
+        $declaring_storage = self::findConditionalThisStorage($codebase, $storage, $method_id);
+
+        if ($declaring_storage?->conditional_this_return_type === null) {
+            return null;
+        }
+
+        return self::mayReturnObjectOutside(
+            $statements_analyzer,
+            $expr,
+            self::getOtherThanThisBranches($codebase, $declaring_storage->conditional_this_return_type, $method_id),
+        )
+            ? $declaring_storage->conditional_this_docblock_return_type
+            : null;
+    }
+
+    /**
+     * The method, or the first method it overrides, whose conditional return type has a `$this` branch
+     *
+     * @psalm-mutation-free
+     */
+    public static function findConditionalThisStorage(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): ?MethodStorage {
+        if ($storage->conditional_this_return_type !== null) {
+            return $storage;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            if ($overridden_storage->conditional_this_return_type !== null) {
+                return $overridden_storage;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The types the branches of a conditional return type other than `$this` accept, expanded in the class
+     */
+    public static function getOtherThanThisBranches(
+        Codebase $codebase,
+        Union $conditional_this_return_type,
+        MethodIdentifier $method_id,
+    ): Union {
+        $class = $method_id->fq_class_name;
+        $class_storage = $codebase->classlike_storage_provider->get($class);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            new Union(self::getOtherThanThisBranchTypes($conditional_this_return_type) ?: [new TNever()]),
+            $class,
+            $class,
+            $class_storage->parent_class,
+            final: $class_storage->final,
+            expand_templates: true,
+        );
+    }
+
+    /**
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getOtherThanThisBranchTypes(Union $type): array
+    {
+        $types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional) {
+                $types = [
+                    ...$types,
+                    ...self::getOtherThanThisBranchTypes($atomic->if_type),
+                    ...self::getOtherThanThisBranchTypes($atomic->else_type),
+                ];
+            } elseif (!$atomic instanceof TTemplateParam
+                || $atomic->param_name !== MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+            ) {
+                $types[] = $atomic;
+            }
+        }
+
+        return $types;
     }
 
     private static function mayReturnObjectOutside(
