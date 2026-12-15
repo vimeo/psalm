@@ -247,6 +247,52 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templatesIntersectedWithEachOtherCanStillBeNull' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|null
+                     * @template U of I|null
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): mixed {
+                        if ($value === null) {
+                            echo "null";
+                        }
+
+                        if (!isset($value)) {
+                            echo "unset";
+                        }
+
+                        return $value ?? "default";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatesIntersectedWithEachOtherCanStillBeFalse' => [
+                'code' => '<?php
+                    interface I {}
+
+                    /**
+                     * @template T of I|false
+                     * @template U of I|false
+                     * @param T&U $value
+                     */
+                    function f(mixed $value): void {
+                        if ($value === false) {
+                            echo "false";
+                        }
+
+                        if (!$value) {
+                            echo "falsy";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureBeforeTheArgumentBindingItsParamTemplate' => [
                 'code' => '<?php
                     /**

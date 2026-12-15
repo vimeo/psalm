@@ -51,6 +51,43 @@ final class TTemplateParam extends Atomic
     }
 
     /**
+     * Whether the value can be null: the bound of the template and of every template it is intersected with has null,
+     * and it isn't intersected with a class (`T as ?Node` and `Node` give a Node)
+     */
+    public function canBeNull(): bool
+    {
+        if (!$this->as->isNullable()) {
+            return false;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if (!$extra_type instanceof self || !$extra_type->canBeNull()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether the value can be false, as canBeNull() tells about null
+     */
+    public function canBeFalse(): bool
+    {
+        if (!$this->as->isFalsable()) {
+            return false;
+        }
+
+        foreach ($this->extra_types as $extra_type) {
+            if (!$extra_type instanceof self || !$extra_type->canBeFalse()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
      * The same template is a different type once narrowed: `T as Node` is not `T as U`.
      */
     #[Override]
