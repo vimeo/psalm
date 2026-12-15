@@ -41,6 +41,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\AtomicKind;
+use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\PatternCharacters;
 use Psalm\Internal\Type\PatternGroups;
@@ -549,8 +550,9 @@ final class AssertionFinder
             while ($dim_fetch instanceof PhpParser\Node\Expr\ArrayDimFetch) {
                 if (($dim_fetch->dim instanceof PhpParser\Node\Expr\BinaryOp
                         || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryMinus
-                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus)
-                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim) !== null
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\UnaryPlus
+                        || $dim_fetch->dim instanceof PhpParser\Node\Expr\Cast)
+                    && ExpressionIdentifier::getArithmeticOffsetKey($dim_fetch->dim, $source) !== null
                 ) {
                     $dim_type = $source instanceof StatementsAnalyzer
                         ? $source->node_data->getType($dim_fetch->dim)
@@ -1640,17 +1642,19 @@ final class AssertionFinder
             ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
             : $first_var_type;
 
-        // an int is not a float for is_float()
+        $comparison_result = new TypeComparisonResult();
+
+        // an int is not a float for is_float(), and a Stringable object is not a string/scalar
         if (UnionTypeComparator::isContainedBy(
             $codebase,
             $compared_type,
             $expected_type,
             false,
             false,
-            null,
+            $comparison_result,
             false,
             false,
-        )) {
+        ) && !$comparison_result->to_string_cast) {
             $always_holds = true;
         } elseif ((!$assertion->type instanceof TNamedObject
                 || $codebase->classOrInterfaceOrEnumExists($assertion->type->value))
@@ -2275,7 +2279,7 @@ final class AssertionFinder
                 return [];
             }
 
-            if (!in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)) {
+            if (!in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)) {
                 $instanceof_class = ClassLikeAnalyzer::getFQCLNFromNameObject(
                     $stmt->class,
                     $source->getAliases(),
@@ -2290,8 +2294,8 @@ final class AssertionFinder
             }
 
             if ($this_class_name !== null
-                && (in_array(strtolower($stmt->class->getFirst()), ['self', 'static'], true))) {
-                $is_static = $stmt->class->getFirst() === 'static';
+                && (in_array(strtolower($stmt->class->toString()), ['self', 'static'], true))) {
+                $is_static = $stmt->class->toString() === 'static';
                 $named_object = new TNamedObject($this_class_name, $is_static);
 
                 if ($is_static) {
@@ -2301,7 +2305,7 @@ final class AssertionFinder
                 return [new IsType($named_object)];
             }
 
-            if (strtolower($stmt->class->getFirst()) === 'parent'
+            if (strtolower($stmt->class->toString()) === 'parent'
                 && ($parent_class_name = self::getParentClassName($this_class_name, $source)) !== null
             ) {
                 return [new IsType(new TNamedObject($parent_class_name))];
@@ -2357,13 +2361,13 @@ final class AssertionFinder
         FileSource $source,
     ): ?int {
         if ($conditional->right instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->right->name->getFirst()) === 'null'
+            && $conditional->right->name->toLowerString() === 'null'
         ) {
             return self::ASSIGNMENT_TO_RIGHT;
         }
 
         if ($conditional->left instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($conditional->left->name->getFirst()) === 'null'
+            && $conditional->left->name->toLowerString() === 'null'
         ) {
             return self::ASSIGNMENT_TO_LEFT;
         }
@@ -2387,7 +2391,7 @@ final class AssertionFinder
             return false;
         }
 
-        $name = strtolower($expr->name->getFirst());
+        $name = $expr->name->toLowerString();
 
         return $value === null ? $name === 'true' || $name === 'false' : $name === ($value ? 'true' : 'false');
     }
@@ -3244,7 +3248,7 @@ final class AssertionFinder
     ): ?string {
         if (!$expr instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
             || !$expr->right instanceof PhpParser\Node\Expr\ConstFetch
-            || strtolower($expr->right->name->getFirst()) !== 'null'
+            || $expr->right->name->toLowerString() !== 'null'
         ) {
             return null;
         }
@@ -3308,7 +3312,7 @@ final class AssertionFinder
         $second_arg = $args[1]->value;
 
         return !$second_arg instanceof PhpParser\Node\Expr\ConstFetch
-            || strtolower($second_arg->name->getFirst()) !== 'true';
+            || $second_arg->name->toLowerString() !== 'true';
     }
 
     /**
@@ -4425,7 +4429,7 @@ final class AssertionFinder
             && strtolower($args[0]->value->name->name) === 'class'
             && $args[0]->value->class instanceof PhpParser\Node\Name
             && count($args[0]->value->class->getParts()) === 1
-            && strtolower($args[0]->value->class->getFirst()) === 'static'
+            && strtolower($args[0]->value->class->toString()) === 'static'
         ) {
             $first_var_name = '$this';
         }
@@ -4436,11 +4440,11 @@ final class AssertionFinder
             $third_arg = ($args[2] ?? null)?->value;
 
             if ($third_arg instanceof PhpParser\Node\Expr\ConstFetch) {
-                if (!in_array(strtolower($third_arg->name->getFirst()), ['true', 'false'])) {
+                if (!in_array($third_arg->name->toLowerString(), ['true', 'false'])) {
                     return [];
                 }
 
-                $third_arg_value = strtolower($third_arg->name->getFirst());
+                $third_arg_value = $third_arg->name->toLowerString();
             } else {
                 $third_arg_value = $function_id === 'is_subclass_of' ? 'true' : 'false';
             }
@@ -4990,7 +4994,7 @@ final class AssertionFinder
                     $strict = false;
                 }
             } elseif ($strict_arg->value instanceof PhpParser\Node\Expr\ConstFetch) {
-                $const_name = strtolower($strict_arg->value->name->getFirst());
+                $const_name = $strict_arg->value->name->toLowerString();
                 if ($const_name === 'true') {
                     $strict = true;
                 } elseif ($const_name === 'false') {
@@ -5638,21 +5642,13 @@ final class AssertionFinder
             $lesser_expr = $conditional->left;
         }
 
-        // only plain variables: evaluating anything else (assignments, calls, magic getters, ArrayAccess)
-        // may change the other operand after its value was read, e.g. `($a = $hi) > ($a = $lo)`
-        if (!$greater_expr instanceof PhpParser\Node\Expr\Variable
-            || !$lesser_expr instanceof PhpParser\Node\Expr\Variable
-        ) {
-            return [];
-        }
-
         $strict = $conditional instanceof Greater || $conditional instanceof Smaller;
 
         $if_types = [];
 
         $lesser_min = self::getIntBound($source, $lesser_expr, true);
         if ($lesser_min !== null
-            && ($var_name = ExpressionIdentifier::getExtendedVarId($greater_expr, $this_class_name, $source)) !== null
+            && ($var_name = self::getBoundedVarId($greater_expr, $conditional, $this_class_name, $source)) !== null
         ) {
             $if_types[$var_name][] = [
                 $strict ? new IsGreaterThan($lesser_min, false) : new IsGreaterThanOrEqualTo($lesser_min, false),
@@ -5661,7 +5657,7 @@ final class AssertionFinder
 
         $greater_max = self::getIntBound($source, $greater_expr, false);
         if ($greater_max !== null
-            && ($var_name = ExpressionIdentifier::getExtendedVarId($lesser_expr, $this_class_name, $source)) !== null
+            && ($var_name = self::getBoundedVarId($lesser_expr, $conditional, $this_class_name, $source)) !== null
         ) {
             $if_types[$var_name][] = [
                 $strict ? new IsLessThan($greater_max, false) : new IsLessThanOrEqualTo($greater_max, false),
@@ -5669,6 +5665,38 @@ final class AssertionFinder
         }
 
         return $if_types ? [$if_types] : [];
+    }
+
+    /**
+     * The variable an operand of the comparison is, unless the other operand, evaluated after it, writes it: the
+     * compared value is then no longer the variable's, e.g. `$a > ($a = $lo)`. Anything else than a plain variable
+     * (an assignment, a call, a magic getter, ArrayAccess) may also change what it is compared with.
+     *
+     * @param Greater|GreaterOrEqual|Smaller|SmallerOrEqual $conditional
+     */
+    private static function getBoundedVarId(
+        PhpParser\Node\Expr $operand,
+        PhpParser\Node\Expr\BinaryOp $conditional,
+        ?string $this_class_name,
+        StatementsAnalyzer $source,
+    ): ?string {
+        if (!$operand instanceof PhpParser\Node\Expr\Variable
+            || ($var_id = ExpressionIdentifier::getExtendedVarId($operand, $this_class_name, $source)) === null
+        ) {
+            return null;
+        }
+
+        if ($operand === $conditional->left
+            && isset(FormulaGenerator::getAssignedVarIds(
+                $conditional->right,
+                $this_class_name,
+                $source->node_data,
+            )[$var_id])
+        ) {
+            return null;
+        }
+
+        return $var_id;
     }
 
     /**
@@ -6023,7 +6051,7 @@ final class AssertionFinder
             } elseif ($codebase
                 && $source instanceof StatementsAnalyzer
                 && $conditional->class instanceof PhpParser\Node\Name
-                && !in_array(strtolower($conditional->class->getFirst()), ['self', 'static', 'parent'], true)
+                && !in_array(strtolower($conditional->class->toString()), ['self', 'static', 'parent'], true)
                 && $instanceof_assertions[0] instanceof IsType
                 && ($var_type = $source->node_data->getType($conditional->expr))
             ) {
