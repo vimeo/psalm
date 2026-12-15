@@ -590,7 +590,10 @@ final class InternalCallMapHandler
         return isset(self::OPAQUE_CLASS_EXTENSIONS[$name_lc]);
     }
 
-    /** @param lowercase-string $name_lc */
+    /**
+     * @param lowercase-string $name_lc
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
     private static function canProjectDeclareOpaqueExtensionClass(Codebase $codebase, string $name_lc): bool
     {
         $scanned_files = $codebase->scanner->getScannedFiles();
