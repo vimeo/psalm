@@ -1572,7 +1572,6 @@ final class ArrayAccessTest extends TestCase
                 '12 PossiblyInvalid' . $read . 'false',
                 '17 PossiblyInvalid' . $write . 'false',
                 '22 Invalid' . $read . 'int',
-                '22 Invalid' . $read . 'false',
                 '22 MixedArgument Argument 1 of echo cannot be mixed, expecting string',
                 '27 MixedArrayAccess Cannot access array value on mixed variable $s',
                 '27 PossiblyInvalid' . $read . 'false',
@@ -3903,6 +3902,29 @@ final class ArrayAccessTest extends TestCase
                     '$value===' => 'int',
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayOffset'],
+            ],
+            'offsetOfATemplateWithSeveralTypesWithoutOffsetsAndAStringIsTheOffsetOfTheString' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     * @return non-empty-string
+                     */
+                    function f($s): string {
+                        return $s[0];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+            ],
+            'issetOffsetOfATemplateWithSeveralTypesWithoutOffsetsAndAStringIsNotInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     */
+                    function f($s): bool {
+                        return isset($s[0]);
+                    }',
             ],
             'offsetOfLiteralsPartlyOutsideTheKeysOfAShapeIsAValueOfTheShape' => [
                 'code' => '<?php
@@ -7061,6 +7083,51 @@ final class ArrayAccessTest extends TestCase
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
             ],
+            'offsetOfATemplateWithSeveralTypesWithoutOffsetsAndAStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|string $s
+                     */
+                    function f($s): string {
+                        return $s[0];
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+            ],
+            'offsetWrittenToATemplateWithSeveralTypesWithoutOffsetsAndAnArrayIsPossiblyInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T|array<string, int> $s
+                     */
+                    function f($s): void {
+                        $s[\'k\'] = 1;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAssignment',
+            ],
+            'offsetOfATemplateBoundedByNullAndAStringKeepsTheNull' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|null
+                     * @param T|string $s
+                     */
+                    function f($s): string {
+                        return $s[0];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['PossiblyInvalidArrayAccess', 'PossiblyNullArrayAccess'],
+            ],
+            'offsetOfATemplateWithSeveralTypesWithoutOffsetsIsInvalid' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $s
+                     */
+                    function f($s): void {
+                        echo $s[0];
+                    }',
+                'error_message' => 'InvalidArrayAccess',
+            ],
             'offsetOfALiteralAndARangePartlyInsideTheKeysOfAShape' => [
                 'code' => '<?php
                     /**
@@ -7120,6 +7187,31 @@ final class ArrayAccessTest extends TestCase
                         return !empty($a["x"]);
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:33 - Operand of type int|null contains type int',
+            ],
+            'arrayAccessOffsetOfFalsyValueTypeInAVariable' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, int> $a */
+                    function f(ArrayAccess $a): bool {
+                        $x = $a["x"];
+                        if ($x) {
+                            return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Operand of type int|null contains type int',
+            ],
+            'arrayAccessOffsetOfFalsyValueTypeInAReferenceToAVariable' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, int> $a */
+                    function f(ArrayAccess $a): bool {
+                        $x = $a["x"];
+                        $r = &$x;
+                        if ($r) {
+                            return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'RiskyTruthyFalsyComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:29 - Operand of type int|null contains type int',
             ],
             'issetArrayAccessOffsetOfFalsyValueTypeOfParentTemplate' => [
                 'code' => '<?php
