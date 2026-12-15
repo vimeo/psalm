@@ -53,6 +53,7 @@ use function min;
 use function realpath;
 use function str_contains;
 use function str_ends_with;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -326,8 +327,13 @@ final class Scanner
         bool $store_failure = true,
         array $phantom_classes = [],
     ): void {
-        if ($fq_classlike_name[0] === '\\') {
+        if (str_starts_with($fq_classlike_name, '\\')) {
             $fq_classlike_name = substr($fq_classlike_name, 1);
+        }
+
+        // the code may give an empty name: is_a($value, '')
+        if ($fq_classlike_name === '') {
+            return;
         }
 
         $fq_classlike_name_lc = strtolower($fq_classlike_name);
@@ -578,6 +584,8 @@ final class Scanner
 
             // the workers forget these (InitScannerTask), so the merge has to keep them over a later declaration
             $earlier_classlike_storages = ClassLikeStorageProvider::getAll();
+            $earlier_file_storages = FileStorageProvider::getAll();
+            $earlier_new_file_storages = $this->file_storage_provider->getNew();
 
             // Run scanning one file at a time, splitting the set of
             // files up among a given number of child processes.
@@ -649,7 +657,14 @@ final class Scanner
                 Perf\Collector::mergeDone();
             }
 
-            unset($pool, $pool_data);
+            $this->file_storage_provider->orderScanned(
+                $earlier_file_storages,
+                $earlier_new_file_storages,
+                $files_to_scan,
+            );
+            Perf\Collector::mergeDone();
+
+            unset($pool, $pool_data, $earlier_file_storages, $earlier_new_file_storages);
             Perf\Collector::poolEnd();
         } else {
             foreach ($files_to_scan as $file_path => $_) {
