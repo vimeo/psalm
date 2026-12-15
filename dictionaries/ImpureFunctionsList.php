@@ -1076,6 +1076,7 @@ return [
     'datefmt_set_timezone' => Capabilities::WRITE_PROPS,
     'intlcal_add' => Capabilities::WRITE_PROPS,
     'intlcal_clear' => Capabilities::WRITE_PROPS,
+    'intlcal_field_difference' => Capabilities::WRITE_PROPS,
     'intlcal_roll' => Capabilities::WRITE_PROPS,
     'intlcal_set' => Capabilities::WRITE_PROPS,
     'intlcal_set_first_day_of_week' => Capabilities::WRITE_PROPS,
