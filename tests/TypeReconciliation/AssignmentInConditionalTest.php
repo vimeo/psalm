@@ -86,7 +86,7 @@ final class AssignmentInConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
-            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheBranchesAfterIt' => [
+            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheElseifAfterAnAnd' => [
                 'code' => '<?php
                     function get(string $name): ?string {
                         return $name === "" ? null : $name;
@@ -100,6 +100,12 @@ final class AssignmentInConditionalTest extends TestCase
                         } elseif ($has && $tag === null) {
                             echo 2;
                         }
+                    }',
+            ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheElseAfterAnAnd' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
                     }
 
                     function andElse(bool $x): void {
@@ -112,6 +118,12 @@ final class AssignmentInConditionalTest extends TestCase
                                 echo 2;
                             }
                         }
+                    }',
+            ],
+            'clauseOfAVarAssignedInTheConditionIsNotKeptInTheElseAfterAnOr' => [
+                'code' => '<?php
+                    function get(string $name): ?string {
+                        return $name === "" ? null : $name;
                     }
 
                     function orElse(bool $x): void {
@@ -123,6 +135,32 @@ final class AssignmentInConditionalTest extends TestCase
                             if ($tag === null) {
                                 echo 2;
                             }
+                        }
+                    }',
+            ],
+            'clauseTheConditionMadeOfTheVarItAssignsIsKeptInTheElse' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } else {
+                            if ($has) {
+                                takesString($tag);
+                            }
+                        }
+                    }',
+            ],
+            'clauseTheConditionMadeOfTheVarItAssignsIsKeptInTheElseif' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function f(?string $tag): void {
+                        if (($has = $tag !== null) && rand(0, 1)) {
+                            echo 1;
+                        } elseif ($has) {
+                            takesString($tag);
                         }
                     }',
             ],
@@ -195,6 +233,53 @@ final class AssignmentInConditionalTest extends TestCase
                         if (isset($a) && $a === false) {
                             echo "false";
                         }
+                    }',
+            ],
+            'variableReassignedInAnElseifConditionKeepsTheValueOfTheBranch' => [
+                'code' => '<?php
+                    function validate(string $name): ?string {
+                        return $name === "" ? "The name is empty" : null;
+                    }
+
+                    function save(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        }
+
+                        if ($error !== null) {
+                            echo $error;
+                        }
+                    }
+
+                    function withElse(string $name, bool $force): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null) {
+                            echo "invalid";
+                        } else {
+                            /** @psalm-check-type-exact $error = null */;
+                            echo "valid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
+                    }
+
+                    function narrowedByALaterElseif(string $name, bool $force, bool $strict): void {
+                        $error = null;
+
+                        if ($force) {
+                            echo "forced";
+                        } elseif (($error = validate($name)) !== null && $strict) {
+                            return;
+                        } elseif ($error !== null) {
+                            echo "invalid";
+                        }
+                        /** @psalm-check-type-exact $error = string|null */;
                     }',
             ],
             'globalBoundToAVariableSomeBranchesDefineIsNullWhenUnset' => [
@@ -929,6 +1014,50 @@ final class AssignmentInConditionalTest extends TestCase
                         echo "hello";
                     } elseif ($row = (rand(0, 10) ? [5] : null)) {
                         echo $row[0];
+                    }',
+            ],
+            'truthyValueAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = "x";
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                        }
+
+                        /** @psalm-check-type-exact $i = "x"|0|3 */
+                        echo $i;
+                    }',
+            ],
+            'intRangeAssignedInAnElseIfConditionReachesTheCodeAfterTheIf' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function g(): int {
+                        return rand(0, 9);
+                    }
+
+                    function f(int $n): void {
+                        $i = 0;
+                        if ($n) {
+                        } elseif ($i = g()) {
+                        }
+
+                        /** @psalm-check-type-exact $i = int<0, max> */
+                        if ($i > 0) {
+                            echo $i;
+                        }
+                    }',
+            ],
+            'valueAssignedInAnElseIfConditionIsNotKeptWhenItsBodyLeaves' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $i = 5;
+                        if ($n) {
+                        } elseif ($i = rand(0, 1) ? 3 : 0) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $i = 0|5 */
+                        echo $i;
                     }',
             ],
             'ifNotEqualsFalse' => [
