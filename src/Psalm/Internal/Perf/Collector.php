@@ -154,7 +154,7 @@ use const PHP_OS_FAMILY;
  *     steps: list<StepRecord>,
  *     pools: list<PoolRecord>,
  *     files: list<FileRecord>,
- *     taint: array{nodes: int, sources: int, sinks: int, specializations: int, resolver_rounds: int},
+ *     taint: array{nodes: int, sources: int, sinks: int, specializations: int, resolver_rounds: int, states: int},
  *     hot: array{
  *         min_us: int,
  *         limit: int,
@@ -274,9 +274,9 @@ final class Collector
 
     private static int $payload_max = 0;
 
-    /** @var array{nodes: int, sources: int, sinks: int, specializations: int, resolver_rounds: int} */
+    /** @var array{nodes: int, sources: int, sinks: int, specializations: int, resolver_rounds: int, states: int} */
     private static array $taint = ['nodes' => 0, 'sources' => 0, 'sinks' => 0, 'specializations' => 0,
-        'resolver_rounds' => 0];
+        'resolver_rounds' => 0, 'states' => 0];
 
     /** @var array{start_us: int, cpu_us: int, sys_us: int, bytes: int, role: string} */
     private static array $worker_start = ['start_us' => 0, 'cpu_us' => 0, 'sys_us' => 0, 'bytes' => 0, 'role' => ''];
@@ -317,7 +317,8 @@ final class Collector
         self::$pool = null;
         self::$payload_sum = null;
         self::$payload_max = 0;
-        self::$taint = ['nodes' => 0, 'sources' => 0, 'sinks' => 0, 'specializations' => 0, 'resolver_rounds' => 0];
+        self::$taint = ['nodes' => 0, 'sources' => 0, 'sinks' => 0, 'specializations' => 0, 'resolver_rounds' => 0,
+            'states' => 0];
     }
 
     /** What a process records itself: a worker starts without what it inherited from the main process */
@@ -804,14 +805,16 @@ final class Collector
                 'sinks' => $sinks,
                 'specializations' => $specializations,
                 'resolver_rounds' => 0,
+                'states' => 0,
             ];
         }
     }
 
-    /** A round of the taint resolution */
-    public static function taintRound(): void
+    /** A round of the taint resolution, after which it has $states states */
+    public static function taintRound(int $states): void
     {
         ++self::$taint['resolver_rounds'];
+        self::$taint['states'] = $states;
     }
 
     /**

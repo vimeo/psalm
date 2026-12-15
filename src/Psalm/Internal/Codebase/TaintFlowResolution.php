@@ -170,11 +170,12 @@ final class TaintFlowResolution
     private const LEAVE_TO_CALLERS = 2;
 
     /**
-     * The open assignments of a flow outside of any context without any, and of the flow starting the body
-     * walk of an entry (see internOpenAssignments())
+     * The open assignments of a flow outside of any context without any, of the flow starting the body walk of an
+     * entry, and of a flow outside of any context that knows none of its own (see internOpenAssignments())
      */
     private const NO_OPEN_ASSIGNMENTS = 0;
     private const CALL_OPEN_ASSIGNMENTS = 1;
+    private const UNKNOWN_OPEN_ASSIGNMENTS = 2;
 
     /**
      * The element slots of a flow (see $open_assignment_slots) that aren't ids of $slots: none; in the body
@@ -1179,9 +1180,10 @@ final class TaintFlowResolution
         private readonly ProjectAnalyzer $project_analyzer,
         private readonly Codebase $codebase,
     ) {
-        // NO_OPEN_ASSIGNMENTS and CALL_OPEN_ASSIGNMENTS
+        // NO_OPEN_ASSIGNMENTS, CALL_OPEN_ASSIGNMENTS and UNKNOWN_OPEN_ASSIGNMENTS
         $this->internOpenAssignments([[], []], [self::NO_CALL, self::NO_CALL]);
         $this->internOpenAssignments([[], []], [0, 0], self::INHERITED_SLOT);
+        $this->internOpenAssignments([[], []], [self::FORGOTTEN, self::FORGOTTEN]);
 
         // a shadow isn't a taint a sink takes (see TaintShadows)
         foreach ($sinks as $id => $row) {
@@ -1251,7 +1253,7 @@ final class TaintFlowResolution
             $progress->taskDone(0);
 
             if (Perf\Collector::$enabled) {
-                Perf\Collector::taintRound();
+                Perf\Collector::taintRound(count($this->state_nodes));
             }
         }
 
@@ -2749,6 +2751,16 @@ final class TaintFlowResolution
             if ($added === 0 && !isset($this->taint_adding_reachable[$node_id])) {
                 return;
             }
+        }
+
+        // a fetch only ignores an open assignment the flow knows: the flows knowing none go everywhere this one would
+        if ($context === -1
+            && $predecessor !== -1
+            && $open_assignments !== self::UNKNOWN_OPEN_ASSIGNMENTS
+            && isset($this->state_ids[$node_id][self::UNKNOWN_OPEN_ASSIGNMENTS])
+            && ($added & ~$this->state_added[$this->state_ids[$node_id][self::UNKNOWN_OPEN_ASSIGNMENTS]]) === 0
+        ) {
+            return;
         }
 
         $key = (($context + 1) << 32) | $open_assignments;

@@ -13,6 +13,7 @@ use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
@@ -1116,6 +1117,49 @@ final class TaintFlowGraphTest extends TestCase
         $lines = $this->getLinesOfTaintIssues($code, 'TaintedHtml');
 
         $this->assertSame(range($first_line, $first_line + $functions - 1), $lines);
+    }
+
+    /**
+     * Where flows knowing none of their open assignments reach a node, others with the same taints go nowhere these
+     * don't: they need no state of their own.
+     */
+    public function testFlowsOthersCoverMakeNoState(): void
+    {
+        $steps = 50;
+        $code = self::BAG;
+
+        for ($i = 0; $i < 30; $i++) {
+            $code .= "function f$i(Bag \$bag): void { \$bag->p0['k$i'] = \$_GET['a']; }\n";
+        }
+
+        // a source further away than those of the convergences at Bag::$p0, reaching the steps after them
+        $code .= "function g(Bag \$bag): void { \$late0 = (string) \$_GET['b'];";
+
+        for ($i = 1; $i <= $steps; $i++) {
+            $code .= " \$late$i = rand(0, 1) ? \$late" . ($i - 1) . " : '-' . \$late" . ($i - 1) . ';';
+        }
+
+        $code .= " \$x0 = rand(0, 1) ? \$late$steps : (string) \$bag->get('r');";
+
+        for ($i = 1; $i <= $steps; $i++) {
+            $code .= " \$x$i = rand(0, 1) ? \$x" . ($i - 1) . " : '-' . \$x" . ($i - 1) . ';';
+        }
+
+        $code .= " echo \$x$steps; }\n";
+
+        Collector::start(null, []);
+
+        try {
+            $lines = $this->getLinesOfTaintIssues($code, 'TaintedHtml');
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertNotSame([], $lines);
+        // 447 with a state for each
+        $this->assertNotNull($result);
+        $this->assertLessThan(400, $result['taint']['states']);
     }
 
     /**
