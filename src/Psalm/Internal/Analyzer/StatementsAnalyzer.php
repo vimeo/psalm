@@ -182,6 +182,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
      */
     private readonly ?string $source_fqcln;
 
+    /**
+     * Whether expressions count in the inferred-type percentage outside initialization passes: not in included files,
+     * or trait methods (they are analysed once per using class). The root file is set before this analyzer is built.
+     */
+    private readonly bool $counts_mixed;
+
     public ?TaintFlowGraph $taint_flow_graph = null;
     public ?VariableUseGraph $variable_use_graph = null;
     public TaintFlowGraph|CombinedFlowGraph|VariableUseGraph|null $data_flow_graph = null;
@@ -227,6 +233,9 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /** Whether the context after $cli_instance_guard was narrowed to the command line */
     public bool $cli_instance_guarded = false;
 
+    /** Whether the code is followed to collect the properties the constructor of a class initialises */
+    public bool $collects_initializations = false;
+
     /**
      * Tracks bounds for the type variables minted while these statements are
      * analyzed. Shared with the enclosing function-like's statements analyzer
@@ -261,12 +270,15 @@ final class StatementsAnalyzer extends SourceAnalyzer
         $this->codebase = $source->getCodebase();
         $this->source_fqcln = $source->getFQCLN();
 
-        $parent_statements_analyzer = $source instanceof FunctionLikeAnalyzer
+        $function_source = $source instanceof FunctionLikeAnalyzer
             ? $source->getSource()
             : null;
 
-        if ($parent_statements_analyzer instanceof self) {
-            $this->type_variable_tracker = $parent_statements_analyzer->type_variable_tracker;
+        $this->counts_mixed = $this->file_path === $source->getRootFilePath()
+            && !$function_source instanceof TraitAnalyzer;
+
+        if ($function_source instanceof self) {
+            $this->type_variable_tracker = $function_source->type_variable_tracker;
             $this->owns_type_variable_tracker = false;
         } else {
             $this->type_variable_tracker = new TypeVariableTracker();
@@ -382,6 +394,10 @@ final class StatementsAnalyzer extends SourceAnalyzer
             }
 
             foreach ($stmts as $stmt) {
+                if ($context->isUnreachableForThis()) {
+                    break;
+                }
+
                 try {
                     if (Perf\Collector::$enabled) {
                         $perf_outer_child_ns = Perf\Collector::$child_ns;
@@ -723,6 +739,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
     private static function analyzeNestedClassLike(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\ClassLike $stmt,
+        Context $context,
         ?Context $global_context,
     ): void {
         // the storage is keyed by the name in the namespace the class is declared in
@@ -740,7 +757,12 @@ final class StatementsAnalyzer extends SourceAnalyzer
                     $fq_class_name,
                 );
 
-                $class_analyzer->analyze(null, $global_context);
+                $class_analyzer->analyze(
+                    null,
+                    $global_context,
+                    // the class is analysed without the context of the code declaring it, which is only known here
+                    $stmt->name === null && CliOutput::isInCliOnlyCode($statements_analyzer, $context),
+                );
             }
         } catch (InvalidArgumentException) {
             // disregard this exception, we'll likely see it elsewhere in the form
@@ -762,7 +784,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
         if ($stmt instanceof PhpParser\Node\Stmt\Trait_) {
             TraitAnalyzer::analyze($statements_analyzer, $stmt, $context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\ClassLike) {
-            self::analyzeNestedClassLike($statements_analyzer, $stmt, $global_context);
+            self::analyzeNestedClassLike($statements_analyzer, $stmt, $context, $global_context);
         } elseif ($stmt instanceof PhpParser\Node\Stmt\Nop
             || $stmt instanceof PhpParser\Node\Stmt\Goto_
             || $stmt instanceof PhpParser\Node\Stmt\Label
@@ -799,6 +821,16 @@ final class StatementsAnalyzer extends SourceAnalyzer
         ?Context $global_context,
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
+
+        // it never runs, and its name is the one of another class-like
+        if ($stmt instanceof PhpParser\Node\Stmt\ClassLike
+            && $stmt->name !== null
+            && $codebase->classlikes->isReplacedByAlias(
+                Type::getFQCLNFromString($stmt->name->name, $statements_analyzer->getAliases()),
+            )
+        ) {
+            return null;
+        }
 
         if ($codebase->config->eventDispatcher->before_statement_checks !== []
             && self::dispatchBeforeStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false
@@ -967,6 +999,8 @@ final class StatementsAnalyzer extends SourceAnalyzer
             return null;
         }
 
+        TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context);
+
         if ($stmt instanceof PhpParser\Node\Stmt\If_) {
             if (IfElseAnalyzer::analyze($statements_analyzer, $stmt, $context) === false) {
                 return false;
@@ -1047,6 +1081,14 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ClassConstAnalyzer::analyzeAssignment($statements_analyzer, $stmt, $context);
         } elseif (self::analyzeDeclarationStatement($statements_analyzer, $stmt, $context, $global_context) === false) {
             return false;
+        }
+
+        if ($stmt instanceof PhpParser\Node\Stmt\For_
+            || $stmt instanceof PhpParser\Node\Stmt\Foreach_
+            || $stmt instanceof PhpParser\Node\Stmt\While_
+            || $stmt instanceof PhpParser\Node\Stmt\Do_
+        ) {
+            TryAnalyzer::addThrownTypesToFinally($statements_analyzer, $stmt, $context, true);
         }
 
         if (self::afterStatementAnalysis($stmt, $context, $statements_analyzer, $codebase) === false) {
@@ -1580,6 +1622,25 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The offsets of the assignments whose value each mixed variable assigned in the function may hold
+     *
+     * @return array<string, list<int>>
+     * @psalm-mutation-free
+     */
+    public static function getMixedAssignmentOffsets(Context $context): array
+    {
+        $offsets = [];
+
+        foreach ($context->assigned_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasMixed()) {
+                $offsets[$var_id] = self::getAssignmentOffsets($context, $var_id);
+            }
+        }
+
+        return $offsets;
+    }
+
+    /**
      * The mixed variable is typed from here on: the assignments whose value it holds are not reported. One made before
      * the statements being analysed may reach the code after them another way: it is only not reported if it does not
      * leave the variable mixed after the statement around them
@@ -1634,17 +1695,13 @@ final class StatementsAnalyzer extends SourceAnalyzer
 
     /**
      * Whether the mixed and non-mixed counts (the inferred-type percentage) include
-     * the expressions analysed here: not in initialization passes, included files,
-     * or trait methods (they are analysed once per using class).
+     * the expressions analysed here (see $counts_mixed)
      *
      * @psalm-mutation-free
      */
     public function shouldCountMixed(Context $context): bool
     {
-        return !$context->collect_initializations
-            && $this->getFilePath() === $this->getRootFilePath()
-            && (!(($parent_source = $this->getSource()) instanceof FunctionLikeAnalyzer)
-                || !$parent_source->getSource() instanceof TraitAnalyzer);
+        return $this->counts_mixed && !$context->collect_initializations;
     }
 
     public function countMixed(Context $context, bool $is_mixed): void

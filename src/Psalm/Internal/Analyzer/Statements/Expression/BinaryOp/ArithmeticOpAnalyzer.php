@@ -36,6 +36,7 @@ use Psalm\StatementsSource;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TArrayKey;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TFloat;
 use Psalm\Type\Atomic\TInt;
@@ -85,6 +86,18 @@ final class ArithmeticOpAnalyzer
         'decimal\\decimal' => 'Decimal\\Decimal',
         'bcmath\\number' => 'BcMath\\Number',
     ];
+
+    /**
+     * Whether the objects of a class overload the arithmetic operators
+     *
+     * @psalm-pure
+     */
+    public static function overloadsOperators(string $fq_class_name): bool
+    {
+        $class_lc = strtolower($fq_class_name);
+
+        return $class_lc === 'gmp' || isset(self::OPERATOR_OVERLOADING_CLASSES[$class_lc]);
+    }
 
     public static function analyze(
         ?StatementsSource $statements_source,
@@ -254,7 +267,8 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
-     * A template whose bound is only ints and floats is the sum of the results for each of them
+     * A template whose bound is only ints and floats is the sum of the results for each of them, and an array-key
+     * is an int or a string
      *
      * @psalm-pure
      * @return list<Atomic>
@@ -268,6 +282,9 @@ final class ArithmeticOpAnalyzer
                 foreach ($part->as->getAtomicTypes() as $bound_part) {
                     $parts[] = $bound_part;
                 }
+            } elseif ($part instanceof TArrayKey) {
+                $parts[] = new TInt($part->from_docblock);
+                $parts[] = new TString($part->from_docblock);
             } else {
                 $parts[] = $part;
             }
