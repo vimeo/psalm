@@ -362,26 +362,6 @@ final class ReferenceTest extends TestCase
                         preg_match("/x/", "x", $o[0]);
                     }',
             ],
-            'itemOfATemplatedMixinArrayObjectPassedByReference' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @mixin ArrayObject<int, T>
-                     */
-                    abstract class Wrapper {
-                        public function __call(string $name, array $args): mixed {
-                            return [];
-                        }
-                    }
-
-                    /** @param Wrapper<list<int>>&ArrayAccess<int, mixed> $w */
-                    function sortWrapped(Wrapper $w): void {
-                        sort($w[0]);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'itemOfAnArrayObjectPushedTo' => [
                 'code' => '<?php
                     /** @param ArrayObject<int, list<int>> $o */
@@ -3067,6 +3047,71 @@ final class ReferenceTest extends TestCase
                         return $x = &$a[$k];
                     }',
             ],
+            'referenceBoundInAStatementToAnOffsetOfUnknownKeyMayBeComparedToNull' => [
+                'code' => '<?php
+                    /** @param array<string, int> $cache */
+                    function local(array $cache, string $k): int {
+                        $x = &$cache[$k];
+                        if (null === $x) {
+                            $x = 5;
+                        }
+                        return $x;
+                    }
+
+                    /** @param array<string, array<string, int>> $cache */
+                    function nested(array $cache, string $k, string $j): int {
+                        $x = &$cache[$k][$j];
+                        if (null === $x) {
+                            $x = 5;
+                        }
+                        return $x;
+                    }',
+            ],
+            'referenceBoundInAStatementToAPropertyItemOfUnknownKeyMayBeComparedToNull' => [
+                'code' => '<?php
+                    final class C {
+                        /** @var array<string, int> */
+                        private array $cache = [];
+
+                        public function get(string $k): int {
+                            $x = &$this->cache[$k];
+                            if (null === $x) {
+                                $x = 5;
+                            }
+                            return $x;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidPropertyAssignmentValue'],
+            ],
+            'referenceBoundToAnArrayAccessOffsetTakesWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, int> */
+                    final class C implements ArrayAccess {
+                        private int $v = 1;
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function &offsetGet(mixed $offset): int {
+                            return $this->v;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function f(C $c): int {
+                        $r = &$c["x"];
+                        /** @psalm-check-type-exact $r = int */
+                        return $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingOverrideAttribute'],
+                'php_version' => '8.0',
+            ],
             'referenceBoundInAStatementToAnOffsetOfUnknownKeyIsTakenAsSet' => [
                 'code' => '<?php
                     /** @param array<string, int> $arr */
@@ -3076,6 +3121,39 @@ final class ReferenceTest extends TestCase
                             $r += 1;
                         }
                         return $arr;
+                    }',
+            ],
+            'referenceBoundInAStatementToAnOffsetOfUnknownKeyIsNotARiskyTruthyOperand' => [
+                'code' => '<?php
+                    /** @param array<string, string> $arr */
+                    function f(array $arr): int {
+                        $n = 0;
+                        foreach ($arr as $k => $_) {
+                            $r = &$arr[$k];
+                            if ($r) {
+                                $n++;
+                            }
+                        }
+                        return $n;
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function g(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        return !$r;
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function h(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        return empty($r);
+                    }
+
+                    /** @param array<string, string> $arr */
+                    function i(array $arr, string $k): bool {
+                        $r = &$arr[$k];
+                        $s = &$r;
+                        return !$s;
                     }',
             ],
             'referenceBoundInConditionIsNarrowedByNotIdenticalNull' => [
@@ -3567,6 +3645,26 @@ final class ReferenceTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'itemOfATemplatedMixinArrayObjectNextToArrayAccessIsTheItemOfTheArrayAccess' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @mixin ArrayObject<int, T>
+                     */
+                    abstract class Wrapper {
+                        public function __call(string $name, array $args): mixed {
+                            return [];
+                        }
+                    }
+
+                    /** @param Wrapper<list<int>>&ArrayAccess<int, mixed> $w */
+                    function sortWrapped(Wrapper $w): void {
+                        sort($w[0]);
+                    }',
+                'error_message' => 'MixedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:30 - Argument 1 of sort cannot be mixed',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'itemOfAMixinArrayObjectPassedByReference' => [
                 'code' => '<?php
                     /** @mixin ArrayObject<int, list<int>> */
