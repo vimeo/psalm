@@ -1113,8 +1113,6 @@ final class EmptyTest extends TestCase
                         if ($s !== "" && strlen($s) === 3) {}
                         if (strlen($u) === 3) {}
                         if (strlen($u) < 3) {}
-                        $lit = "abc";
-                        if (strlen($lit) === 4) {}
                     }',
             ],
             'strlenOfAFullyQualifiedBuiltinInANamespace' => [
@@ -1140,16 +1138,16 @@ final class EmptyTest extends TestCase
                     '$less_false===' => 'non-empty-string',
                 ],
             ],
-            'SKIPPED-countWithLiteralIntVariable' => [ // #8163
+            'countWithLiteralIntVariable' => [
                 'code' => '<?php
                     $c = 1;
                     /** @var list<int> */
                     $arr = [1];
                     assert(count($arr) === $c);
                 ',
-                'assertions' => ['$arr===' => 'non-empty-list<int>'],
+                'assertions' => ['$arr===' => 'list{int}'],
             ],
-            'SKIPPED-countWithIntRange' => [ // #8163
+            'countWithIntRange' => [
                 'code' => '<?php
                     /** @var int<1, max> */
                     $c = 1;
@@ -1159,7 +1157,7 @@ final class EmptyTest extends TestCase
                 ',
                 'assertions' => ['$arr===' => 'non-empty-list<int>'],
             ],
-            'countEmptyWithIntRange' => [ // #8163
+            'countEmptyWithIntRange' => [
                 'code' => '<?php
                     /** @var int<0, max> */
                     $c = 1;
@@ -1916,6 +1914,14 @@ final class EmptyTest extends TestCase
                         takesNonEmpty($x);
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'strlenOfALiteralStringComparedToAnotherLengthIsImpossible' => [
+                'code' => '<?php
+                    function f(): void {
+                        $lit = "abc";
+                        if (strlen($lit) === 4) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'falsyNonEmptyUnsealedShapeIsImpossible' => [
                 'code' => '<?php

@@ -259,7 +259,7 @@ final class ObjectHandOffAnalyzer
     }
 
     /**
-     * While a generator or a fiber is suspended, the rest of the program runs, and may write any property
+     * While a generator or a fiber is suspended, the rest of the program runs, and may write any property or global
      */
     public static function forgetWhatMayChangeWhileSuspended(
         StatementsAnalyzer $statements_analyzer,
@@ -271,6 +271,8 @@ final class ObjectHandOffAnalyzer
             Capabilities::ALL,
             [],
         );
+
+        GlobalAnalyzer::forgetGlobalsWhileSuspended($statements_analyzer, $context);
     }
 
     /** @psalm-capabilities read-props */

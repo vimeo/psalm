@@ -73,7 +73,6 @@ use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
 use function strlen;
-use function strtolower;
 use function substr;
 use function var_export;
 
@@ -539,7 +538,10 @@ final class SwitchCaseAnalyzer
         }
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
-            $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+            $switch_scope->addWayOut(
+                $case_scope->null_array_offsets_read_at_breaks,
+                $case_scope->mixed_assignment_offsets_at_breaks,
+            );
         }
 
         if ($case_scope->released_references_at_breaks !== null) {
@@ -853,7 +855,7 @@ final class SwitchCaseAnalyzer
 
         $is_switch_true = $case->cond !== null
             && $stmt->cond instanceof PhpParser\Node\Expr\ConstFetch
-            && strtolower($stmt->cond->name->getFirst()) === 'true';
+            && $stmt->cond->name->toLowerString() === 'true';
 
         $changed_var_ids = [];
 
@@ -1312,7 +1314,10 @@ final class SwitchCaseAnalyzer
                 ];
             }
         } else {
-            $switch_scope->addWayOut($case_context->null_array_offsets_read);
+            $switch_scope->addWayOut(
+                $case_context->null_array_offsets_read,
+                StatementsAnalyzer::getMixedAssignmentOffsets($case_context),
+            );
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 

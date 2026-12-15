@@ -307,7 +307,32 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
+                'code' => '<?php
+                    /** @param array{a?: array-key, b: array-key} $arr */
+                    function shaped(array $arr): void {
+                        $r = filter_var($arr, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
+                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int} */;
+                    }
 
+                    /** @param list<array-key> $keys */
+                    function listed(array $keys): void {
+                        $r = filter_var($keys, FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
+                        /** @psalm-check-type-exact $r = list<false|int> */;
+                    }
+
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    function ofAnEnum(Suit $s): void {
+                        $valid = filter_var($s, FILTER_VALIDATE_URL);
+                        /** @psalm-check-type-exact $valid = false */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'filterVarOfATemplateIntersectedWithAStringableType' => [
                 'code' => '<?php
                     class Foo {}
@@ -332,32 +357,6 @@ final class FunctionCallTest extends TestCase
                     function ofATemplateWithoutIt(Bar $x): void {
                         $default = filter_var($x);
                         /** @psalm-check-type-exact $default = false */;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
-            'filterVarOfAnArrayKeepsItsOptionalKeysAndItsListShape' => [
-                'code' => '<?php
-                    /** @param array{a?: array-key, b: array-key} $arr */
-                    function shaped(array $arr): void {
-                        $r = filter_var($arr, FILTER_VALIDATE_INT, FILTER_REQUIRE_ARRAY);
-                        /** @psalm-check-type-exact $r = array{a?: false|int, b: false|int} */;
-                    }
-
-                    /** @param list<array-key> $keys */
-                    function listed(array $keys): void {
-                        $r = filter_var($keys, FILTER_VALIDATE_INT, FILTER_FORCE_ARRAY);
-                        /** @psalm-check-type-exact $r = list<false|int> */;
-                    }
-
-                    enum Suit {
-                        case Hearts;
-                    }
-
-                    function ofAnEnum(Suit $s): void {
-                        $valid = filter_var($s, FILTER_VALIDATE_URL);
-                        /** @psalm-check-type-exact $valid = false */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -907,12 +906,12 @@ final class FunctionCallTest extends TestCase
 
                     $a = fooBar();
                     $b = \\Foo\\fooBar();
-                    $c = strlen("foo");
-                    $d = \\strlen("foo");
+                    $c = ucfirst("foo");
+                    $d = \\ucfirst("foo");
                     runThis("Foo\\\\fooBar");',
                 'assertions' => [
                     '$a===' => 'int',
-                    '$c===' => 'int<1, max>',
+                    '$c===' => "'Foo'",
                 ],
             ],
             'psalmOverloadIsChosenByTheTypeOfTheArgument' => [
@@ -4226,6 +4225,67 @@ final class FunctionCallTest extends TestCase
                     '$with_bounds===' => 'int<-5, 5>',
                 ],
             ],
+            'strlenOfALiteralStringIsItsLength' => [
+                'code' => '<?php
+                    $n = strlen("abc");
+                    $empty = strlen("");
+                    $bytes = strlen("é");
+                    $last = "abc"[strlen("abc") - 1];',
+                'assertions' => [
+                    '$n===' => '3',
+                    '$empty===' => '0',
+                    '$bytes===' => '2',
+                ],
+            ],
+            'strlenOfSeveralLiteralStringsIsOneOfTheirLengths' => [
+                'code' => '<?php
+                    $s = rand(0, 1) ? "a" : "bcd";
+                    $n = strlen($s);',
+                'assertions' => [
+                    '$n===' => '1|3',
+                ],
+            ],
+            'strlenOfANonLiteralStringIsStillARange' => [
+                'code' => '<?php
+                    function f(string $s, string $t): void {
+                        $a = strlen($s);
+                        /** @psalm-check-type-exact $a = int<0, max> */;
+                        if ($t !== "") {
+                            $b = strlen($t);
+                            /** @psalm-check-type-exact $b = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'strlenOfALiteralStringInALoopIsNotNegative' => [
+                'code' => '<?php
+                    /** @param int<0, max> $n */
+                    function takesNonNegative(int $n): void {}
+
+                    foreach (["a", "bcd", "efgh"] as $op) {
+                        takesNonNegative(strlen($op) - 1);
+                    }',
+            ],
+            'strlenOfALiteralStringSummedInALoopStaysNonNegative' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function accumulate(): int {
+                        $total = 0;
+                        foreach (["ab", "cde"] as $w) {
+                            $total += strlen($w);
+                        }
+                        return $total;
+                    }',
+            ],
+            'strlenOfALiteralAndANonLiteralStringStaysARange' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): void {
+                        $u = $b ? "a" : $s;
+                        $n = strlen($u);
+                        /** @psalm-check-type-exact $n = int<0, max> */;
+                    }',
+                'assertions' => [],
+            ],
             'parseUrlArray' => [
                 'code' => '<?php
                     function foo(string $s) : string {
@@ -6039,6 +6099,101 @@ final class FunctionCallTest extends TestCase
                     call_user_func_array("add", [&$items, 2]);',
                 'assertions' => [
                     '$items===' => 'array<array-key, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayForgetsAVariableACallableMayTakeByReference' => [
+                'code' => '<?php
+                    function emit(callable $listener): string
+                    {
+                        $stopped = false;
+                        call_user_func_array($listener, [\'event\', &$stopped]);
+
+                        return $stopped ? \'stopped\' : \'done\';
+                    }
+
+                    emit(static function (string $_event, bool &$stopped): void {
+                        $stopped = true;
+                    });',
+            ],
+            'callUserFuncArrayForgetsAVariableItPassesByReferenceToAByValueCallableParam' => [
+                'code' => '<?php
+                    /** @return callable(string, int): void */
+                    function getCallback(): callable {
+                        return static function (string $_event, int $_i): void {};
+                    }
+
+                    $event = "event";
+                    $n = 1;
+                    call_user_func_array(getCallback(), [$event, &$n]);',
+                'assertions' => [
+                    '$n===' => 'mixed',
+                    '$event===' => '\'event\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayForgetsAnArrayItemItPassesByReferenceToACallable' => [
+                'code' => '<?php
+                    /** @return callable(bool): void */
+                    function getCallback(): callable {
+                        return static function (bool $_b): void {};
+                    }
+
+                    $items = [false];
+                    call_user_func_array(getCallback(), [&$items[0]]);',
+                'assertions' => [
+                    '$items===' => 'list{mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceCallableParam' => [
+                'code' => '<?php
+                    /** @return callable(int&): void */
+                    function getCallback(): callable {
+                        return static function (int &$i): void {
+                            $i++;
+                        };
+                    }
+
+                    $n = 1;
+                    call_user_func_array(getCallback(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayKeepsTheTypeOfAVariableAFunctionTakesByValue' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    $n = 1;
+                    call_user_func_array("takesInt", [&$n]);
+
+                    $s = "x";
+                    call_user_func_array("ord", [&$s]);',
+                'assertions' => [
+                    '$n===' => '1',
+                    '$s===' => '\'x\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceParamOfInvoke' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function __invoke(int &$n): void {
+                            ++$n;
+                        }
+                    }
+
+                    $n = 1;
+                    call_user_func_array(new Counter(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
