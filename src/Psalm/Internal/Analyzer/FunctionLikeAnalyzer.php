@@ -122,6 +122,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function krsort;
+use function ltrim;
 use function max;
 use function mb_strpos;
 use function preg_match;
@@ -1897,6 +1898,25 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    private static function namesExistingCallable(StatementsAnalyzer $statements_analyzer, string $callable): bool
+    {
+        $codebase = $statements_analyzer->getCodebase();
+        $callable = ltrim($callable, '\\');
+
+        $parts = explode('::', $callable, 2);
+
+        if (count($parts) === 2) {
+            [$class_name, $method_name] = $parts;
+
+            return $class_name !== ''
+                && $method_name !== ''
+                && $codebase->classOrInterfaceOrEnumExists($class_name)
+                && $codebase->methodExists(new MethodIdentifier($class_name, strtolower($method_name)));
+        }
+
+        return $callable !== '' && $codebase->functions->functionExists($statements_analyzer, strtolower($callable));
+    }
+
     /**
      * A template without a bound may be given null as a parameter's default value (#2431), although null is not
      * contained by it elsewhere: the caller may pick a type without null
@@ -2821,6 +2841,31 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
                                 . ' of method ' . $cased_method_id
                                 . ' can only be null, ' . $default_type->getId() . ' specified',
+                            $function_param->type_location,
+                        ),
+                        $storage->suppressed_issues,
+                    );
+                }
+
+                // the string of a docblock callable has to name a function or a static method that exists, as it
+                // does for an argument
+                if ($default_type
+                    && ($function_param->signature_type === null
+                        || !$function_param->signature_type->getCallableTypes())
+                    && $param_type->isSingleAndMaybeNullable()
+                    && $param_type->getCallableTypes()
+                    && $default_type->isSingleStringLiteral()
+                    && $default_type->getSingleStringLiteral()->value !== ''
+                    && !self::namesExistingCallable(
+                        $statements_analyzer,
+                        $default_type->getSingleStringLiteral()->value,
+                    )
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new InvalidParamDefault(
+                            'Default value ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                                . ' of method ' . $cased_method_id . ' does not name a function or a static method'
+                                . ' that exists',
                             $function_param->type_location,
                         ),
                         $storage->suppressed_issues,
