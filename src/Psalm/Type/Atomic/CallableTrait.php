@@ -526,7 +526,7 @@ trait CallableTrait
     }
 
     /**
-     * @return list<string>
+     * @return list<'params'|'return_type'|'purity'|'templates'>
      * @psalm-pure
      */
     protected function getCallableChildNodeKeys(): array

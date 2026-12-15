@@ -26,6 +26,7 @@ use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeCollector;
 use Psalm\Internal\Analyzer\Statements\DeclareAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
@@ -430,6 +431,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $statements_analyzer = new StatementsAnalyzer($this, $type_provider, true);
+        $statements_analyzer->collects_initializations = $context->collect_initializations;
 
         // A method can be analyzed again to collect the properties it initializes, in the context of a
         // class calling or inheriting it (see CallAnalyzer::collectSpecialInformation()): its parameters stay those of
@@ -862,8 +864,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $statements_analyzer->addSuppressedIssues([
                 'DocblockTypeContradiction',
                 'InvalidReturnStatement',
+                'NoValue',
+                'ParadoxicalCondition',
+                'RedundantCast',
+                'RedundantCastGivenDocblockType',
                 'RedundantCondition',
                 'RedundantConditionGivenDocblockType',
+                'RedundantFunctionCall',
+                'RedundantFunctionCallGivenDocblockType',
                 'TypeDoesNotContainNull',
                 'TypeDoesNotContainType',
                 'LoopInvalidation',
@@ -1759,6 +1767,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $context->bound_globals[$var_id],
             $context->byref_constraints[$var_id],
         );
+        $context->releaseReferencesOf($var_id);
 
         if (isset($context->by_ref_param_out_nodes[$var_id])) {
             self::taintByRefParamOut($codebase, $context, $var_id);
@@ -2239,6 +2248,135 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The type of a param as the body is analyzed with it: the templates of a method of an ancestor whose properties
+     * are collected for a subclass (an inherited constructor) are those of the class as the subclass binds them, as
+     * for the calls on `$this` in its body, and the templates of the trait of a trait method are those of the class
+     * its `@use` gives them. `$checked_type` is the type before the trait templates are replaced.
+     */
+    private static function localizeParamType(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        ?Atomic $this_object,
+        Union $param_type,
+        ?Union &$checked_type,
+    ): Union {
+        if ($context->collect_initializations
+            && $this_object instanceof TNamedObject
+            && $context->self !== null
+            && strtolower($this_object->value) !== strtolower($context->self)
+            && $codebase->classlike_storage_provider->has($context->self)
+            && $codebase->classlike_storage_provider->has($this_object->value)
+        ) {
+            $found_generic_params = ClassTemplateParamCollector::collect(
+                $codebase,
+                $codebase->classlike_storage_provider->get($context->self),
+                $codebase->classlike_storage_provider->get($this_object->value),
+                null,
+                $this_object,
+                true,
+            );
+
+            if ($found_generic_params !== null && $found_generic_params !== []) {
+                $param_type = TemplateInferredTypeReplacer::replace(
+                    $param_type,
+                    new TemplateResult([], $found_generic_params),
+                    $codebase,
+                );
+            }
+        }
+
+        $checked_type = $param_type;
+
+        return self::localizeTraitTemplates($codebase, $storage, $context, $param_type);
+    }
+
+    /**
+     * The type with the templates of the trait declaring the method replaced by the templates of the class the
+     * method is analyzed in, where its `@use` gives them those
+     */
+    private static function localizeTraitTemplates(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        Union $type,
+    ): Union {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+            || $context->self === null
+            || strtolower($storage->defining_fqcln) === strtolower($context->self)
+        ) {
+            return $type;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+            return $type;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_storage,
+            $codebase->classlike_storage_provider->get($context->self),
+            strtolower($storage->cased_name),
+            null,
+            true,
+        );
+
+        if ($class_template_params === null) {
+            return $type;
+        }
+
+        // only what the class binds to its own templates: under a concrete type the body stays one of the trait,
+        // which may branch on its template whatever a class gives it
+        foreach ($class_template_params as $template_name => $type_map) {
+            foreach ($type_map as $defining_class => $bound_type) {
+                if (!$bound_type->hasTemplate()) {
+                    unset($class_template_params[$template_name][$defining_class]);
+                }
+            }
+        }
+
+        $class_template_params = array_filter($class_template_params);
+
+        if ($class_template_params === []) {
+            return $type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $type,
+            new TemplateResult([], $class_template_params),
+            $codebase,
+        );
+    }
+
+    /**
+     * A closure has the templates of the method it is written in
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStorageOfTheMethodOfAClosure(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): FunctionLikeStorage {
+        if ($storage instanceof MethodStorage
+            || $context->calling_method_id === null
+            || strpos($context->calling_method_id, '::') === false
+        ) {
+            return $storage;
+        }
+
+        $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
+            MethodIdentifier::wrap($context->calling_method_id),
+        );
+
+        return $enclosing_method_id !== null ? $codebase->methods->getStorage($enclosing_method_id) : $storage;
+    }
+
+    /**
      * A trait method is analyzed as a method of the class using the trait, where the templates of the trait
      * are the types given to `@use`: an argument of such a template type fits the parameter of a call the
      * concrete type fits.
@@ -2249,6 +2387,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         Union $type,
     ): Union {
+        $storage = self::getStorageOfTheMethodOfAClosure($codebase, $storage, $context);
+
         if (!$storage instanceof MethodStorage
             || $storage->defining_fqcln === null
             || $storage->cased_name === null
@@ -2284,6 +2424,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class])
                 && !$atomic_type->as->equals(
                     $declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                    false,
+                    false,
+                    false,
                 )
             ) {
                 $narrowed_atomic_types[] = $atomic_type;
@@ -2533,6 +2676,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
                 $statements_analyzer->data_flow_graph->addNode($param_assignment);
 
+                if (!$function_param->is_variadic && ArgumentAnalyzer::mayTakeObjectsAndOthers($function_param)) {
+                    $statements_analyzer->taint_flow_graph?->addObjectParameter($param_assignment);
+                }
+
                 // the arguments a closure is called with through a variable flow into its parameters, see
                 // FunctionCallReturnTypeFetcher::taintCallableReturnType()
                 $param_method_id = $cased_method_id
@@ -2637,35 +2784,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
-                // a method of an ancestor whose properties are collected for a subclass (an inherited constructor)
-                // has `$this` of the subclass: its params have the templates of the class as the subclass binds them,
-                // as for the calls on `$this` in its body
-                if ($context->collect_initializations
-                    && $this_object instanceof TNamedObject
-                    && $context->self !== null
-                    && strtolower($this_object->value) !== strtolower($context->self)
-                    && $codebase->classlike_storage_provider->has($context->self)
-                    && $codebase->classlike_storage_provider->has($this_object->value)
-                ) {
-                    $found_generic_params = ClassTemplateParamCollector::collect(
-                        $codebase,
-                        $codebase->classlike_storage_provider->get($context->self),
-                        $codebase->classlike_storage_provider->get($this_object->value),
-                        null,
-                        $this_object,
-                        true,
-                    );
-
-                    if ($found_generic_params !== null && $found_generic_params !== []) {
-                        $param_type = TemplateInferredTypeReplacer::replace(
-                            $param_type,
-                            new TemplateResult([], $found_generic_params),
-                            $codebase,
-                        );
-                    }
-                }
-
-                $checked_type = $param_type;
+                $param_type = self::localizeParamType(
+                    $codebase,
+                    $storage,
+                    $context,
+                    $this_object,
+                    $param_type,
+                    $checked_type,
+                );
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
@@ -2927,7 +3053,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $signature_classes = array_filter(
                     $function_param->signature_type->getAtomicTypes(),
                     static fn(Atomic $atomic): bool => $atomic instanceof TNamedObject
-                        && !ClassLikeAnalyzer::isReservedClassName($atomic->value),
+                        && !ClassLikeAnalyzer::isReservedClassName($atomic->value, $codebase),
                 );
 
                 if ($signature_classes && (new Union($signature_classes))->check(
@@ -4213,7 +4339,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->function instanceof ClassMethod ? $this->function : null,
             $class_storage,
             $codebase->classlike_storage_provider->get(
-                ($declaring_pseudo_method_ids[$method_name] ?? null)?->fq_class_name ?? $parent_storage->name,
+                ($declaring_pseudo_method_ids[$method_name] ?? null)->fq_class_name ?? $parent_storage->name,
             ),
             $storage,
             $pseudo_methods[$method_name],
