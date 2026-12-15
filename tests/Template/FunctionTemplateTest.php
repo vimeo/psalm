@@ -210,7 +210,6 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-
             'genericObjectAGenericAtomOfTheUnionDoesNotTakeBindsTheBareTemplate' => [
                 'code' => '<?php
                     /** @template T */
@@ -444,7 +443,6 @@ final class FunctionTemplateTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureParamType', 'MissingClosureReturnType', 'MixedArgument'],
             ],
-
             'methodTemplateBoundedByAClassTemplateGivenMixedIsWhatTheClassTemplateIs' => [
                 'code' => '<?php
                     /** @template T */
@@ -721,6 +719,39 @@ final class FunctionTemplateTest extends TestCase
                         $f = $a[0];
 
                         return $f;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructuringATemplateBoundedByAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{int, string}
+                     * @param T $m
+                     */
+                    function fromList(array $m): void {
+                        [$a, $b] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                        /** @psalm-check-type-exact $b = string */;
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $m
+                     */
+                    function fromKeys(array $m): void {
+                        ["x" => $a] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                    }
+
+                    /**
+                     * @template T of array{0: int}|array{0: string}
+                     * @param T $m
+                     */
+                    function fromUnion(array $m): void {
+                        [$a] = $m;
+                        /** @psalm-check-type-exact $a = int|string */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7847,44 +7878,27 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
-            'isFloatOfATemplateBoundByIntIsImpossible' => [
+            'destructuringATemplateBoundedByAnInt' => [
                 'code' => '<?php
                     /**
                      * @template T of int
-                     * @param T $i
+                     * @param T $m
                      */
-                    function f($i): void {
-                        if (is_float($i)) {
-                            echo "never";
-                        }
-                    }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as int for $i is never float',
-            ],
-            'isFloatNarrowsTheBoundOfAnIntOrFloatTemplate' => [
-                'code' => '<?php
-                    /**
-                     * @template T of int|float
-                     * @param T $i
-                     */
-                    function f($i): void {
-                        if (is_float($i)) {
-                            if (is_int($i)) {
-                                echo "never";
-                            }
-                        }
-                    }',
-                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Docblock-defined type T:fn-f as float for $i is never int',
-            ],
-            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
-                'code' => '<?php
-                    /**
-                     * @template S of array{string, int}
-                     * @param S $s
-                     */
-                    function tpl(array $s): void {
-                        echo $s[2];
+                    function f(int $m): void {
+                        [$a] = $m;
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'destructuringATemplateBoundedByACallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $handler
+                     */
+                    function f(callable $handler): void {
+                        [$class, $method] = $handler;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
             ],
             'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
                 'code' => '<?php
@@ -7904,6 +7918,45 @@ final class FunctionTemplateTest extends TestCase
 
                     map(fn($i) => $i->foo(), $ints);',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'isFloatNarrowsTheBoundOfAnIntOrFloatTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int|float
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_float($i)) {
+                            if (is_int($i)) {
+                                echo "never";
+                            }
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:33 - Docblock-defined type T:fn-f as float for $i is never int',
+            ],
+            'isFloatOfATemplateBoundByIntIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $i
+                     */
+                    function f($i): void {
+                        if (is_float($i)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29 - Docblock-defined type T:fn-f as int for $i is never float',
+            ],
+            'intOffsetOfATemplateBoundToAListShapeStillChecksTheOffset' => [
+                'code' => '<?php
+                    /**
+                     * @template S of array{string, int}
+                     * @param S $s
+                     */
+                    function tpl(array $s): void {
+                        echo $s[2];
+                    }',
+                'error_message' => 'InvalidArrayOffset',
             ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
                 'code' => '<?php
