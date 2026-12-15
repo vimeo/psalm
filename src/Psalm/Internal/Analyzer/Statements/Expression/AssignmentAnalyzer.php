@@ -55,6 +55,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Internal\Type\SimpleAssertionReconciler;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\TypeVisitor\TypeChecker;
@@ -3729,6 +3730,9 @@ final class AssignmentAnalyzer
         self::reportDestructuringCompileError($statements_analyzer, $assign_var);
 
         $assign_value_type = TypeVariableResolver::resolveTopLevel($assign_value_type, $codebase);
+
+        // a template is destructured as what bounds it
+        $assign_value_type = SimpleAssertionReconciler::withTemplatesAsTheirBounds($assign_value_type);
 
         // an iterable is destructured as the array and the Traversable it may be, a callable as the string, the array
         // and the object
