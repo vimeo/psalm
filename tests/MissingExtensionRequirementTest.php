@@ -541,6 +541,8 @@ final class MissingExtensionRequirementTest extends TestCase
                             curl_init();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
             'namespacedCurlHandleDoesNotHideNativeClass' => [
@@ -554,6 +556,8 @@ final class MissingExtensionRequirementTest extends TestCase
                             curl_init();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
             'objectIsAnOpaqueCurlHandle' => [
@@ -563,6 +567,8 @@ final class MissingExtensionRequirementTest extends TestCase
                             curl_init();
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
             'opaqueGdImageExists' => [
@@ -572,6 +578,8 @@ final class MissingExtensionRequirementTest extends TestCase
                             imagecreatetruecolor(1, 1);
                         }
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
             'extensionOfAStubLoaded' => [
@@ -883,6 +891,7 @@ final class MissingExtensionRequirementTest extends TestCase
                         curl_init();
                     }',
                 'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'opaqueCurlHandleIsPolyfilled' => [
@@ -897,6 +906,7 @@ final class MissingExtensionRequirementTest extends TestCase
                         }
                     }',
                 'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'opaqueCurlHandleIsAliased' => [
@@ -913,6 +923,7 @@ final class MissingExtensionRequirementTest extends TestCase
                         }
                     }',
                 'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
                 'php_version' => '8.2',
             ],
             'classConstantOfTheExtensionIsUsedWhereItIsNotDefined' => [
