@@ -274,7 +274,7 @@ final class ElseAnalyzer
             }
         }
 
-        if (!$has_ending_statements) {
+        if (!$has_leaving_statements) {
             $outer_context->mergeVariableChecks($else_context);
         }
 
