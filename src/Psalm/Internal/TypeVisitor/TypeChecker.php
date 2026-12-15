@@ -38,6 +38,7 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\TemplateVariance;
+use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassConstant;
@@ -102,11 +103,27 @@ final class TypeChecker extends TypeVisitor
     private array $checked_positions = [];
 
     /**
+     * The names that are constants, by object id: those of a union, as e.g. a `class-string` or an intersection only
+     * holds classes
+     *
+     * @var array<int, true>
+     */
+    private array $constants = [];
+
+    /**
      * In the bound of a method's template, the position a contravariant template is checked in: Hack checks the
      * bound (`@template U of T`) as an input position of the method, wherever the method's template is used.
      * A covariant template is still checked where the method's template is used, as it always was
      */
     private ?TemplateVariance $bound_position = null;
+
+    /**
+     * The templates of functions whose bound is being checked: a template named inside its own bound
+     * (`Q of Model<Q>`) is declared there without the bound it is declared with
+     *
+     * @var array<string, TTemplateParam>
+     */
+    private array $templates_in_their_bound = [];
 
     /**
      * @param array<string>    $suppressed_issues
@@ -183,7 +200,15 @@ final class TypeChecker extends TypeVisitor
             $this->checkCallableTemplateDefaults($type);
         }
 
-        if ($type instanceof TNamedObject) {
+        if (!$type instanceof Atomic) {
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TNamedObject
+                    && ConstFetchAnalyzer::getDocblockConstant($this->source->getCodebase(), $atomic_type) !== null
+                ) {
+                    $this->constants[spl_object_id($atomic_type)] = true;
+                }
+            }
+        } elseif ($type instanceof TNamedObject) {
             $param_variances = $this->checkNamedObject($type);
 
             if ($type instanceof TGenericObject && $param_variances !== null) {
@@ -233,7 +258,17 @@ final class TypeChecker extends TypeVisitor
 
                 $outer_bound_position = $this->bound_position;
                 $this->bound_position = TemplateVariance::Contravariant;
+                $template_key = $type->param_name . ':' . $type->defining_class;
+                $outer_template = $this->templates_in_their_bound[$template_key] ?? null;
+                $this->templates_in_their_bound[$template_key] = $type;
                 $this->traverse($type->as);
+
+                if ($outer_template === null) {
+                    unset($this->templates_in_their_bound[$template_key]);
+                } else {
+                    $this->templates_in_their_bound[$template_key] = $outer_template;
+                }
+
                 $this->bound_position = $outer_bound_position;
 
                 return self::DONT_TRAVERSE_CHILDREN;
@@ -388,6 +423,10 @@ final class TypeChecker extends TypeVisitor
             );
         }
 
+        if (isset($this->constants[spl_object_id($atomic)])) {
+            return null;
+        }
+
         if (!isset($this->phantom_classes[strtolower($atomic->value)])) {
             if (ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
                 $this->source,
@@ -404,13 +443,27 @@ final class TypeChecker extends TypeVisitor
             $this->context_free = false;
         }
 
-        $fq_class_name_lc = strtolower($atomic->value);
+        $fq_class_name = $atomic->value;
+
+        if (!$this->inherited && $atomic->text !== null && $atomic->text !== '') {
+            $written_name = Type::getFQCLNFromString($atomic->text, $this->source->getAliases());
+
+            // a type inherited from another file may be written there with a name that means another class here
+            if ($codebase->classlikes->isDeprecatedAlias($written_name)
+                && $codebase->classlikes->getUnAliasedName($written_name)
+                    === $codebase->classlikes->getUnAliasedName($atomic->value)
+            ) {
+                $fq_class_name = $written_name;
+            }
+        }
+
+        $fq_class_name_lc = strtolower($fq_class_name);
 
         if (!$this->inherited
             && $codebase->classlike_storage_provider->has($fq_class_name_lc)
-            && $this->source->getFQCLN() !== $atomic->value
+            && $this->source->getFQCLN() !== $fq_class_name
             // a method of a trait is checked as a method of the class that uses it
-            && $this->context?->self !== $atomic->value
+            && $this->context?->self !== $fq_class_name
         ) {
             $class_storage = $codebase->classlike_storage_provider->get($fq_class_name_lc);
 
@@ -418,18 +471,18 @@ final class TypeChecker extends TypeVisitor
                 if ($class_storage->is_interface) {
                     IssueBuffer::maybeAdd(
                         new DeprecatedInterface(
-                            'Interface ' . $atomic->value . ' is marked as deprecated',
+                            'Interface ' . $fq_class_name . ' is marked as deprecated',
                             $this->code_location,
-                            $atomic->value,
+                            $fq_class_name,
                         ),
                         $this->source->getSuppressedIssues() + $this->suppressed_issues,
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new DeprecatedClass(
-                            'Class ' . $atomic->value . ' is marked as deprecated',
+                            'Class ' . $fq_class_name . ' is marked as deprecated',
                             $this->code_location,
-                            $atomic->value,
+                            $fq_class_name,
                         ),
                         $this->source->getSuppressedIssues() + $this->suppressed_issues,
                     );
@@ -591,6 +644,17 @@ final class TypeChecker extends TypeVisitor
                         null,
                         null,
                     );
+
+                    // a template inside its own bound is the template with that bound
+                    $self_template = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                    if ($self_template instanceof TTemplateParam) {
+                        $self_template_key = $self_template->param_name . ':' . $self_template->defining_class;
+
+                        if (isset($this->templates_in_their_bound[$self_template_key])) {
+                            $type_param = new Union([$this->templates_in_their_bound[$self_template_key]]);
+                        }
+                    }
 
                     $lower_bound = $class_storage->template_lower_bounds[$expected_template_name] ?? null;
 

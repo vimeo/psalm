@@ -20,12 +20,16 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
+use RuntimeException;
 
 use function basename;
 use function microtime;
+use function restore_error_handler;
+use function set_error_handler;
 use function sort;
 
 use const DIRECTORY_SEPARATOR;
+use const E_WARNING;
 
 /**
  * The issues found while a file is scanned must be reported again when its storage is loaded from the cache instead
@@ -158,6 +162,42 @@ final class ScanTimeIssuesCacheTest extends TestCase
                 'InvalidEnumCaseValue E.php:7:5',
                 'InvalidEnumCaseValue E.php:7:5',
                 'DuplicateConstant E.php:11:5',
+            ],
+        ];
+
+        // the case keeps the name, so the constants have no storage
+        yield 'constantNamedLikeAnEnumCase' => [
+            [
+                'E.php' => <<<'PHP'
+                    <?php
+                    enum Status {
+                        case Draft;
+                        case Published;
+
+                        const Draft = 'draft';
+                    }
+                    enum OtherConstants {
+                        case Draft;
+                        const First = 1, Draft = 2;
+                        /** @var string */
+                        const Draft = 3, Last = 4;
+                    }
+                    enum Attributes {
+                        case Draft;
+                        #[UndefinedAttribute]
+                        const Draft = UNDEFINED_CONSTANT;
+                    }
+                    PHP,
+            ],
+            '8.1',
+            [
+                'DuplicateConstant E.php:6:11',
+                'DuplicateConstant E.php:10:22',
+                'DuplicateConstant E.php:12:11',
+                'InvalidConstantAssignmentValue E.php:12:22',
+                'DuplicateConstant E.php:17:11',
+                'UndefinedAttributeClass E.php:16:7',
+                'UndefinedConstant E.php:17:19',
             ],
         ];
 
@@ -345,7 +385,18 @@ final class ScanTimeIssuesCacheTest extends TestCase
 
         $project_analyzer = new ProjectAnalyzer($config, $providers);
         $project_analyzer->setPhpVersion($php_version, 'tests');
-        $project_analyzer->check($config->base_dir);
+
+        // a warning crashes Psalm, as its own error handler throws
+        set_error_handler(
+            static fn(int $_code, string $message): never => throw new RuntimeException($message),
+            E_WARNING,
+        );
+        try {
+            $project_analyzer->check($config->base_dir);
+        } finally {
+            restore_error_handler();
+        }
+
         $project_analyzer->finish(microtime(true), PSALM_VERSION);
 
         $issues = [];
