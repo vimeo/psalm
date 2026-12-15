@@ -27,6 +27,24 @@ final class FFITest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'cdataPropertiesAreReadAndWritten' => [
+                'code' => '<?php
+                    function getCData(): FFI\CData {
+                        return new FFI\CData;
+                    }
+
+                    $scalar = getCData();
+                    $scalar->cdata = 5;
+                    $struct = getCData();
+                    $struct->field = $scalar;
+
+                    $value = getCData()->cdata;',
+                'assertions' => [
+                    '$value===' => 'FFI\CData|null|scalar',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'memcmpAcceptsValuesAndVariables' => [
                 'code' => '<?php
                     function getCData(): FFI\CData {
