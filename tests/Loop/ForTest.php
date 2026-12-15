@@ -775,7 +775,7 @@ final class ForTest extends TestCase
                     }
                     $is_three = $s === "aaa";',
                 'assertions' => [
-                    '$s===' => 'non-falsy-string',
+                    '$s===' => 'non-empty-literal-string',
                 ],
             ],
             'forStringWithAStartConcatenatedWithItself' => [
@@ -785,7 +785,7 @@ final class ForTest extends TestCase
                         $v = $v . "a";
                     }',
                 'assertions' => [
-                    '$v===' => 'non-falsy-string',
+                    '$v===' => 'non-empty-literal-string',
                 ],
             ],
             'forStringPrefixedOnEveryIteration' => [
@@ -795,8 +795,61 @@ final class ForTest extends TestCase
                         $p = $w . $p;
                     }',
                 'assertions' => [
-                    '$p===' => 'non-falsy-string',
+                    '$p===' => 'non-empty-literal-string',
                 ],
+            ],
+            'forLiteralStringOfSqlPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
+                'code' => '<?php
+                    /** @param literal-string $sql */
+                    function query(string $sql): void {}
+
+                    /** @param list<int> $ids */
+                    function f(array $ids): void {
+                        $sql = "SELECT * FROM t WHERE id IN (?";
+                        for ($i = 1; $i < count($ids); $i++) {
+                            $sql .= ", ?";
+                        }
+                        $sql .= ")";
+                        query($sql);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'doWhileLiteralStringOfSqlPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
+                'code' => '<?php
+                    /** @param literal-string $sql */
+                    function query(string $sql): void {}
+
+                    function f(int $n): void {
+                        $sql = "SELECT * FROM t WHERE id IN (?";
+                        $i = 1;
+                        do {
+                            $sql .= ", ?";
+                            $i++;
+                        } while ($i < $n);
+                        query($sql . ")");
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'nestedLoopsLiteralStringOfPlaceholdersIsAcceptedWhereALiteralStringIsRequired' => [
+                'code' => '<?php
+                    /** @param literal-string $sql */
+                    function query(string $sql): void {}
+
+                    function f(int $rows, int $cols): void {
+                        $sql = "INSERT INTO t VALUES ";
+                        for ($r = 0; $r < $rows; $r++) {
+                            $sql .= "(";
+                            for ($c = 0; $c < $cols; $c++) {
+                                $sql .= "?, ";
+                            }
+                            $sql .= "), ";
+                        }
+                        query($sql);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
             ],
             'forStringTransformedAndExtendedOnEveryIteration' => [
                 'code' => '<?php
@@ -1631,6 +1684,64 @@ final class ForTest extends TestCase
                                 unset($x);
                                 continue;
                             }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueOfAnInnerLoopIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = "a";
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    continue 2;
+                                }
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueOfASwitchIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $k): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = "a";
+                            switch ($k) {
+                                case 1:
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetBeforeTheLastContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
+                            continue;
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
