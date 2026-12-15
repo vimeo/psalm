@@ -33,10 +33,10 @@ function readProfile(string $file): array
         throw new RuntimeException('invalid JSON');
     }
 
-    if (($profile['schema'] ?? null) !== 1 || !is_array($profile['files'] ?? null)
+    if (!in_array($profile['schema'] ?? null, [1, 2], true) || !is_array($profile['files'] ?? null)
         || !is_array($profile['stages'] ?? null)
     ) {
-        throw new RuntimeException('not a schema 1 performance profile');
+        throw new RuntimeException('unsupported performance profile');
     }
 
     return $profile;

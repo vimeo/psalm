@@ -233,28 +233,7 @@ final class FunctionLikeDocblockScanner
         $storage->purity_from_templates = $docblock_info->purity_from_templates;
         $storage->cli_only = $docblock_info->cli_only;
 
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_nullable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_nullable_issues = true;
-        }
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_falsable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_falsable_issues = true;
-        }
+        self::addIgnoredReturnIssues($codebase, $docblock_info, $storage, $file_storage);
 
         if ($docblock_info->stub_override && !$is_functionlike_override) {
             throw new InvalidMethodOverrideException(
@@ -287,10 +266,6 @@ final class FunctionLikeDocblockScanner
             $storage->inheritdoc = true;
         }
 
-        $template_types = $classlike_storage && $classlike_storage->template_types
-            ? $classlike_storage->template_types
-            : null;
-
         $function_template_types = $existing_function_template_types;
         $class_template_types = $classlike_storage ? ($classlike_storage->template_types ?: []) : [];
 
@@ -305,7 +280,7 @@ final class FunctionLikeDocblockScanner
                 $storage,
                 $docblock_info,
                 $aliases,
-                $outer_template_types + ($template_types ?? []),
+                $outer_template_types + $class_template_types,
                 $type_aliases,
                 $file_scanner,
                 $stmt,
@@ -596,11 +571,23 @@ final class FunctionLikeDocblockScanner
         }
 
         $has_this = $storage instanceof MethodStorage && !$storage->is_static;
+        $write_targets = [];
         foreach ($docblock_info->flows as $flow) {
             $invalid_flow = self::getInvalidFlow($flow, $param_names, $has_this);
             if ($invalid_flow !== null) {
                 $invalid_annotations[] = $invalid_flow;
+                continue;
             }
+
+            $parsed_flow = TaintFlowAnnotation::parse($flow);
+            if (!is_string($parsed_flow) && $parsed_flow->kind === TaintFlowAnnotation::PROPERTY_WRITE) {
+                $write_targets[$parsed_flow->into_return ? 'return' : 'this'] = true;
+            }
+        }
+
+        // the writes of a method set either the object or the copy of it the method returns
+        if (count($write_targets) > 1) {
+            $invalid_annotations[] = '@psalm-flow sets properties of both $this and the copy of it returned';
         }
 
         foreach ($invalid_annotations as $invalid_annotation) {
@@ -884,7 +871,7 @@ final class FunctionLikeDocblockScanner
      * @param  array<string, TypeAlias>|null   $type_aliases
      * @param  array<string, non-empty-array<string, Union>> $function_template_types
      * @return array{
-     *     array<int, array{0: string, 1: int, 2?: string}>,
+     *     array<int, array{0: string, 1: int, 2?: string, 3?: string}>,
      *     array<string, non-empty-array<string, Union>>
      * }
      */
@@ -914,8 +901,12 @@ final class FunctionLikeDocblockScanner
         foreach ($fixed_type_tokens as $i => $type_token) {
             $token_body = $type_token[0];
 
-            // the name of a parameter of a callable type is not a reference to a parameter of the function
-            if ($token_body[0] === '$' && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)) {
+            // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
+            // the function
+            if ($token_body[0] === '$'
+                && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
+                && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
+            ) {
                 foreach ($storage->params as $j => $param_storage) {
                     if ('$' . $param_storage->name === $token_body) {
                         if (!isset($param_type_mapping[$token_body])) {
@@ -1025,10 +1016,6 @@ final class FunctionLikeDocblockScanner
             $is_strict_equality = true;
             $assertion_type = substr($assertion_type, 1);
         }
-
-        $class_template_types = !$stmt instanceof PhpParser\Node\Stmt\ClassMethod || !$stmt->isStatic()
-            ? $class_template_types
-            : [];
 
         if ($assertion_type === 'array-key-exists') {
             return [$is_negation ? new ArrayKeyDoesNotExist() : new ArrayKeyExists()];
@@ -1151,10 +1138,6 @@ final class FunctionLikeDocblockScanner
         $cased_method_id = $base . $storage->cased_name;
 
         $unused_docblock_params = [];
-
-        $class_template_types = !$function instanceof PhpParser\Node\Stmt\ClassMethod || !$function->isStatic()
-            ? $class_template_types
-            : [];
 
         foreach ($docblock_params as $docblock_param) {
             $param_name = $docblock_param['name'];
@@ -1310,7 +1293,10 @@ final class FunctionLikeDocblockScanner
                 $storage_param->description = $docblock_param['description'];
             }
 
-            if (!$storage_param->type || $storage_param->type->hasMixed() || $storage->template_types) {
+            if (!$storage_param->type
+                || $storage_param->type->hasMixed()
+                || ($storage->template_types && $new_param_type->getTemplateTypes() !== [])
+            ) {
                 if ($existing_param_type_nullable
                     && !$new_param_type->isNullable()
                     && !$new_param_type->hasTemplate()
@@ -1326,6 +1312,18 @@ final class FunctionLikeDocblockScanner
                     && (!$storage_param->type || !$storage_param->type->hasMixed())
                 ) {
                     $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type);
+                }
+
+                // a part the native type has too is declared by the signature, not only by the docblock
+                if ($storage_param->type && !$storage_param->type->hasMixed()) {
+                    $native_atomic_types = $storage_param->type->getAtomicTypes();
+
+                    foreach ($new_param_type->getAtomicTypes() as $key => $type) {
+                        if (isset($native_atomic_types[$key])) {
+                            /** @psalm-suppress InaccessibleProperty We just created this type */
+                            $type->from_docblock = false;
+                        }
+                    }
                 }
 
                 $storage_param->type = $new_param_type;
@@ -1461,6 +1459,15 @@ final class FunctionLikeDocblockScanner
                 if ($docblock_return_type === '$this' && !$fake_method && !$storage->is_static) {
                     $storage->returns_this = true;
                 }
+
+                // a docblock declaring the result replaces the one of an earlier declaration, as in a stub
+                $storage->this_member_return_type = $docblock_return_type !== '$this'
+                    && !$fake_method
+                    && !$storage->is_static
+                    && str_contains($docblock_return_type, '$this')
+                    && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
+                        ? $docblock_return_type
+                        : null;
             }
 
             if ($storage->signature_return_type) {
@@ -1540,27 +1547,7 @@ final class FunctionLikeDocblockScanner
             );
         }
 
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_nullable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_nullable_issues = true;
-        }
-
-        // we make sure we only add ignore flag for internal stubs if the config is set to true
-        if ($docblock_info->ignore_falsable_return
-            && $storage->return_type
-            && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs)
-            )
-        ) {
-            /** @psalm-suppress InaccessibleProperty We just created this type */
-            $storage->return_type->ignore_falsable_issues = true;
-        }
+        self::addIgnoredReturnIssues($codebase, $docblock_info, $storage, $file_storage);
 
         if ($stmt->returnsByRef() && $storage->return_type) {
             /** @psalm-suppress InaccessibleProperty We just created this type */
@@ -1568,6 +1555,47 @@ final class FunctionLikeDocblockScanner
         }
 
         $storage->return_type_description = $docblock_info->return_type_description;
+    }
+
+    /**
+     * Applies `@psalm-ignore-nullable-return` and `@psalm-ignore-falsable-return`
+     */
+    private static function addIgnoredReturnIssues(
+        Codebase $codebase,
+        FunctionDocblockComment $docblock_info,
+        FunctionLikeStorage $storage,
+        FileStorage $file_storage,
+    ): void {
+        if ($storage->return_type === null) {
+            return;
+        }
+
+        $ignored_issues = [];
+
+        // we make sure we only add ignore flag for internal stubs if the config is set to true
+        if ($docblock_info->ignore_nullable_return
+            && ($codebase->config->ignore_internal_nullable_issues
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+        ) {
+            $ignored_issues['ignore_nullable_issues'] = true;
+        }
+
+        if ($docblock_info->ignore_falsable_return
+            && ($codebase->config->ignore_internal_falsable_issues
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+        ) {
+            $ignored_issues['ignore_falsable_issues'] = true;
+        }
+
+        // a copy: a stubbed method or a property hook may share this instance with other declarations
+        $return_type = $storage->return_type->setProperties($ignored_issues);
+
+        // the same instance tells that no docblock declares the return type
+        if ($storage->signature_return_type === $storage->return_type) {
+            $storage->signature_return_type = $return_type;
+        }
+
+        $storage->return_type = $return_type;
     }
 
     /**

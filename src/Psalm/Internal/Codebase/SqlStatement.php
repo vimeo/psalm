@@ -247,7 +247,7 @@ final class SqlStatement
             // the rows in a part the analysis doesn't know the text of (`VALUES ` . implode(',', $rows)): each of its
             // parts can be in any of the columns, up to ON DUPLICATE KEY UPDATE / ON CONFLICT and RETURNING
             $this->position++;
-            $value = $this->getValue($this->takeUntilWord(['on', 'returning'], 0), []);
+            $value = $this->getValue($this->takeUntilWord(['on', 'returning']), []);
             $value['columns'] = [];
 
             foreach ($columns ?? [null] as $column) {
@@ -282,7 +282,7 @@ final class SqlStatement
             $writes = $assignments;
         } elseif ($word === 'select' || $this->peek() === '(') {
             // INSERT ... SELECT copies the columns it selects
-            $select = $this->takeUntilWord(['on', 'returning'], 0);
+            $select = $this->takeUntilWord(['on', 'returning']);
             $reads = $this->parseSelect($select);
 
             if ($reads === null) {
@@ -316,7 +316,7 @@ final class SqlStatement
 
         // ON DUPLICATE KEY UPDATE (MySQL), ON CONFLICT ... DO UPDATE SET (PostgreSQL, SQLite)
         if ($this->peekWord() === 'on') {
-            $this->countPlaceholders($this->takeUntilWord(['update', 'returning'], 0));
+            $this->countPlaceholders($this->takeUntilWord(['update', 'returning']));
 
             if ($this->peekWord() === 'update') {
                 $this->position++;
@@ -337,7 +337,7 @@ final class SqlStatement
 
                 $writes = [...$writes, ...$assignments];
                 // the condition of the update
-                $this->countPlaceholders($this->takeUntilWord(['returning'], 0));
+                $this->countPlaceholders($this->takeUntilWord(['returning']));
             }
         }
 
@@ -395,7 +395,7 @@ final class SqlStatement
             }
         }
 
-        $from_tokens = $this->takeUntilWord(['set'], 0);
+        $from_tokens = $this->takeUntilWord(['set']);
         $tables = $this->parseFrom($from_tokens);
 
         if ($tables === null || $this->peekWord() !== 'set') {
@@ -414,7 +414,7 @@ final class SqlStatement
         }
 
         // FROM (PostgreSQL), WHERE, ORDER BY, LIMIT: only placeholders to number
-        $this->countPlaceholders($this->takeUntilWord(['returning'], 0));
+        $this->countPlaceholders($this->takeUntilWord(['returning']));
         $reads = $this->parseReturning($tables);
 
         if ($reads === null) {
@@ -545,7 +545,7 @@ final class SqlStatement
      */
     private function parseAssignments(array $tables, ?string $default_table): ?array
     {
-        $assignments = $this->takeUntilWord(['where', 'from', 'order', 'limit', 'returning', 'on'], 0);
+        $assignments = $this->takeUntilWord(['where', 'from', 'order', 'limit', 'returning', 'on']);
         $writes = [];
 
         foreach (self::splitList($assignments) as $assignment) {
@@ -694,11 +694,11 @@ final class SqlStatement
             $parser->position += 2;
         }
 
-        $items = $parser->takeUntilWord(['from', 'into', 'where', 'group', 'having', 'order', 'limit', 'window'], 0);
+        $items = $parser->takeUntilWord(['from', 'into', 'where', 'group', 'having', 'order', 'limit', 'window']);
         $from_tokens = [];
         if ($parser->peekWord() === 'from') {
             $parser->position++;
-            $from_tokens = $parser->takeUntilWord(self::FROM_ENDS, 0);
+            $from_tokens = $parser->takeUntilWord(self::FROM_ENDS);
         }
 
         $tables = $parser->parseFrom($from_tokens);
@@ -1311,7 +1311,7 @@ final class SqlStatement
      * @return list<Token>
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function takeUntilWord(array $words, int $at_depth): array
+    private function takeUntilWord(array $words): array
     {
         $depth = 0;
         $start = $this->position;
@@ -1324,7 +1324,7 @@ final class SqlStatement
                 $depth++;
             } elseif ($token[0] === ')') {
                 $depth--;
-            } elseif ($depth === $at_depth && $token[0] === 'word' && in_array(strtolower($token[1]), $words, true)) {
+            } elseif ($depth === 0 && $token[0] === 'word' && in_array(strtolower($token[1]), $words, true)) {
                 break;
             }
 
