@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal\TypeVisitor;
 
 use Override;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -18,7 +19,9 @@ use Psalm\Type\MutableTypeVisitor;
 use Psalm\Type\TypeNode;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_shift;
+use function array_values;
 
 /**
  * Replaces the template of a class-string-map by its bound, leaving every other template as it is
@@ -67,22 +70,13 @@ final class ClassStringMapBoundReplacer extends MutableTypeVisitor
                 || $type instanceof TCallableObject)
             && $type->extra_types
         ) {
-            $type = $type->setIntersectionTypes($this->replaceInIntersectedTypes($type->extra_types));
+            $type = $this->replaceInIntersection($type);
+
+            return self::DONT_TRAVERSE_CHILDREN;
         }
 
         if ($type instanceof TTemplateParam && $this->isTemplateOfMap($type)) {
-            $extra_types = $type->extra_types;
-            $bound = $this->map->as_type;
-
-            if ($bound) {
-                $type = $bound->setIntersectionTypes([...$bound->extra_types, ...$extra_types]);
-            } elseif ($extra_types) {
-                // object&Bar is Bar
-                $type = array_shift($extra_types);
-                $type = $extra_types ? $type->setIntersectionTypes([...$type->extra_types, ...$extra_types]) : $type;
-            } else {
-                $type = new TObject();
-            }
+            $type = $this->map->as_type ?? new TObject();
 
             return self::DONT_TRAVERSE_CHILDREN;
         }
@@ -99,29 +93,45 @@ final class ClassStringMapBoundReplacer extends MutableTypeVisitor
         return null;
     }
 
-    /**
-     * @param array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject> $extra_types
-     * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
-     */
-    private function replaceInIntersectedTypes(array $extra_types): array
-    {
-        $replaced_types = [];
+    private function replaceInIntersection(
+        TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject $intersection,
+    ): TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject {
+        $parts = [];
+        $is_object = false;
 
-        foreach ($extra_types as $extra_type) {
-            if (!$extra_type instanceof TTemplateParam || !$this->isTemplateOfMap($extra_type)) {
-                $this->traverse($extra_type);
-                $replaced_types[$extra_type->getKey()] = $extra_type;
+        foreach ([$intersection->setIntersectionTypes([]), ...array_values($intersection->extra_types)] as $part) {
+            if (!$part instanceof TTemplateParam || $part->extra_types || !$this->isTemplateOfMap($part)) {
+                $this->traverse($part);
+                $parts[] = $part;
             } elseif ($this->map->as_type) {
-                // without a bound, Bar&object is Bar
-                $bound = $this->map->as_type;
-
-                foreach ([$bound->setIntersectionTypes([]), ...$bound->extra_types] as $bound_part) {
-                    $replaced_types[$bound_part->getKey()] = $bound_part;
-                }
+                $parts[] = $this->map->as_type->setIntersectionTypes([]);
+                $parts = [...$parts, ...array_values($this->map->as_type->extra_types)];
+            } else {
+                $is_object = true;
             }
         }
 
-        return $replaced_types;
+        // object&Bar is Bar, but object&iterable is no array
+        if ($is_object && !array_any($parts, self::isObject(...))) {
+            $parts[] = new TObjectWithProperties([]);
+        }
+
+        $type = array_shift($parts);
+        $extra_types = [];
+
+        foreach ($parts as $part) {
+            $extra_types[$part->getKey()] = $part;
+        }
+
+        return $type->setIntersectionTypes($extra_types);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function isObject(Atomic $type): bool
+    {
+        return $type instanceof TTemplateParam ? $type->as->isObjectType() : $type->isObjectType();
     }
 
     /**

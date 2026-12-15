@@ -10,6 +10,7 @@ use Psalm\CodeLocation\Raw;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf\Collector;
 use Psalm\Internal\Type\TypeCombiner;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type;
@@ -17,6 +18,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
@@ -30,6 +32,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
@@ -465,6 +468,22 @@ final class TypeCombinationTest extends TestCase
             '(T is int ? string : bool)|(T is string ? int : float)',
             TypeCombiner::combine([$int_conditional, $string_conditional])->getId(),
         );
+    }
+
+    public function testClassStringMapTemplateInAnIntersectionIsReplacedByEachTypeOfItsBound(): void
+    {
+        $bound = new TNamedObject('Foo', false, false, ['Countable' => new TNamedObject('Countable')]);
+        $template = new TTemplateParam('T', new Union([$bound]), 'class-string-map');
+        $map = new TClassStringMap(
+            'T',
+            $bound,
+            new Union([new TNamedObject('Bar', false, false, [$template->getKey() => $template])]),
+        );
+
+        $value_type = ClassStringMapBoundReplacer::getValueType($map)->getSingleAtomic();
+
+        $this->assertInstanceOf(TNamedObject::class, $value_type);
+        $this->assertSame(['Foo', 'Countable'], array_keys($value_type->extra_types));
     }
 
     public function testCallableObjectsWithDifferentIntersectionsAreKeptApart(): void
@@ -2515,6 +2534,13 @@ final class TypeCombinationTest extends TestCase
                 'array<class-string|int, int|object{a:int}>',
                 [
                     'class-string-map<T, object{a: int}&T>',
+                    'array<int, int>',
+                ],
+            ],
+            'classStringMapWithoutBoundWithItsTemplateIntersectedWithACallableObjectAndArray' => [
+                'array<class-string|int, callable-object|int>',
+                [
+                    'class-string-map<T, callable-object&T>',
                     'array<int, int>',
                 ],
             ],
