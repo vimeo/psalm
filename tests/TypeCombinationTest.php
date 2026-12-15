@@ -40,6 +40,7 @@ use function array_map;
 use function array_reverse;
 use function array_slice;
 use function implode;
+use function in_array;
 use function ini_get;
 use function ini_set;
 use function range;
@@ -90,16 +91,26 @@ final class TypeCombinationTest extends TestCase
 
     public function testLiteralsBesideACallableStringAreNotLostWhenTheyReachTheLimit(): void
     {
-        foreach ([['a', '', 'b', 'c'], ['a', 'b', '', 'c'], ['a', 'b', 'c', ''], ['', 'a', 'b', 'c']] as $order) {
+        foreach ([
+            ['a', '', 'b', 'c'],
+            ['a', 'b', '', 'c'],
+            ['a', 'b', 'c', ''],
+            ['', 'a', 'b', 'c'],
+            ['a', '', 'b', '0'],
+            ['a', 'b', 'c', '0'],
+            ['a', '0', 'b', 'c'],
+            ['0', 'a', 'b', 'c'],
+        ] as $order) {
+            $expected = in_array('', $order, true) ? 'string' : 'non-empty-string';
             $literals = array_map(static fn(string $value): TLiteralString => new TLiteralString($value), $order);
 
             $this->assertSame(
-                'string',
+                $expected,
                 TypeCombiner::combine([new TCallableString(), ...$literals], literal_limit: 3)->getId(),
                 'callable-string first, literals ' . implode(',', $order),
             );
             $this->assertSame(
-                'string',
+                $expected,
                 TypeCombiner::combine([...$literals, new TCallableString()], literal_limit: 3)->getId(),
                 'callable-string last, literals ' . implode(',', $order),
             );
