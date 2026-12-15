@@ -477,20 +477,16 @@ final class ClassLikes
         ?CodeLocation $location,
         ?Context $context,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])) {
-            return false;
-        }
-
         if ($fq_class_name === 'Generator') {
             return true;
         }
 
-        // classExists() rejects a special type only in the exact case, interfaceExists() and enumExists() in any case
-        $kinds = isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_class_name)])
-            ? self::KIND_CLASS
-            : self::KIND_CLASS | $other_kinds;
-
-        return $this->hasFullyQualifiedName($fq_class_name, $kinds, $location, $context);
+        return $this->hasFullyQualifiedName(
+            $fq_class_name,
+            self::KIND_CLASS | $other_kinds,
+            $location,
+            $context,
+        );
     }
 
     /**
@@ -503,10 +499,6 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])) {
-            return false;
-        }
-
         if ($fq_class_name === 'Generator') {
             return true;
         }
@@ -600,12 +592,6 @@ final class ClassLikes
             return true;
         }
 
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[$interface_id])
-            || isset(ClassLikeAnalyzer::SPECIAL_TYPES[$fq_class_name])
-        ) {
-            return false;
-        }
-
         $fq_class_name = $this->getUnAliasedName($fq_class_name);
 
         if (!$this->classlike_storage_provider->has($fq_class_name)) {
@@ -638,10 +624,6 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_interface_name)])) {
-            return false;
-        }
-
         return $this->hasFullyQualifiedInterfaceName(
             $fq_interface_name,
             $location,
@@ -657,10 +639,6 @@ final class ClassLikes
         ?CodeLocation $location = null,
         ?Context $context = null,
     ): bool {
-        if (isset(ClassLikeAnalyzer::SPECIAL_TYPES[strtolower($fq_enum_name)])) {
-            return false;
-        }
-
         return $this->hasFullyQualifiedEnumName(
             $fq_enum_name,
             $location,
