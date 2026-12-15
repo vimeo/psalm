@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use AssertionError;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\StarProjection;
@@ -32,6 +33,40 @@ use function array_search;
  */
 final class ClassTemplateParamCollector
 {
+    /**
+     * The template params of a call through `__call()`, with those of the object `__call()` runs on, which type what it
+     * writes to the object, next to those of the method called (a method of a mixin of the class)
+     *
+     * @param array<string, array<string, Union>> $class_template_params
+     * @return array<string, array<string, Union>>
+     */
+    public static function addMagicCallParams(
+        Codebase $codebase,
+        array $class_template_params,
+        ClassLikeStorage $class_storage,
+        ?Atomic $lhs_type_part,
+        bool $self_call,
+    ): array {
+        $magic_method_class_storage = $codebase->methods->getClassLikeStorageForMethod(
+            new MethodIdentifier($class_storage->name, '__call'),
+        );
+
+        $magic_call_params = self::collect(
+            $codebase,
+            $magic_method_class_storage,
+            $class_storage,
+            '__call',
+            $lhs_type_part,
+            $self_call,
+        ) ?? [];
+
+        foreach ($magic_call_params as $template_name => $params_by_class) {
+            $class_template_params[$template_name] = $params_by_class + ($class_template_params[$template_name] ?? []);
+        }
+
+        return $class_template_params;
+    }
+
     /**
      * @param lowercase-string $method_name
      * @return array<string, non-empty-array<string, Union>>|null
@@ -584,12 +619,15 @@ final class ClassTemplateParamCollector
                     $static_fq_class_name,
                     $static_template_types,
                 )];
-            } elseif ($type_extends_atomic instanceof TClassConstant) {
+            } elseif (ConstFetchAnalyzer::isConstantType($codebase, $type_extends_atomic)) {
+                $fq_classlike_name = $type_extends_atomic instanceof TClassConstant
+                    ? $type_extends_atomic->fq_classlike_name
+                    : null;
                 $expanded = TypeExpander::expandAtomic(
                     $codebase,
                     $type_extends_atomic,
-                    $type_extends_atomic->fq_classlike_name,
-                    $type_extends_atomic->fq_classlike_name,
+                    $fq_classlike_name,
+                    $fq_classlike_name,
                     null,
                     true,
                     true,
