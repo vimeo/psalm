@@ -22,6 +22,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-inheritors CombinedFlowGraph|TaintFlowGraph|VariableUseGraph
  * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 abstract class DataFlowGraph
@@ -191,13 +192,12 @@ abstract class DataFlowGraph
         string $expression_type,
         array $previous_path_types,
     ): bool {
-        $el = strlen($expression_type);
-
         // arraykey-fetch requires a matching arraykey-assignment at the same level
         // otherwise the tainting is not valid
         if (str_starts_with($path_type, $expression_type . '-fetch-')
             || ($path_type === 'arraykey-fetch' && $expression_type === 'arrayvalue')
         ) {
+            $el = strlen($expression_type);
             $fetch_nesting = 0;
 
             for ($x = count($previous_path_types)-1; $x >= 0; $x--) {

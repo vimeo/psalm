@@ -54,8 +54,6 @@ final class GithubActions implements CiProvider
         $ref = $env->get(self::REF) ?? '';
         $branch = self::getBranch($ref);
 
-        $is_pull_request_event = in_array($env->get(self::EVENT_NAME), self::PULL_REQUEST_EVENTS, true);
-
         $git = null;
         $pull_request = null;
 
@@ -67,6 +65,8 @@ final class GithubActions implements CiProvider
             $event_data = json_decode($event_json, true, 512, JSON_THROW_ON_ERROR);
 
             $git = self::getHeadCommitGit($event_data, $branch);
+
+            $is_pull_request_event = in_array($env->get(self::EVENT_NAME), self::PULL_REQUEST_EVENTS, true);
 
             if ($is_pull_request_event) {
                 $pull_request = self::getPullRequest($event_data);

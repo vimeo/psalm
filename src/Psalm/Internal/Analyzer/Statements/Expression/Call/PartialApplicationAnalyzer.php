@@ -695,6 +695,7 @@ final class PartialApplicationAnalyzer
                         $root,
                         $property_id,
                         $declaring_class_storage->properties[$prop_name],
+                        $declaring_class_storage,
                         $context,
                         $object_type->reference_free && $object_type->allow_mutations,
                         true,
@@ -718,7 +719,6 @@ final class PartialApplicationAnalyzer
                     null,
                     $type,
                     $context,
-                    true,
                     false,
                     true,
                 );

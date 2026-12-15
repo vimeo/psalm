@@ -15,6 +15,8 @@ use PHPUnit\Framework\Attributes\RequiresOperatingSystem;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\Attributes\Test;
 use PhpParser;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Name;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
@@ -25,6 +27,7 @@ use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\ErrorHandler;
+use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Issue\ArgumentIssue;
@@ -40,6 +43,9 @@ use Psalm\Issue\UnusedBaselineEntry;
 use Psalm\Issue\VariableIssue;
 use Psalm\Issue\WeakHash;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\PluginRegistrationSocket;
 use Psalm\Tests\Config\Plugin\FileTypeSelfRegisteringPlugin;
 use Psalm\Tests\Config\Plugin\TestPluginIssue;
 use Psalm\Tests\Config\Plugin\TestPluginIssueDefaultLevel;
@@ -144,7 +150,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $p->initExtraFiles();
         $p->initProjectFiles();
 
-        $p->setPhpVersion('7.3', 'tests');
+        $p->setPhpVersion('7.4', 'tests');
         $p->initExtraFiles();
         $p->initProjectFiles();
 
@@ -495,6 +501,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 );
             }
         }
+    }
+
+    public function testASearchOfTheProjectDirectoriesSkipsTheCacheDirectory(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_cache_in_project_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'cache', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory="cache">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                    <extraFiles>
+                        <directory name="." />
+                    </extraFiles>
+                </psalm>',
+            );
+            $file_provider = new FileProvider();
+
+            $project_files = $file_provider->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            $extra_files = $file_provider->getFilesInDir($root, ['php'], $config->isInExtraDirs(...));
+            sort($project_files);
+            sort($extra_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+            $this->assertSame([$paths['lib'], $paths['src']], $extra_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    public function testASearchOfTheProjectDirectoriesInTheCacheDirectoryFindsTheirFiles(): void
+    {
+        $root = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR . 'psalm_project_in_cache_' . uniqid();
+        $paths = self::createDirectoriesWithAFile($root, ['src', 'lib']);
+
+        try {
+            $config = Config::loadFromXML(
+                $root,
+                '<?xml version="1.0"?>
+                <psalm cacheDirectory=".">
+                    <projectFiles>
+                        <directory name="." />
+                    </projectFiles>
+                </psalm>',
+            );
+
+            $project_files = (new FileProvider())->getFilesInDir($root, ['php'], $config->isInProjectDirs(...));
+            sort($project_files);
+
+            $this->assertSame([$paths['lib'], $paths['src']], $project_files);
+        } finally {
+            self::removeDirectoriesWithAFile($root, $paths);
+        }
+    }
+
+    /**
+     * @param list<string> $directories
+     * @return array<string, string> the path of the file in each directory
+     */
+    private static function createDirectoriesWithAFile(string $root, array $directories): array
+    {
+        $paths = [];
+
+        foreach ($directories as $directory) {
+            mkdir($root . DIRECTORY_SEPARATOR . $directory, 0777, true);
+            $paths[$directory] = $root . DIRECTORY_SEPARATOR . $directory . DIRECTORY_SEPARATOR . 'a.php';
+            file_put_contents($paths[$directory], '<?php');
+        }
+
+        return $paths;
+    }
+
+    /**
+     * @param array<string, string> $paths
+     */
+    private static function removeDirectoriesWithAFile(string $root, array $paths): void
+    {
+        foreach ($paths as $directory => $path) {
+            unlink($path);
+            rmdir($root . DIRECTORY_SEPARATOR . $directory);
+        }
+
+        rmdir($root);
     }
 
     #[RequiresOperatingSystem('^(?!WIN)')]
@@ -1875,6 +1968,172 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testArgumentsOfAMethodCallOnAMockClassAreEvaluatedOnce(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                $a = new MyMockClass();
+                $i = 0;
+                $a->foo($i++);',
+        );
+
+        $context = new Context();
+
+        $this->analyzeFile($file_path, $context);
+
+        $this->assertSame('1', $context->vars_in_scope['$i']->getId());
+    }
+
+    public function testArgumentsThatFailAnalysisOfAMethodCallOnAMockClassStillEndTheAnalysis(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                function f(MyMockClass $a): void {
+                    $a->foo($this->bar());
+                    echo $undefined;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['InvalidScope'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testPropertyFetchOnAMockClassOrFalseIsPossiblyInvalid(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class MyMockClass {}
+
+                /** @param MyMockClass|false $a */
+                function f($a): void {
+                    $a->foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            ['PossiblyInvalidPropertyFetch'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAnyPropertyOfAnIntersectionWithAMockClassCanBeFetched(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <mockClasses>
+                        <class name="MyMockClass" />
+                    </mockClasses>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                class A {}
+                interface MyMockClass {}
+
+                /** @param A&MyMockClass $a */
+                function f($a): void {
+                    $a->foo;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testProtobufExtensionStubIsLoadedWhenEnabled(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
@@ -2176,6 +2435,31 @@ final class ConfigTest extends DeferredAnalyzerTestCase
             'pgsql',
             '<?php
                 echo PGSQL_CONNECT_FORCE_NEW, PGSQL_ASSOC, PGSQL_DIAG_SQLSTATE, PGSQL_LIBPQ_VERSION;',
+        ];
+
+        yield 'amqp version of another build' => [
+            'amqp',
+            '<?php
+                echo AMQP_EXTENSION_VERSION === "2.1.2" ? "2.1.2" : "other";
+                echo AMQP_EXTENSION_VERSION_MAJOR === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_MINOR === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_PATCH === 2 ? "2" : "other";
+                echo AMQP_EXTENSION_VERSION_EXTRA === "" ? "stable" : "unstable";
+                echo AMQP_EXTENSION_VERSION_ID === "20102" ? "2.1.2" : "other";',
+        ];
+
+        yield 'rdkafka version of another build' => [
+            'rdkafka',
+            '<?php
+                echo RD_KAFKA_VERSION === 0x020300ff ? "2.3.0" : "other";
+                echo RD_KAFKA_BUILD_VERSION === 0x020300ff ? "2.3.0" : "other";',
+        ];
+
+        yield 'zstd version of another build' => [
+            'zstd',
+            '<?php
+                echo ZSTD_VERSION_NUMBER === 10400 ? "1.4.0" : "other";
+                echo ZSTD_VERSION_TEXT === "1.4.0" ? "1.4.0" : "other";',
         ];
 
         yield 'intl' => [
@@ -2606,6 +2890,54 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->addToAssertionCount(1);
     }
 
+    /**
+     * @psalm-pure
+     * @return iterable<string, array{string, bool}>
+     */
+    public static function providerUncheckedFalseOfCallMapFunctions(): iterable
+    {
+        yield 'a file that may be missing' => ['hash_hmac_file("sha256", $value, "key")', true];
+        yield 'a protocol that may not exist' => ['getprotobynumber((int) $value)', true];
+        yield 'an unknown image type' => ['image_type_to_extension((int) $value)', false];
+        yield 'an unknown format' => ['(string) (idate($value) - idate("Z"))', false];
+        yield 'a name in another case' => ['(string) (IDate($value) - IDate("Z"))', false];
+        yield 'the usage of the process' => ['(string) count(getrusage())', false];
+    }
+
+    #[DataProvider('providerUncheckedFalseOfCallMapFunctions')]
+    public function testUncheckedFalseOfCallMapFunctionsIsReportedUnlessItIsRare(string $call, bool $is_reported): void
+    {
+        if ($is_reported) {
+            $this->expectException(CodeException::class);
+            $this->expectExceptionMessage('FalsableReturnStatement');
+        }
+
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm ignoreInternalFunctionFalseReturn="false">
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(string $value): string {
+                    return ' . $call . ';
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // an ignored issue: the analysis went through without an exception
+        $this->addToAssertionCount(1);
+    }
+
     public function testValidThrowInvalidCatch(): void
     {
         $this->expectExceptionMessage('InvalidCatch');
@@ -2942,6 +3274,86 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         }
 
         $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testACallFromAFileTheTaintAnalysisIgnoresDoesntAnalyzeTheInheritedMethodAgain(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                        <directory name="tests" />
+                    </projectFiles>
+                    <taintAnalysis>
+                        <ignoreFiles>
+                            <directory name="tests" />
+                        </ignoreFiles>
+                    </taintAnalysis>
+                </psalm>',
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->project_analyzer->getCodebase()->reportUnusedVariables();
+
+        $handler = new class implements AfterExpressionAnalysisInterface {
+            public static int $analyses_of_the_body = 0;
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof FuncCall && $expr->name instanceof Name
+                    && $expr->name->toLowerString() === 'strtolower'
+                ) {
+                    self::$analyses_of_the_body++;
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        // the separator the project directories use, so the paths match them on Windows too
+        $src = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
+        $tests = (string) getcwd() . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR;
+        $this->addFile($src . 'Base.php', '<?php
+            class Base {
+                public string $name = "";
+
+                public function setName(string $name): string {
+                    $this->name = strtolower($name);
+
+                    return $this->name;
+                }
+            }
+        ');
+        $this->addFile($tests . 'ChildInATest.php', '<?php
+            class ChildInATest extends Base {
+                public function rename(string $name): string {
+                    return $this->setName($name);
+                }
+            }
+        ');
+        $this->addFile($src . 'ChildInTheProject.php', '<?php
+            class ChildInTheProject extends Base {
+                public function rename(string $name): string {
+                    return $this->setName($name);
+                }
+            }
+        ');
+
+        $this->analyzeFile($tests . 'ChildInATest.php', new Context());
+        self::assertSame(0, $handler::$analyses_of_the_body);
+
+        $this->analyzeFile($src . 'ChildInTheProject.php', new Context());
+        self::assertSame(1, $handler::$analyses_of_the_body);
     }
 
     /**
