@@ -176,7 +176,7 @@ final class CallableTypeComparator
                 if (isset($container_type_part->params[$i])) {
                     $container_param = $container_type_part->params[$i];
                 } elseif ($container_type_part->params) {
-                    $last_param = end($container_type_part->params);
+                    $last_param = $container_type_part->params[count($container_type_part->params) - 1];
 
                     if ($last_param->is_variadic) {
                         $container_param = $last_param;
