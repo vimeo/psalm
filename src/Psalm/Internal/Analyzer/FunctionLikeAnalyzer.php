@@ -4226,7 +4226,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->function instanceof ClassMethod ? $this->function : null,
             $class_storage,
             $codebase->classlike_storage_provider->get(
-                ($declaring_pseudo_method_ids[$method_name] ?? null)?->fq_class_name ?? $parent_storage->name,
+                ($declaring_pseudo_method_ids[$method_name] ?? null)->fq_class_name ?? $parent_storage->name,
             ),
             $storage,
             $pseudo_methods[$method_name],
