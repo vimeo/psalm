@@ -125,6 +125,7 @@ final class StaticPropertyFetchAnalyzer
                 $context,
                 $referenced_class_storage,
                 $referenced_class_storage->name,
+                $stmt->class,
                 new CodeLocation($statements_analyzer->getSource(), $stmt),
             );
         }
