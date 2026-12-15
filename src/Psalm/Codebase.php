@@ -258,6 +258,15 @@ final class Codebase
      */
     public array $global_constant_types_by_wildcard = [];
 
+    /**
+     * The names of the global constants, null until one is looked up since the files were last scanned
+     * (see ConstFetchAnalyzer::getDocblockConstant())
+     *
+     * @internal
+     * @var array<string, true>|null
+     */
+    public ?array $global_constant_names = null;
+
     public bool $server_mode = false;
 
     public bool $store_node_types = false;
@@ -1088,6 +1097,7 @@ final class Codebase
         $this->populator->populateCodebase();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     /**
@@ -1230,6 +1240,7 @@ final class Codebase
             $this->populator->populateCodebase(share_equal_values: $threads === 1);
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
+            $this->global_constant_names = null;
         }
 
         Perf\Collector::stage($previous_stage);
@@ -1899,6 +1910,7 @@ final class Codebase
 
         $this->file_storage_provider->remove($file_path);
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     public function getFunctionStorageForSymbol(string $file_path, string $symbol): ?FunctionLikeStorage

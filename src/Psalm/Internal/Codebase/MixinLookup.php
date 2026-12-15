@@ -15,6 +15,7 @@ use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeArgumentProjection;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TGenericObject;
@@ -330,9 +331,12 @@ final class MixinLookup
                 return null;
             }
 
-            $bound_mixin = TemplateInferredTypeReplacer::replace(
-                new Union([$mixin]),
-                new TemplateResult([], $template_params),
+            $bound_mixin = TypeVariableTracker::resolveTypeVariables(
+                TemplateInferredTypeReplacer::replace(
+                    new Union([$mixin]),
+                    new TemplateResult([], $template_params),
+                    $codebase,
+                ),
                 $codebase,
             );
         } else {
