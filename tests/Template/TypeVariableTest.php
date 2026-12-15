@@ -1859,6 +1859,86 @@ final class TypeVariableTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'boxStoredInAPairThatTheBoxIsGivenAnotherBoxTerminates' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        $p->add($box);
+                        $box->set(new Box());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatIsPassedToAPairParameterAfterTheAdd' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    /** @param Pair<Box<string>> $pair */
+                    function takesPair(Pair $pair): void {}
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        $p->add($box);
+                        $box->set(new Box());
+                        takesPair($p);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'boxStoredInAPairThatIsPassedToAPairParameterBeforeTheAdd' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function set($v): void {}
+                    }
+
+                    /** @template T */
+                    final class Pair {
+                        /** @param Box<T> $b */
+                        public function add(Box $b): void {}
+                    }
+
+                    /** @param Pair<Box<string>> $pair */
+                    function takesPair(Pair $pair): void {}
+
+                    function f(): void {
+                        $p = new Pair();
+                        $box = new Box();
+                        takesPair($p);
+                        $p->add($box);
+                        $box->set(new Box());
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'weakMapCreatedInAWeakMapOfTypedWeakMaps' => [
                 'code' => '<?php
                     final class Memo {
