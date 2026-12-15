@@ -3519,6 +3519,24 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:5:33 - bad(int|array<int $x) is not a valid method: Unterminated bracket',
             ],
+            'methodParameterWithATrailingCommaInAnEncapsulatedGenericIsUnterminated' => [
+                'code' => '<?php
+                    /**
+                     * @method void bad((int|array<int,) $x)
+                     */
+                    final class M {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:33 - bad((int|array<int,) $x) is not a valid method: Unterminated bracket',
+            ],
+            'methodParameterWithATrailingCommaInACallableGenericIsUnterminated' => [
+                'code' => '<?php
+                    /**
+                     * @method void bad(callable(array<int,):void $cb)
+                     */
+                    final class M {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:33 - bad(callable(array<int,):void $cb) is not a valid method: Unterminated bracket',
+            ],
             'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
                     /** @return array<int, string, */
