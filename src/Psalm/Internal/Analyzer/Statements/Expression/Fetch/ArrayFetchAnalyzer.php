@@ -1137,8 +1137,9 @@ final class ArrayFetchAnalyzer
                     $bound_non_array_types,
                 );
 
-                // a bound without offsets has no item: the report of the types without offsets is the caller's
-                if ($bound_has_array_access) {
+                // a bound without offsets has no item (mixed), unless it holds null: the report of the types without
+                // offsets is the caller's
+                if ($bound_has_array_access || !$bound_item_type->isMixed()) {
                     $array_access_type = Type::combineUnionTypes($array_access_type, $bound_item_type);
                 }
 
