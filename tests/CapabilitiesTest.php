@@ -4253,7 +4253,7 @@ final class CapabilitiesTest extends TestCase
                         }
                     }
 
-                    final class CachedRoute extends Route {
+                    class CachedRoute extends Route {
                         #[Override]
                         public function lock($seconds = null) {
                             return $seconds === null ? 1 : $this;
@@ -4261,6 +4261,13 @@ final class CapabilitiesTest extends TestCase
 
                         /** @return $this */
                         public function withoutLock(): static {
+                            return $this->lock(0);
+                        }
+                    }
+
+                    final class SignedRoute extends CachedRoute {
+                        /** @return $this */
+                        public function signed(): static {
                             return $this->lock(0);
                         }
                     }',
