@@ -1281,15 +1281,23 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 }
 
                 // what the body returns comes from the variables captured by reference as they are here, which a
-                // call may find changed
-                $declared_return_type = $this instanceof ClosureAnalyzer
+                // call may find changed: every other consumer of the type gets the declared type
+                $body_return_type = null;
+
+                if ($this instanceof ClosureAnalyzer
                     && $byref_vars
                     && $storage->return_type
                     && !$storage->has_yield
                     && $closure_atomic->return_type
                     && $new_closure_return_type !== $closure_atomic->return_type
-                        ? CallableTemplates::atOwnBounds($codebase, $closure_atomic->return_type, $storage)
-                        : null;
+                ) {
+                    $body_return_type = $new_closure_return_type;
+                    $new_closure_return_type = CallableTemplates::atOwnBounds(
+                        $codebase,
+                        $closure_atomic->return_type,
+                        $storage,
+                    );
+                }
 
                 // a closure is a fresh object: its enclosing scope may call it freely
                 $statements_analyzer->node_data->setType(
@@ -1306,8 +1314,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $closure_atomic->byref_use_scopes,
                             $byref_use_types,
                             $byref_use_creation_types,
-                            null,
-                            $declared_return_type,
+                            body_return_type: $body_return_type,
                         ), $storage),
                     ], ['reference_free' => true]),
                 );

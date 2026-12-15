@@ -1244,9 +1244,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     private static function getReturnTypeOfClosureCall(Context $context, TClosure|TCallable $closure): ?Union
     {
         return $closure instanceof TClosure
-            && $closure->declared_return_type !== null
-            && !ClosureAnalyzer::holdsCreationTypes($context->vars_in_scope, $closure)
-                ? $closure->declared_return_type
+            && $closure->body_return_type !== null
+            && ClosureAnalyzer::holdsCreationTypes($context->vars_in_scope, $closure)
+                ? $closure->body_return_type
                 : $closure->return_type;
     }
 

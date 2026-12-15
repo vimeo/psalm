@@ -1268,6 +1268,36 @@ final class ClosureTest extends TestCase
                     '$mapped===' => 'list{int|null}',
                 ],
             ],
+            'byRefCaptureChangedAfterTheClosureIsMadeGivesTheDeclaredTypeToEveryConsumer' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param callable():T $f
+                     * @return T
+                     */
+                    function run(callable $f): mixed {
+                        return $f();
+                    }
+
+                    $count = null;
+                    $getCount = static function () use (&$count): ?int {
+                        return $count;
+                    };
+                    $count = 5;
+                    $templated = run($getCount);
+
+                    $other = null;
+                    $mapped = array_map(static function (int $_) use (&$other): ?int {
+                        return $other;
+                    }, [1]);
+                    $other = 5;',
+                'assertions' => [
+                    '$templated===' => 'int|null',
+                    '$mapped===' => 'list{int|null}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'byRefCaptureUnchangedSinceTheClosureIsMadeKeepsWhatItsBodyReturns' => [
                 'code' => '<?php
                     $count = null;
@@ -4352,6 +4382,27 @@ final class ClosureTest extends TestCase
                 'error_message' => 'PossiblyNullReference - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:38',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'byRefCaptureChangedAfterTheClosureIsMadeDropsTheInferredTypeOfAWideDeclaredReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T $v
+                     * @return T|null
+                     */
+                    function tpl(mixed $v): mixed {
+                        $x = null;
+                        $get = static function () use (&$x): mixed {
+                            /** @var T|null */
+                            return $x;
+                        };
+                        $x = $v;
+
+                        return $get();
+                    }',
+                'error_message' => 'MixedReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'closureWritingAByRefCaptureInANestedClosureDropsTheClausesOnIt' => [
                 'code' => '<?php
