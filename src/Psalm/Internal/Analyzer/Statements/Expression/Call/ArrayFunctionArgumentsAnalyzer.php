@@ -32,6 +32,7 @@ use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\ClassStringMapBoundReplacer;
 use Psalm\Internal\TypeVisitor\ContainsStaticVisitor;
 use Psalm\Issue\ArgumentTypeCoercion;
 use Psalm\Issue\CallableByReferenceMismatch;
@@ -967,7 +968,9 @@ final class ArrayFunctionArgumentsAnalyzer
             }
 
             if ($replacement_array_type instanceof TClassStringMap) {
-                $replacement_array_type = Type::getListAtomic($replacement_array_type->value_param);
+                $replacement_array_type = Type::getListAtomic(
+                    ClassStringMapBoundReplacer::getValueType($replacement_array_type),
+                );
             }
 
             // the array now holds the replacement values too
