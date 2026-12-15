@@ -1480,6 +1480,41 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'globalBoundInAGeneratorAndReadAfterAYieldIsUsed' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, void> */
+                    function load(): Generator {
+                        /** @var ?string $last */
+                        global $last;
+                        if ($last !== null) {
+                            return;
+                        }
+                        yield 1;
+                        echo (string) $last;
+                    }
+
+                    iterator_to_array(load());',
+                'ignored_issues' => [],
+            ],
+            'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
+                'code' => '<?php
+                    function write(): void {
+                        /** @var int $x */
+                        global $x;
+                        $x = 2;
+                    }
+
+                    function read(): void {
+                        /** @var int $x */
+                        global $x;
+                        write();
+                        write();
+                        echo $x;
+                    }
+
+                    read();',
+                'ignored_issues' => [],
+            ],
             'assignmentCapturedByAClosureBeforeItIsPossiblyUndefinedIsUsed' => [
                 'code' => '<?php
                     /** @param list<string> $tokens */
@@ -4299,6 +4334,23 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'globalBoundBeforeACallThatWritesItIsUnusedWithoutAReadAfterTheCall' => [
+                'code' => '<?php
+                    function write(): void {
+                        /** @var int $x */
+                        global $x;
+                        $x = 2;
+                    }
+
+                    function read(): void {
+                        /** @var int $x */
+                        global $x;
+                        write();
+                    }
+
+                    read();',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
             'unusedPrivateConstructorWithABody' => [ // #10075
                 'code' => '<?php
                     final class Events {
