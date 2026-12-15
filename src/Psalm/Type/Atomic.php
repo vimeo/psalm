@@ -783,18 +783,22 @@ abstract class Atomic implements TypeNode, Stringable
                 continue;
             }
 
-            if ($changed) {
+            if ($changed
+                && $key === 'extra_types'
+                && ($node instanceof TNamedObject
+                    || $node instanceof TTemplateParam
+                    || $node instanceof TIterable
+                    || $node instanceof TObjectWithProperties
+                    || $node instanceof TCallableObject)
+            ) {
+                /** @var array<Atomic> $value */
+                $node_orig = $node;
+                $node = $node->setIntersectionTypes(self::getIntersectedTypes($value));
+                $cloned = $cloned || $node !== $node_orig;
+            } elseif ($changed) {
                 if (!$cloned) {
                     $node = clone $node;
                     $cloned = true;
-                }
-                if ($key === 'extra_types') {
-                    /** @var array<Atomic> $value */
-                    $new = [];
-                    foreach ($value as $type) {
-                        $new[$type->getKey()] = $type;
-                    }
-                    $value = $new;
                 }
                 $node->{$key} = $value;
             }
@@ -803,6 +807,33 @@ abstract class Atomic implements TypeNode, Stringable
             }
         }
         return true;
+    }
+
+    /**
+     * The types a visitor left in an intersection, without `object`: `Foo&object` is `Foo`
+     *
+     * @param array<Atomic> $types
+     * @return array<string, TNamedObject|TTemplateParam|TIterable|TObjectWithProperties|TCallableObject>
+     * @psalm-mutation-free
+     */
+    private static function getIntersectedTypes(array $types): array
+    {
+        $intersected_types = [];
+
+        foreach ($types as $type) {
+            if ($type instanceof TNamedObject
+                || $type instanceof TTemplateParam
+                || $type instanceof TIterable
+                || $type instanceof TObjectWithProperties
+                || $type instanceof TCallableObject
+            ) {
+                $intersected_types[$type->getKey()] = $type;
+            } elseif (!$type instanceof TObject) {
+                throw new LogicException('An intersection cannot hold ' . $type->getId());
+            }
+        }
+
+        return $intersected_types;
     }
 
     /**
