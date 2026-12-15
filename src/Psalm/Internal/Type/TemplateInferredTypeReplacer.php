@@ -67,7 +67,9 @@ use function array_merge;
 use function array_shift;
 use function array_values;
 use function count;
+use function implode;
 use function is_int;
+use function sort;
 use function str_starts_with;
 use function strtolower;
 
@@ -209,8 +211,14 @@ final class TemplateInferredTypeReplacer
                     $extra_types = $part->extra_types;
                     unset($extra_types[$key]);
 
-                    // a member the intersection has already adds nothing to it
-                    $extra_types[$member->getKey()] = $member;
+                    $member_key = $member->getKey();
+
+                    // another type with the key of this member (all object shapes have one) can't be told apart
+                    if (isset($extra_types[$member_key]) && $extra_types[$member_key]->getId() !== $member->getId()) {
+                        return [$type];
+                    }
+
+                    $extra_types[$member_key] = $member;
                     $next_parts[] = $part->setIntersectionTypes($extra_types);
                 }
             }
@@ -218,24 +226,25 @@ final class TemplateInferredTypeReplacer
             $parts = $next_parts;
         }
 
+        // the same members in another order are the same intersection
         $unique_parts = [];
+        $member_keys = [];
 
         foreach ($parts as $part) {
-            $unique_parts[$part->getKey()] = $part;
+            $keys = [$part->getKey(false), ...array_keys($part->extra_types)];
+            sort($keys);
+            $id = implode('&', $keys);
+            $unique_parts[$id] = $part;
+            $member_keys[$id] = $keys;
         }
 
         // an intersection that has every member of another one is within it
-        $member_keys = array_map(
-            static fn(Atomic $part): array => [$part->getKey(false), ...array_keys($part->extra_types)],
-            $unique_parts,
-        );
-
         $outermost_parts = array_filter(
             $unique_parts,
-            static fn(Atomic $part, string $key): bool => !array_any(
+            static fn(Atomic $part, string $id): bool => !array_any(
                 $member_keys,
-                static fn(array $other_member_keys, string $other_key): bool => $other_key !== $key
-                    && $other_member_keys === array_intersect($other_member_keys, $member_keys[$key]),
+                static fn(array $other_keys, string $other_id): bool => $other_id !== $id
+                    && $other_keys === array_intersect($other_keys, $member_keys[$id]),
             ),
             ARRAY_FILTER_USE_BOTH,
         );
