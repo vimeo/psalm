@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -255,9 +256,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($original_function_id === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
+                $list = $args[1]->value;
+
+                // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
+                // variable would be turned into mixed and its by-reference parameter would get no variable
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    [new VirtualArg($args[1]->value, false, true)],
+                    $list instanceof PhpParser\Node\Expr\Array_
+                        && array_all(
+                            $list->items,
+                            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                                && $item->key === null,
+                        )
+                        && array_any(
+                            $list->items,
+                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                        )
+                        ? array_map(
+                            static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
+                                $item->value,
+                                false,
+                                false,
+                                $item->getAttributes(),
+                            ),
+                            $list->items,
+                        )
+                        : [new VirtualArg($list, false, true)],
                     $stmt->getAttributes(),
                 );
             }
@@ -402,22 +426,25 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
-            // the `__invoke()` call of an invoked object counted the arguments already
-            $analyzer = $codebase->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+            // the `__invoke()` call of an invoked object analysed the arguments, and no other callee needs them
+            if (!$function_call_info->arguments_counted || $function_call_info->function_params !== null) {
+                // one of several callees: the arguments are analysed again, but counted once
+                $analyzer = $codebase->analyzer;
+                $file_path = $statements_analyzer->getFilePath();
+                $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_params,
-                $function_call_info->function_id,
-                $context,
-                $template_result,
-            );
+                ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_params,
+                    $function_call_info->function_id,
+                    $context,
+                    $template_result,
+                );
 
-            if ($function_call_info->arguments_counted) {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                if ($function_call_info->arguments_counted) {
+                    $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                }
             }
         }
 
@@ -509,6 +536,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result,
             $code_location,
             $function_call_info->function_id,
+            $context,
         );
 
         $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
@@ -574,6 +602,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context->cond_referenced_var_ids[$call_var_id] = true;
 
                 $stmt->setAttribute('memoizable', true);
+            }
+
+            // not remembered: the next call may be where the check doesn't hold
+            if (!$is_first_class_callable && $function_call_info->function_id === 'explode') {
+                $stmt_type = FunctionCallReturnTypeFetcher::getExplodedType(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $context,
+                );
             }
 
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
@@ -663,6 +701,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->callable_ids === []) {
             FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+            self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
 
         if ($function_name instanceof PhpParser\Node\Expr) {
@@ -754,10 +793,28 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            // the list says what a builtin does, its stub doesn't
+            $listed_capabilities = $function_call_info->in_call_map && $function_call_info->function_id !== null
+                ? ImpureFunctionsList::getCapabilities($function_call_info->function_id)
+                : Capabilities::NONE;
+
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
                 $statements_analyzer,
                 $context,
                 $function_call_info->function_storage,
+                $stmt->getArgs(),
+                $listed_capabilities !== Capabilities::NONE ? $listed_capabilities : null,
+            );
+        }
+
+        if ($function_call_info->in_call_map
+            && $function_call_info->function_id !== null
+            && !$stmt->isFirstClassCallable()
+        ) {
+            CallAnalyzer::forgetArgumentsWrittenByBuiltin(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_id,
                 $stmt->getArgs(),
             );
         }
@@ -871,6 +928,51 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * A call of a closure the analysis doesn't know the target of, e.g. of one a function-like returned, gives what
+     * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
+     * values hold more than what calling them gives, as the object of a callable array.
+     */
+    private static function taintCallOfUnknownCallable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $real_stmt,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $stmt->isFirstClassCallable() || !$stmt->name instanceof PhpParser\Node\Expr) {
+            return;
+        }
+
+        $callable_type = $statements_analyzer->node_data->getType($stmt->name);
+        $stmt_type = $statements_analyzer->node_data->getType($real_stmt);
+
+        if ($callable_type === null
+            || $stmt_type === null
+            || $callable_type->parent_nodes === []
+            || !array_all(
+                $callable_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
+            )
+        ) {
+            return;
+        }
+
+        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $graph->addNode($result_node);
+        // the call already uses the variable the closure is in
+        $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);
+
+        foreach ($callable_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $result_node, '=');
+        }
+
+        $statements_analyzer->node_data->setType(
+            $real_stmt,
+            $stmt_type->addParentNodes([$result_node->id => $result_node]),
+        );
     }
 
     /**
@@ -2017,7 +2119,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      * @param array<int, FunctionLikeParameter> $params
      * @psalm-mutation-free
      */
-    private static function getFuncNumArgs(array $args, array $params): ?int
+    public static function getFuncNumArgs(array $args, array $params): ?int
     {
         $count = 0;
 
@@ -2603,9 +2705,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
-                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
-                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
-                        || $var_type_part->callable !== null;
+                    $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,

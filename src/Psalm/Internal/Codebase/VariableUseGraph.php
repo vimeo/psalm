@@ -19,6 +19,14 @@ use function str_starts_with;
 final class VariableUseGraph extends DataFlowGraph
 {
     /**
+     * The ids of the nodes only the taint graph needs: those of the closures (see ClosureAnalyzer) and of what calling
+     * them gives (see FunctionCallAnalyzer), and the nodes only they flow into, which aren't variables
+     *
+     * @var array<string, true>
+     */
+    private array $taint_only_ids = [];
+
+    /**
      * How many layers of the graph a walk from an assignment goes through. Each assignment is walked from, so
      * following all of a long chain would make the walks of a function quadratic in its length. Past those, the
      * value counts as used and its origins as unknown.
@@ -57,6 +65,20 @@ final class VariableUseGraph extends DataFlowGraph
     }
 
     /**
+     * $source, a source of the taint graph only (see $taint_only_ids)
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addTaintOnlySource(DataFlowNode $source): void
+    {
+        $source = $this->taint_flow_graph?->withoutSpeculativeSpecialization($source) ?? $source;
+
+        if (!isset($this->backward_edges[$source->id])) {
+            $this->taint_only_ids[$source->id] = true;
+        }
+    }
+
+    /**
      * @psalm-external-mutation-free
      */
     #[Override]
@@ -80,6 +102,18 @@ final class VariableUseGraph extends DataFlowGraph
         if ($from_id === $to_id) {
             return;
         }
+
+        // what only they flow into uses no variable: left out, it doesn't count towards the complexity of the function
+        // (see StatementsAnalyzer::checkUnreferencedVars())
+        if (isset($this->taint_only_ids[$from_id])) {
+            if (!isset($this->backward_edges[$to_id]) && !str_starts_with($to_id, '$')) {
+                $this->taint_only_ids[$to_id] = true;
+            }
+
+            return;
+        }
+
+        unset($this->taint_only_ids[$to_id]);
 
         $length = 0;
 
