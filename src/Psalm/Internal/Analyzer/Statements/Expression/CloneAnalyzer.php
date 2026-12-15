@@ -20,6 +20,7 @@ use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\Type\TypeVariableBounds;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Issue\ImpureMethodCall;
 use Psalm\Issue\InvalidArgument;
@@ -38,11 +39,13 @@ use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TFalse;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -260,6 +263,7 @@ final class CloneAnalyzer
 
             if ($clone_type_part instanceof TMixed) {
                 $mixed_clone = true;
+                $possibly_valid = true;
             } elseif ($clone_type_part instanceof TObject) {
                 $possibly_valid = true;
             } elseif ($clone_type_part instanceof TNamedObject) {
@@ -387,7 +391,48 @@ final class CloneAnalyzer
             ]);
         }
 
-        return $clone_type;
+        return self::withOwnTypeVariables($statements_analyzer, $clone_type);
+    }
+
+    /**
+     * What an object built empty is filled with or assigned to says nothing about the type of its copy
+     */
+    private static function withOwnTypeVariables(StatementsAnalyzer $statements_analyzer, Union $clone_type): Union
+    {
+        $atomic_types = $clone_type->getAtomicTypes();
+
+        foreach ($atomic_types as $key => $atomic_type) {
+            if (!$atomic_type instanceof TGenericObject) {
+                continue;
+            }
+
+            $type_params = $atomic_type->type_params;
+
+            foreach ($type_params as $i => $type_param) {
+                $variable = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                if ($variable instanceof TTypeVariable
+                    && $variable->bounds
+                    && ($variable->bounds->lower_bounds === [] || $variable->isNeverBound())
+                ) {
+                    $bounds = new TypeVariableBounds(
+                        $variable->bounds->lower_bounds,
+                        $variable->bounds->upper_bounds,
+                        $variable->bounds->from_call,
+                    );
+                    $name = $statements_analyzer->type_variable_tracker->addVariable($bounds);
+                    $type_params[$i] = new Union([new TTypeVariable($name, $bounds)]);
+                }
+            }
+
+            if ($type_params !== $atomic_type->type_params) {
+                unset($atomic_types[$key]);
+                $atomic_type = $atomic_type->setTypeParams($type_params);
+                $atomic_types[$atomic_type->getKey()] = $atomic_type;
+            }
+        }
+
+        return $clone_type->setTypes($atomic_types);
     }
 
     /** Skips InstancePropertyAssignmentAnalyzer: its readonly guard would reject clone-with. */

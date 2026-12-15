@@ -72,13 +72,6 @@ final class AtomicMethodCallAnalysisResult
      */
     public array $too_many_arguments_method_ids = [];
 
-    public bool $too_few_arguments = false;
-
-    /**
-     * @var list<MethodIdentifier>
-     */
-    public array $too_few_arguments_method_ids = [];
-
     public bool $can_memoize = false;
 
     /**

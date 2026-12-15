@@ -1398,7 +1398,7 @@ final class TypeTest extends TestCase
             ],
             'isIntOnUnaryPlus' => [
                 'code' => '<?php
-                    $a = +"5";
+                    $a = +(string) getenv("A");
                     if (!is_int($a)) {
                     }',
             ],

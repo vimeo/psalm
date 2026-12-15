@@ -8,6 +8,8 @@ use Override;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use const DIRECTORY_SEPARATOR;
+
 final class ExtDomStubTest extends TestCase
 {
     use ValidCodeAnalysisTestTrait;
@@ -82,6 +84,35 @@ final class ExtDomStubTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'DOMElement accepts a null namespace on PHP 7.4' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $element = new DOMElement('p');
+                    $elements = $element->getElementsByTagNameNS(null, 'p');
+                    PHP,
+                'assertions' => ['$elements===' => 'DOMNodeList<DOMElement>'],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'createComment may return false on PHP 8.0' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $comment = (new DOMDocument())->createComment('text');
+                    $failed = $comment === false;
+                    PHP,
+                'assertions' => ['$comment===' => 'DOMComment|false', '$failed===' => 'bool'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'createComment returns DOMComment on PHP 8.1' => [
+                'code' => <<<'PHP'
+                    <?php
+                    $comment = (new DOMDocument())->createComment('text');
+                    PHP,
+                'assertions' => ['$comment===' => 'DOMComment'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'Dom\Node class constant resolves' => [
                 'code' => <<<'PHP'
                     <?php
@@ -109,6 +140,31 @@ final class ExtDomStubTest extends TestCase
                 'error_message' => 'UndefinedClass',
                 'error_levels' => [],
                 'php_version' => '8.3',
+            ],
+            'DOMParentNode is undefined on PHP 7.4' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function useParentNode(DOMParentNode $node): void {}
+                    PHP,
+                'error_message' => 'DOMParentNode is not defined for the analysed PHP version 7.4'
+                    . ' (it was introduced in PHP 8.0',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
+            'DOMNodeList is Countable without IteratorAggregate on PHP 7.4' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function useCountable(Countable $nodes): void {}
+                    function useIteratorAggregate(IteratorAggregate $nodes): void {}
+
+                    $nodes = (new DOMDocument())->getElementsByTagName('p');
+                    useCountable($nodes);
+                    useIteratorAggregate($nodes);
+                    PHP,
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:7:22 - Argument 1 of useIteratorAggregate expects IteratorAggregate',
+                'error_levels' => [],
+                'php_version' => '7.4',
             ],
         ];
     }
