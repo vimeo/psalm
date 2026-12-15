@@ -456,6 +456,21 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * The type an assertion that SimpleAssertionReconciler leaves alone is refined with
+     *
+     * @psalm-pure
+     */
+    private static function getAtomicTypeOfAssertion(Assertion $assertion): Atomic
+    {
+        if ($assertion instanceof IsClassEqual) {
+            // a class name, even one that reads as a type (`numeric`, `scalar`)
+            return TNamedObject::createFromName($assertion->type);
+        }
+
+        return $assertion->getAtomicType() ?? new TMixed();
+    }
+
+    /**
      * @param   string[]            $suppressed_issues
      * @param   array<string, array<string, Union>> $template_type_map
      * @param-out Reconciler::RECONCILIATION_* $failed_reconciliation
@@ -688,14 +703,7 @@ final class AssertionReconciler extends Reconciler
                 return $simply_reconciled_type;
             }
 
-            if ($assertion instanceof IsClassEqual) {
-                // a class name, even one that reads as a type (`numeric`, `scalar`)
-                $new_type_part = TNamedObject::createFromName($assertion->type);
-            } elseif ($assertion_type = $assertion->getAtomicType()) {
-                $new_type_part = $assertion_type;
-            } else {
-                $new_type_part = new TMixed();
-            }
+            $new_type_part = self::getAtomicTypeOfAssertion($assertion);
         }
 
         if ($existing_var_type->hasMixed()) {
