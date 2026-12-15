@@ -427,6 +427,84 @@ final class IntersectionTypeTest extends TestCase
                     '$s===' => 'Foo&A|Foo&B',
                 ],
             ],
+            'templatesInferredAsUnionsInAnIntersectionKeepEveryMemberSetOnce' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+                    interface C {}
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @template V of object
+                     * @param T $t
+                     * @param U $u
+                     * @param V $v
+                     * @return Foo&T&U&V
+                     */
+                    function f(object $t, object $u, object $v): object {
+                        throw new Exception();
+                    }
+
+                    /** @return A|B */
+                    function ab(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return B|C */
+                    function bc(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return C|A */
+                    function ca(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(ab(), bc(), ca());
+
+                    function test(): void {
+                        $r = f(ab(), bc(), ca());
+
+                        if ($r instanceof C) {}
+                    }',
+                'assertions' => [
+                    '$r===' => 'Foo&A&C|Foo&B&A|Foo&B&C',
+                ],
+            ],
+            'templatesInferredAsUnionsOfObjectShapesInAnIntersectionKeepTheIntersection' => [
+                'code' => '<?php
+                    interface Foo {}
+                    interface A {}
+                    interface B {}
+
+                    /**
+                     * @template T of object
+                     * @template U of object
+                     * @param T $t
+                     * @param U $u
+                     * @return Foo&T&U
+                     */
+                    function f(object $t, object $u): object {
+                        throw new Exception();
+                    }
+
+                    /** @return object{a: int}|A */
+                    function a(): object {
+                        throw new Exception();
+                    }
+
+                    /** @return object{b: int}|B */
+                    function b(): object {
+                        throw new Exception();
+                    }
+
+                    $r = f(a(), b());',
+                'assertions' => [
+                    '$r===' => 'Foo&A&B',
+                ],
+            ],
             'templateInferredAsAUnionOfObjectsInAnIntersectionKeepsEachOfThem' => [
                 'code' => '<?php
                     interface Foo {}
