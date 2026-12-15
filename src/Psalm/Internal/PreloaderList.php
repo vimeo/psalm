@@ -817,6 +817,7 @@ final class PreloaderList {
         \Psalm\Internal\Codebase\ClassLikes::class,
         \Psalm\Internal\Codebase\CliOutput::class,
         \Psalm\Internal\Codebase\CodeUseGraph::class,
+        \Psalm\Internal\Codebase\Base64Characters::class,
         \Psalm\Internal\Codebase\CombinedFlowGraph::class,
         \Psalm\Internal\Codebase\ConditionalTaintSinks::class,
         \Psalm\Internal\Codebase\ConditionalTaintSources::class,
