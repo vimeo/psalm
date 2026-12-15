@@ -5348,6 +5348,7 @@ final class TaintTest extends TestCase
                 if (hash_equals(md5(sprintf("%s:%d", $path, 1)), $signature)) {}
                 if (hash_equals(md5("id" . $path), $signature)) {}
                 // nor are the labels of the fields hashed with their values
+                if (hash_equals(md5("window.translations = " . $path), $signature)) {}
                 if (hash_equals(md5("{$path}:{$secret}:shp_contract={$path}:shp_out_trans_id={$path}"), $signature)) {}
                 if (hash_equals(md5($path . ":" . $secret . ":shp_contract=" . $path), $signature)) {}
                 if (hash_equals(md5(sprintf("%s:%s:shp_contract=%s", $path, $secret, $path)), $signature)) {}
@@ -5373,7 +5374,7 @@ final class TaintTest extends TestCase
                         return base64_encode(hash("sha256", $data, true));
                     }
                 }
-                $content = Digest::of("window.translations = " . $path);
+                $content = Digest::of("secret" . $path);
                 if (hash_equals(Digest::of($path), $signature)) {}
                 // nor one another call gives a function-like that is not specialized
                 class Encoder {
@@ -5381,7 +5382,7 @@ final class TaintTest extends TestCase
                         return base64_encode(hash("sha256", $data, true));
                     }
                 }
-                $encoded = Encoder::of("window.translations = " . $path);
+                $encoded = Encoder::of("secret" . $path);
                 if (hash_equals(Encoder::of($path), $signature)) {}
                 // a prefix of a string holding a hash is no MAC check, only a comparison in a time that depends on it
                 if (str_starts_with("framework/" . sha1("command" . $path), $signature)) {} // TaintedTimingComparison',
