@@ -2805,6 +2805,7 @@ final class Context
      * Removes what a branch forgot because an assignment made it stale, an offset or property named by an assigned
      * variable (`$a[$k]` for `$k`, see removeDescendents()), from a context the branch was not analysed in
      *
+     * @internal
      * @param array<string, Union> $vars_in_scope_after the variables left after the branch
      * @param array<string, mixed> $assigned_var_ids
      */
