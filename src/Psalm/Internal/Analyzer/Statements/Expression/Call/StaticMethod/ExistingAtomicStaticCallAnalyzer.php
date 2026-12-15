@@ -50,6 +50,8 @@ use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -894,7 +896,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self);
             $context_final = $self_storage->final;
         } elseif ($stmt->class instanceof PhpParser\Node\Expr
-            && ($receiver = self::getReceiverObject($lhs_type_part)) !== null
+            && ($receiver = self::getReceiverObject($codebase, $lhs_type_part, $fq_class_name)) !== null
         ) {
             // `$plugin::name()` and `$class::name()` are for that class or a subclass of it, as `$plugin->name()` is:
             // `static` is the class when the object isn't late static, `static::NAME` when it is that class exactly
@@ -924,17 +926,55 @@ final class ExistingAtomicStaticCallAnalyzer
     }
 
     /**
-     * The object a static call through an object or a non-literal class-string is for: the class or a subclass of it
-     *
-     * @psalm-pure
+     * The object a static call through an object or a non-literal class-string is for: the class or a subclass of it,
+     * led by the member of an intersection that is $fq_class_name, the class the method was found on
      */
-    private static function getReceiverObject(Atomic $lhs_type_part): ?TNamedObject
-    {
-        return match (true) {
+    private static function getReceiverObject(
+        Codebase $codebase,
+        Atomic $lhs_type_part,
+        string $fq_class_name,
+    ): ?TNamedObject {
+        $receiver = match (true) {
+            // a method called through an enum case is its enum's, as `get_class()` of the case is the enum
+            $lhs_type_part instanceof TEnumCase => new TNamedObject($lhs_type_part->value),
             $lhs_type_part instanceof TNamedObject => $lhs_type_part,
             $lhs_type_part instanceof TClassString => $lhs_type_part->as_type,
+            $lhs_type_part instanceof TDependentGetClass && $lhs_type_part->as_type->isSingleAtomic()
+                => $lhs_type_part->as_type->getSingleAtomic(),
             default => null,
         };
+
+        if (!$receiver instanceof TNamedObject) {
+            return null;
+        }
+
+        if (!$receiver->extra_types || self::isOrExtends($codebase, $receiver, $fq_class_name)) {
+            return $receiver;
+        }
+
+        // `$x::name()` with `Marker&Named $x` is for a `Named&Marker` when `name()` is found on `Named`
+        foreach ($receiver->extra_types as $key => $member) {
+            if ($member instanceof TNamedObject && self::isOrExtends($codebase, $member, $fq_class_name)) {
+                $first = $receiver->setIntersectionTypes([]);
+                $extra_types = [$first->getKey() => $first, ...$receiver->extra_types];
+                unset($extra_types[$key]);
+
+                return $member->setIntersectionTypes($extra_types);
+            }
+        }
+
+        return $receiver;
+    }
+
+    /**
+     * Whether the class of $type is known and is $fq_class_name or extends or implements it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isOrExtends(Codebase $codebase, TNamedObject $type, string $fq_class_name): bool
+    {
+        return $codebase->classlike_storage_provider->has($type->value)
+            && TypeExpander::isOrExtends($codebase, $type->value, $fq_class_name);
     }
 
     /**

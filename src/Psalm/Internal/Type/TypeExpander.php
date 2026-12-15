@@ -1498,7 +1498,7 @@ final class TypeExpander
      *
      * @psalm-pure
      */
-    private static function isOrExtends(Codebase $codebase, string $class_name, string $possible_parent): bool
+    public static function isOrExtends(Codebase $codebase, string $class_name, string $possible_parent): bool
     {
         return strtolower($class_name) === strtolower($possible_parent)
             || $codebase->classExtendsOrImplements($class_name, $possible_parent)
