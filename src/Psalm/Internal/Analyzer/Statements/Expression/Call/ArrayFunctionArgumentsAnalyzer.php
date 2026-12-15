@@ -1113,29 +1113,12 @@ final class ArrayFunctionArgumentsAnalyzer
                 $context->possibly_assigned_var_ids[$var_id] = true;
 
                 if ($arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-                    // the array holding the item has to hold what the call left in it
-                    $node_data = $statements_analyzer->node_data;
-                    $arg_type = $node_data->getType($arg->value);
-                    $operands = ArrayAssignmentAnalyzer::getOperands($arg->value);
-                    $node_data->markEvaluated($operands);
-
-                    try {
-                        ArrayAssignmentAnalyzer::analyze(
-                            $statements_analyzer,
-                            $arg->value,
-                            $context,
-                            null,
-                            $array_type,
-                            true,
-                        );
-                    } finally {
-                        $node_data->unmarkEvaluated($operands);
-                    }
-
-                    // the argument keeps the type it was passed with
-                    if ($arg_type !== null) {
-                        $node_data->setType($arg->value, $arg_type);
-                    }
+                    AssignmentAnalyzer::assignArrayItemByRef(
+                        $statements_analyzer,
+                        $arg->value,
+                        $array_type,
+                        $context,
+                    );
                 }
             }
         }
