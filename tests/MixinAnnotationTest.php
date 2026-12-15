@@ -4053,6 +4053,105 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallThroughMixinKeepsAssertionsAndByRefWrites' => [
+                'code' => '<?php
+                    final class Asserter
+                    {
+                        /** @psalm-assert string $value */
+                        public function assertString(mixed $value): void
+                        {
+                        }
+
+                        /** @param-out int $out */
+                        public function fill(mixed &$out): void
+                        {
+                            $out = 1;
+                        }
+                    }
+
+                    /** @mixin Asserter */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    function getValue(): int|string
+                    {
+                        return 1;
+                    }
+
+                    $a = getValue();
+                    Host::assertString($a);
+                    $y = "a";
+                    Host::fill($y);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$y===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallThroughGenericMixinKeepsAssertionsAndByRefWrites' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Asserter
+                    {
+                        /** @psalm-assert string $value */
+                        public function assertString(mixed $value): void
+                        {
+                        }
+
+                        /** @param-out int $out */
+                        public function fill(mixed &$out): void
+                        {
+                            $out = 1;
+                        }
+                    }
+
+                    /** @mixin Asserter<static> */
+                    abstract class Model
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class Post extends Model {}
+
+                    function getValue(): int|string
+                    {
+                        return 1;
+                    }
+
+                    $a = getValue();
+                    Post::assertString($a);
+                    $y = "a";
+                    Post::fill($y);',
+                'assertions' => [
+                    '$a===' => 'string',
+                    '$y===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
         ];
     }
 

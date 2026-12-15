@@ -472,32 +472,36 @@ final class AtomicStaticCallAnalyzer
             // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
             // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
             // class and of the mixin, through the mixin found here
+            // the forwarded call is analysed in the caller's context, so that the assertions of the method and its
+            // writes to by-ref arguments apply after the static call too; the receiver lives only for the call
             if ($mixin !== null && $mixin['declared'] instanceof TGenericObject) {
-                $mixin_context = clone $context;
-                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
+                $context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
                     $receiver instanceof TNamedObject ? $receiver : new TNamedObject($fq_class_name),
                 ]);
 
-                return self::forwardCallToInstanceMethod(
+                $forwarded = self::forwardCallToInstanceMethod(
                     $statements_analyzer,
                     $stmt,
                     $stmt_name,
-                    $mixin_context,
+                    $context,
                     '__tmp_mixin_var__',
                     true,
                     [CallAnalyzer::STATIC_MIXIN_ATTRIBUTE => ['class' => $fq_class_name, 'mixin' => $mixin]],
                 );
+
+                $context->remove('$__tmp_mixin_var__');
+
+                return $forwarded;
             }
 
             if ($mixin !== null) {
-                $mixin_context = clone $context;
-                $mixin_context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$mixin['type']]);
+                $context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$mixin['type']]);
 
-                return self::forwardCallToInstanceMethod(
+                $forwarded = self::forwardCallToInstanceMethod(
                     $statements_analyzer,
                     $stmt,
                     $stmt_name,
-                    $mixin_context,
+                    $context,
                     '__tmp_mixin_var__',
                     true,
                     // as for an instance call, a provider of the class types the call before the mixin does
@@ -509,6 +513,10 @@ final class AtomicStaticCallAnalyzer
                         ]
                         : [],
                 );
+
+                $context->remove('$__tmp_mixin_var__');
+
+                return $forwarded;
             }
         }
 
