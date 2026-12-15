@@ -854,6 +854,7 @@ final class SimpleAssertionReconciler extends Reconciler
     ): Union {
         $old_var_type_string = $existing_var_type->getId();
         $existing_var_type = $existing_var_type->getBuilder();
+        $has_other_types = count($existing_var_type->getAtomicTypes()) > 1;
 
         if ($existing_var_type->hasType('array')) {
             $array_atomic_type = $existing_var_type->getArray();
@@ -961,6 +962,11 @@ final class SimpleAssertionReconciler extends Reconciler
                     $existing_var_type->removeType('array');
                     $existing_var_type->addType($array_atomic_type->setNonEmpty());
                 }
+            }
+
+            // a Countable object next to the array may hold the items the array lacks
+            if ($has_other_types) {
+                $redundant = false;
             }
 
             if (!$is_equality
@@ -3868,7 +3874,7 @@ final class SimpleAssertionReconciler extends Reconciler
     /**
      * @psalm-pure
      */
-    private static function withTemplatesAsTheirBounds(Union $type): Union
+    public static function withTemplatesAsTheirBounds(Union $type): Union
     {
         if (!$type->hasTemplate()) {
             return $type;
