@@ -288,6 +288,8 @@ final class ReturnAnalyzer
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
+        $context->try_scope?->addChanges($context->parent_remove_vars);
+
         if ($context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
                 if (isset($context->finally_scope->vars_in_scope[$var_id])) {
