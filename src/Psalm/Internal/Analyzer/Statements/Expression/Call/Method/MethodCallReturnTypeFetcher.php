@@ -549,20 +549,25 @@ final class MethodCallReturnTypeFetcher
             && ($var_type = $statements_analyzer->node_data->getType($stmt->var))
             && $var_type->parent_nodes
             && ($sent_type = $statements_analyzer->node_data->getType($args[0]->value))
-            && $sent_type->parent_nodes
         ) {
             $sent_node = DataFlowNode::getForAssignment(
                 'sent to the generator',
                 new CodeLocation($statements_analyzer, $args[0]->value),
             );
 
-            $taint_flow_graph->addNode($sent_node);
+            if ($sent_type->parent_nodes === []) {
+                $taint_flow_graph->addLiteralGeneratorSend($sent_node, $var_type->parent_nodes);
+            } else {
+                $taint_flow_graph->addNode($sent_node);
+            }
 
             foreach ($sent_type->parent_nodes as $parent_node) {
                 $taint_flow_graph->addPath($parent_node, $sent_node, 'arg');
             }
 
-            $taint_flow_graph->addGeneratorSend($sent_node, $var_type->parent_nodes);
+            if ($sent_type->parent_nodes !== []) {
+                $taint_flow_graph->addGeneratorSend($sent_node, $var_type->parent_nodes);
+            }
         }
 
         return NativeClassTaintAnalyzer::taint(

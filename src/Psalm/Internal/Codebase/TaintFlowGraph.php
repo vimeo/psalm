@@ -20,6 +20,7 @@ use Psalm\Issue\TaintedCustom;
 use Psalm\Issue\TaintedEval;
 use Psalm\Issue\TaintedExtract;
 use Psalm\Issue\TaintedFile;
+use Psalm\Issue\TaintedHardcodedSecret;
 use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
@@ -267,6 +268,13 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, array<string, true>>
      */
     private array $generator_sends = [];
+
+    /**
+     * The same for what is only strings written in the code (see addLiteralGeneratorSend())
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $literal_generator_sends = [];
 
     /**
      * The ids of the nodes holding a stream that writes to the response (see OutputStreamTaintAnalyzer). Only used
@@ -920,6 +928,20 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($generator_nodes as $generator_node) {
             $this->generator_sends[$sent_node->id][$generator_node->id] = true;
+        }
+    }
+
+    /**
+     * Records that a string written in the code is sent to the generator with the parent nodes $generator_nodes: only
+     * HardcodedSecretSearch follows it, and the graph isn't linked through it for the other taints.
+     *
+     * @param array<string, DataFlowNode> $generator_nodes
+     * @psalm-external-mutation-free
+     */
+    public function addLiteralGeneratorSend(DataFlowNode $sent_node, array $generator_nodes): void
+    {
+        foreach ($generator_nodes as $generator_node) {
+            $this->literal_generator_sends[$sent_node->id][$generator_node->id] = true;
         }
     }
 
@@ -2261,6 +2283,10 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->generator_sends[$key] = ($this->generator_sends[$key] ?? []) + $map;
         }
 
+        foreach ($other->literal_generator_sends as $key => $map) {
+            $this->literal_generator_sends[$key] = ($this->literal_generator_sends[$key] ?? []) + $map;
+        }
+
         foreach ($other->speculative_calls as $key => $map) {
             $this->speculative_calls[$key] = ($this->speculative_calls[$key] ?? []) + $map;
         }
@@ -2424,6 +2450,11 @@ final class TaintFlowGraph extends DataFlowGraph
             unset($reverse);
         }
 
+        // the sinks of keys are taken out of the graph, which has no source for them (see HardcodedSecretSearch), and
+        // before connectTimingComparisons() removes paths only secrets take
+        Perf\Collector::step('taint.hardcoded_secrets');
+        $this->reportHardcodedSecrets($this->takeKeySinks(), $codebase);
+
         $this->connectTimingComparisons($codebase->getInputTaints());
 
         Perf\Collector::step('taint.prepare.object_arguments');
@@ -2516,6 +2547,96 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->reportTimingComparisons();
 
         $progress->taskDone(0);
+    }
+
+    /**
+     * The sinks of keys (TaintKind::HARDCODED_SECRET), which only HardcodedSecretSearch uses: the flows of the other
+     * taints are resolved as without them
+     *
+     * @return array<string, DataFlowNode>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function takeKeySinks(): array
+    {
+        $key_sinks = [];
+
+        foreach ($this->sinks as $id => $row) {
+            $taints = $this->table->getTaints($row);
+
+            if (($taints & TaintKind::HARDCODED_SECRET) === 0) {
+                continue;
+            }
+
+            $sink = $this->table->decode($id, $row);
+            // every taint but some doesn't include it
+            if ($taints > 0) {
+                $key_sinks[$id] = $sink->setTaints(TaintKind::HARDCODED_SECRET);
+            }
+
+            $taints &= ~TaintKind::HARDCODED_SECRET;
+            if ($taints === 0) {
+                unset($this->sinks[$id]);
+            } else {
+                $this->sinks[$id] = $this->table->encode($sink->setTaints($taints));
+            }
+        }
+
+        foreach (HardcodedSecretSearch::OPTION_SINKS as $param_id => $_) {
+            foreach ($this->specializations[$param_id] ?? [] as $id) {
+                $key_sinks[$id] = $this->table->decode($id, $this->nodes[$id])
+                    ->setTaints(TaintKind::HARDCODED_SECRET);
+            }
+        }
+
+        ksort($key_sinks);
+
+        return $key_sinks;
+    }
+
+    /**
+     * Reports the strings written in the code the sinks of keys $sinks may be given
+     *
+     * @param array<string, DataFlowNode> $sinks
+     */
+    private function reportHardcodedSecrets(array $sinks, Codebase $codebase): void
+    {
+        if ($sinks === []) {
+            return;
+        }
+
+        // the graphs of the forked workers are merged in any order
+        ksort($this->literal_generator_sends);
+
+        $search = new HardcodedSecretSearch(
+            $codebase,
+            $this->table,
+            $this->forward_edges,
+            $this->nodes,
+            $this->sources,
+            $this->specializations,
+            $this->shared_state,
+            $this->literal_generator_sends,
+        );
+
+        foreach ($sinks as $sink_id => $sink) {
+            $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
+
+            foreach ($search->find($sink_id, $option === null ? [] : ["'" . $option . "'"]) as $found) {
+                [$label, $location, $trail] = $found;
+                $node = DataFlowNode::getForTaint($label, $location, TaintKind::HARDCODED_SECRET);
+
+                foreach ($trail as $id) {
+                    $row = $this->nodes[$id] ?? null;
+
+                    if ($row !== null && $id !== $sink_id) {
+                        $node = $this->table->decode($id, $row)
+                            ->withFlow(TaintKind::HARDCODED_SECRET, $node, [], null);
+                    }
+                }
+
+                $this->reportTaintedFlow($node, $sink, TaintKind::HARDCODED_SECRET, Config::getInstance(), $codebase);
+            }
+        }
     }
 
     /**
@@ -3774,6 +3895,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
                     'Detected a secret compared in a time that depends on how much of it the other value matches:'
                         . ' use hash_equals()',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::HARDCODED_SECRET => new TaintedHardcodedSecret(
+                    'Detected a key, passphrase, IV, nonce or salt written in the code: anyone who has the code has it',
                     $issue_location,
                     $issue_trace,
                     $path,
