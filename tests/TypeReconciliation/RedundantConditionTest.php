@@ -346,6 +346,31 @@ final class RedundantConditionTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'emptyOnAKeyAnUnsealedShapeDoesNotList' => [
+                'code' => '<?php
+                    /** @param stdClass[] $a */
+                    function inElseIf(array $a): void {
+                        if (empty($a["a"])) {
+                            echo "no a";
+                        } elseif (empty($a["b"])) {
+                            echo "no b";
+                        }
+                    }
+
+                    /** @param stdClass[] $a */
+                    function either(array $a): void {
+                        if (empty($a["a"]) || empty($a["b"])) {
+                            echo "missing";
+                        }
+                    }
+
+                    /** @param array{a: stdClass, ...<string, stdClass>} $a */
+                    function unsealed(array $a): void {
+                        if (empty($a["b"])) {
+                            echo "no b";
+                        }
+                    }',
+            ],
             'truthinessOfAScalarWithAFalsyOrTruthyDefaultIsNotRedundant' => [
                 'code' => '<?php
                     function f(int|string|float|bool $s): string {
@@ -688,6 +713,16 @@ final class RedundantConditionTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RedundantConditionGivenDocblockType'],
             ],
+            'isScalarOnNullCoalesceWithStringableIsNotRedundant' => [
+                'code' => '<?php
+                    function f(?string $x, Stringable|int $d): void {
+                        if (is_scalar($x ?? $d)) {
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'negatedTypeCheckOnAUnionWithATemplateKeepsTheTemplate' => [
                 'code' => '<?php
                     /**
@@ -838,7 +873,7 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'assertions' => [
-                    '$b' => 'null|stdClass',
+                    '$b' => 'stdClass',
                 ],
                 'ignored_issues' => ['RedundantCondition'],
             ],
@@ -1533,6 +1568,47 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
             ],
+            'countOfAnArrayThatIsAlsoACountableObjectIsNotRedundant' => [
+                'code' => '<?php
+                    /** @param ArrayObject<int, string>|array<never, never> $errors */
+                    function negated(ArrayObject|array $errors): string
+                    {
+                        return !count($errors) ? "none" : "some";
+                    }
+
+                    /** @param ArrayObject<int, string>|array<never, never> $errors */
+                    function compared(ArrayObject|array $errors): string
+                    {
+                        return count($errors) === 0 ? "none" : "some";
+                    }
+
+                    /** @param ArrayObject<int, string>|non-empty-array<int, string> $errors */
+                    function nonEmptyArray(ArrayObject|array $errors): string
+                    {
+                        return count($errors) > 0 ? "some" : "none";
+                    }
+
+                    /** @param ArrayObject<int, string>|list{string, string} $errors */
+                    function atLeast(ArrayObject|array $errors): string
+                    {
+                        return count($errors) >= 2 ? "some" : "none";
+                    }
+
+                    /** @param ArrayObject<int, string>|list{string} $errors */
+                    function fewerThan(ArrayObject|array $errors): string
+                    {
+                        return count($errors) < 3 ? "few" : "many";
+                    }
+
+                    /** @param Countable|array<never, never> $errors */
+                    function countable(Countable|array $errors): string
+                    {
+                        return count($errors) === 0 ? "none" : "some";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'updateArrayAfterUnset' => [
                 'code' => '<?php
                     /**
@@ -1687,6 +1763,8 @@ final class RedundantConditionTest extends TestCase
                         }
                         if (!is_string($value)) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedOperand'],
             ],
             'checkClosedResource' => [
                 'code' => '<?php
@@ -1853,6 +1931,82 @@ final class RedundantConditionTest extends TestCase
                         assert(!!$p);
                     }',
             ],
+            'isSubclassOfIsFalseForTheClassItself' => [
+                'code' => '<?php
+                    class A {}
+                    class B extends A {}
+                    final class C extends B {}
+
+                    function negated(A $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function positive(A $x): void {
+                        if (is_subclass_of($x, A::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        } else {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    final class D {}
+
+                    /** @param D|C $x */
+                    function onlyTheSubclassesGo(object $x): void {
+                        if (!is_subclass_of($x, B::class)) {
+                            /** @psalm-check-type-exact $x = D */;
+                        }
+                    }
+
+                    class_alias(A::class, "AliasOfA");
+
+                    function aliasOfTheClass(A $x): void {
+                        if (!is_subclass_of($x, AliasOfA::class)) {
+                            /** @psalm-check-type-exact $x = A */;
+                        }
+                    }
+
+                    function dateTime(DateTimeInterface $d): void {
+                        if (!is_subclass_of($d, DateTime::class)) {
+                            /** @psalm-check-type-exact $d = DateTimeInterface */;
+                        }
+                    }
+
+                    abstract class Shape {}
+
+                    /** @param class-string<Shape> $s */
+                    function nameOfAnAbstractClass(string $s): void {
+                        if (!is_subclass_of($s, Shape::class)) {
+                            /** @psalm-check-type-exact $s = class-string<Shape> */;
+                        }
+                    }
+
+                    /** @template T of A */
+                    final class Box {
+                        /** @param T $x */
+                        public function f(A $x): void {
+                            if (!is_subclass_of($x, A::class)) {
+                                /** @psalm-check-type-exact $x = T */;
+                            }
+                        }
+                    }',
+            ],
+            'isSubclassOfIsFalseForAnEnumCaseOfTheEnum' => [
+                'code' => '<?php
+                    enum E {
+                        case One;
+                    }
+
+                    $x = E::One;
+                    if (!is_subclass_of($x, E::class)) {
+                        /** @psalm-check-type-exact $x = E::One */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'instanceofOfAMoreSpecificTypeIsNotRedundant' => [
                 'code' => '<?php
                     interface I {}
@@ -1996,6 +2150,34 @@ final class RedundantConditionTest extends TestCase
                             return;
                         }
                     }',
+            ],
+            'isAOfATemplateClassStringKeepsTheElseBranch' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param class-string<T> $a
+                     * @param class-string<T> $class
+                     */
+                    function f(string $a, string $class): void {
+                        if (is_a($a, $class, true)) {
+                            return;
+                        }
+                        /** @psalm-check-type-exact $a = class-string<T> */;
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param class-string<T>|int $a
+                     * @param class-string<T> $class
+                     */
+                    function withAnotherType(string|int $a, string $class): void {
+                        if (!is_a($a, $class, true)) {
+                            /** @psalm-check-type-exact $a = class-string<T>|int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'assignedArrayOffsetNarrowedByLongChain' => [
                 'code' => '<?php
@@ -2151,7 +2333,7 @@ final class RedundantConditionTest extends TestCase
             'issetOfAnArrayOffsetOfAVariableAssignedInTheCondition' => [
                 'code' => '<?php
                     function f(string $s): string {
-                        if (preg_match("/^(a)(b)$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) !== 1 || !isset($m[1]) || $m[1] === "") {
                             return "";
                         }
 
@@ -2159,7 +2341,7 @@ final class RedundantConditionTest extends TestCase
                     }
 
                     function g(string $s): string {
-                        if (preg_match("/^(a)(b)$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
+                        if (preg_match("/^(a*)?(b*)?$/", $s, $m) && isset($m[1]) && isset($m[2]) && $m[2] !== "") {
                             return $m[1];
                         }
 
@@ -2654,6 +2836,97 @@ final class RedundantConditionTest extends TestCase
                             echo "if";
                         }
                     }',
+            ],
+            'propertyThatAMethodWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+
+                        public function resetNamed(): void {
+                            resetCounter(c: $this);
+                        }
+
+                        public function resetIndirect(): void {
+                            $this->reset();
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function viaMethod(Counter $c): bool {
+                        $c->reset();
+                        return true;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->reset();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetNamed();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n) {
+                            $c->resetIndirect();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+
+                        if ($c->n && viaMethod($c) && $c->n) {
+                            echo "if";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'propertyThatAMethodCalledInAClosureWritesByPassingThisToAFunction' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+
+                        public function reset(): void {
+                            resetCounter($this);
+                        }
+                    }
+
+                    function resetCounter(Counter $c): void {
+                        $c->n = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        $f = function () use ($c): void {
+                            $c->reset();
+                        };
+
+                        if ($c->n) {
+                            $f();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'propertyOfAnArgumentThatAStaticMethodCalledOnTheClassOfAParameterWrites' => [
                 'code' => '<?php
@@ -3413,6 +3686,38 @@ final class RedundantConditionTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'countOfANonEmptyArrayIsStillRedundantWithoutAnObject' => [
+                'code' => '<?php
+                    /** @param non-empty-array<int, string> $errors */
+                    function f(array $errors): string
+                    {
+                        return count($errors) > 0 ? "some" : "none";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'countBelowTheSizeOfAShapeIsStillRedundantWithoutAnObject' => [
+                'code' => '<?php
+                    /** @param list{string} $errors */
+                    function f(array $errors): string
+                    {
+                        return count($errors) < 3 ? "few" : "many";
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:32',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'emptyOnAKeyAnUnsealedShapeLists' => [
+                'code' => '<?php
+                    /** @param array{a: stdClass, ...<string, stdClass>} $a */
+                    function unsealed(array $a): void {
+                        if (empty($a["a"])) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+            ],
             'comparisonOfAClassConstantDocblockTypeAfterANullCheckIsADocblockContradiction' => [
                 'code' => '<?php
                     final class C {
@@ -4110,6 +4415,50 @@ final class RedundantConditionTest extends TestCase
                         $b = $a && rand(0, 1);
                     }',
                 'error_message' => 'RedundantCondition',
+            ],
+            'negatedIsSubclassOfASubclassIsImpossible' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+                    function f(B $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:30 - Type B for $x'
+                    . ' is always subclass-string-A, so its negation can never be true',
+            ],
+            'isSubclassOfASubclassIsRedundant' => [
+                'code' => '<?php
+                    class A {}
+                    final class B extends A {}
+                    function f(B $x): void {
+                        if (is_subclass_of($x, A::class)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:29 - Type B for $x'
+                    . ' is always subclass-string-A',
+            ],
+            'negatedIsSubclassOfAnAbstractClassIsImpossible' => [
+                'code' => '<?php
+                    abstract class A {}
+                    function f(A $x): void {
+                        if (!is_subclass_of($x, A::class)) {
+                            echo "never";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:30',
+            ],
+            'isSubclassOfAnInterfaceByAnObjectOfItIsRedundant' => [
+                'code' => '<?php
+                    interface I {}
+                    function f(I $x): void {
+                        if (is_subclass_of($x, I::class)) {
+                            echo "always";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
             ],
             'negatedInstanceof' => [
                 'code' => '<?php
@@ -4842,6 +5191,32 @@ final class RedundantConditionTest extends TestCase
                         }
                     }',
                 'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:29 - $c->n has already been asserted',
+            ],
+            'propertyThatAMethodPassingThisToAFunctionDoesNotWrite' => [
+                'code' => '<?php
+                    final class Counter {
+                        public int $n = 1;
+                        public int $m = 1;
+
+                        public function resetM(): void {
+                            resetM($this);
+                        }
+                    }
+
+                    function resetM(Counter $c): void {
+                        $c->m = 0;
+                    }
+
+                    function f(Counter $c): void {
+                        if ($c->n) {
+                            $c->resetM();
+
+                            if ($c->n) {
+                                echo "if";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:33 - $c->n has already been asserted',
             ],
             'propertyOfAnotherArgumentThatAFunctionWrites' => [
                 'code' => '<?php

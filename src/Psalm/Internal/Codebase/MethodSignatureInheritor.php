@@ -19,6 +19,7 @@ use Psalm\Type\Union;
 
 use function array_any;
 use function array_intersect_key;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -122,6 +123,16 @@ final class MethodSignatureInheritor
                 }
             }
         }
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function isGeneratedParamTemplate(Union $type): bool
+    {
+        $atomic = $type->isSingleAtomic() ? $type->getSingleAtomic() : null;
+
+        return $atomic instanceof TTemplateParam && str_starts_with($atomic->param_name, 'TGeneratedFromParam');
     }
 
     /**
@@ -277,6 +288,64 @@ final class MethodSignatureInheritor
             $params[$i]->out_type = $out_type;
         }
 
+        // a `@param-out` of a parameter whose type no overridden method documents
+        foreach ($params as $i => $param) {
+            if (!$param->by_ref || $param->has_docblock_type || $param->out_type !== null) {
+                continue;
+            }
+
+            $out_types = [];
+
+            foreach ($class_storage->overridden_method_ids[$method_name] ?? [] as $id) {
+                $overridden_out_type = $methods->hasStorage($id)
+                    ? $methods->getStorage($id)->params[$i]->out_type ?? null
+                    : null;
+
+                if ($overridden_out_type !== null) {
+                    $out_types[$id->fq_class_name] = [$id, $overridden_out_type];
+                }
+            }
+
+            foreach ($out_types as $fq_class_name => $_) {
+                foreach ($out_types as $other_fq_class_name => $_) {
+                    if ($other_fq_class_name !== $fq_class_name
+                        && $this->isAncestorOf($fq_class_name, $other_fq_class_name)
+                    ) {
+                        unset($out_types[$fq_class_name]);
+                        break;
+                    }
+                }
+            }
+
+            $inherited_out_type = null;
+            $inherited_method_id = null;
+
+            foreach ($out_types as [$id, $out_type]) {
+                $out_type = Methods::localizeType(
+                    $this->codebase,
+                    $out_type,
+                    $class_storage->name,
+                    $this->codebase->classlike_storage_provider->get($id->fq_class_name)->name,
+                );
+
+                // unrelated ancestors that disagree give no type
+                if ($inherited_out_type !== null && $inherited_out_type->getId() !== $out_type->getId()) {
+                    continue 2;
+                }
+
+                $inherited_out_type = $out_type;
+                $inherited_method_id = $id;
+            }
+
+            if ($inherited_out_type !== null && $inherited_method_id !== null) {
+                $replacer = $replacers[(string) $inherited_method_id]
+                    ??= $this->getReplacer($class_storage, $storage, $own_signature, $inherited_method_id);
+
+                $params[$i] = clone $param;
+                $params[$i]->out_type = $replacer->replace($inherited_out_type);
+            }
+        }
+
         // the return types it inherits have the templates it declares with the same names
         $inherited_return_types = [];
 
@@ -360,7 +429,11 @@ final class MethodSignatureInheritor
             foreach ($candidate_ids as $method_id) {
                 $overridden_param = $this->codebase->methods->getStorage($method_id)->params[$i] ?? null;
 
-                if ($overridden_param !== null && $overridden_param->type && $overridden_param->has_docblock_type) {
+                // the template a conditional return type makes of the parameter documents it as well
+                if ($overridden_param !== null
+                    && $overridden_param->type
+                    && ($overridden_param->has_docblock_type || self::isGeneratedParamTemplate($overridden_param->type))
+                ) {
                     $documenting_params[$method_id->fq_class_name] = [$method_id, $overridden_param];
                 }
             }

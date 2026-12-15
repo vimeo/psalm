@@ -331,7 +331,7 @@ final class NativeClassTaintAnalyzer
                 $path_type = self::addLiteralKey($path_type, $arg_types, $key_offset);
             }
 
-            foreach (($arg_types[$offset] ?? null)?->parent_nodes ?? [] as $parent_node) {
+            foreach (($arg_types[$offset] ?? null)->parent_nodes ?? [] as $parent_node) {
                 $graph->addPath($parent_node, $object_node, $path_type, 0, 0, 0, $restored_taints);
                 $has_input = true;
             }
