@@ -50,6 +50,12 @@ final class PatternGroups
 
     private const GROUP_START = '~\G\((?:\?P?<\w+>|\?\'\w+\'|\?<?[!=]|\?>|\?[imsU-]*:|(?![?*]))~';
 
+    /**
+     * `U` swaps greedy and lazy quantifiers. A reference to a group that took no part in the match fails, so a match
+     * can need a group to be skipped: `(a*)?(?!\1)b`.
+     */
+    private const UNGREEDY_OR_REFERENCE = '~\\\\[1-9gk]|\(\?[imsU-]*U~';
+
     private int $offset = 0;
 
     /**
@@ -66,6 +72,7 @@ final class PatternGroups
         private readonly string $body,
         private readonly bool $extended,
         private readonly bool $unicode,
+        private readonly bool $tries_optional_first,
     ) {
     }
 
@@ -102,6 +109,7 @@ final class PatternGroups
             substr($pattern, 1, $end - 1),
             str_contains($modifiers, 'x'),
             str_contains($modifiers, 'u'),
+            !str_contains($modifiers, 'U') && preg_match(self::UNGREEDY_OR_REFERENCE, $pattern) !== 1,
         );
         $parsed = $parser->parseAlternatives();
 
@@ -164,8 +172,9 @@ final class PatternGroups
     /**
      * Alternatives separated by `|`, up to the end of the body or the `)` of a group
      *
-     * @return ?array{bool, int} whether none of them matches the empty string, and the last group such that it, or a
-     *                           later one, takes part in every match (0 if none does); null if the analysis can't tell
+     * @return ?array{bool, int, bool} whether none of them matches the empty string, the last group such that it, or a
+     *                                 later one, takes part in every match (0 if none does), and whether the empty
+     *                                 string is tried at every position; null if the analysis can't tell
      */
     private function parseAlternatives(): ?array
     {
@@ -179,7 +188,11 @@ final class PatternGroups
                 return null;
             }
 
-            $parsed = [$parsed[0] && $alternative[0], min($parsed[1], $alternative[1])];
+            $parsed = [
+                $parsed[0] && $alternative[0],
+                min($parsed[1], $alternative[1]),
+                $parsed[2] || $alternative[2],
+            ];
             $this->makeUncertain($first_group);
         }
 
@@ -187,12 +200,13 @@ final class PatternGroups
     }
 
     /**
-     * @return ?array{bool, int} see parseAlternatives()
+     * @return ?array{bool, int, bool} see parseAlternatives()
      */
     private function parseSequence(): ?array
     {
         $not_empty = false;
         $last_present_group = 0;
+        $tries_empty = true;
 
         while ($this->skipIgnored() && $this->body[$this->offset] !== '|' && $this->body[$this->offset] !== ')') {
             $first_group = count($this->groups);
@@ -203,23 +217,39 @@ final class PatternGroups
             }
 
             while ($this->skipIgnored()
-                && ($quantifier = $this->read('~\G(?:[*?+]|\{[0-9]+(?:,[0-9]*)?\})[+?]?~')) !== null
+                && ($quantifier = $this->read('~\G(?:[*?+]|\{[0-9]+(?:,[0-9]*)?\})~')) !== null
             ) {
-                if (preg_match('~^(?:[*?]|\{0+[,}])~', $quantifier) === 1) {
-                    $atom = [false, 0];
+                // whitespace and comments can come before the suffix too
+                $this->skipIgnored();
+                $quantifier .= $this->read('~\G[+?]~') ?? '';
+                $is_optional = preg_match('~^(?:[*?]|\{0+[,}])~', $quantifier) === 1;
+
+                // a greedy quantifier only skips what fails to match, and `(a*)?` never does
+                if ($is_optional
+                    && !($atom[2]
+                        && $this->tries_optional_first
+                        && preg_match('~^(?:[*?]|\{0+,(?:0*[1-9][0-9]*)?\})\+?$~', $quantifier) === 1)
+                ) {
+                    $atom = [false, 0, true];
                     $this->makeUncertain($first_group);
+                }
+
+                // a possessive quantifier doesn't give back what it matched: `(a?+)?ab` skips the group
+                if (preg_match('~.\+$~', $quantifier) === 1) {
+                    $atom[2] = false;
                 }
             }
 
             $not_empty = $not_empty || $atom[0];
             $last_present_group = max($last_present_group, $atom[1]);
+            $tries_empty = $tries_empty && $atom[2];
         }
 
-        return [$not_empty, $last_present_group];
+        return [$not_empty, $last_present_group, $tries_empty];
     }
 
     /**
-     * @return ?array{bool, int} see parseAlternatives()
+     * @return ?array{bool, int, bool} see parseAlternatives()
      */
     private function parseAtom(): ?array
     {
@@ -230,15 +260,15 @@ final class PatternGroups
         }
 
         if ($char === '[') {
-            return $this->read(self::CHARACTER_CLASS) !== null ? [true, 0] : null;
+            return $this->read(self::CHARACTER_CLASS) !== null ? [true, 0, false] : null;
         }
 
         if ($char === '\\') {
             if ($this->read(self::CHARACTER_ESCAPE) !== null) {
-                return [true, 0];
+                return [true, 0, false];
             }
 
-            return $this->read(self::EMPTY_ESCAPE) !== null ? [false, 0] : null;
+            return $this->read(self::EMPTY_ESCAPE) !== null ? [false, 0, false] : null;
         }
 
         // `{,3}` and `{ 1, 3 }` are quantifiers or literals, depending on the version of PCRE
@@ -247,21 +277,21 @@ final class PatternGroups
         }
 
         if ($this->read('~\G[\^$]~') !== null) {
-            return [false, 0];
+            return [false, 0, false];
         }
 
         // a quantifier applies to all the bytes of a UTF-8 character
-        return $this->read($this->unicode ? '~\G.~su' : '~\G.~s') !== null ? [true, 0] : null;
+        return $this->read($this->unicode ? '~\G.~su' : '~\G.~s') !== null ? [true, 0, false] : null;
     }
 
     /**
-     * @return ?array{bool, int} see parseAlternatives()
+     * @return ?array{bool, int, bool} see parseAlternatives()
      */
     private function parseGroup(): ?array
     {
         // inline options
         if ($this->read('~\G\(\?[imsU-]+\)~') !== null) {
-            return [false, 0];
+            return [false, 0, true];
         }
 
         $start = $this->read(self::GROUP_START);
@@ -283,23 +313,28 @@ final class PatternGroups
             return null;
         }
 
-        [$not_empty, $last_present_group] = $parsed;
+        [$not_empty, $last_present_group, $tries_empty] = $parsed;
 
         if ($is_capturing) {
             $this->groups[$group] = [true, $not_empty];
 
-            return [$not_empty, max($group, $last_present_group)];
+            return [$not_empty, max($group, $last_present_group), $tries_empty];
         }
 
         // what a negative assertion looks for isn't there
         if ($start === '(?!' || $start === '(?<!') {
             $this->makeUncertain($group);
 
-            return [false, 0];
+            return [false, 0, false];
         }
 
         // an assertion matches a position
-        return [$not_empty && $start !== '(?=' && $start !== '(?<=', $last_present_group];
+        if ($start === '(?=' || $start === '(?<=') {
+            return [false, $last_present_group, false];
+        }
+
+        // an atomic group doesn't give back what it matched
+        return [$not_empty, $last_present_group, $tries_empty && $start !== '(?>'];
     }
 
     /**
