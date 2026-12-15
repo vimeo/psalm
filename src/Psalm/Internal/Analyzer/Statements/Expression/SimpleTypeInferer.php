@@ -323,6 +323,11 @@ final class SimpleTypeInferer
                 return Type::getString($aliases->namespace);
             }
 
+            // a relative qualified name is resolved against the current namespace, the global constants don't apply
+            if (!$stmt->name->isUnqualified() && !$stmt->name->isFullyQualified()) {
+                return null;
+            }
+
             // `use const A\SOME;` makes `SOME` the constant of A, not the global one of that name
             if ($stmt->name->isUnqualified() && isset($aliases->constants[$name])) {
                 return null;
