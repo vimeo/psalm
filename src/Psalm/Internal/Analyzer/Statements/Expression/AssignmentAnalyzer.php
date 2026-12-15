@@ -21,6 +21,7 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -1471,6 +1472,49 @@ final class AssignmentAnalyzer
         }
 
         $context->vars_in_scope[$var_id] = $var_comment_type->setParentNodes($existing_var_type->parent_nodes ?? []);
+
+        if ($var_id === '$this') {
+            self::scopeToDocblockThis($statements_analyzer, $var_comment_type, $context);
+        }
+    }
+
+    private static function isInsideClassLike(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer->getSource();
+
+        while (!$source instanceof FileAnalyzer) {
+            if ($source instanceof ClassLikeAnalyzer) {
+                return true;
+            }
+
+            $source = $source->getSource();
+        }
+
+        return false;
+    }
+
+    /**
+     * A @var of $this makes the code that of its class; outside a class, it scopes the code to the class as
+     * `@psalm-scope-this` does: the code runs bound to an object of it, which may access its protected and private
+     * members
+     */
+    public static function scopeToDocblockThis(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+        Context $context,
+    ): void {
+        $this_type = $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        if ($this_type instanceof TNamedObject
+            && $statements_analyzer->getCodebase()->classExists($this_type->value, null, $context)
+        ) {
+            $statements_analyzer->setFQCLN($this_type->value);
+
+            // inside a class, the code stays in the scope of that class
+            if (!self::isInsideClassLike($statements_analyzer)) {
+                $context->self = $this_type->value;
+            }
+        }
     }
 
     /**
