@@ -169,6 +169,11 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                     if ($key_column_name !== null) {
                         if (isset($row_shape->properties[$key_column_name])) {
                             $result_key_type = $row_shape->properties[$key_column_name];
+                            // a row without the index column is appended under the next int key
+                            if ($result_key_type->possibly_undefined) {
+                                $ok = false;
+                                break;
+                            }
                             if ($result_key_type->isSingleIntLiteral()) {
                                 $key = $result_key_type->getSingleIntLiteral()->value;
                                 if ($is_list && $last_custom_key != $key-1) {
@@ -307,6 +312,11 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 }
 
                 $result_key_type = self::castToArrayKey($codebase, $key_column_type);
+
+                // a row without the index column is appended under the next int key
+                if ($key_column_type->possibly_undefined) {
+                    $result_key_type = Type::combineUnionTypes($result_key_type, Type::getInt());
+                }
             }
         }
 

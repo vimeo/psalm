@@ -16,6 +16,7 @@ use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\IntMask;
 use Psalm\Internal\Type\StringRefinement;
+use Psalm\Internal\Type\TemplateKeyOrValueOf;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
@@ -683,8 +684,7 @@ abstract class Type
      * Combines an array with the array a write into it makes, which holds the written value
      *
      * @internal
-     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too,
-     *                               and not only an empty array
+     * @param  bool   $overwrite_array_values whether the written value overwrites the values of the other keys too
      * @psalm-external-mutation-free
      */
     public static function combineArrayWithWrite(
@@ -746,7 +746,9 @@ abstract class Type
         }
 
         if ($type_1->isVanillaMixed() && $type_2->isVanillaMixed()) {
-            $combined_type = self::getMixed();
+            $combined_type = $type_1->had_template && $type_2->had_template
+                ? self::getMixed()->setProperties(['had_template' => true])
+                : self::getMixed();
         } else {
             $both_failed_reconciliation = false;
 
@@ -819,6 +821,10 @@ abstract class Type
 
             if ($type_1->possibly_filled_by_include || $type_2->possibly_filled_by_include) {
                 $combined_type->possibly_filled_by_include = true;
+            }
+
+            if ($type_1->possibly_missing_offset || $type_2->possibly_missing_offset) {
+                $combined_type->possibly_missing_offset = true;
             }
 
             if ($type_1->had_template && $type_2->had_template) {
@@ -1276,23 +1282,7 @@ abstract class Type
             return $template_of;
         }
 
-        $narrowed_template = new Union([$template->replaceAs(new Union([new TArray(
-            $template_of instanceof TTemplateKeyOf ? [$narrowed_type, $value_type] : [$key_type, $narrowed_type],
-        )]))]);
-
-        return $template_of instanceof TTemplateKeyOf
-            ? new TTemplateKeyOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            )
-            : new TTemplateValueOf(
-                $template_of->param_name,
-                $template_of->defining_class,
-                $narrowed_template,
-                $template_of->from_docblock,
-            );
+        return TemplateKeyOrValueOf::narrow($template_of, $template, $narrowed_type, $key_type, $value_type);
     }
 
     /**

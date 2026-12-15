@@ -39,7 +39,9 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\TaintKind;
 
+use function array_fill_keys;
 use function array_key_exists;
+use function array_keys;
 use function in_array;
 use function is_string;
 use function strtolower;
@@ -98,11 +100,11 @@ final class CliOutput
      * Whether the code being analyzed only runs from the command line: that of a function-like with `@psalm-cli-only`
      * or requiring an instance of a class with `@psalm-cli-only-instances`, of a method of a class with the former, of
      * an instance method of a class with the latter, the top-level code of a file a plugin marked (or included from
-     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure in them
+     * such code), the code a PHP_SAPI or php_sapi_name() check guards, or a closure or an anonymous class in them
      */
     public static function isInCliOnlyCode(StatementsAnalyzer $statements_analyzer, Context $context): bool
     {
-        if (self::isNarrowedToCli($context)) {
+        if (self::isNarrowedToCli($context) || $context->in_cli_only_anonymous_class) {
             return true;
         }
 
@@ -171,7 +173,7 @@ final class CliOutput
 
         if (!$cli_only
             && $context->calling_method_id !== null
-            && $statements_analyzer->getCodebase()->code_use_graph->record_edges
+            && $statements_analyzer->getCodebase()->code_use_graph->recordsEdges()
         ) {
             $graph->addCliOutputSink($sink->id, $context->calling_method_id);
         }
@@ -209,6 +211,46 @@ final class CliOutput
      * @return array<lowercase-string, true> the method ids
      */
     public static function getCliOnlyMethods(Codebase $codebase): array
+    {
+        [$cli_only, $private] = self::getMethodNodes($codebase);
+
+        if ($cli_only === [] || $private === []) {
+            return [];
+        }
+
+        $methods = [];
+        $reached = $codebase->code_use_graph->getOnlyReachableThrough(
+            $cli_only,
+            static fn(string $node_id): bool => !array_key_exists($node_id, $private),
+            $codebase->classlikes->getPotentialDynamicMethodCalls($codebase->analyzer->getMixedMemberNames()),
+        );
+        foreach ($reached as $node_id => $_) {
+            if (isset($private[$node_id])) {
+                $methods[$private[$node_id]] = true;
+            }
+        }
+
+        return $methods;
+    }
+
+    /**
+     * The nodes of the private methods (and of their returns), the edges to which are all getCliOnlyMethods() reads of
+     * the code use graph: any other node it walks through is an entry point of its own
+     *
+     * @return array<string, true>
+     */
+    public static function getPrivateMethodNodes(Codebase $codebase): array
+    {
+        return array_fill_keys(array_keys(self::getMethodNodes($codebase)[1]), true);
+    }
+
+    /**
+     * The nodes of the methods known to only run from the command line, and those of the private methods (and of their
+     * returns, which don't stand for a method of their own)
+     *
+     * @return array{array<string, true>, array<string, lowercase-string|null>}
+     */
+    private static function getMethodNodes(Codebase $codebase): array
     {
         $cli_only = [];
         $private = [];
@@ -249,23 +291,7 @@ final class CliOutput
             }
         }
 
-        if ($cli_only === [] || $private === []) {
-            return [];
-        }
-
-        $methods = [];
-        $reached = $codebase->code_use_graph->getOnlyReachableThrough(
-            $cli_only,
-            static fn(string $node_id): bool => !array_key_exists($node_id, $private),
-            $codebase->classlikes->getPotentialDynamicMethodCalls($codebase->analyzer->getMixedMemberNames()),
-        );
-        foreach ($reached as $node_id => $_) {
-            if (isset($private[$node_id])) {
-                $methods[$private[$node_id]] = true;
-            }
-        }
-
-        return $methods;
+        return [$cli_only, $private];
     }
 
     /**
@@ -406,7 +432,7 @@ final class CliOutput
         }
 
         if ($printed && !self::isInCliOnlyCode($statements_analyzer, $context)) {
-            $printed = $statements_analyzer->getCodebase()->code_use_graph->record_edges
+            $printed = $statements_analyzer->getCodebase()->code_use_graph->recordsEdges()
                 ? $context->calling_method_id ?? false
                 : false;
         }
