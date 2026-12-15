@@ -4232,7 +4232,7 @@ final class FunctionCallTest extends TestCase
                     }
                     $literal = ucfirst("abc");',
                 'assertions' => [
-                    '$literal===' => 'non-empty-string',
+                    '$literal===' => '\'Abc\'',
                 ],
             ],
             'stringFunctionsOfAPossiblyEmptyStringStayStrings' => [
@@ -4249,8 +4249,29 @@ final class FunctionCallTest extends TestCase
                     }
                     $empty = ucfirst("");',
                 'assertions' => [
-                    '$empty===' => 'string',
+                    '$empty===' => '\'\'',
                 ],
+            ],
+            'stringFunctionsKeepANonFalsyString' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $lcfirst = lcfirst($s);
+                        $ucwords = ucwords($s);
+                        $strrev = strrev($s);
+                        $rot13 = str_rot13($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = non-falsy-string */;
+                        /** @psalm-check-type-exact $lcfirst = non-falsy-string */;
+                        /** @psalm-check-type-exact $ucwords = non-falsy-string */;
+                        /** @psalm-check-type-exact $strrev = non-falsy-string */;
+                        /** @psalm-check-type-exact $rot13 = non-falsy-string */;
+                        /** @psalm-check-type-exact $slashes = non-falsy-string */;
+                        /** @psalm-check-type-exact $br = non-falsy-string */;
+                    }',
+                'assertions' => [],
             ],
             'parseUrlArray' => [
                 'code' => '<?php
