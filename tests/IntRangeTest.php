@@ -275,6 +275,29 @@ final class IntRangeTest extends TestCase
                         return "";
                     }',
             ],
+            'comparisonWithPhpIntMaxAndMinConstantsKeepsTheNonIntTypes' => [
+                'code' => '<?php
+                    /** @param int|string $value */
+                    function f($value): string {
+                        if ($value > PHP_INT_MAX || $value < PHP_INT_MIN) {
+                            return $value;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'comparisonWithANamespacedConstantNamedPhpIntMaxNarrows' => [
+                'code' => '<?php
+                    namespace Limits;
+
+                    const PHP_INT_MAX = 5;
+
+                    function f(int $i): void {
+                        if ($i <= PHP_INT_MAX) {
+                            /** @psalm-check-type-exact $i = int<min, 5> */;
+                        }
+                    }',
+            ],
             'randOfUnboundedIntsIsInt' => [
                 'code' => '<?php
                     function getInt(): int{return 0;}
@@ -562,6 +585,7 @@ final class IntRangeTest extends TestCase
                     $mixed = 1;
                     /** @var int<min, -3> $negativeRange */
                     $negativeRange = -5;
+                    /** @var int $anything */
                     $anything = rand();
 
                     $a = $positive % -5;
@@ -1728,6 +1752,50 @@ final class IntRangeTest extends TestCase
                         }
                     }',
             ],
+            'intRangeBoundComparisonWithACallNarrowsTheVariable' => [
+                'code' => '<?php
+                    /** @param list<string> $names */
+                    function f(array $names): array {
+                        $attrs = ["surname", "firstname", "middlename", "prefix", "suffix"];
+                        $pairs = [];
+
+                        for ($i = 0; $i < min(count($names), count($attrs)); $i++) {
+                            $pairs[$attrs[$i]] = $names[$i];
+                        }
+
+                        $k = rand(0, 10);
+                        if (rand(0, 5) > $k) {
+                            $smaller = $k;
+                        } else {
+                            $smaller = null;
+                        }
+
+                        return [$pairs, $smaller];
+                    }
+
+                    $k = rand(0, 10);
+                    $bounded = $k < min(rand(0, 3), 7) ? $k : null;',
+                'assertions' => [
+                    '$bounded===' => 'int<0, 2>|null',
+                ],
+            ],
+            'intRangeBoundComparisonIgnoresACallThatWritesTheVariable' => [
+                'code' => '<?php
+                    /** @return int<0, 5> */
+                    function change(int &$n): int {
+                        $n = 100;
+                        return 5;
+                    }
+
+                    $j = rand(0, 10);
+                    $bounded = $j < change($j) ? $j : null;
+                    $k = rand(0, 10);
+                    $assigned = $k < ($k = rand(0, 5)) ? $k : null;',
+                'assertions' => [
+                    '$bounded===' => 'int|null',
+                    '$assigned===' => 'int<0, 5>|null',
+                ],
+            ],
             'intRangeBoundComparisonIgnoresOperandsThatAreNotPlainVariables' => [
                 'code' => '<?php
                     /**
@@ -2442,7 +2510,7 @@ final class IntRangeTest extends TestCase
             ],
             'rangeOverflow' => [
                 'code' => '<?php
-                    $i = (int)ceil(1);
+                    $i = rand(0, 1) ? (int)ceil(1) : "a";
                     if ($i <= 9223372036854775807) {
                         $z = $i;
                     } else {
@@ -2450,7 +2518,7 @@ final class IntRangeTest extends TestCase
                     }
                 ',
                 'assertions' => [
-                    '$z' => 'int<min, 9223372036854775807>|null',
+                    '$z' => 'int|null|string',
                 ],
             ],
         ];
@@ -2502,6 +2570,38 @@ final class IntRangeTest extends TestCase
                         if ($a) {}
                     }',
                 'error_message' => 'RiskyTruthyFalsyComparison',
+            ],
+            'comparisonOfAnIntWithPhpIntMaxIsRedundant' => [
+                'code' => '<?php
+                    final class C {
+                        public int $i = 0;
+                    }
+
+                    function f(C $c): void {
+                        assert($c->i <= PHP_INT_MAX);
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:25 - Type int for $c->i is always <= 9223372036854775807',
+            ],
+            'comparisonOfAnIntWithPhpIntMinIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if (PHP_INT_MIN <= $i) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type int for $i is always >= -9223372036854775808',
+            ],
+            'comparisonOfAnIntWithTheValueOfPhpIntMaxIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i <= 9223372036854775807) {}
+                    }',
+                'error_message' => 'RedundantCondition - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type int for $i is always <= 9223372036854775807',
+            ],
+            'comparisonOfAnIntGreaterThanPhpIntMaxIsImpossible' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i > PHP_INT_MAX) {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:29 - Type int for $i is never > 9223372036854775807',
             ],
             'checkInsideAnOrOfRangesIsRedundant' => [
                 'code' => '<?php

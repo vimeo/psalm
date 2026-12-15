@@ -235,7 +235,7 @@ final class TGenericObject extends TNamedObject
      *
      * @psalm-pure
      */
-    private static function getTypeParamKey(Union $type_param): string
+    public static function getTypeParamKey(Union $type_param): string
     {
         $keys = [];
 

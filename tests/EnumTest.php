@@ -606,6 +606,21 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'reflectionEnumBackingTypeIsANamedType' => [
+                'code' => '<?php
+                    enum Suit: string {
+                        case Hearts = "H";
+                    }
+
+                    $type = (new ReflectionEnum(Suit::class))->getBackingType();
+                    $name = $type?->getName();',
+                'assertions' => [
+                    '$type===' => 'ReflectionNamedType|null',
+                    '$name===' => 'non-empty-string|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'literalExpressionAsCaseValue' => [
                 'code' => '<?php
                     enum Mask: int {

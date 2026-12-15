@@ -236,4 +236,35 @@ final class InheritedMethodTaints
             }
         }
     }
+
+    /**
+     * Creates nodes that don't belong to the body being analyzed, which may be one analyzed for a class inheriting it
+     *
+     * @template T
+     * @param callable(): T $create
+     * @return T
+     */
+    public static function outsideOfBodies(callable $create): mixed
+    {
+        $old_body_suffix = DataFlowNode::$body_suffix;
+        $old_method_suffixes = DataFlowNode::$method_suffixes;
+        DataFlowNode::$body_suffix = null;
+        DataFlowNode::$method_suffixes = [];
+
+        try {
+            return $create();
+        } finally {
+            DataFlowNode::$body_suffix = $old_body_suffix;
+            DataFlowNode::$method_suffixes = $old_method_suffixes;
+        }
+    }
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$bodies = [];
+        self::$graph_id = null;
+    }
 }

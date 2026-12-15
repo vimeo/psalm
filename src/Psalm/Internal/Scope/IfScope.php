@@ -194,6 +194,14 @@ final class IfScope
     public ?array $null_array_offsets_read = null;
 
     /**
+     * The references released in every branch so far, null before there is one. Those of a branch that breaks,
+     * continues or may be caught count too: the context after the if keeps what it binds for where it goes on
+     *
+     * @var array<string, array{string, string}>|null
+     */
+    public ?array $released_references = null;
+
+    /**
      * The contexts of the branches that reach the end of the if
      *
      * @var list<Context>
@@ -228,5 +236,16 @@ final class IfScope
         $this->null_array_offsets_read = $this->null_array_offsets_read === null
             ? $branch_context->null_array_offsets_read
             : array_intersect_key($this->null_array_offsets_read, $branch_context->null_array_offsets_read);
+        $this->keepReferencesReleasedIn($branch_context);
+    }
+
+    /**
+     * @psalm-external-mutation-free
+     */
+    public function keepReferencesReleasedIn(Context $branch_context): void
+    {
+        $this->released_references = $this->released_references === null
+            ? $branch_context->released_references
+            : array_intersect_key($this->released_references, $branch_context->released_references);
     }
 }
