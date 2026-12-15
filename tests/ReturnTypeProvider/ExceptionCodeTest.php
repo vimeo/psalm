@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace Psalm\Tests\ReturnTypeProvider;
 
 use Override;
+use Psalm\Context;
+use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_column;
 
 final class ExceptionCodeTest extends TestCase
 {
@@ -81,6 +85,53 @@ final class ExceptionCodeTest extends TestCase
                 }
             ',
         ];
+        yield 'IntersectionWithPDOException' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                /** @var Marker&\PDOException $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int|string'],
+        ];
+        yield 'compareCodeOfIntersectionWithPDOExceptionWithSqlState' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                function isDuplicate(Marker $e): bool
+                {
+                    return $e instanceof \PDOException && $e->getCode() === "23000";
+                }
+            ',
+        ];
+        yield 'IntersectionOfPDOExceptionWithAnInterface' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                /** @var \PDOException&Marker $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int|string'],
+        ];
+        yield 'IntersectionWithChildOfPDOException' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+                class StorageException extends \PDOException {}
+
+                /** @var Marker&StorageException $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int|string'],
+        ];
+        yield 'IntersectionWithoutPDOException' => [
+            'code' => '<?php
+                interface Marker extends \Throwable {}
+
+                /** @var Marker&\LogicException $e */
+                $code = $e->getCode();
+            ',
+            'assertions' => ['$code' => 'int'],
+        ];
         yield 'CustomThrowable' => [
             'code' => '<?php
                 interface CustomThrowable extends \Throwable {}
@@ -104,5 +155,35 @@ final class ExceptionCodeTest extends TestCase
             ',
             'assertions' => ['$code' => 'int|string'],
         ];
+    }
+
+    public function testGetCodeOfAnIntersectionWithAnUndefinedClassReportsIt(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface Marker extends \Throwable {}
+
+                function f(): void
+                {
+                    /** @var Marker&UnknownThing $e */
+                    $e = g();
+                    $e->getCode();
+                }
+
+                /** @return mixed */
+                function g() { return null; }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertContains(
+            'UndefinedDocblockClass',
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
     }
 }
