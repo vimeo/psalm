@@ -2793,11 +2793,17 @@ final class FunctionTemplateTest extends TestCase
                         return $value === false ? true : $value;
                     }
 
-                    function check(bool $value): void {
-                        $a = orBool($value);
+                    function mk(): bool {
+                        return (bool) rand(0, 1);
                     }
+
+                    $a = orBool(mk());
+                    $b = other(mk());
                     PHP,
-                'assertions' => [],
+                'assertions' => [
+                    '$a===' => 'bool|null',
+                    '$b===' => 'bool',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
