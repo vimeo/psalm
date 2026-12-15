@@ -168,6 +168,31 @@ final class ClassAliasOfAnAutoloadedNameTest extends TestCase
             }');
     }
 
+    public function testTheAliasWinsOverTheDeclarationThatNeverRunsInTheFileOfTheName(): void
+    {
+        $this->writeLib('NewName.php', '<?php
+            namespace Lib;
+            class NewName {
+                public function get(): string {
+                    return "new!";
+                }
+            }
+            class_alias(NewName::class, OldName::class);');
+        $this->writeLib('OldName.php', '<?php
+            namespace Lib;
+            class_exists(NewName::class);
+            if (false) {
+                class OldName {}
+            }');
+
+        $this->analyze('<?php
+            function get(Lib\OldName $o): Lib\NewName {
+                echo $o->get();
+                echo (new Lib\OldName())->get();
+                return $o;
+            }');
+    }
+
     /** A file of the library the autoloader finds for the class-like `Lib\<name>` */
     private function writeLib(string $file_name, string $contents): void
     {

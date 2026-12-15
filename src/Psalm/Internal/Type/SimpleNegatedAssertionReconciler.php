@@ -21,12 +21,12 @@ use Psalm\Storage\Assertion\DoesNotHaveExactCount;
 use Psalm\Storage\Assertion\DoesNotHaveMethod;
 use Psalm\Storage\Assertion\Empty_;
 use Psalm\Storage\Assertion\Falsy;
+use Psalm\Storage\Assertion\HasAtLeastCount;
 use Psalm\Storage\Assertion\IsGreaterThanOrEqualTo;
 use Psalm\Storage\Assertion\IsLessThanOrEqualTo;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotIsset;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
-use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\NotNonEmptyCountable;
 use Psalm\Type;
 use Psalm\Type\Atomic;
@@ -51,12 +51,14 @@ use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseNumericString;
+use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
@@ -70,6 +72,8 @@ use Psalm\Type\MutableUnion;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_all;
+use function array_any;
 use function array_push;
 use function assert;
 use function count;
@@ -199,27 +203,6 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion instanceof NotInArray) {
-            if (SimpleAssertionReconciler::getTypeInArray($codebase, $existing_var_type, $assertion->type) === null) {
-                if ($key && $code_location) {
-                    self::triggerIssueForImpossible(
-                        $existing_var_type,
-                        $existing_var_type->getId(),
-                        $key,
-                        $assertion,
-                        true,
-                        $negated,
-                        $code_location,
-                        $suppressed_issues,
-                    );
-                }
-
-                $failed_reconciliation = Reconciler::RECONCILIATION_EMPTY;
-            }
-
-            return $existing_var_type;
-        }
-
         if ($assertion instanceof Falsy || $assertion instanceof Empty_) {
             return self::reconcileFalsyOrEmpty(
                 $assertion,
@@ -262,6 +245,28 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         }
 
         if ($assertion instanceof DoesNotHaveExactCount) {
+            // a list has as many items as it has required ones or more: one more than that if it isn't that many
+            if (array_all(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TKeyedArray
+                    && $atomic->is_list
+                    && $atomic->getMinCount() === $assertion->count
+                    && (count($atomic->properties) > $assertion->count || $atomic->fallback_params !== null),
+            )) {
+                return SimpleAssertionReconciler::reconcile(
+                    new HasAtLeastCount($assertion->count + 1),
+                    $codebase,
+                    $existing_var_type,
+                    $key,
+                    $negated,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $inside_loop,
+                    $file_path,
+                );
+            }
+
             return $existing_var_type;
         }
 
@@ -683,6 +688,11 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
                 }
             }
 
+            // a Countable object next to the array may hold the items the array lacks
+            if (count($existing_var_atomic_types) > 1) {
+                $redundant = false;
+            }
+
             if (!$is_equality
                 && !$existing_var_type->hasMixed()
                 && ($redundant || $existing_var_type->isUnionEmpty())
@@ -965,7 +975,10 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
         if ($existing_var_type->hasType('string')) {
             $string_atomic_type = $existing_var_type->getAtomicTypes()['string'];
 
-            if ($string_atomic_type::class === TString::class) {
+            if ($string_atomic_type::class === TString::class
+                || $string_atomic_type::class === TLowercaseString::class
+                || $string_atomic_type::class === TNonspecificLiteralString::class
+            ) {
                 $existing_var_type->removeType('string');
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral(''));
                 $existing_var_type->addType(Type::getAtomicStringFromLiteral('0'));
@@ -1031,6 +1044,14 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         foreach ($existing_var_type->getAtomicTypes() as $type_key => $existing_var_atomic_type) {
             if ($existing_var_atomic_type instanceof TTemplateParam) {
+                // Narrowing the bound alone would discard objects made falsy by the intersection.
+                if (array_any(
+                    $existing_var_atomic_type->extra_types,
+                    static fn(Atomic $extra): bool => $extra->isObjectThatMayBeFalsy(),
+                )) {
+                    continue;
+                }
+
                 if (!$existing_var_atomic_type->as->isMixed()) {
                     $template_did_fail = 0;
 
