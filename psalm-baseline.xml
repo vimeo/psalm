@@ -1206,7 +1206,6 @@
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map]]></code>
-      <code><![CDATA[self::$call_map]]></code>
       <code><![CDATA[self::$call_map_callables]]></code>
       <code><![CDATA[self::$loaded_php_version]]></code>
       <code><![CDATA[self::$loaded_php_version]]></code>
@@ -1326,12 +1325,6 @@
       <code><![CDATA[$a->stmts]]></code>
       <code><![CDATA[$b->stmts]]></code>
     </RiskyTruthyFalsyComparison>
-  </file>
-  <file src="src/Psalm/Internal/Diff/FileStatementsDiffer.php">
-    <RedundantCondition>
-      <code><![CDATA[assert(!empty($name_parts))]]></code>
-      <code><![CDATA[assert(!empty($name_parts))]]></code>
-    </RedundantCondition>
   </file>
   <file src="src/Psalm/Internal/FileManipulation/ClassDocblockManipulator.php">
     <ImpureStaticProperty>
@@ -1495,9 +1488,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/ClassLikeNodeScanner.php">
-    <RedundantCondition>
-      <code><![CDATA[$fq_classlike_name !== ""]]></code>
-    </RedundantCondition>
     <RiskyTruthyFalsyComparison>
       <code><![CDATA[!$var_line_parts]]></code>
       <code><![CDATA[$adaptation->newModifier]]></code>
@@ -2917,10 +2907,6 @@
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$namespace]]></code>
-      <code><![CDATA[$namespace]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/TLiteralFloat.php">
     <ImmutableDependency>
