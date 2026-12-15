@@ -158,6 +158,8 @@ final class TemplateInferredTypeReplacer
 
                         $new_types[] = $template_type_part;
                     }
+                } else {
+                    $atomic_type = self::readBoundInPosition($atomic_type, $template_result, $codebase);
                 }
             } elseif ($atomic_type instanceof TTemplateParamClass) {
                 $class_template_types = self::replaceTemplateParamClass(
@@ -614,26 +616,6 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
-     * Whether the bound of a template of the method (`@template U of T`) names a template bound to a `*`: no value
-     * is known to be of it
-     *
-     * @psalm-pure
-     */
-    private static function isBoundedByAStarTemplate(Union $as, TemplateResult $template_result): bool
-    {
-        $collector = new TemplateTypeCollector(true);
-        $collector->traverseArray($as->getAtomicTypes());
-
-        return array_any(
-            $collector->getTemplateTypes(),
-            static fn(TTemplateParam $template): bool => $template_result->isStarInput(
-                $template->param_name,
-                $template->defining_class,
-            ),
-        );
-    }
-
-    /**
      * Whether no value is of a type as an input, as it is of a template bound to a `*` where it is only known to be
      * that: `Box<T>` for the `*` of a `Box<*>` too, as the argument may be any of its `Box`es. An array that requires
      * an element of such a type (`array{v: T}`, `list{T}`, `non-empty-list<T>`) is of no value either, not the empty
@@ -669,14 +651,11 @@ final class TemplateInferredTypeReplacer
             $atomic_type instanceof TTemplateKeyOf,
             $atomic_type instanceof TTemplateValueOf,
             $atomic_type instanceof TTemplateParam
-                => $template_result->isStarInput($atomic_type->param_name, $atomic_type->defining_class)
-                    ? self::isNeverTemplateAsInput(
-                        $atomic_type->param_name,
-                        $atomic_type->defining_class,
-                        $template_result,
-                    )
-                    : $atomic_type instanceof TTemplateParam
-                        && self::isBoundedByAStarTemplate($atomic_type->as, $template_result),
+                => self::isNeverTemplateAsInput(
+                    $atomic_type->param_name,
+                    $atomic_type->defining_class,
+                    $template_result,
+                ),
             $atomic_type instanceof TTemplateIndexedAccess
                 => self::isNeverTemplateAsInput(
                     $atomic_type->array_param_name,
@@ -737,6 +716,19 @@ final class TemplateInferredTypeReplacer
             $union->getAtomicTypes(),
             static fn(Atomic $atomic_type): bool => self::isNeverAsInput($atomic_type, $template_result, $codebase),
         );
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function readBoundInPosition(
+        TTemplateParam $template,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TTemplateParam {
+        return $template_result->star_marks_only && $template_result->star_input
+            ? $template->replaceAs(self::replace($template->as, $template_result, $codebase))
+            : $template;
     }
 
     /**

@@ -1736,6 +1736,8 @@ final class ArgumentsAnalyzer
             );
         };
 
+        $star_inputs = $template_result->star_bindings !== [] ? $template_result->getStarInputs() : null;
+
         /** @param array<string, array<string, Union>> $bounds */
         $replace = static function (
             Union $type,
@@ -1744,7 +1746,13 @@ final class ArgumentsAnalyzer
             $uninferred,
             $template_result,
             $replace_once,
+            $star_inputs,
+            $codebase,
         ): Union {
+            if ($star_inputs !== null) {
+                $type = TemplateInferredTypeReplacer::replace($type, $star_inputs, $codebase);
+            }
+
             $resolved = [];
             self::resolveUninferredBounds($type, $bounds, $uninferred, $template_result, $resolved, $replace_once);
 
