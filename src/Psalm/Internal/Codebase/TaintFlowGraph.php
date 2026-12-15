@@ -194,14 +194,15 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $stack_trace_arguments = [];
 
     /**
-     * The nodes of the variables of the parameters that may be given both objects and other values
+     * The nodes of the variables of the parameters that may be given both objects and other values, and of those
+     * assigned what a call returning both gives
      *
      * @var array<string, true>
      */
     private array $object_parameters = [];
 
     /**
-     * The nodes of the parameters narrowed to objects => the node each narrows
+     * The nodes of the variables of $object_parameters narrowed to objects => the node each narrows
      *
      * @var array<string, string>
      */
@@ -214,6 +215,14 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, array<string, bool>>
      */
     private array $non_object_arguments = [];
+
+    /**
+     * The same for the values returned by a function-like that may return both objects and other values, by the node of
+     * what it returns
+     *
+     * @var array<string, array<string, bool>>
+     */
+    private array $non_object_returns = [];
 
     private NodeTable $table;
 
@@ -289,6 +298,14 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, true>
      */
     private array $shared_state = [];
+
+    /**
+     * The ids of the nodes of the closures the code creates => the function-likes each is created in (see
+     * addClosure())
+     *
+     * @var array<string, list<string>>
+     */
+    private array $closures = [];
 
     /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
@@ -983,6 +1000,9 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the variable of a parameter that may be given both objects and other values, or assigned a call that may
+     * return both
+     *
      * @psalm-external-mutation-free
      */
     public function addObjectParameter(DataFlowNode $node): void
@@ -1002,8 +1022,19 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The parent nodes $parent_nodes of a variable narrowed to an object, with those of parameters replaced by nodes
-     * added to $graph, which only the objects the parameters are given reach (see separateObjectArguments())
+     * Records whether a value a function-like that may return both objects and other values returns may be an object
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addReturnedValue(DataFlowNode $value, DataFlowNode $return, bool $may_be_object): void
+    {
+        $this->non_object_returns[$return->id][$value->id] = !$may_be_object
+            && ($this->non_object_returns[$return->id][$value->id] ?? true);
+    }
+
+    /**
+     * The parent nodes $parent_nodes of a variable narrowed to an object, with those of parameters and calls replaced
+     * by nodes added to $graph, which only the objects given or returned reach (see separateObjectArguments())
      *
      * @param array<string, DataFlowNode> $parent_nodes
      * @return array<string, DataFlowNode>
@@ -1052,7 +1083,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * Keeps the arguments that are no objects from the parameters narrowed to objects: where a parameter is given any,
-     * its narrowings get their flows from a copy of its nodes with the paths from the other arguments only.
+     * its narrowings get their flows from a copy of its nodes with the paths from the other arguments only. The same
+     * for the variables assigned a call, and what the function-like called returns that is no object.
      *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
@@ -1069,13 +1101,23 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        if ($narrowings !== [] && $this->non_object_arguments !== []) {
+        foreach ($this->non_object_returns as $return_id => $values) {
+            $this->non_object_returns[$return_id] = array_filter($values);
+
+            if ($this->non_object_returns[$return_id] === []) {
+                unset($this->non_object_returns[$return_id]);
+            }
+        }
+
+        if ($narrowings !== [] && ($this->non_object_arguments !== [] || $this->non_object_returns !== [])) {
             ksort($narrowings);
-            $predecessors = $this->getPredecessorsOfParameters($narrowings);
+            $returns = [];
+            $predecessors = $this->getPredecessorsOfParameters($narrowings, $returns);
+            $variables = array_fill_keys($narrowings, true);
             $object_nodes = [];
 
             foreach ($narrowings as $narrowed_id => $id) {
-                $object_id = $this->getObjectNode($id, $predecessors, $object_nodes);
+                $object_id = $this->getObjectNode($id, $predecessors, $returns, $variables, $object_nodes);
 
                 if ($object_id !== $id && isset($this->forward_edges[$id][$narrowed_id])) {
                     $this->forward_edges[$object_id][$narrowed_id] = $this->forward_edges[$id][$narrowed_id];
@@ -1084,19 +1126,23 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
-        $this->non_object_arguments = [];
+        $this->non_object_arguments = $this->non_object_returns = [];
     }
 
     /**
      * The nodes with a path to each of the nodes $ids of variables of parameters, to those the variables narrow, to
      * those of the parameters, with their specializations, and to the nodes of other parameters these get their
-     * arguments from (that of the method a class inherits, or that a virtual call dispatches from)
+     * arguments from (that of the method a class inherits, or that a virtual call dispatches from). The same for
+     * variables assigned a call, and the nodes of what the function-like called, or the method it inherits, returns,
+     * which are added to $returns.
      *
      * @param array<string, string> $ids
+     * @param array<string, true> $returns
+     * @param-out array<string, true> $returns
      * @return array<string, list<string>> by the node the paths lead to
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-refs
      */
-    private function getPredecessorsOfParameters(array $ids): array
+    private function getPredecessorsOfParameters(array $ids, array &$returns): array
     {
         $params = [];
         foreach ($this->non_object_arguments as $param_id => $_) {
@@ -1104,7 +1150,7 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $predecessors = [];
-        $added = array_fill_keys($ids, []);
+        $variables = $added = array_fill_keys($ids, []);
 
         while ($added !== []) {
             $predecessors += $added;
@@ -1120,11 +1166,21 @@ final class TaintFlowGraph extends DataFlowGraph
                 foreach ($predecessors[$to_id] as $from_id) {
                     $from_base_id = self::splitSpecializedId($from_id)[0];
 
+                    $path = $this->forward_edges[$from_id][$to_id];
+                    // the id of a node narrowing another ends with that of the other
+                    $narrows = str_ends_with($to_id, $from_id);
+                    $is_return = !$narrows && self::isReturnPath($path, isset($variables[$to_id]));
+
+                    if ($is_return) {
+                        $returns[$from_base_id] = true;
+                    }
+
                     if (isset($predecessors[$from_base_id])
-                        || ($this->forward_edges[$from_id][$to_id]->type !== 'param'
-                            && !isset($params[$from_base_id])
-                            // the id of a node narrowing another ends with that of the other
-                            && !str_ends_with($to_id, $from_id))
+                        || (!$narrows
+                            && !$is_return
+                            && $path->type !== 'param'
+                            && (!isset($params[$from_base_id])
+                                || isset($returns[self::splitSpecializedId($to_id)[0]])))
                     ) {
                         continue;
                     }
@@ -1142,16 +1198,34 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * The copy of the node $id of a parameter, or of a variable of it, without the paths from the arguments that are no
-     * objects, added to the graph; $id if it has none
+     * Whether a path gives what a function-like returns as it is, to the variable its call is assigned to, or as what
+     * the method of a class inheriting it returns
+     *
+     * @psalm-pure
+     */
+    private static function isReturnPath(Path $path, bool $to_variable): bool
+    {
+        return $path->type === 'parent' || ($to_variable && $path->type === '=');
+    }
+
+    /**
+     * The copy of the node $id of a parameter, of a variable of it, or of what a function-like returns, without the
+     * paths from the arguments, or returned values, that are no objects, added to the graph; $id if it has none
      *
      * @param array<string, list<string>> $predecessors see getPredecessorsOfParameters()
+     * @param array<string, true> $returns see getPredecessorsOfParameters()
+     * @param array<string, true> $variables the nodes of the variables narrowed
      * @param array<string, string> $object_ids the ids of the copies, by those of the unspecialized nodes
      * @param-out array<string, string> $object_ids
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private function getObjectNode(string $id, array $predecessors, array &$object_ids): string
-    {
+    private function getObjectNode(
+        string $id,
+        array $predecessors,
+        array $returns,
+        array $variables,
+        array &$object_ids,
+    ): string {
         [$base_id, $specialization_key] = self::splitSpecializedId($id);
         $suffix = $specialization_key === null ? '' : self::SPECIALIZATION_SEPARATOR . $specialization_key;
 
@@ -1173,15 +1247,22 @@ final class TaintFlowGraph extends DataFlowGraph
             foreach ($predecessors[$param_id] ?? [] as $from_id) {
                 $path = $this->forward_edges[$from_id][$param_id];
 
-                if ($path->type === 'arg' && isset($this->non_object_arguments[$param_id][$from_id])) {
+                if (($path->type === 'arg' && isset($this->non_object_arguments[$param_id][$from_id]))
+                    || ($path->type === 'return' && isset($this->non_object_returns[$param_id][$from_id]))
+                ) {
                     $has_others = true;
 
                     continue;
                 }
 
-                $object_from_id = isset($predecessors[self::splitSpecializedId($from_id)[0]])
-                    ? $this->getObjectNode($from_id, $predecessors, $object_ids)
-                    : $from_id;
+                $from_base_id = self::splitSpecializedId($from_id)[0];
+                // what a function-like is given, or a call returns, may be converted to an object before it is returned
+                $object_from_id = isset($predecessors[$from_base_id])
+                    && ((!isset($returns[$from_base_id]) && !isset($returns[$base_id]))
+                        || str_ends_with($param_id, $from_id)
+                        || self::isReturnPath($path, isset($variables[$param_id])))
+                        ? $this->getObjectNode($from_id, $predecessors, $returns, $variables, $object_ids)
+                        : $from_id;
                 $has_others = $has_others || $object_from_id !== $from_id;
                 $paths[] = [$object_from_id, $param_id, $path];
             }
@@ -1465,6 +1546,19 @@ final class TaintFlowGraph extends DataFlowGraph
     public function addSharedState(DataFlowNode $node): void
     {
         $this->shared_state[$node->id] = true;
+    }
+
+    /**
+     * Records that $node is a closure created in the bodies of $creators, the closures around it and the function-like
+     * they are in, as DataFlowNode::getFunctionLikeOfArgument() gives them: what another function-like calling it
+     * gives it, the closure holds where it was created, not in that call (see TaintFlowResolution::walk()).
+     *
+     * @param list<string> $creators
+     * @psalm-external-mutation-free
+     */
+    public function addClosure(DataFlowNode $node, array $creators): void
+    {
+        $this->closures[$node->id] = $creators;
     }
 
     /**
@@ -2022,7 +2116,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['file_names'],
         );
 
-        /** @psalm-suppress MixedAssignment */
+        /** @psalm-suppress MixedAssignment, DynamicPropertyAssignment */
         foreach ($data as $property => $value) {
             $this->$property = $value;
         }
@@ -2149,6 +2243,13 @@ final class TaintFlowGraph extends DataFlowGraph
             }
         }
 
+        foreach ($other->non_object_returns as $return_id => $values) {
+            foreach ($values as $value_id => $is_no_object) {
+                $this->non_object_returns[$return_id][$value_id] = $is_no_object
+                    && ($this->non_object_returns[$return_id][$value_id] ?? true);
+            }
+        }
+
         $this->object_narrowings += $other->object_narrowings;
 
         $this->addTimingComparisonsOf($other, $strings, $files);
@@ -2156,6 +2257,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->specialized_calls += $other->specialized_calls;
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
+        $this->closures += $other->closures;
 
         foreach ($other->cli_output_sinks as $sink_id => $method_ids) {
             $this->cli_output_sinks[$sink_id] = ($this->cli_output_sinks[$sink_id] ?? []) + $method_ids;
@@ -2374,6 +2476,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $this->despecialized_calls,
                 $this->impure_functions,
                 $this->shared_state,
+                $this->closures,
                 $this->table,
                 Config::getInstance(),
                 $project_analyzer,
@@ -2398,6 +2501,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->despecialized_calls,
             $this->impure_functions,
             $this->shared_state,
+            $this->closures,
             $this->table,
             Config::getInstance(),
             $project_analyzer,
