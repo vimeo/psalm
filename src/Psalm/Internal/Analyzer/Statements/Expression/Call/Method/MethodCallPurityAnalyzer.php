@@ -631,24 +631,32 @@ final class MethodCallPurityAnalyzer
         MethodIdentifier $method_id,
         ?TemplateResult $template_result,
     ): bool {
+        // a method without a docblock return type returns what the method documenting it declares
+        if (!$storage->has_docblock_return_type) {
+            $documenting_method_id = $codebase->classlike_storage_provider->get($method_id->fq_class_name)
+                ->documenting_method_ids[$method_id->method_name] ?? null;
+
+            if ($documenting_method_id !== null) {
+                $storage = $codebase->methods->getStorage($documenting_method_id);
+            }
+        }
+
+        $conditional_this_return_type = $storage->conditional_this_return_type;
+
         // the method only has to return its receiver for an object no other branch accepts
         if ($template_result === null
-            || $storage->conditional_this_return_type === null
+            || $conditional_this_return_type === null
             || UnionTypeComparator::isContainedBy(
                 $codebase,
                 new Union([new TNamedObject($method_id->fq_class_name, true)]),
-                ReturnAnalyzer::getOtherThanThisBranches(
-                    $codebase,
-                    $storage->conditional_this_return_type,
-                    $method_id,
-                ),
+                ReturnAnalyzer::getOtherThanThisBranches($codebase, $conditional_this_return_type, $method_id),
             )
         ) {
             return false;
         }
 
         $selected_type = TemplateInferredTypeReplacer::replace(
-            $storage->conditional_this_return_type,
+            $conditional_this_return_type,
             clone $template_result,
             $codebase,
         );
