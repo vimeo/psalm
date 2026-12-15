@@ -928,6 +928,8 @@ final class ExistingAtomicStaticCallAnalyzer
     /**
      * The object a static call through an object or a non-literal class-string is for: the class or a subclass of it,
      * led by the member of an intersection that is $fq_class_name, the class the method was found on
+     *
+     * @psalm-capabilities read-props
      */
     private static function getReceiverObject(
         Codebase $codebase,
