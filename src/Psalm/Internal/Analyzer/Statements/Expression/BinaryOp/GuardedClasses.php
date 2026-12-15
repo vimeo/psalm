@@ -109,7 +109,7 @@ final class GuardedClasses
         if ($result
             && $expr instanceof PhpParser\Node\Expr\FuncCall
             && $expr->name instanceof PhpParser\Node\Name
-            && in_array(strtolower($expr->name->getFirst()), self::FUNCTIONS, true)
+            && in_array($expr->name->toLowerString(), self::FUNCTIONS, true)
             && isset($expr->getArgs()[0])
         ) {
             $arg = $expr->getArgs()[0]->value;
@@ -121,7 +121,7 @@ final class GuardedClasses
             if ($arg instanceof PhpParser\Node\Expr\ClassConstFetch
                 && $arg->class instanceof PhpParser\Node\Name
                 && $arg->name instanceof PhpParser\Node\Identifier
-                && $arg->name->name === 'class'
+                && $arg->name->toLowerString() === 'class'
             ) {
                 return [strtolower((string) $arg->class->getAttribute('resolvedName')) => true];
             }
