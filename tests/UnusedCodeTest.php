@@ -36,7 +36,7 @@ final class UnusedCodeTest extends TestCase
         parent::setUp();
 
         $this->project_analyzer->getCodebase()->reportUnusedCode();
-        $this->project_analyzer->setPhpVersion('7.3', 'tests');
+        $this->project_analyzer->setPhpVersion('7.4', 'tests');
     }
 
     /**
@@ -345,6 +345,60 @@ final class UnusedCodeTest extends TestCase
         $this->assertTrue($issue->is_fixable);
     }
 
+    public function testFiberSuspendIsUsed(): void
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->remember_property_assignments_after_call = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class AliasCache
+                {
+                    /** @var array<string, string> */
+                    private array $aliases = [];
+
+                    public function load(string $path): string
+                    {
+                        if (isset($this->aliases[$path])) {
+                            return $this->aliases[$path];
+                        }
+
+                        Fiber::suspend("waiting");
+
+                        if (isset($this->aliases[$path])) {
+                            return $this->aliases[$path];
+                        }
+
+                        return $path;
+                    }
+
+                    public function set(string $path, string $alias): void
+                    {
+                        $this->aliases[$path] = $alias;
+                    }
+                }
+
+                $cache = new AliasCache();
+                $fiber = new Fiber(static function () use ($cache): void {
+                    echo $cache->load("/node/1");
+                });
+                $fiber->start();
+                $cache->set("/node/1", "/about");
+                $fiber->resume();',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        self::assertSame([], array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
     public function testUnusedMembersThatPsalterCanRemoveAreFixable(): void
     {
         $this->project_analyzer->getConfig()->throw_exception = false;
@@ -381,9 +435,16 @@ final class UnusedCodeTest extends TestCase
                     return $b->$name;
                 }
 
+                final class E {
+                    private function __construct(int $x) { echo $x; }
+
+                    public static function make(): void {}
+                }
+
                 new A();
                 echo (new C())->used, (new C())->getUsed();
                 new D();
+                E::make();
             ',
         );
         $this->analyzeFile($file_path, new Context(), false);
@@ -403,6 +464,7 @@ final class UnusedCodeTest extends TestCase
                 'PossiblyUnusedProperty $promoted' => false,
                 'PossiblyUnusedProperty $public_property' => true,
                 'PossiblyUnusedProperty $same_line' => false,
+                'UnusedConstructor __construct' => false,
                 'UnusedMethod privateMethod' => true,
                 'UnusedMethod sameLineMethod' => false,
                 'UnusedProperty $private_property' => true,
@@ -1418,6 +1480,27 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'assignmentCapturedByAClosureBeforeItIsPossiblyUndefinedIsUsed' => [
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function clos(array $tokens, string $value): void {
+                        $state = "start";
+                        foreach ($tokens as $_) {
+                            switch ($state) {
+                                case "start":
+                                    $current = $value;
+                                    $state = "next";
+                                    break;
+                                case "next":
+                                    (function () use ($current): void { echo $current; })();
+                                    break;
+                            }
+                        }
+                    }
+
+                    clos(["a", "b"], "1");',
+                'ignored_issues' => ['PossiblyUndefinedVariable', 'MixedArgument', 'UnusedForeachValue'],
+            ],
             'resultOfARecursiveCallUsedOutsideOfTheReturnValue' => [
                 'code' => '<?php
                     final class Factorials {
@@ -2606,6 +2689,51 @@ final class UnusedCodeTest extends TestCase
 
                     array_map(function($i) { echo $i;}, $a);',
             ],
+            'builtinFunctionsWithSideEffectsAreNotUnused' => [
+                'code' => '<?php
+                    function nextDay(DateTime $date, DateInterval $interval): void {
+                        date_modify($date, "+1 day");
+                        date_add($date, $interval);
+                        date_timestamp_set($date, 0);
+                    }
+
+                    function save(mysqli $connection, mysqli_stmt $statement, int $id): void {
+                        mysqli_stmt_bind_param($statement, "i", $id);
+                        mysqli_stmt_execute($statement);
+                        mysqli_commit($connection);
+                    }
+
+                    function secondRow(mysqli_result $result): ?array {
+                        mysqli_fetch_row($result);
+                        return mysqli_fetch_row($result);
+                    }
+
+                    function format(NumberFormatter $formatter): void {
+                        numfmt_set_pattern($formatter, "#");
+                        locale_set_default("fr");
+                    }
+
+                    function secondWord(string $text): string {
+                        strtok($text, " ");
+                        return (string) strtok(" ");
+                    }
+
+                    function write(XMLWriter $writer): void {
+                        xmlwriter_start_element($writer, "a");
+                        xmlwriter_text($writer, "b");
+                        xmlwriter_end_element($writer);
+                    }
+
+                    nextDay(new DateTime(), new DateInterval("P1D"));
+                    save(new mysqli(), new mysqli_stmt(new mysqli(), "SELECT ?"), 1);
+                    $result = mysqli_query(new mysqli(), "SELECT 1");
+                    if ($result instanceof mysqli_result) {
+                        echo count(secondRow($result) ?? []);
+                    }
+                    format(new NumberFormatter("en", 1));
+                    echo secondWord("a b");
+                    write(new XMLWriter());',
+            ],
             'classOnlyInstantiatedInAClosureOfAnotherClass' => [
                 'code' => '<?php
                     final class Item {
@@ -2804,6 +2932,18 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     echo make(A::class);',
+            ],
+            'declarationThatNeverRunsReplacedByAClassAlias' => [
+                'code' => '<?php
+                    if (false) {
+                        class OldName {
+                            public function unused(): void {}
+                        }
+                    }
+                    final class NewName {}
+                    class_alias(NewName::class, OldName::class);
+                    new OldName();',
+                'ignored_issues' => ['TypeDoesNotContainType', 'UnusedConstructorCall'],
             ],
             'usedAbstractConstructorInstantiatedFromSelfClassString' => [
                 'code' => '<?php
@@ -3817,6 +3957,30 @@ final class UnusedCodeTest extends TestCase
                     (new Base())->run();
                     (new Child())->other();',
             ],
+            'suppressUnusedPropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
+            'suppressUnusedPrivatePropertyOnTheConstructorOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress UnusedProperty */
+                        public function __construct(private bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+            ],
             'suppressUnusedPropertyOnAPromotedProperty' => [
                 'code' => '<?php
                     final class Test
@@ -4299,6 +4463,16 @@ final class UnusedCodeTest extends TestCase
                         $i = 0;
                         ++$i;
                     }',
+                'error_message' => 'UnusedVariable',
+            ],
+            'assignmentNotCapturedByAClosureStaysUnused' => [
+                'code' => '<?php
+                    function clos(int $other): void {
+                        $current = 2;
+                        (function () use ($other): void { echo $other; })();
+                    }
+
+                    clos(1);',
                 'error_message' => 'UnusedVariable',
             ],
             'undefinedClassStaticFirstClassCallable' => [
@@ -5517,6 +5691,37 @@ final class UnusedCodeTest extends TestCase
 
                     (new Factory())->run();',
                 'error_message' => 'Cannot find any calls to method Factory::__callStatic',
+            ],
+            'suppressOnTheConstructorDoesNotCoverADeclaredProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        public bool $result = false;
+
+                        /** @psalm-suppress PossiblyUnusedProperty */
+                        public function __construct(bool $result)
+                        {
+                            echo $result;
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:37',
+                'php_version' => '8.0',
+            ],
+            'suppressOfAnotherIssueOnTheConstructorDoesNotCoverAPromotedProperty' => [
+                'code' => '<?php
+                    final class Test
+                    {
+                        /** @psalm-suppress PossiblyUnusedMethod */
+                        public function __construct(public bool $result)
+                        {
+                        }
+                    }
+
+                    new Test(true);',
+                'error_message' => 'PossiblyUnusedProperty',
+                'php_version' => '8.0',
             ],
             'suppressOnAPromotedPropertyDoesNotCoverTheNextOne' => [
                 'code' => '<?php

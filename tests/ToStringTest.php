@@ -217,6 +217,34 @@ final class ToStringTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'intvalFloatvalAndBoolvalGiveWhatTheCastsGive' => [
+                'code' => '<?php
+                    /** @param list<int> $parts */
+                    function f(string $string, bool $bool, array $parts): void {
+                        /** @psalm-check-type-exact $a = 12 */
+                        $a = intval("12");
+                        /** @psalm-check-type-exact $b = 0|1 */
+                        $b = intval($bool);
+                        /** @psalm-check-type-exact $c = 1.5 */
+                        $c = floatval("1.5");
+                        /** @psalm-check-type-exact $j = 1.5 */
+                        $j = doubleval("1.5");
+                        /** @psalm-check-type-exact $d = true */
+                        $d = boolval("a");
+                        /** @psalm-check-type-exact $e = false */
+                        $e = boolval("");
+                        /** @psalm-check-type-exact $f = bool */
+                        $f = boolval($string);
+                        /** @psalm-check-type-exact $g = int */
+                        $g = intval("12", 8);
+                        /** @psalm-check-type-exact $h = int */
+                        $h = intval(...$parts);
+                        /** @psalm-check-type-exact $i = bool */
+                        $i = boolval(...$parts);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['DeprecatedFunction'],
+            ],
             'validToString' => [
                 'code' => '<?php
                     class A {
