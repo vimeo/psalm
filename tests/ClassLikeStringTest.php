@@ -672,6 +672,93 @@ final class ClassLikeStringTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'isAWithStringsNarrowsBothTheObjectsAndTheClassStringsOfAUnion' => [
+                'code' => '<?php
+                    interface X {
+                        public static function doX(): void;
+                    }
+
+                    interface Y {
+                        public static function doY(): void;
+                    }
+
+                    /** @return X|class-string<X> */
+                    function getX(): object|string {
+                        return X::class;
+                    }
+
+                    /** @return X|string */
+                    function getXOrString(): object|string {
+                        return "";
+                    }
+
+                    $v = getX();
+                    $w = getXOrString();
+
+                    if (is_a($v, Y::class, true) && is_a($w, Y::class, true)) {
+                        $v::doX();
+                        $v::doY();
+                        $objectOrClassString = $v;
+                        $objectOrString = $w;
+                    }',
+                'assertions' => [
+                    '$objectOrClassString===' => 'X&Y|class-string<X&Y>',
+                    '$objectOrString===' => 'X&Y|class-string<Y>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isAWithStringsOfAnObjectOrAStringIsNotRedundant' => [
+                'code' => '<?php
+                    interface X {}
+
+                    /** @param X|string $w */
+                    function f(object|string $w): void {
+                        if (is_a($w, X::class, true)) {
+                            /** @psalm-check-type-exact $w = X|class-string<X> */;
+                        } else {
+                            /** @psalm-check-type-exact $w = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isSubclassOfAnObjectOrAStringIsNotRedundant' => [
+                'code' => '<?php
+                    abstract class Base {}
+
+                    /** @param Base|string $c */
+                    function f($c): void {
+                        if (is_subclass_of($c, Base::class)) {
+                            /** @psalm-check-type-exact $c = Base|class-string<Base> */;
+                        } else {
+                            /** @psalm-check-type-exact $c = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'isAWithStringsNarrowsANullableUnionOfObjectsAndClassStrings' => [
+                'code' => '<?php
+                    interface X {}
+                    interface Y {}
+
+                    /** @param X|class-string<X>|null $v */
+                    function f(object|string|null $v): void {
+                        if (is_a($v, Y::class, true)) {
+                            /** @psalm-check-type-exact $v = X&Y|class-string<X&Y> */;
+                        }
+
+                        if (!is_a($v, Y::class, true)) {
+                            /** @psalm-check-type-exact $v = X|class-string<X>|null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringsOfIntersectionsSharingTheirFirstClassAreKeptApart' => [
                 'code' => '<?php
                     class A {}
@@ -1852,6 +1939,88 @@ final class ClassLikeStringTest extends TestCase
                     '$name===' => 'interface-string',
                 ],
             ],
+            'literalNameOfAnExistingClassPassesClassExists' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    final class Bar {}
+
+                    $name = "Foo\\\\Bar";
+                    $result = class_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'Foo\\Bar::class|null',
+                ],
+            ],
+            'literalNameOfAnExistingInterfaceWithALeadingBackslashPassesInterfaceExists' => [
+                'code' => '<?php
+                    $name = "\\\\Countable";
+                    $result = interface_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'interface-string<Countable>|null',
+                ],
+            ],
+            'literalNameOfAnEnumPassesClassExists' => [
+                'code' => '<?php
+                    enum Suit {}
+
+                    $name = "Suit";
+                    $result = class_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$result===' => 'Suit::class|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalNamesOfWhichOneIsAnExistingInterfaceKeepItInInterfaceExists' => [
+                'code' => '<?php
+                    function f(bool $b): void {
+                        $name = $b ? "Countable" : "nope";
+                        if (interface_exists($name)) {
+                            /** @psalm-check-type-exact $name = Countable::class */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'literalNameOfAnEnumWithALeadingBackslashIsAnEnumStringAfterEnumExists' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    $name = "\\\\Suit";
+                    $r = enum_exists($name) ? $name : null;',
+                'assertions' => [
+                    '$r===' => 'enum-string<Suit>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'literalNameWithALeadingBackslashIsAClassStringAfterClassExists' => [
+                'code' => '<?php
+                    namespace NsA;
+
+                    final class Bar {}
+
+                    interface Baz {}
+
+                    function a(): ?\ReflectionClass {
+                        $fqcn = "\\\\NsA\\\\" . "Bar";
+                        return class_exists($fqcn) ? new \ReflectionClass($fqcn) : null;
+                    }
+
+                    function b(): ?\ReflectionClass {
+                        $fqcn = "\\\\NsA\\\\" . "Baz";
+                        return interface_exists($fqcn) ? new \ReflectionClass($fqcn) : null;
+                    }
+
+                    $name = "\\\\NsA\\\\" . "Bar";
+                    if (class_exists($name)) {
+                        $found = $name;
+                    }',
+                'assertions' => [
+                    '$found===' => 'class-string<NsA\Bar>',
+                ],
+            ],
             'enumStringStaysWhenEnumExistsNegated' => [
                 'code' => '<?php
                     /** @return enum-string */
@@ -2212,6 +2381,62 @@ final class ClassLikeStringTest extends TestCase
                     $foo->baz = TypeTwo::class;
                     $foo->baz = TypeTwo::class;',
             ],
+            'classNameFetchIsCaseInsensitive' => [
+                'code' => '<?php
+                    interface Fieldable {}
+
+                    final class Node implements Fieldable {
+                        public const KIND = Fieldable::CLASS;
+                        public string $name = Node::Class;
+
+                        public function self(): string {
+                            return self::cLASS;
+                        }
+                    }
+
+                    $a = Node::CLASS;
+                    $b = Node::Class;
+                    $c = Node::KIND;
+                    $d = is_a(Node::CLASS, Fieldable::CLASS, true);',
+                'assertions' => [
+                    '$a===' => 'Node::class',
+                    '$b===' => 'Node::class',
+                    '$c===' => 'Fieldable::class',
+                    '$d' => 'bool',
+                ],
+            ],
+            'classNameFetchOfAClassGuardedByClassExistsIsCaseInsensitive' => [
+                'code' => '<?php
+                    if (class_exists(Missing::CLASS)) {
+                        $missing = new Missing();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'classNameFetchAsAnArrayKeyIsCaseInsensitive' => [
+                'code' => '<?php
+                    final class Node {}
+
+                    $map = [Node::CLASS => 1];
+                    $value = $map[Node::CLASS];',
+                'assertions' => [
+                    '$value===' => '1',
+                ],
+            ],
+            'classNameFetchInAMatchIsCaseInsensitive' => [
+                'code' => '<?php
+                    final class Node {}
+
+                    function kind(object $o): string {
+                        return match ($o::CLASS) {
+                            Node::CLASS => "node",
+                            default => "other",
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOfUnionTypeParameter' => [
                 'code' => '<?php
 
@@ -2534,6 +2759,28 @@ final class ClassLikeStringTest extends TestCase
 
                     (new Foo)->object(new Foo);',
                 'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:39 - Argument 1 of Foo::object expects Foo&static, but parent type Foo provided',
+            ],
+            'literalNameOfATraitNeverPassesClassExists' => [
+                'code' => '<?php
+                    trait T {}
+
+                    $name = "T";
+                    if (class_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalNameOfAnInterfaceNeverPassesClassExists' => [
+                'code' => '<?php
+                    $name = "Countable";
+                    if (class_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
+            ],
+            'literalNameOfAClassNeverPassesInterfaceExists' => [
+                'code' => '<?php
+                    final class C {}
+
+                    $name = "C";
+                    if (interface_exists($name)) {}',
+                'error_message' => 'TypeDoesNotContainType',
             ],
             'classLiteralForInterfaceString' => [
                 'code' => <<<'PHP'

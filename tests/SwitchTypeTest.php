@@ -257,6 +257,199 @@ final class SwitchTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'variableOnlySomeCasesDefineKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\' */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'variableDefinedByALastCaseWithoutBreakKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                $s = "a";
+                                break;
+                            case 2:
+                                $s = 1;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                        if (isset($s) && $s === 1) {}
+                    }',
+            ],
+            'variablePossiblyDefinedWithNoTypeBeforeTheSwitchStaysUntyped' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        try {
+                            echo $n;
+                        } catch (Exception $e) {
+                            $x = 1;
+                        }
+
+                        switch ($n) {
+                            case 1:
+                                $x = "s";
+                                break;
+                        }
+
+                        if (isset($x) && $x === 1) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'variableACaseDefinesInANestedIfKeepsItsType' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                if (rand(0, 1)) {
+                                    $s = "a";
+                                    break;
+                                }
+                                $s = 1;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $s? = \'a\'|1 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UnusedVariable'],
+            ],
+            'switchOverGetClassOfFinalClassesIsExhaustive' => [
+                'code' => '<?php
+                    final class Bar {}
+                    final class Baz {}
+
+                    function test(Bar|Baz $instance): string {
+                        switch (get_class($instance)) {
+                            case Bar::class:
+                                return "bar";
+
+                            case Baz::class:
+                                return "baz";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeOfTheSameVariableOnBothBranchesNarrowsIt' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x): void {
+                        $t = rand(0, 1) ? gettype($x) : gettype($x);
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'switchOverGetClassOfAClassThatIsNotFinalIsNotExhaustive' => [
+                'code' => '<?php
+                    final class Bar {}
+                    class Baz {}
+
+                    function test(Bar|Baz $instance): string {
+                        switch (get_class($instance)) {
+                            case Bar::class:
+                                return "bar";
+
+                            case Baz::class:
+                                return "baz";
+                        }
+
+                        return "child of baz";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeOfTwoVariablesIsANonFalsyString' => [
+                'code' => '<?php
+                    $x = rand(0, 1) ? 1 : "a";
+                    $y = rand(0, 1) ? 1.5 : [];
+                    $t = rand(0, 1) ? get_debug_type($x) : get_debug_type($y);',
+                'assertions' => [
+                    '$t===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeOfThreeVariablesIsANonFalsyString' => [
+                'code' => '<?php
+                    $x = rand(0, 1) ? 1 : "a";
+                    $y = rand(0, 1) ? 1.5 : [];
+                    $z = rand(0, 1) ? null : true;
+                    $t = rand(0, 1) ? gettype($x) : (rand(0, 1) ? gettype($y) : gettype($z));',
+                'assertions' => [
+                    '$t===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeAndGetDebugTypeOfTheSameVariableIsANonFalsyString' => [
+                'code' => '<?php
+                    $x = rand(0, 1) ? 1 : "a";
+                    $t = rand(0, 1) ? gettype($x) : get_debug_type($x);',
+                'assertions' => [
+                    '$t===' => 'non-falsy-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeBesideOtherStringsIsAString' => [
+                'code' => '<?php
+                    /** @return non-empty-string */
+                    function nes(): string {
+                        return "a";
+                    }
+
+                    $x = rand(0, 1) ? 1 : "a";
+                    $nes = nes();
+                    $s = (string) rand(0, 1);
+                    $a = rand(0, 1) ? gettype($x) : $nes;
+                    $b = rand(0, 1) ? $nes : gettype($x);
+                    $c = rand(0, 1) ? gettype($x) : $s;',
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                    '$b===' => 'non-empty-string',
+                    '$c===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'switchCasesFallingThroughWithLooselyEqualLabelsAreNotRepeated' => [
                 'code' => '<?php
                     function foo(string $a): void {
@@ -1025,6 +1218,19 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
+            ],
+            'varBoundByReferenceInEveryCaseIsDefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function f(int $i, string $value, string $other): string {
+                        switch ($i) {
+                            case 1:
+                                $a = &$value;
+                                break;
+                            default:
+                                $a = &$other;
+                        }
+                        return $a;
+                    }',
             ],
             'switchWithoutDefaultNarrowsNullWhenEveryCaseReturns' => [
                 'code' => '<?php
@@ -2737,7 +2943,7 @@ final class SwitchTypeTest extends TestCase
                                 break;
                         }
                         if (isset($rec)) {
-                            echo $rec === 1 ? "one" : "other";
+                            echo $rec;
                         }
                     }',
             ],
@@ -2989,6 +3195,142 @@ final class SwitchTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'variableACaseOnlyReadsStaysUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UndefinedVariable */
+                                echo $s;
+                                break;
+                        }
+
+                        echo $s;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'variableACasePassesToAnUnknownFunctionStaysUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function g(int $i): void {
+                        switch ($i) {
+                            case 1:
+                                /** @psalm-suppress UndefinedFunction, PossiblyUndefinedVariable */
+                                undefined_fn($s);
+                                break;
+                        }
+
+                        echo $s;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:30',
+                'error_levels' => ['MixedArgument'],
+            ],
+            'issetOfVarFromLaterCaseEndingInConditionalThrowKnowsItsValue' => [
+                'code' => '<?php
+                    function f(string $s, bool $flag): void {
+                        switch ($s) {
+                            case "D":
+                                echo "d";
+                                break;
+                            case "A":
+                                $rec = 1;
+                                if ($flag) {
+                                    throw new RuntimeException("x");
+                                }
+                                break;
+                        }
+                        if (isset($rec)) {
+                            echo $rec === 1 ? "one" : "other";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'switchOverGetClassOfAClassThatIsNotFinalMayMatchNoCase' => [
+                'code' => '<?php
+                    final class Bar {}
+                    class Baz {}
+
+                    function test(Bar|Baz $instance): string {
+                        switch (get_class($instance)) {
+                            case Bar::class:
+                                return "bar";
+
+                            case Baz::class:
+                                return "baz";
+                        }
+                    }',
+                'error_message' => 'InvalidReturnType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeOfTwoVariablesNarrowsNeitherOfThem' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x, int|string $y): void {
+                        $t = rand(0, 1) ? gettype($x) : gettype($y);
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeBesideALiteralOfItsArmNarrowsNothing' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x): void {
+                        $t = rand(0, 1) ? gettype($x) : "string";
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'getDebugTypeAfterALiteralOfItsArmNarrowsNothing' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x): void {
+                        $t = rand(0, 1) ? "string" : get_debug_type($x);
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'gettypeOfThreeVariablesNarrowsNoneOfThem' => [
+                'code' => '<?php
+                    function takesString(string $s): void {}
+
+                    function foo(int|string $x, int|string $y, int|string $z): void {
+                        $t = rand(0, 1) ? gettype($x) : (rand(0, 1) ? gettype($y) : gettype($z));
+
+                        switch ($t) {
+                            case "string":
+                                takesString($x);
+                                break;
+                        }
+                    }',
+                'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'continueTargetingASwitchInALoop' => [
                 'code' => '<?php
                     foreach ([1, 2] as $i) {
@@ -3595,6 +3937,73 @@ final class SwitchTypeTest extends TestCase
                         echo $q;
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varBoundByReferenceInAnotherCaseOfASwitchInALoopIsPossiblyUndefined' => [ // #17046
+                'code' => '<?php
+                    /** @param list<string> $tokens */
+                    function f(array $tokens, string $value): void {
+                        $state = "start";
+                        foreach ($tokens as $token) {
+                            switch ($state) {
+                                case "start":
+                                    $current = &$value;
+                                    $state = "next";
+                                    break;
+                                case "next":
+                                    echo $current, $token;
+                                    break;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Possibly undefined variable $current, first seen on line 8',
+            ],
+            'varBoundByReferenceToAnItemInALaterCaseOfASwitchInALoopIsPossiblyUndefined' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $tokens
+                     * @param array{a: string} $values
+                     */
+                    function f(array $tokens, array $values): void {
+                        $state = "start";
+                        while ($tokens) {
+                            array_pop($tokens);
+                            switch ($state) {
+                                case "next":
+                                    echo $current;
+                                    break;
+                                case "start":
+                                    $current = &$values["a"];
+                                    $state = "next";
+                                    break;
+                            }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:42 - Possibly undefined variable $current, first seen on line 15',
+            ],
+            'varBoundByReferenceInACaseIsPossiblyUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function f(int $i, string $value): void {
+                        switch ($i) {
+                            case 1:
+                                $a = &$value;
+                                break;
+                        }
+                        echo $a;
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:30 - Possibly undefined variable $a, first seen on line 5',
+            ],
+            'varBoundByReferenceThenUnsetInACaseIsUndefinedAfterTheSwitch' => [
+                'code' => '<?php
+                    function f(int $i, string $value): void {
+                        switch ($i) {
+                            case 1:
+                                $a = &$value;
+                                unset($a);
+                                break;
+                        }
+                        echo $a;
+                    }',
+                'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:30 - Cannot find referenced variable $a',
             ],
             'varFromCaseEndingInBreakTwoIsUndefinedAfterNestedSwitch' => [
                 'code' => '<?php
