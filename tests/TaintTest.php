@@ -44,6 +44,7 @@ use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_map;
+use function array_unique;
 use function array_values;
 use function basename;
 use function explode;
@@ -2155,6 +2156,91 @@ final class TaintTest extends TestCase
         }
 
         self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
+     * Base64url holds no character of a path nor of the syntax of a URL, until its characters are replaced or decoded
+     */
+    public function testBase64UrlHoldsNoPathNorUrlSyntax(): void
+    {
+        $file = ['TaintedFile'];
+        $component = ['TaintedUrlComponent'];
+        $url = 'file_get_contents("https://a.com/" . ';
+        $cases = [
+            'unlink(encode($x));' => [],
+            'unlink(conf() . "/" . encode($x));' => [],
+            'unlink(keep(conf() . substr(encode($x), 0, 8)));' => [],
+            'unlink(rtrim(strtr(base64_encode($x), ["+" => "-", "/" => "_"]), "="));' => [],
+            'unlink(str_replace(["+", "/", "="], ["-", "_", ""], base64_encode($x)));' => [],
+            'unlink(strtr(rtrim(base64_encode($x), "="), "+/", "-_"));' => [],
+            'header("Location: https://a.com/" . encode($x));' => [],
+            $url . 'encode($x));' => [],
+            'echo encode($x);' => [],
+            // the characters of base64
+            'unlink(base64_encode($x));' => $file,
+            $url . 'base64_encode($x));' => $component,
+            $url . 'strtr(base64_encode($x), "+/", "-_"));' => $component,
+            // other characters than those of base64url
+            'unlink(rtrim(strtr(base64_encode($x), "+/", "./"), "="));' => $file,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "&_"), "="));' => $component,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "=_"), "="));' => $component,
+            $url . 'rtrim(strtr(base64_encode($x), "+/", "-."), "="));' => ['TaintedUrlPath'],
+            'echo rtrim(strtr(base64_encode($x), "+/", "<>"), "=");' => ['TaintedHtml', 'TaintedTextWithQuotes'],
+            'unlink(strtr(base64_encode($x), "+/", $y));' => $file,
+            'unlink(strtr(base64_encode($x), $y, "-_"));' => $file,
+            'unlink(rtrim(strtr(base64_encode($x) . $y, "+/", "-_"), "="));' => $file,
+            // replaced or decoded again
+            'unlink(strtr(encode($x), "-_", "+/"));' => $file,
+            'unlink(keep(conf() . strtr(keep(encode($x)), "-_", "+/")));' => $file,
+            'unlink(str_replace("_", "/", encode($x)));' => $file,
+            'unlink((string) preg_replace("~_~", "/", encode($x)));' => $file,
+            'unlink(encode($x) ^ "abc");' => $file,
+            $url . 'strtr(encode($x), "-_", "+/"));' => $component,
+            'unlink(decode(encode($x)));' => $file,
+            $url . 'decode(encode($x)));' => $component,
+            'echo decode(encode($x));' => ['TaintedHtml', 'TaintedTextWithQuotes'],
+            // what needs none of the characters base64url doesn't have
+            'shell_exec("ls " . encode($x));' => ['TaintedShell'],
+            '(new PDO("sqlite:"))->query("SELECT " . encode($x));' => ['TaintedSql'],
+            'fsockopen(encode($x), 80);' => ['TaintedSSRF'],
+            'include encode($x);' => ['TaintedInclude'],
+        ];
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            function encode(string $s): string { return rtrim(strtr(base64_encode($s), "+/", "-_"), "="); }
+            function decode(string $s): string { return (string) base64_decode(strtr($s, "-_", "+/")); }
+            /** @psalm-taint-specialize */
+            function keep(string $s): string { return $s; }
+            function conf(): string { return __DIR__ . (string) rand(0, 9); }
+            $x = (string) $_GET["x"];
+            $y = (string) $_GET["y"];';
+        $expected_issues = [];
+
+        foreach ($cases as $case => $types) {
+            $code .= "\n" . $case;
+
+            foreach ($types as $type) {
+                $expected_issues[] = $type . ': ' . $case;
+            }
+        }
+
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $lines = explode("\n", $code);
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ': ' . $lines[$issue->line_from - 1];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, array_values(array_unique($issues)));
     }
 
     /**
@@ -6595,6 +6681,16 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     $data = (string) $_GET["data"];
                     file_get_contents("https://cdn.example.com/files/" . rawurlencode(base64_encode($data)));',
+            ],
+            'base64UrlInAPathAndAUrl' => [
+                'code' => '<?php
+                    function base64UrlEncode(string $data): string {
+                        return rtrim(strtr(base64_encode($data), "+/", "-_"), "=");
+                    }
+
+                    $token = base64UrlEncode((string) $_GET["data"]);
+                    unlink("/data/" . $token);
+                    file_get_contents("https://cdn.example.com/files/" . $token . "?token=" . $token);',
             ],
             'valueMatchingAPatternFormattedWithoutAPrecisionInThePathOfAUrl' => [
                 'code' => '<?php
@@ -11795,6 +11891,78 @@ final class TaintTest extends TestCase
 
                     show((string) $_GET["a"]);
                     show(new Link("https://example.com/"));',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayReturnedByTheSameFunction' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayOrAStringReturnedByTheSameMethod' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    class Finder {
+                        /** @return Link|array<string, string>|string|null */
+                        public function find(string $title): Link|array|string|null {
+                            if (rand(0, 1)) {
+                                return new Link("https://example.com/");
+                            }
+                            if (rand(0, 1)) {
+                                return $title;
+                            }
+                            return rand(0, 1) ? null : ["title" => $title];
+                        }
+                    }
+
+                    final class LinkFinder extends Finder {}
+
+                    function show(LinkFinder $finder): void {
+                        $found = $finder->find((string) $_GET["a"]);
+                        if ($found === null || is_array($found) || is_string($found)) {
+                            return;
+                        }
+                        echo $found->url;
+                    }',
+            ],
+            'dontTaintAnImmutableObjectWithAnArrayReturnedBySpecializedCalls' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /**
+                     * @return Link|array<string, string>
+                     * @psalm-taint-specialize
+                     */
+                    function find(string $title): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => $title];
+                    }
+
+                    if (($found = find((string) $_GET["a"])) instanceof Link) {
+                        echo $found->url;
+                    }',
             ],
             'dontTaintAnImmutableObjectWithAStringGivenToTheSameParameterOfAClosure' => [
                 'code' => '<?php // --taint-analysis
@@ -18186,6 +18354,160 @@ final class TaintTest extends TestCase
 
                     show("https://example.com/", 1);
                     show(new Link((string) $_GET["a"]), 1);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintTheArrayReturnedByAFunctionReturningAnObjectToo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    $found = find();
+                    if (!$found instanceof Link) {
+                        echo $found["title"] ?? "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectBuiltFromInputReturnedByAFunctionReturningArraysToo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link((string) $_GET["a"]);
+                        }
+                        return ["title" => "Home"];
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnImmutableObjectReturnedAsTheVariableThatIsAnArrayElsewhere' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /**
+                     * @param Link|array<string, string> $found
+                     * @return Link|array<string, string>
+                     */
+                    function check(Link|array $found): Link|array {
+                        if (is_array($found)) {
+                            return $found;
+                        }
+                        return $found;
+                    }
+
+                    $found = check(new Link((string) $_GET["a"]));
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAReturnedArrayIsConvertedToBeforeItIsReturned' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    /** @return Link|array<string, string> */
+                    function find(): Link|array {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    function convert(): object|string {
+                        return rand(0, 1) ? "" : (object) find();
+                    }
+
+                    $found = find();
+                    if ($found instanceof Link) {
+                        echo $found->url;
+                    }
+
+                    $converted = convert();
+                    if ($converted instanceof stdClass) {
+                        echo (string) $converted->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectAFunctionConvertsTheArrayItIsGivenTo' => [
+                'code' => '<?php // --taint-analysis
+                    /**
+                     * @param array<string, string> $values
+                     * @psalm-flow ($values) -> return
+                     */
+                    function convert(array $values): stdClass|string {
+                        return $values === [] ? "" : new stdClass();
+                    }
+
+                    $converted = convert(["title" => (string) $_GET["a"]]);
+                    if ($converted instanceof stdClass) {
+                        echo (string) $converted->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintAnObjectACallConvertsTheArrayReturnedTo' => [
+                'code' => '<?php // --taint-analysis
+                    /** @psalm-immutable */
+                    final class Link {
+                        public function __construct(public string $url) {}
+                    }
+
+                    function find(): mixed {
+                        if (rand(0, 1)) {
+                            return new Link("https://example.com/");
+                        }
+                        return ["title" => (string) $_GET["a"]];
+                    }
+
+                    function convert(mixed &$value): void {
+                        $value = (object) $value;
+                    }
+
+                    $found = find();
+                    convert($found);
+                    if (is_object($found)) {
+                        /** @psalm-suppress MixedArgument, MixedPropertyFetch, NoInterfaceProperties */
+                        echo $found->title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintWhatAGeneratorReturnedWithOtherValuesReturns' => [
+                'code' => '<?php // --taint-analysis
+                    /** @return Generator<int, int, mixed, string>|string */
+                    function generate() {
+                        yield 1;
+                        return (string) $_GET["a"];
+                    }
+
+                    $generator = generate();
+                    if ($generator instanceof Generator) {
+                        foreach ($generator as $_) {
+                        }
+                        echo $generator->getReturn();
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintTheParameterOfAClosureACallableParameterNarrowedToAClosureIsGiven' => [
