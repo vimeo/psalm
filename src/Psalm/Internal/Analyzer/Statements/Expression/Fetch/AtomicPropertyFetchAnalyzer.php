@@ -117,16 +117,17 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         if (!$lhs_type_part instanceof TNamedObject && !$lhs_type_part instanceof TObject) {
-            $invalid_fetch_types[] = (string)$lhs_type_part;
+            // isset(), empty() and ?? give no warning for the property of a value that is not an object, but null
+            if ($context->inside_isset) {
+                $missing_in_isset = true;
+            } else {
+                $invalid_fetch_types[] = (string)$lhs_type_part;
+            }
 
             return;
         }
 
-        if ($lhs_type_part instanceof TObjectWithProperties) {
-            if (!isset($lhs_type_part->properties[$prop_name])) {
-                return;
-            }
-
+        if ($lhs_type_part instanceof TObjectWithProperties && isset($lhs_type_part->properties[$prop_name])) {
             $has_valid_fetch_type = true;
 
             $stmt_type = $statements_analyzer->node_data->getType($stmt);
@@ -210,6 +211,7 @@ final class AtomicPropertyFetchAnalyzer
             && !$codebase->classlikes->enumExists($lhs_type_part->value, null, $context)
         ) {
             $interface_exists = false;
+            $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
 
             self::handleNonExistentClass(
                 $statements_analyzer,
@@ -224,6 +226,7 @@ final class AtomicPropertyFetchAnalyzer
                 $override_property_visibility,
                 $context->inside_isset,
                 $intersected_with_class,
+                $property_var_id !== null && $context->hasFoundProperty($property_var_id),
             );
 
             if (!$class_exists && !$interface_exists) {
@@ -465,6 +468,7 @@ final class AtomicPropertyFetchAnalyzer
             $has_magic_getter,
             $stmt_var_id,
             $naive_property_exists,
+            $is_property_of_self_on_child,
             $override_property_visibility,
             $class_exists,
             $declaring_property_class,
@@ -761,6 +765,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$has_magic_getter,
         ?string $stmt_var_id,
         bool $naive_property_exists,
+        bool $is_property_of_self_on_child,
         bool $override_property_visibility,
         bool $class_exists,
         ?string $declaring_property_class,
@@ -769,7 +774,9 @@ final class AtomicPropertyFetchAnalyzer
         bool $in_assignment,
         bool &$has_valid_fetch_type,
     ): bool {
-        if ((!$naive_property_exists
+        // the private property of the class the code is in is read directly, whatever the child has for __get()
+        if (!$is_property_of_self_on_child
+            && (!$naive_property_exists
                 || PropertyAccessAnalyzer::isInaccessibleFromOutside(
                     $statements_analyzer,
                     $stmt,
@@ -778,7 +785,8 @@ final class AtomicPropertyFetchAnalyzer
                     $fq_class_name,
                     $stmt_var_id,
                     false,
-                ))
+                )
+            )
             && PropertyAccessAnalyzer::magicMethodExists($statements_analyzer, $stmt, $context, $get_method_id)
         ) {
             $has_magic_getter = true;
@@ -893,10 +901,13 @@ final class AtomicPropertyFetchAnalyzer
             $statements_analyzer->addSuppressedIssues(['InternalMethod']);
         }
 
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is read directly: the call changes nothing
+            $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : $context,
             false,
         );
 
@@ -1533,6 +1544,7 @@ final class AtomicPropertyFetchAnalyzer
         bool &$override_property_visibility,
         bool $inside_isset,
         bool $intersected_with_class,
+        bool $property_was_found,
     ): void {
         if ($codebase->interfaceExists($lhs_type_part->value)) {
             $interface_exists = true;
@@ -1620,8 +1632,8 @@ final class AtomicPropertyFetchAnalyzer
                     return;
                 }
 
-                // isset() and ?? only test whether the property is there
-                if (!$inside_isset && IssueBuffer::accepts(
+                // isset() and ?? only test whether the property is there, one that property_exists() found is
+                if (!$inside_isset && !$property_was_found && IssueBuffer::accepts(
                     new NoInterfaceProperties(
                         'Interfaces cannot have properties',
                         new CodeLocation($statements_analyzer->getSource(), $stmt),
