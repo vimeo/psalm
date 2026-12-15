@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollect
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\MethodCapabilitiesProvider;
@@ -39,6 +40,7 @@ use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClosure;
 use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
@@ -332,6 +334,17 @@ final class Methods
         }
 
         $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+        $declaring_storage = $this->classlike_storage_provider->get($declaring_class);
+        $pseudo_class = self::getPseudoMethodDeclaringClass($class_storage, $method_id->method_name, false);
+
+        // the tag refines a method its class inherits or takes from a trait, not one declared next to it or, as an
+        // interface gets the tags of its parents, below it
+        if ($pseudo_class !== null
+            && ($pseudo_class === strtolower($declaring_class)
+                || isset($declaring_storage->parent_interfaces[$pseudo_class]))
+        ) {
+            return $params;
+        }
 
         foreach ($params as $offset => $param) {
             $pseudo_type = $pseudo_method->params[$offset]->type ?? null;
@@ -631,6 +644,14 @@ final class Methods
                 if ($original_class_storage->enum_cases === []) {
                     return Type::getEmptyArray();
                 }
+
+                // like an array literal, a list instead of a shape past maxShapedArraySize
+                if (count($original_class_storage->enum_cases) > $codebase->config->max_shaped_array_size) {
+                    Perf\Collector::cap('shaped_array.size');
+
+                    return Type::getNonEmptyList(new Union([new TNamedObject($original_class_storage->name)]));
+                }
+
                 $types = [];
 
                 foreach ($original_class_storage->enum_cases as $case_name => $_) {
@@ -669,12 +690,12 @@ final class Methods
                 );
                 $types = [];
                 foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
-                    $case_value = $case_storage->getValue($this->classlikes);
+                    $case_value = $case_storage->getValueType($this->classlikes);
 
                     if (UnionTypeComparator::isContainedBy(
                         $codebase,
                         // XXX: why TString? Perhaps it should be string|int?
-                        new Union([$case_value ?? new TString()]),
+                        new Union([$case_value instanceof TMixed ? new TString() : $case_value]),
                         $first_arg_type,
                     )) {
                         $types[] = new TEnumCase($original_fq_class_name, $case_name);

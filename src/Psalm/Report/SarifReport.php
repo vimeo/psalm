@@ -45,6 +45,7 @@ final class SarifReport extends Report
         'TaintedLlmPrompt' => '7.5',
         'TaintedUserSecret' => '7.5',
         'TaintedSystemSecret' => '7.5',
+        'TaintedStackTrace' => '7.5',
         'TaintedHtml' => '6.1',
         'TaintedHtmlAttribute' => '6.1',
         'TaintedUrlScheme' => '6.1',
@@ -56,6 +57,7 @@ final class SarifReport extends Report
         'TaintedUrlPath' => '5.3',
         'TaintedSleep' => '5.3',
         'TaintedTimingComparison' => '5.9',
+        'TaintedHardcodedSecret' => '7.5',
         // not taint issues, but security ones all the same
         'WeakHash' => '5.3',
         'WeakCipher' => '5.9',

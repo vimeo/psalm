@@ -22,6 +22,7 @@ use function substr;
 
 /**
  * @internal
+ * @psalm-inheritors CombinedFlowGraph|TaintFlowGraph|VariableUseGraph
  * @psalm-capabilities read-props|write-this-props|write-props|write-refs
  */
 abstract class DataFlowGraph
