@@ -27,10 +27,12 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\IntMaskComparisonAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ObjectHandOffAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\GlobalAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\CliOutput;
+use Psalm\Internal\Codebase\ImpureFunctionsList;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -118,6 +120,7 @@ use function implode;
 use function in_array;
 use function is_int;
 use function is_string;
+use function max;
 use function preg_replace;
 use function reset;
 use function spl_object_id;
@@ -253,9 +256,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($original_function_id === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
+                $list = $args[1]->value;
+
+                // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
+                // variable would be turned into mixed and its by-reference parameter would get no variable
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    [new VirtualArg($args[1]->value, false, true)],
+                    $list instanceof PhpParser\Node\Expr\Array_
+                        && array_all(
+                            $list->items,
+                            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                                && $item->key === null,
+                        )
+                        && array_any(
+                            $list->items,
+                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                        )
+                        ? array_map(
+                            static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
+                                $item->value,
+                                false,
+                                false,
+                                $item->getAttributes(),
+                            ),
+                            $list->items,
+                        )
+                        : [new VirtualArg($list, false, true)],
                     $stmt->getAttributes(),
                 );
             }
@@ -400,22 +426,25 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $template_result->template_types += $function_call_info->function_storage->template_types ?: [];
             }
 
-            // the `__invoke()` call of an invoked object counted the arguments already
-            $analyzer = $codebase->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+            // the `__invoke()` call of an invoked object analysed the arguments, and no other callee needs them
+            if (!$function_call_info->arguments_counted || $function_call_info->function_params !== null) {
+                // one of several callees: the arguments are analysed again, but counted once
+                $analyzer = $codebase->analyzer;
+                $file_path = $statements_analyzer->getFilePath();
+                $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
 
-            ArgumentsAnalyzer::analyze(
-                $statements_analyzer,
-                $stmt->getArgs(),
-                $function_call_info->function_params,
-                $function_call_info->function_id,
-                $context,
-                $template_result,
-            );
+                ArgumentsAnalyzer::analyze(
+                    $statements_analyzer,
+                    $stmt->getArgs(),
+                    $function_call_info->function_params,
+                    $function_call_info->function_id,
+                    $context,
+                    $template_result,
+                );
 
-            if ($function_call_info->arguments_counted) {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                if ($function_call_info->arguments_counted) {
+                    $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                }
             }
         }
 
@@ -507,6 +536,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $template_result,
             $code_location,
             $function_call_info->function_id,
+            $context,
         );
 
         $template_result->lower_bounds = [...$template_result->lower_bounds, ...$already_inferred_lower_bounds];
@@ -516,6 +546,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $real_stmt,
                 self::getCallableReturnType(
                     $codebase,
+                    self::getFuncNumArgs($stmt->getArgs(), $function_call_info->function_params ?? []),
                     $function_call_info->callable_return_type,
                     $function_call_info->callable_template_types,
                     $template_result,
@@ -573,10 +604,21 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $stmt->setAttribute('memoizable', true);
             }
 
+            // not remembered: the next call may be where the check doesn't hold
+            if (!$is_first_class_callable && $function_call_info->function_id === 'explode') {
+                $stmt_type = FunctionCallReturnTypeFetcher::getExplodedType(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $context,
+                );
+            }
+
             $statements_analyzer->node_data->setType($real_stmt, $stmt_type);
 
             if ($stmt_type->isNever()) {
                 $context->has_returned = true;
+                ThrowAnalyzer::addThrowToTries($statements_analyzer->getCodebase(), $context, null);
                 ClosureAnalyzer::addCapturedByRefTypesAtExit($statements_analyzer, $context);
             }
 
@@ -690,6 +732,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $function_call_info->closure_written_var_ids,
             );
+
+            if ($statements_analyzer->node_data->getType($real_stmt)?->isNever()) {
+                ThrowAnalyzer::addThrowToTries($codebase, $context, null);
+            }
         }
 
         foreach ($function_call_info->closure_written_var_ids as $var_id => $_) {
@@ -746,10 +792,28 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         );
 
         if ($function_call_info->function_storage !== null && !$stmt->isFirstClassCallable()) {
+            // the list says what a builtin does, its stub doesn't
+            $listed_capabilities = $function_call_info->in_call_map && $function_call_info->function_id !== null
+                ? ImpureFunctionsList::getCapabilities($function_call_info->function_id)
+                : Capabilities::NONE;
+
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
                 $statements_analyzer,
                 $context,
                 $function_call_info->function_storage,
+                $stmt->getArgs(),
+                $listed_capabilities !== Capabilities::NONE ? $listed_capabilities : null,
+            );
+        }
+
+        if ($function_call_info->in_call_map
+            && $function_call_info->function_id !== null
+            && !$stmt->isFirstClassCallable()
+        ) {
+            CallAnalyzer::forgetArgumentsWrittenByBuiltin(
+                $statements_analyzer,
+                $context,
+                $function_call_info->function_id,
                 $stmt->getArgs(),
             );
         }
@@ -2002,6 +2066,38 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * What func_num_args() returns in a function called with $args: the params a named argument skips count, the
+     * named arguments a variadic param collects don't. Null if an argument is unpacked.
+     *
+     * @param array<PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $params
+     * @psalm-mutation-free
+     */
+    public static function getFuncNumArgs(array $args, array $params): ?int
+    {
+        $count = 0;
+
+        foreach ($args as $arg) {
+            if ($arg->unpack) {
+                return null;
+            }
+
+            if ($arg->name === null) {
+                $count++;
+                continue;
+            }
+
+            foreach ($params as $offset => $param) {
+                if (!$param->is_variadic && $param->name === $arg->name->name) {
+                    $count = max($count, $offset + 1);
+                }
+            }
+        }
+
+        return $count;
+    }
+
+    /**
      * The return type of a call of a first-class callable: the templates of the callable the arguments don't bind
      * stand for their defaults or bounds, as in the type of the closure, while those in scope where it's called stay
      *
@@ -2010,45 +2106,67 @@ final class FunctionCallAnalyzer extends CallAnalyzer
      */
     private static function getCallableReturnType(
         Codebase $codebase,
+        ?int $arg_count,
         Union $return_type,
         array $callable_template_types,
         TemplateResult $template_result,
         array $callable_template_defaults = [],
     ): Union {
         $bounds_result = new TemplateResult([], []);
+        $declared_bounds = new TemplateResult([], []);
 
         // only the callable's own: the templates of the scope stay
         foreach ($callable_template_types as $template_name => $bounds) {
+            $call_bound = match ($template_name) {
+                'TFunctionArgCount' => $arg_count === null ? null : Type::getInt(false, $arg_count),
+                'TPhpMajorVersion' => Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
+                'TPhpVersionId' => Type::getInt(false, $codebase->analysis_php_version_id),
+                default => null,
+            };
+
             foreach ($bounds as $defining_class => $bound) {
-                $bounds_result->lower_bounds[$template_name][$defining_class]
-                    = $template_result->lower_bounds[$template_name][$defining_class]
-                        ?? [new TemplateBound($callable_template_defaults[$template_name][$defining_class] ?? $bound)];
-            }
-        }
-
-        // a bound may be another template of the callable (`@template B of A`)
-        for ($i = count($callable_template_types); $i >= 0; $i--) {
-            $return_type = TemplateInferredTypeReplacer::replace($return_type, $bounds_result, $codebase);
-            $replaced_all = true;
-
-            foreach ($return_type->getTemplateTypes() as $template_type) {
-                if (isset($callable_template_types[$template_type->param_name][$template_type->defining_class])) {
-                    $replaced_all = false;
-                    break;
+                if (isset($template_result->lower_bounds[$template_name][$defining_class])) {
+                    $bounds_result->lower_bounds[$template_name][$defining_class]
+                        = $template_result->lower_bounds[$template_name][$defining_class];
+                } else {
+                    $declared_bounds->lower_bounds[$template_name][$defining_class] = [new TemplateBound(
+                        $call_bound ?? $callable_template_defaults[$template_name][$defining_class] ?? $bound,
+                    )];
                 }
             }
+        }
 
-            if ($replaced_all) {
-                break;
+        // a declared bound may be another template of the callable (`@template B of A`), while a template in an
+        // inferred one is of the scope, even if it has the same name, as in a recursive call
+        $resolved_bounds = [];
+
+        foreach ($declared_bounds->lower_bounds as $template_name => $bounds) {
+            foreach ($bounds as $defining_class => [$bound]) {
+                $type = $bound->type;
+
+                for ($i = count($declared_bounds->lower_bounds); $i > 1; $i--) {
+                    $type = TemplateInferredTypeReplacer::replace($type, $declared_bounds, $codebase);
+                }
+
+                $resolved_bounds[$template_name][$defining_class] = [new TemplateBound(
+                    TemplateInferredTypeReplacer::replace($type, $bounds_result, $codebase),
+                )];
             }
         }
+
+        foreach ($resolved_bounds as $template_name => $bounds) {
+            foreach ($bounds as $defining_class => $bound) {
+                $bounds_result->lower_bounds[$template_name][$defining_class] = $bound;
+            }
+        }
+
+        $return_type = TemplateInferredTypeReplacer::replace($return_type, $bounds_result, $codebase);
 
         return TypeExpander::expandUnion($codebase, $return_type, null, null, null, true, false, false, true);
     }
 
     /**
-     * The templates of a function or method a call of its first-class callable can infer: not those of its purity,
-     * nor those standing for the call itself (its argument count or the PHP version)
+     * The templates of a function or method a call of its first-class callable binds: not those of its purity
      *
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @return array<string, non-empty-array<string, Union>>
@@ -2059,13 +2177,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $inferable = [];
 
         foreach ($template_types as $template_name => $bounds) {
-            if ($template_name === 'TFunctionArgCount'
-                || $template_name === 'TPhpMajorVersion'
-                || $template_name === 'TPhpVersionId'
-            ) {
-                return [];
-            }
-
             $type_bounds = array_filter($bounds, static fn(Union $bound): bool => !Capabilities::isPurityType($bound));
 
             if ($type_bounds !== []) {
@@ -2548,9 +2659,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ))
                 ) {
                     $has_valid_function_call_type = true;
-                    // the `__invoke()` call of a callable-object without a signature doesn't analyse the arguments
-                    $function_call_info->arguments_counted = !$var_type_part instanceof TCallableObject
-                        || $var_type_part->callable !== null;
+                    $function_call_info->arguments_counted = true;
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
