@@ -92,7 +92,7 @@ final class LiteralCallEvaluatorTest extends TestCase
                 $named = str_pad(string: "7", length: 3, pad_type: STR_PAD_LEFT);',
             'assertions' => [
                 '$sprintf===' => 'non-empty-string',
-                '$union===' => 'string',
+                '$union===' => 'non-falsy-string',
                 '$unpacked===' => 'string',
                 '$named===' => 'non-empty-string',
             ],
