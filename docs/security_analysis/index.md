@@ -106,7 +106,8 @@ clears both.
 How the trace is displayed depends on the output format:
 
 - **`console` (default):** prints the full trace in the terminal.
-- **`compact` and `github`:** print the sink location only.
+- **`github`:** adds the full trace to the annotation on the sink.
+- **`compact`:** prints the sink location only.
 - **JSON:** includes the trace in the `taint_trace` field.
 - **[SARIF](#viewing-results-in-a-user-interface):** includes the trace as a navigable code flow for GitHub code
   scanning and IDE SARIF viewers.
@@ -257,6 +258,18 @@ if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
     file_get_contents('https://api.example.com/sites/' . $host . '/stats'); // no issue
     file_get_contents('https://api.example.com/sites/' . substr($host, 2) . '/stats'); // TaintedUrlPath
 }
+```
+
+Base64 has `/`, `+` and `=`, so it keeps `file` and `url_component`. Base64url has none of them and removes both, when
+the calls of `strtr()`, `str_replace()`, `rtrim()` or `trim()` are written around `base64_encode()` with literal
+characters. Replacing the characters again, or decoding them, gives the taints back:
+
+```php
+<?php
+$token = rtrim(strtr(base64_encode($_GET['data']), '+/', '-_'), '=');
+unlink('/data/' . $token); // no issue
+unlink('/data/' . strtr($token, '-_', '+/')); // TaintedFile
+unlink('/data/' . base64_encode($_GET['data'])); // TaintedFile
 ```
 
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
