@@ -8,11 +8,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\DataFlow\Path;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Type\TaintKind;
@@ -1096,26 +1098,51 @@ final class TaintFlowGraphTest extends TestCase
 
     /**
      * Flows with many keys converge at the property of a class many functions set and read. Past the states a node
-     * widens the flows at, a convergence knows nothing of the flows entering it: each place all the convergences
-     * reach must report a source once, not once per convergence.
+     * widens the flows at, a convergence knows nothing of the flows entering it: the flows of all of them share their
+     * states, and each place they reach must still report the sources of all.
      */
-    public function testFlowsThroughManyConvergencesAreReportedOnce(): void
+    public function testFlowsOfManyConvergencesShareStatesAndKeepTheirSources(): void
     {
         $functions = 30;
         $code = self::BAG;
         $first_line = substr_count($code, "\n") + 1;
 
         for ($i = 0; $i < $functions; $i++) {
+            $source = $i % 4 < 2 ? '$_GET' : '$_POST';
             $code .= "function f$i(Bag \$bag): void {"
-                . " \$in = Bag::pass(['k$i' => (string) \$_GET['a$i'], 'other' => '']);"
+                . " \$in = Bag::pass(['k$i' => (string) {$source}['a'], 'other' => '']);"
                 . " \$bag->set('q$i', (string) \$in['k$i']);"
                 . " foreach (Bag::pass(['w$i' => \$bag->get('r')]) as \$value) { echo (string) \$value; }"
                 . " }\n";
         }
 
-        $lines = $this->getLinesOfTaintIssues($code, 'TaintedHtml');
+        Collector::start(null, []);
 
-        $this->assertSame(range($first_line, $first_line + $functions - 1), $lines);
+        try {
+            $issues = $this->getTaintIssues($code, 'TaintedHtml');
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $sources = [];
+
+        foreach ($issues as [$line, $source_line]) {
+            $sources[$line][] = $source_line;
+        }
+
+        ksort($sources);
+        $this->assertSame(range($first_line, $first_line + $functions - 1), array_keys($sources));
+
+        foreach ($sources as $source_lines) {
+            // a source for each convergence (see TaintFlowResolution::MAX_CONVERGENCE_KEYS), and for the others
+            $this->assertCount(9, $source_lines);
+            $this->assertCount(9, array_unique($source_lines));
+        }
+
+        $this->assertNotNull($result);
+        // 2326 when each convergence has its own
+        $this->assertLessThan(1000, $result['taint']['states']);
     }
 
     /**
@@ -1186,6 +1213,17 @@ final class TaintFlowGraphTest extends TestCase
      */
     private function getLinesOfTaintIssues(string $code, string $type): array
     {
+        $lines = array_map(static fn(array $issue): int => $issue[0], $this->getTaintIssues($code, $type));
+        sort($lines);
+
+        return $lines;
+    }
+
+    /**
+     * @return list<array{int, int}> the lines of the issues of type $type, and those of their sources
+     */
+    private function getTaintIssues(string $code, string $type): array
+    {
         IssueBuffer::clear();
         $this->project_analyzer->trackTaintedInputs();
         $codebase = $this->project_analyzer->getCodebase();
@@ -1203,18 +1241,22 @@ final class TaintFlowGraphTest extends TestCase
             ->analyze(new Context());
         $graph->connectSinksAndSources($codebase->progress);
 
-        $lines = [];
+        $issues = [];
 
         foreach (IssueBuffer::getIssuesData() as $file_issues) {
             foreach ($file_issues as $issue) {
                 if ($issue->type === $type) {
-                    $lines[] = $issue->line_from;
+                    foreach ($issue->taint_trace ?? [] as $node) {
+                        if ($node instanceof DataFlowNodeData) {
+                            $issues[] = [$issue->line_from, $node->line_from];
+
+                            break;
+                        }
+                    }
                 }
             }
         }
 
-        sort($lines);
-
-        return $lines;
+        return $issues;
     }
 }
