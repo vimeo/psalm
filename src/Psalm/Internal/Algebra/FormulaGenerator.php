@@ -1136,7 +1136,7 @@ final class FormulaGenerator
 
         foreach ($type->getAtomicTypes() as $atomic_type) {
             if (($atomic_type instanceof TMixed && !$atomic_type instanceof TNonEmptyMixed)
-                || ($atomic_type instanceof TTemplateParam && self::canBeNull($atomic_type->as))
+                || ($atomic_type instanceof TTemplateParam && $atomic_type->canBeNull())
                 || $atomic_type instanceof TConditional
             ) {
                 return true;

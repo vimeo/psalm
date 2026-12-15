@@ -247,6 +247,42 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'templateBoundByNullableClassAndIntersectedWithItIsNotNullInANullsafeChain' => [
+                'code' => '<?php
+                    final class C {
+                        public function c(): int {
+                            return 1;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     */
+                    final class Box {
+                        /**
+                         * @param V&C $v
+                         */
+                        public function __construct(private mixed $v) {}
+
+                        /**
+                         * @return V&C
+                         */
+                        public function get(): mixed {
+                            return $this->v;
+                        }
+                    }
+
+                    /**
+                     * @template V of C|null
+                     * @param Box<V>|null $box
+                     */
+                    function chain(?Box $box): ?int {
+                        return $box?->get()->c();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'templatesIntersectedWithEachOtherCanStillBeNull' => [
                 'code' => '<?php
                     interface I {}
