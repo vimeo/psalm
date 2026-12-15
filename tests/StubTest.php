@@ -4096,4 +4096,54 @@ final class StubTest extends DeferredAnalyzerTestCase
 
         $this->analyzeFile($file_path, new Context());
     }
+
+    public function testStubPromotedAndAsymmetricPropertiesBeforePhp80(): void
+    {
+        $this->analyzeCodeWithStub(
+            'syntax_of_later_php_versions',
+            '7.3',
+            '<?php
+                $point = new \\Lib\\Point(1, 2);
+                echo $point->x;',
+        );
+    }
+
+    public function testStubNamesOfAnOlderPhpVersionAreReadInTheAnalysedVersion(): void
+    {
+        $this->analyzeCodeWithStub(
+            'names_reserved_in_later_php_versions',
+            '7.4',
+            '<?php
+                $match = \\Lib\\Match::create();
+                echo get_class($match);',
+        );
+    }
+
+    private function analyzeCodeWithStub(string $stub_name, string $php_version, string $code): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/' . $stub_name . '.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+            $php_version,
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+    }
 }

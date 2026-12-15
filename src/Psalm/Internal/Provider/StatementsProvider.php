@@ -146,6 +146,8 @@ final class StatementsProvider
     ): array {
         unset($this->errors[$file_path]);
 
+        $analysed_php_version_id = $analysis_php_version_id;
+
         if ($is_stub_file) {
             $analysis_php_version_id = self::getPhpVersionIdOfStubs($analysis_php_version_id);
         }
@@ -185,6 +187,16 @@ final class StatementsProvider
             $parse_errors = [];
 
             $stmts = self::parseStatements($file_contents, $analysis_php_version_id, $parse_errors);
+
+            if ($is_stub_file) {
+                $stmts = self::parseStubInAnalysedVersion(
+                    $file_contents,
+                    $analysed_php_version_id,
+                    $analysis_php_version_id,
+                    $stmts,
+                    $parse_errors,
+                );
+            }
 
             if (Perf\Collector::$enabled) {
                 Perf\Collector::parsed();
@@ -275,6 +287,16 @@ final class StatementsProvider
             $existing_statements_copy,
             $file_changes,
         );
+
+        if ($is_stub_file) {
+            $stmts = self::parseStubInAnalysedVersion(
+                $file_contents,
+                $analysed_php_version_id,
+                $analysis_php_version_id,
+                $stmts,
+                $parse_errors,
+            );
+        }
 
         if (Perf\Collector::$enabled) {
             Perf\Collector::parsed();
@@ -670,6 +692,37 @@ final class StatementsProvider
     public static function clearParser(): void
     {
         self::$parsers = [];
+    }
+
+    /**
+     * A stub written for the newest version may use a name that was valid in an older one (`Match`, `enum`):
+     * where the newest version can't parse it, it is read in the analysed version as before
+     *
+     * @param list<Stmt> $stmts
+     * @param list<PhpParser\Error> $parse_errors
+     * @return list<Stmt>
+     */
+    private static function parseStubInAnalysedVersion(
+        string $file_contents,
+        int $analysed_php_version_id,
+        int $stub_php_version_id,
+        array $stmts,
+        array &$parse_errors,
+    ): array {
+        if ($parse_errors === [] || $analysed_php_version_id === $stub_php_version_id) {
+            return $stmts;
+        }
+
+        $analysed_errors = [];
+        $analysed_stmts = self::parseStatements($file_contents, $analysed_php_version_id, $analysed_errors);
+
+        if ($analysed_errors !== []) {
+            return $stmts;
+        }
+
+        $parse_errors = [];
+
+        return $analysed_stmts;
     }
 
     /**
