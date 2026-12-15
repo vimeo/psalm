@@ -27,6 +27,7 @@ use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TypeExpander;
+use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeLocalizer;
 use Psalm\StatementsSource;
 use Psalm\Storage\ClassLikeStorage;
@@ -140,6 +141,18 @@ final class Methods
             }
         }
 
+        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
+        if ($declaring_method_id === null && $with_pseudo) {
+            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
+        }
+
+        if ($declaring_method_id !== null && $calling_method_id === strtolower((string) $declaring_method_id)) {
+            return true;
+        }
+
+        // the references below are edges of the code use graph
+        $record_edges = $codebase->code_use_graph->recordsEdges();
+
         $source_file_path = $source ? $source->getFilePath() : $source_file_path;
 
         $calling_class_name = $source ? $source->getFQCLN() : null;
@@ -149,17 +162,13 @@ final class Methods
         }
 
         $calling_context = null;
-        if ($calling_method_id !== null || $calling_class_name !== null) {
+        if ($record_edges && ($calling_method_id !== null || $calling_class_name !== null)) {
             $calling_context = new Context($calling_class_name);
             $calling_context->calling_method_id = $calling_method_id;
         }
 
-        $declaring_method_id = $class_storage->declaring_method_ids[$method_name] ?? null;
-        if ($declaring_method_id === null && $with_pseudo) {
-            $declaring_method_id = $class_storage->declaring_pseudo_method_ids[$method_name] ?? null;
-        }
         if ($declaring_method_id !== null) {
-            if ($calling_method_id === strtolower((string) $declaring_method_id)) {
+            if (!$record_edges) {
                 return true;
             }
 
@@ -276,6 +285,11 @@ final class Methods
             return true;
         }
 
+        // a method that doesn't exist is none of the targets a graph recording only some edges records
+        if (!$codebase->code_use_graph->record_edges) {
+            return false;
+        }
+
         foreach ($class_storage->parent_classes + $class_storage->used_traits as $potential_future_declaring_fqcln) {
             $potential_id = strtolower($potential_future_declaring_fqcln) . '::' . $method_name;
 
@@ -295,6 +309,62 @@ final class Methods
         );
 
         return false;
+    }
+
+    /**
+     * A call takes the param types of the `@method` whose return type it takes (see getMethodReturnType()); the
+     * method itself still runs, so the rest of each param stays its own
+     *
+     * @param list<FunctionLikeParameter> $params
+     * @return list<FunctionLikeParameter>
+     * @psalm-capabilities read-props
+     */
+    public function withPseudoMethodParamTypes(MethodIdentifier $method_id, array $params): array
+    {
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($method_id->fq_class_name),
+        );
+
+        $pseudo_method = $class_storage->pseudo_methods[$method_id->method_name] ?? null;
+
+        if (!$pseudo_method || !$this->pseudoMethodWinsOverMethod($method_id, false)) {
+            return $params;
+        }
+
+        $declaring_class = $this->getDeclaringMethodId($method_id)->fq_class_name ?? $method_id->fq_class_name;
+        $declaring_storage = $this->classlike_storage_provider->get($declaring_class);
+        $pseudo_class = self::getPseudoMethodDeclaringClass($class_storage, $method_id->method_name, false);
+
+        // the tag refines a method its class inherits or takes from a trait, not one declared next to it or, as an
+        // interface gets the tags of its parents, below it
+        if ($pseudo_class !== null
+            && ($pseudo_class === strtolower($declaring_class)
+                || isset($declaring_storage->parent_interfaces[$pseudo_class]))
+        ) {
+            return $params;
+        }
+
+        foreach ($params as $offset => $param) {
+            $pseudo_type = $pseudo_method->params[$offset]->type ?? null;
+
+            if ($pseudo_type === null) {
+                continue;
+            }
+
+            // the call binds the templates of the method that runs, not those of the class declaring the tag
+            $template_collector = new TemplateTypeCollector();
+            $template_collector->traverseArray($pseudo_type->getAtomicTypes());
+
+            foreach ($template_collector->getTemplateTypes() as $template) {
+                if (strtolower($template->defining_class) !== strtolower($declaring_class)) {
+                    continue 2;
+                }
+            }
+
+            $params[$offset] = $param->setType($pseudo_type);
+        }
+
+        return $params;
     }
 
     /**
@@ -1133,6 +1203,38 @@ final class Methods
         $method_name = $method_id->method_name;
 
         return $class_storage->overridden_method_ids[$method_name] ?? [];
+    }
+
+    /**
+     * The name $method_id calls its method by, cased as its class declares it, or as the trait alias naming it does
+     *
+     * @psalm-mutation-free
+     */
+    public function getCasedMethodName(MethodIdentifier $method_id): string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id);
+
+        if ($declaring_method_id !== null) {
+            $cased_name = (string) $this->getStorage($declaring_method_id)->cased_name;
+
+            if (strtolower($cased_name) === $method_id->method_name) {
+                return $cased_name;
+            }
+        }
+
+        $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+        if ($appearing_method_id !== null) {
+            $appearing_class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+
+            foreach ($appearing_class_storage->trait_alias_map_cased as $alias => $_) {
+                if (strtolower($alias) === $method_id->method_name) {
+                    return $alias;
+                }
+            }
+        }
+
+        return $method_id->method_name;
     }
 
     /**

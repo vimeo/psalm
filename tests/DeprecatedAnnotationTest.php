@@ -117,7 +117,7 @@ final class DeprecatedAnnotationTest extends TestCase
                     }
 
                     trait T {
-                        public string $p = "t";
+                        public string $p = "a";
                     }
 
                     /** @psalm-suppress DeprecatedProperty */
@@ -127,6 +127,18 @@ final class DeprecatedAnnotationTest extends TestCase
 
                     /** @deprecated */
                     final class D extends A { use T; }',
+            ],
+            'describedDefinedConstantIsNotDeprecated' => [
+                'code' => '<?php
+                    /** The old name */
+                    define("OLD", 1);
+
+                    /** @deprecated */
+                    echo "a";
+                    define("CURRENT", 2);
+
+                    echo OLD, CURRENT;
+                ',
             ],
             'firstClassCallableOfAMethodHiddenByCallStaticIsNotDeprecated' => [
                 'code' => '<?php
@@ -849,11 +861,42 @@ final class DeprecatedAnnotationTest extends TestCase
                     }
 
                     trait T {
-                        public string $p = "t";
+                        public string $p = "a";
                     }
 
                     final class B extends A { use T; }',
                 'error_message' => 'DeprecatedProperty - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39 - Property B::$p overrides the deprecated property A::$p',
+            ],
+            'deprecatedDefinedConstantByDocblock' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    define("OLD", 1);
+                    echo OLD;
+                ',
+                'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:26 - Constant OLD is deprecated',
+            ],
+            'deprecatedDefinedConstantWithAValueNotKnown' => [
+                'code' => '<?php
+                    $path = (string) getenv("INST_PATH");
+
+                    /**
+                     * @deprecated
+                     */
+                    define("INST_PATH", $path);
+
+                    echo INST_PATH;
+                ',
+                'error_message' => 'DeprecatedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:26 - Constant INST_PATH is deprecated',
+            ],
+            'deprecatedDefinedConstantInANamespace' => [
+                'code' => '<?php
+                    namespace Foo;
+
+                    /** @deprecated */
+                    define("Foo\\OLD", 1);
+                    echo \Foo\OLD;
+                ',
+                'error_message' => 'Constant Foo\OLD is deprecated',
             ],
             'deprecatedGlobalConstantByDocblockWithUnrecognisedPsalmAnnotation' => [
                 'code' => '<?php

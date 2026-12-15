@@ -157,6 +157,12 @@
     </rule>
 
     <!--
+        Forbids importing a class from the file's own namespace, the class of the file included.
+        https://github.com/slevomat/coding-standard/blob/master/doc/namespaces.md#slevomatcodingstandardnamespacesusefromsamenamespace-
+     -->
+    <rule ref="SlevomatCodingStandard.Namespaces.UseFromSameNamespace"/>
+
+    <!--
         Checks whether uses at the top of a file are alphabetically sorted.
         https://github.com/slevomat/coding-standard#slevomatcodingstandardnamespacesalphabeticallysorteduses-
      -->

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer;
 
+use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
+
 use function str_pad;
 
 use const STR_PAD_LEFT;
@@ -13,10 +15,18 @@ use const STR_PAD_LEFT;
  */
 final class IssueData
 {
+    use UnserializeMemoryUsageSuppressionTrait;
+
     public const SEVERITY_INFO = 'info';
     public const SEVERITY_ERROR = 'error';
 
     public readonly string $link;
+
+    /** The message without the lines that follow it to explain a type mismatch, when it has them */
+    public ?string $headline = null;
+
+    /** The headline with the entries of the value's array shape left out, when those lines name each one that fails */
+    public ?string $headline_outline = null;
 
     /**
      * @param self::SEVERITY_* $severity

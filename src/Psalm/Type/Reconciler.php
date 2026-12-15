@@ -11,10 +11,12 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\ExtensionRequirementAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\ClassConstAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -24,11 +26,13 @@ use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicParts;
+use Psalm\Internal\Type\Comparator\AtomicTypeComparator;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TemplateResult;
 use Psalm\Internal\Type\TemplateStandinTypeReplacer;
@@ -45,6 +49,7 @@ use Psalm\Issue\TypeDoesNotContainNull;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
 use Psalm\Storage\Assertion;
+use Psalm\Storage\Assertion\Any;
 use Psalm\Storage\Assertion\ArrayKeyDoesNotExist;
 use Psalm\Storage\Assertion\ArrayKeyExists;
 use Psalm\Storage\Assertion\Empty_;
@@ -73,9 +78,9 @@ use Psalm\Storage\Assertion\NonEmptyCountable;
 use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
-use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TEnumCase;
@@ -242,6 +247,59 @@ class Reconciler
                 continue;
             }
 
+            // a property_exists(), a lone isset() or a lone !empty() that holds shows that the object has the property
+            // (see ExpressionIdentifier::getFoundPropertyId()); a property_exists() that fails shows nothing
+            $is_found_id = str_starts_with($key, '#');
+
+            if ($is_found_id || self::issetFindsProperty($codebase, $key, $existing_types)) {
+                foreach ($new_type_parts as $new_type_part_parts) {
+                    $new_type_part_part = reset($new_type_part_parts);
+
+                    if (count($new_type_part_parts) === 1
+                        && ($is_found_id
+                            ? $new_type_part_part instanceof Any && !$new_type_part_part->negated
+                            : $new_type_part_part instanceof IsIsset || $new_type_part_part instanceof NonEmpty)
+                    ) {
+                        $found_id = $is_found_id ? $key : ExpressionIdentifier::getFoundPropertyId($key);
+                        $existing_types[$found_id] = Type::getInt(false, Context::getLatestRemovalStamp());
+                        $changed_var_ids[$found_id] = true;
+                        break;
+                    }
+                }
+            }
+
+            if ($is_found_id) {
+                continue;
+            }
+
+            foreach ($new_type_parts as $new_type_part_parts) {
+                foreach (ExtensionRequirementAnalyzer::getAssertedExtensions(
+                    $codebase,
+                    $new_type_part_parts,
+                    $statements_analyzer->getFilePath(),
+                ) as $extension) {
+                    $extension_var_id = Context::getExtensionVarId($extension);
+                    $existing_types[$extension_var_id] = Type::getTrue();
+                    $changed_var_ids[$extension_var_id] = true;
+                }
+
+                // an object that isn't an instance of the class doesn't say whether the extension is loaded: recorded
+                // for the catch of an exception thrown there
+                foreach ($new_type_part_parts as $new_type_part_part) {
+                    if (!$new_type_part_part->isNegation()) {
+                        continue;
+                    }
+
+                    foreach (ExtensionRequirementAnalyzer::getAssertedExtensions(
+                        $codebase,
+                        [$new_type_part_part->getNegation()],
+                        $statements_analyzer->getFilePath(),
+                    ) as $extension) {
+                        $existing_types[Context::getExtensionVarId($extension)] ??= Type::getBool();
+                    }
+                }
+            }
+
             $has_negation = false;
             $has_isset = false;
             $has_inverted_isset = false;
@@ -258,6 +316,18 @@ class Reconciler
 
             foreach ($new_type_parts as $new_type_part_parts) {
                 foreach ($new_type_part_parts as $new_type_part_part) {
+                    if ($new_type_part_part instanceof IsIdentical
+                        && $new_type_part_part->comparand !== null
+                        && count($new_type_part_parts) === 1
+                        && ($contained_id = ExpressionIdentifier::getContainedId(
+                            $key,
+                            $new_type_part_part->comparand,
+                        )) !== null
+                    ) {
+                        $existing_types[$contained_id] = Type::getInt(false, Context::getLatestRemovalStamp());
+                        $changed_var_ids[$contained_id] = true;
+                    }
+
                     $asserts_offset_exists = $asserts_offset_exists
                         || (count($new_type_part_parts) === 1
                             && ($new_type_part_part instanceof IsIsset
@@ -303,6 +373,8 @@ class Reconciler
             $did_type_exist = isset($existing_types[$key]);
 
             $has_object_array_access = false;
+            $object_offset_type = null;
+            $has_unknown_object_offset = false;
 
             $offsets_are_set = false;
 
@@ -318,6 +390,8 @@ class Reconciler
                 $has_empty,
                 $inside_loop,
                 $has_object_array_access,
+                $object_offset_type,
+                $has_unknown_object_offset,
                 $offsets_are_set,
                 $types_before_reconciling,
                 $statements_analyzer,
@@ -340,6 +414,11 @@ class Reconciler
 
             if ($result_type && $result_type->isUnionEmpty()) {
                 throw new InvalidArgumentException('Union::$types cannot be empty after get value for ' . $key);
+            }
+
+            // empty() is true for an item the array doesn't have
+            if ($has_empty && $result_type?->possibly_missing_offset) {
+                $result_type = $result_type->setPossiblyUndefined(true);
             }
 
             // a variable that is not set reads as null: only isset() and empty() tell it from one set to null
@@ -409,6 +488,9 @@ class Reconciler
                 $record_alternatives = $report_location !== null && count($new_type_part_parts) > 1;
                 $recorded_issues = [];
                 $any_alternative_possible = false;
+                // the alternatives of the clause are ORed: it can't hold only when none of them can
+                $all_alternatives_empty = true;
+                $any_alternative_failed = false;
 
                 // of several alternatives, the nested assertions each one holds are joined, not applied in turn
                 $types_before_alternatives = $existing_types;
@@ -528,6 +610,8 @@ class Reconciler
                         IssueBuffer::startRecording();
                     }
 
+                    $failed_alternative = self::RECONCILIATION_OK;
+
                     $result_type_candidate = ($not_set_reads_through_magic_getter
                             && $result_type
                             && $new_type_part_part instanceof IsNotIsset)
@@ -548,9 +632,14 @@ class Reconciler
                             $template_type_map,
                             $report_location,
                             $suppressed_issues,
-                            $failed_reconciliation,
+                            $failed_alternative,
                             $negated,
                         );
+
+                    $all_alternatives_empty = $all_alternatives_empty
+                        && $failed_alternative === self::RECONCILIATION_EMPTY;
+                    $any_alternative_failed = $any_alternative_failed
+                        || $failed_alternative !== self::RECONCILIATION_OK;
 
                     if ($record_alternatives) {
                         $alternative_issues = IssueBuffer::clearRecordingLevel();
@@ -594,6 +683,10 @@ class Reconciler
                     );
                 }
 
+                $clause_reconciliation = $all_alternatives_empty
+                    ? self::RECONCILIATION_EMPTY
+                    : ($any_alternative_failed ? self::RECONCILIATION_REDUNDANT : self::RECONCILIATION_OK);
+
                 if ($nested_alternatives && !$has_unnested_alternative) {
                     $existing_types = self::joinNestedAlternatives(
                         $nested_alternatives,
@@ -625,8 +718,16 @@ class Reconciler
                     }
 
                     if ($any_alternative_possible) {
-                        $failed_reconciliation = self::RECONCILIATION_OK;
+                        $clause_reconciliation = self::RECONCILIATION_OK;
                     }
+                }
+
+                // the clauses of the key are ANDed: one that can't hold makes the type impossible whatever the others
+                // say, and one that is redundant is only overridden by one that can't hold
+                if ($clause_reconciliation === self::RECONCILIATION_EMPTY
+                    || $failed_reconciliation === self::RECONCILIATION_OK
+                ) {
+                    $failed_reconciliation = $clause_reconciliation;
                 }
 
                 $result_type = $may_stay_unset && $orred_type ? $orred_type->setPossiblyUndefined(true) : $orred_type;
@@ -748,29 +849,56 @@ class Reconciler
                     // A type that cannot carry taints keeps its data flow, but gets nodes standing for its
                     // parent nodes, that no taint goes through. One that can't carry some taints the type it is
                     // narrowed from could (e.g. a scalar, nosql) gets nodes those don't go through.
+                    $removed_before = $before_adjustment?->getTaintsToRemove($input_taints) ?? 0;
                     $narrowed_taints = $can_carry_taints
                         ? ($taints_to_remove
                             | (self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment) & $input_taints))
-                            & ~($before_adjustment?->getTaintsToRemove($input_taints) ?? 0)
+                            & ~$removed_before
                         : TaintKind::ALL;
+                    // those the value can't carry while it stays whole keep their shadows (see TaintShadows)
+                    $whole_narrowed_taints = $can_carry_taints
+                        ? self::getTaintsRemovedByPatterns($new_type_parts, $before_adjustment, true)
+                            & $input_taints & ~$removed_before & ~$narrowed_taints
+                        : 0;
 
-                    if ($narrowed_taints !== 0) {
+                    if ($narrowed_taints !== 0 || $whole_narrowed_taints !== 0) {
                         $narrowed_parent_nodes = [];
 
                         foreach ($parent_nodes as $parent_node) {
+                            // a node narrowed away while whole has an id of its own: its path keeps the shadows
                             $narrowed_node = $can_carry_taints
-                                ? DataFlowNode::getForNarrowingAway($parent_node, $narrowed_taints)
+                                ? DataFlowNode::getForNarrowingAway(
+                                    $parent_node,
+                                    $narrowed_taints | TaintShadows::of($whole_narrowed_taints),
+                                )
                                 : DataFlowNode::getForNarrowingToScalar($parent_node);
 
                             if ($narrowed_node->id !== $parent_node->id) {
                                 $graph->addNode($narrowed_node);
-                                $graph->addPath($parent_node, $narrowed_node, '=', 0, $narrowed_taints);
+                                $graph->addPath(
+                                    $parent_node,
+                                    $narrowed_node,
+                                    '=',
+                                    0,
+                                    $narrowed_taints,
+                                    $whole_narrowed_taints,
+                                );
                             }
 
                             $narrowed_parent_nodes[$narrowed_node->id] = $narrowed_node;
                         }
 
                         $parent_nodes = $narrowed_parent_nodes;
+                    }
+
+                    if ($before_adjustment
+                        && FunctionCallAnalyzer::isOnlyObjects($result_type)
+                        && !FunctionCallAnalyzer::isOnlyObjects($before_adjustment)
+                    ) {
+                        $parent_nodes = $statements_analyzer->taint_flow_graph->narrowParametersToObjects(
+                            $graph,
+                            $parent_nodes,
+                        );
                     }
                 }
 
@@ -791,6 +919,20 @@ class Reconciler
                 $result_type = $result_type->setProperties(['possibly_filled_by_include' => true]);
             }
 
+            // the array has the item where a missing one, which reads as null, would fail the assertions
+            if ($before_adjustment && $before_adjustment->possibly_missing_offset) {
+                $result_type = $result_type->setProperties([
+                    'possibly_missing_offset' => !$asserts_offset_exists && self::nullPassesAssertions(
+                        $new_type_parts,
+                        $key,
+                        $statements_analyzer,
+                        $inside_loop,
+                        $template_type_map,
+                        $negated,
+                    ),
+                ]);
+            }
+
             // narrowing doesn't change the value: an object nothing else references stays so
             if ($before_adjustment && $before_adjustment->reference_free) {
                 $result_type = $result_type->setProperties(['reference_free' => true]);
@@ -807,7 +949,9 @@ class Reconciler
                 || $result_type->different
                 || $before_adjustment->different
                 // isset() decided what the type could not (a magic property), like it removes null from a nullable one
-                || $result_type->ignore_isset !== $before_adjustment->ignore_isset;
+                || $result_type->ignore_isset !== $before_adjustment->ignore_isset
+                // the array has the item now
+                || $result_type->possibly_missing_offset !== $before_adjustment->possibly_missing_offset;
 
             $key_parts = self::breakUpPathIntoParts($key);
             $offset_possibly_unset = false;
@@ -933,6 +1077,8 @@ class Reconciler
             if ((!$did_type_exist && $has_inverted_isset && count($key_parts) === 1 && $key[0] === '$')
                 // an offset the array may not have is read from the array, which reports it
                 || $offset_possibly_unset
+                // an item derived from its array for an assertion on a nested offset may not be in the array either
+                || ($is_surely_not_set && $before_adjustment?->possibly_missing_offset === true)
                 // an offset the array doesn't have is not set, as after a negated isset()
                 || ($is_surely_absent && $result_type->isNever())
             ) {
@@ -942,8 +1088,35 @@ class Reconciler
             if (!$has_object_array_access) {
                 $existing_types[$key] = $result_type;
             } elseif (!$did_type_exist) {
-                // the offset of an object isn't tracked, nor what its array alternatives gave before the narrowing
-                unset($existing_types[$key]);
+                // the offset of an object isn't tracked: what a read of it gives is what its array alternatives give
+                // after isset() and what offsetGet() is declared to return
+                $offset_is_asserted_alone = true;
+
+                foreach ($new_types as $new_key => $_) {
+                    if (str_starts_with($new_key, $key . '[')
+                        || str_starts_with($new_key, $key . '->')
+                        || str_starts_with($new_key, $key . '::$')
+                    ) {
+                        $offset_is_asserted_alone = false;
+                        break;
+                    }
+                }
+
+                if ($offset_is_asserted_alone
+                    && $has_isset
+                    && !$has_inverted_isset
+                    && !$has_inverted_key_exists
+                    && !$has_empty
+                    && $object_offset_type !== null
+                    && !$has_unknown_object_offset
+                    && !$result_type->possibly_undefined
+                    && !$result_type->hasMixed()
+                    && !$object_offset_type->hasTemplate()
+                ) {
+                    $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
+                } else {
+                    unset($existing_types[$key]);
+                }
             }
 
             if (!$did_type_exist && isset($existing_types[$key]) && isset($reference_graph[$key_parts[0]])) {
@@ -1285,7 +1458,7 @@ class Reconciler
 
                             $new_base_key = $base_key . '[' . $array_key . ']';
 
-                            if (is_string($array_key) && str_contains($array_key, '\'')) {
+                            if (is_string($array_key) && $array_key[0] === '\'') {
                                 $new_types[$base_key][] = [new HasStringArrayAccess()];
                             } else {
                                 $new_types[$base_key][] = [new HasIntOrStringArrayAccess()];
@@ -1804,7 +1977,6 @@ class Reconciler
             || $after === null
             || !str_starts_with($property_var_id, $object_id . '->')
             || !preg_match('/\G(\w+)(?=$|->|\[)/', $property_var_id, $match, 0, strlen($object_id) + 2)
-            || !isset($match[1])
         ) {
             return false;
         }
@@ -1886,14 +2058,21 @@ class Reconciler
             switch ($char) {
                 case '[':
                 case ']':
-                    $parts_offset++;
-                    $parts[$parts_offset] = $char;
-                    ++$parts_offset;
+                    if ($char === ']') {
+                        $brackets--;
+                    }
+
+                    if ($brackets) {
+                        // an offset that is an item itself (`$a[$b['k']]`) is a single part
+                        $parts[$parts_offset] .= $char;
+                    } else {
+                        $parts_offset++;
+                        $parts[$parts_offset] = $char;
+                        ++$parts_offset;
+                    }
 
                     if ($char === '[') {
                         $brackets++;
-                    } else {
-                        $brackets--;
                     }
 
                     continue 2;
@@ -2049,6 +2228,59 @@ class Reconciler
 
         return true;
     }
+
+    /**
+     * Whether an isset() of the key shows that the object has a property its class doesn't declare: not when a
+     * class the object can be of answers isset() itself with __isset()
+     *
+     * @param array<string, Union> $existing_types
+     */
+    private static function issetFindsProperty(Codebase $codebase, string $key, array $existing_types): bool
+    {
+        $divider = strrpos($key, '->');
+
+        if ($divider === false) {
+            return false;
+        }
+
+        $object_type = $existing_types[substr($key, 0, $divider)] ?? null;
+        $name = substr($key, $divider + 2);
+
+        if ($object_type === null) {
+            return false;
+        }
+
+        if (str_starts_with($name, '{$') && isset($existing_types[substr($name, 1, -1)])) {
+            $names = ExpressionIdentifier::getLiteralPropertyNames($existing_types[substr($name, 1, -1)]);
+        } else {
+            $names = preg_match('/^\w+$/', $name) === 1 ? [$name] : [];
+        }
+
+        if ($names === []) {
+            return false;
+        }
+
+        $is_declared = true;
+
+        foreach ($object_type->getAtomicTypes() as $atomic_type) {
+            if (!$atomic_type instanceof TNamedObject || !$codebase->classOrInterfaceExists($atomic_type->value)) {
+                return false;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($atomic_type->value);
+
+            if (isset($storage->declaring_method_ids['__isset'])) {
+                return false;
+            }
+
+            foreach ($names as $declared_name) {
+                $is_declared = $is_declared && isset($storage->declaring_property_ids[$declared_name]);
+            }
+        }
+
+        return !$is_declared;
+    }
+
     /**
      * Gets the type for a given (non-existent key) based on the passed keys
      *
@@ -2069,6 +2301,8 @@ class Reconciler
         bool $has_empty,
         bool $inside_loop,
         bool &$has_object_array_access,
+        ?Union &$object_offset_type,
+        bool &$has_unknown_object_offset,
         bool &$offsets_are_set,
         array $types_before_reconciling,
         ?StatementsAnalyzer $statements_analyzer = null,
@@ -2190,7 +2424,10 @@ class Reconciler
 
                     $lookup_key = $lookup_keys[0];
 
-                    $atomic_types = AtomicParts::splitIterables(
+                    $array_may_be_unset = $existing_keys[$base_key]->possibly_undefined
+                        || $existing_keys[$base_key]->possibly_missing_offset;
+
+                    $atomic_types = AtomicParts::splitIterablesAndCallables(
                         $existing_keys[$base_key]->getAtomicTypes(),
                         $codebase,
                     );
@@ -2205,7 +2442,10 @@ class Reconciler
                         if ($existing_key_type_part instanceof TTemplateParam) {
                             $atomic_types = array_merge(
                                 $atomic_types,
-                                AtomicParts::splitIterables($existing_key_type_part->as->getAtomicTypes(), $codebase),
+                                AtomicParts::splitIterablesAndCallables(
+                                    $existing_key_type_part->as->getAtomicTypes(),
+                                    $codebase,
+                                ),
                             );
                             continue;
                         }
@@ -2271,6 +2511,14 @@ class Reconciler
                             return Type::getMixed($inside_loop);
                         } elseif ($existing_key_type_part instanceof TString) {
                             $new_base_type_candidate = Type::getString();
+                        } elseif ($existing_key_type_part instanceof TCallableObject
+                            && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
+                        ) {
+                            $has_object_array_access = true;
+
+                            unset($existing_keys[$new_base_key]);
+
+                            return null;
                         } elseif ($existing_key_type_part instanceof TNamedObject
                             && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
                         ) {
@@ -2287,6 +2535,23 @@ class Reconciler
                             // the object's offset is unknown, only its array alternatives are narrowed; for the
                             // offset of a path that goes on, what the object gives has to be indexable as well
                             $has_object_array_access = $has_object_part = true;
+
+                            if ($key_parts === []) {
+                                $declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                                    $codebase,
+                                    $existing_key_type_part,
+                                );
+
+                                if ($declared_offset_type === null || $declared_offset_type->hasMixed()) {
+                                    $has_unknown_object_offset = true;
+                                } else {
+                                    $object_offset_type = Type::combineUnionTypes(
+                                        $object_offset_type,
+                                        $declared_offset_type,
+                                        $codebase,
+                                    );
+                                }
+                            }
 
                             if ($key_parts !== []) {
                                 $indexable_value_type = self::getIndexableValueTypeOfArrayAccess(
@@ -2315,12 +2580,29 @@ class Reconciler
                                 return null;
                             }
 
-                            $new_base_type_candidate = $existing_key_type_part->getValueTypeOfUnknownKey(true);
+                            // the offset is possibly undefined only if an assertion is about it: as the array of a
+                            // nested offset, it is what a read of it gives, like the offset of a generic array
+                            $possibly_undefined = isset($new_assertions[$new_base_key]);
+                            $new_base_type_candidate = (isset($existing_keys[$lookup_key])
+                                ? ArrayFetchAnalyzer::getValueTypeForIntOffset(
+                                    $existing_key_type_part,
+                                    $existing_keys[$lookup_key],
+                                    $possibly_undefined,
+                                )
+                                : null) ?? $existing_key_type_part->getValueTypeOfUnknownKey($possibly_undefined);
                         } else {
                             $array_properties = $existing_key_type_part->properties;
                             $new_base_type_candidate = null;
                             $part_has_offset = true;
                             $reads_fallback = false;
+                            // a read of the first offset of a list<T> doesn't report it possibly undefined either,
+                            // and only an assertion about whether the offset is set asks if it is
+                            $reads_first_list_offset_as_fallback = !(
+                                    isset($new_assertions[$new_base_key])
+                                    && ($has_isset || $has_inverted_isset || $has_inverted_key_exists || $has_empty)
+                                )
+                                && !$codebase->config->ensure_array_int_offsets_exist
+                                && AtomicTypeComparator::isLegacyTListLike($existing_key_type_part);
 
                             foreach ($lookup_keys as $lookup_key) {
                                 $key_parts_key = $lookup_key;
@@ -2332,7 +2614,9 @@ class Reconciler
                                     && isset($array_properties[$key_parts_key])
                                     && !$array_properties[$key_parts_key]->possibly_undefined;
 
-                                if (isset($array_properties[$key_parts_key])) {
+                                if (isset($array_properties[$key_parts_key])
+                                    && !($reads_first_list_offset_as_fallback && $key_parts_key === '0')
+                                ) {
                                     $value_type = $array_properties[$key_parts_key];
                                 } elseif ($existing_key_type_part->fallback_params === null) {
                                     // a sealed shape has nothing under a key it doesn't list
@@ -2353,9 +2637,11 @@ class Reconciler
                             if ($reads_fallback && $new_base_type_candidate !== null) {
                                 $new_base_type_candidate = $new_base_type_candidate->setProperties([
                                     'different' => true,
-                                    // the shape may have none of the keys
+                                    // the shape may have none of the keys, and empty() is true for a key it
+                                    // doesn't list, as for an offset of a generic array
                                     'possibly_undefined' => $new_base_type_candidate->possibly_undefined
-                                        || count($lookup_keys) > 1,
+                                        || (count($lookup_keys) > 1 && isset($new_assertions[$new_base_key]))
+                                        || $has_empty,
                                 ]);
                             }
 
@@ -2404,11 +2690,35 @@ class Reconciler
                     if ($is_root) {
                         // the assertions of the offset have removed null and whatever else cannot have the offset
                         // from the array by now: what counts is the type it had before
-                        $offset_is_set = isset($types_before_reconciling[$base_key])
-                            && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $array_key);
+                        $offset_is_set = isset($types_before_reconciling[$base_key]);
+
+                        // for empty(), a key variable that holds literals is one of those keys
+                        foreach ($has_empty ? $lookup_keys : [$array_key] as $root_key) {
+                            $offset_is_set = $offset_is_set
+                                && self::hasOffsetThatIsAlwaysSet($types_before_reconciling[$base_key], $root_key);
+                        }
+                    }
+
+                    // derived for an assertion on a nested offset, it is what a read of the item gives: isset() being
+                    // false still leaves the item possibly undefined, as does an array that may be missing itself
+                    if ((!$offset_is_set || $array_may_be_unset)
+                        && !isset($new_assertions[$new_base_key])
+                        && isset($existing_keys[$new_base_key])
+                    ) {
+                        $existing_keys[$new_base_key] = $existing_keys[$new_base_key]->setProperties([
+                            'possibly_missing_offset' => true,
+                        ]);
                     }
 
                     $all_offsets_are_set = $all_offsets_are_set && $offset_is_set;
+
+                    // empty() is true for an offset of an array that is not there, whatever the array holds
+                    if ($has_empty
+                        && isset($existing_keys[$new_base_key])
+                        && ($array_may_be_unset || ($new_base_key !== $key && !$offset_is_set))
+                    ) {
+                        $existing_keys[$new_base_key] = $existing_keys[$new_base_key]->setPossiblyUndefined(true);
+                    }
                 } else {
                     // it is not known where the type of the offset comes from
                     $all_offsets_are_set = false;
@@ -2983,6 +3293,11 @@ class Reconciler
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
+        // a value of the asserted type may still not be of the type within it that is checked
+        if ($redundant && $assertion instanceof IsType && $assertion->comparand !== null) {
+            return;
+        }
+
         $key = CoalesceAnalyzer::getDisplayName($key, $code_location);
 
         $assertion_string = Clause::getAssertionDisplayString($assertion);
@@ -3372,7 +3687,10 @@ class Reconciler
                     $negated,
                 );
 
-                if (!$null_candidate->isUnionEmpty() && !$null_candidate->isNever()) {
+                if ($failed_reconciliation !== self::RECONCILIATION_EMPTY
+                    && !$null_candidate->isUnionEmpty()
+                    && !$null_candidate->isNever()
+                ) {
                     $passes = true;
 
                     break;
@@ -4119,13 +4437,17 @@ class Reconciler
 
     /**
      * The taints a value can't carry once it matches the patterns of $new_type_parts (see MatchesPattern): those
-     * of a pattern it must match, or that every alternative of a clause removes
+     * of a pattern it must match, or that every alternative of a clause removes. With $while_whole, those it can't
+     * carry as long as it stays whole, but for those it can't carry at all.
      *
      * @param array<array<Assertion>> $new_type_parts
      * @psalm-pure
      */
-    private static function getTaintsRemovedByPatterns(array $new_type_parts, ?Union $existing_type): int
-    {
+    private static function getTaintsRemovedByPatterns(
+        array $new_type_parts,
+        ?Union $existing_type,
+        bool $while_whole = false,
+    ): int {
         $existing_node_ids = array_keys($existing_type->parent_nodes ?? []);
         sort($existing_node_ids);
 
@@ -4138,7 +4460,7 @@ class Reconciler
                 $removed = $alternative instanceof MatchesPattern
                     && !$alternative->negated
                     && ($alternative->parent_node_ids === null || $alternative->parent_node_ids === $existing_node_ids)
-                    ? $alternative->removed_taints
+                    ? $alternative->removed_taints | ($while_whole ? $alternative->whole_removed_taints : 0)
                     : 0;
                 $removed_by_alternatives = $removed_by_alternatives === null
                     ? $removed
@@ -4149,5 +4471,38 @@ class Reconciler
         }
 
         return $removed_taints;
+    }
+
+    /**
+     * @internal
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$broken_paths = [];
+    }
+
+    /**
+     * Whether the code is the one of a trait, or of an ancestor whose constructor is followed for a child
+     */
+    protected static function isAnalysedForAnotherClass(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+    ): bool {
+        if ($statements_analyzer->getSource()->getSource() instanceof TraitAnalyzer) {
+            return true;
+        }
+
+        $code_class = $statements_analyzer->getFQCLN();
+
+        foreach ($this_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TNamedObject
+                && ($code_class === null || strtolower($atomic_type->value) !== strtolower($code_class))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

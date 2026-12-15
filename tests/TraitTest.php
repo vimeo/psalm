@@ -24,6 +24,140 @@ final class TraitTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testPropertyDeclaredDifferentlyByAClassAndItsTraitIsReported(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            <<<'PHP'
+                <?php
+                interface Logger {}
+                trait LoggerAware { protected readonly Logger $logger; }
+                final class WithReadonly {
+                    use LoggerAware;
+                    public function __construct(protected Logger $logger) {}
+                }
+                trait WithInt { protected int $x = 1; }
+                final class OtherType { use WithInt; protected string $x = 'a'; }
+                trait NoDefault { protected ?int $y; }
+                final class OtherDefault { use NoDefault; protected ?int $y = 2; }
+                trait IsProtected { protected int $z = 1; }
+                final class OtherVisibility { use IsProtected; public int $z = 1; }
+                trait IsStatic { protected static int $s = 1; }
+                final class NotStatic { use IsStatic; protected int $s = 1; }
+                trait First { protected int $a = 1; }
+                trait Second { protected string $a = 'x'; }
+                final class TwoTraits { use First, Second; }
+                trait Inner { protected int $n = 1; }
+                trait Outer { use Inner; }
+                final class ThroughATrait { use Outer; protected string $n = 'x'; }
+                trait WithOne { protected int $d = 1; protected array $list = [1, 2]; protected $untyped; }
+                final class OtherValue { use WithOne; protected int $d = 2; }
+                final class OtherOrder { use WithOne; protected array $list = [2, 1]; }
+                final class NotNull { use WithOne; protected $untyped = 1; }
+                trait PrivateInt { private int $p = 1; }
+                trait PrivateString { private string $p = 'x'; }
+                final class TwoPrivate { use PrivateInt, PrivateString; }
+                class NotATrait { public int $q = 1; }
+                final class UsesAClass { use NotATrait; public int $q = 1; }
+                trait PartA { protected int $pa = 1; }
+                trait PartB { protected string $pa = 'x'; }
+                trait PartAB { use PartA, PartB; }
+                final class UsesPartAB { use PartAB; }
+                trait Used { protected int $u = 1; }
+                trait Redeclares { use Used; protected string $u = 'x'; }
+                trait Numbers { public $int = 1; public $float = 1.0; public int|float $either = 1; }
+                final class OtherNumbers { use Numbers; public $int = 1.0; public $float = 1; public int|float $either = 1.0; }
+                trait Big { public int $big = 100000000000001; }
+                final class OtherBig { use Big; public int $big = 100000000000002; }
+                trait Untyped { protected $promoted = 1; }
+                final class Promoted { use Untyped; public function __construct(protected $promoted = 1) {} }
+                class Base { public int $b = 1; public int $st = 1; private int $hidden = 1; public ?self $s = null; }
+                trait OfTheChild { public int $b = 2; public static int $st = 1; protected string $hidden = ''; public ?self $s = null; }
+                final class Child extends Base { use OfTheChild; }
+                class Grand { public int $g = 1; }
+                class Middle extends Grand {}
+                trait OfTheGrandChild { public string $g = ''; }
+                final class GrandChild extends Middle { use OfTheGrandChild; }
+                class BaseOfRedeclaring { public int $r = 1; }
+                trait Redeclared { public int $r = 2; }
+                final class Redeclaring extends BaseOfRedeclaring { use Redeclared; public int $r = 2; }
+                class NamesItself { public ?self $n = null; }
+                trait NamesTheParent { public ?NamesItself $n = null; }
+                final class ChildOfNamesItself extends NamesItself { use NamesTheParent; }
+                trait OfTheException { public int $line = 0; }
+                final class VisibleLine extends Exception { use OfTheException; }
+                trait IterableItems { protected iterable $it = []; }
+                final class ArrayItems { use IterableItems; protected array $it = []; }
+                PHP,
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // PHP: "WithReadonly and LoggerAware define the same property ($logger) in the composition of WithReadonly.
+        // However, the definition differs and is considered incompatible."
+        self::assertSame(
+            [
+                'PartA and PartB define the same property ($pa) in the composition of PartAB, with a different type',
+                'Redeclares and Used define the same property ($u) in the composition of Redeclares, with a'
+                    . ' different type',
+                'WithReadonly and LoggerAware define the same property ($logger) in the composition of WithReadonly,'
+                    . ' with a different readonly modifier',
+                'OtherType and WithInt define the same property ($x) in the composition of OtherType, with a'
+                    . ' different type',
+                'OtherDefault and NoDefault define the same property ($y) in the composition of OtherDefault, with a'
+                    . ' different default value',
+                'OtherVisibility and IsProtected define the same property ($z) in the composition of'
+                    . ' OtherVisibility, with a different visibility',
+                'NotStatic and IsStatic define the same property ($s) in the composition of NotStatic, with a'
+                    . ' different static modifier',
+                'First and Second define the same property ($a) in the composition of TwoTraits, with a different'
+                    . ' type',
+                'ThroughATrait and Inner define the same property ($n) in the composition of ThroughATrait, with a'
+                    . ' different type',
+                'OtherValue and WithOne define the same property ($d) in the composition of OtherValue, with a'
+                    . ' different default value',
+                'OtherOrder and WithOne define the same property ($list) in the composition of OtherOrder, with a'
+                    . ' different default value',
+                'NotNull and WithOne define the same property ($untyped) in the composition of NotNull, with a'
+                    . ' different default value',
+                'PrivateInt and PrivateString define the same property ($p) in the composition of TwoPrivate, with'
+                    . ' a different type',
+                'OtherNumbers and Numbers define the same property ($int) in the composition of OtherNumbers, with a'
+                    . ' different default value',
+                'OtherNumbers and Numbers define the same property ($float) in the composition of OtherNumbers, with a'
+                    . ' different default value',
+                'OtherNumbers and Numbers define the same property ($either) in the composition of OtherNumbers, with'
+                    . ' a different default value',
+                'OtherBig and Big define the same property ($big) in the composition of OtherBig, with a different'
+                    . ' default value',
+                'Promoted and Untyped define the same property ($promoted) in the composition of Promoted, with a'
+                    . ' different default value',
+                'Base and OfTheChild define the same property ($b) in the composition of Child, with a different'
+                    . ' default value',
+                'Base and OfTheChild define the same property ($st) in the composition of Child, with a different'
+                    . ' static modifier',
+                'Grand and OfTheGrandChild define the same property ($g) in the composition of GrandChild, with a'
+                    . ' different type',
+                'Exception and OfTheException define the same property ($line) in the composition of VisibleLine,'
+                    . ' with a different visibility',
+                'ArrayItems and IterableItems define the same property ($it) in the composition of ArrayItems, with a'
+                    . ' different type',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->message,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->type === 'DuplicateProperty',
+                )),
+            ),
+        );
+    }
+
     public function testAnAliasOfATraitConstantIsReportedAndDefinesNothing(): void
     {
         $this->project_analyzer->setPhpVersion('8.2', 'tests');
@@ -256,6 +390,104 @@ final class TraitTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'propertyDeclaredTheSameWayByAClassAndItsTrait' => [ // #11506
+                'code' => '<?php
+                    trait T {
+                        protected ?self $self = null;
+                        protected int $promoted;
+                        protected $untyped;
+                        public private(set) int $set = 1;
+                        /** @var int */
+                        protected $documented = 1;
+                        protected ?int $nullable = null;
+                        protected int $same = 1;
+                        protected array $list = [1, "k" => "v"];
+                        protected int $constant = PHP_INT_SIZE;
+                        protected int $computed = 1 + 1;
+                        protected bool $bool = TRUE;
+                        protected float $float = 1;
+                    }
+
+                    final class C {
+                        use T;
+                        protected ?self $self = null;
+                        protected $untyped = null;
+                        public int $set = 1;
+                        /** @var int */
+                        protected $documented = 1;
+                        protected int|null $nullable = null;
+                        protected int $same = 1;
+                        protected array $list = [1, "k" => "v"];
+                        protected int $constant = PHP_INT_SIZE;
+                        protected int $computed = 2;
+                        protected bool $bool = true;
+                        protected float $float = 1.0;
+                        public function __construct(protected int $promoted = 5) {}
+                    }
+
+                    trait OfTheParent { protected int $p = 1; }
+                    class Par { use OfTheParent; }
+                    final class Chi extends Par { protected int $p = 2; }
+
+                    trait One { protected int $t = 1; }
+                    trait Two { protected int $t = 1; }
+                    final class Both { use One, Two; }
+
+                    class Value {}
+                    trait OfValue { public ?Value $v = null; protected ?Shape $s = null; protected int $zero = 0; }
+                    final class Shape {
+                        use OfValue;
+                        public ?value $v = null;
+                        protected ?self $s = null;
+                        protected int $zero = -0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingPropertyType', 'InvalidClass'],
+                'php_version' => '8.4',
+            ],
+            'propertyOfABuiltinParentIsComparedWithoutTheTypeAndDefaultOfItsStub' => [ // #11506
+                'code' => '<?php
+                    trait T {
+                        protected int $line = 0;
+                        protected string $file = "";
+                    }
+                    final class MyException extends Exception { use T; }
+
+                    trait C {
+                        /** @var int|string */
+                        protected $code = 0;
+                    }
+                    final class MyPdoException extends PDOException { use C; }',
+                'assertions' => [],
+                'ignored_issues' => ['NonInvariantPropertyType'],
+                'php_version' => '8.4',
+            ],
+            'iterablePropertyOfATraitIsTheSameAsTraversableOrArray' => [ // #11506
+                'code' => '<?php
+                    trait I { protected iterable $items = []; }
+                    final class Items {
+                        use I;
+                        protected \\Traversable|array $items = [];
+                    }
+
+                    trait NullableI { protected ?iterable $items = null; }
+                    final class NullableItems {
+                        use NullableI;
+                        protected \\Traversable|array|null $items = null;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'traitOverridesAnInheritedPropertyWithADefaultValueOfItsOwnFromPhp85' => [ // #11506
+                'code' => '<?php
+                    class Base { public int $b = 1; }
+                    trait OfTheChild { public int $b = 2; }
+                    final class Child extends Base { use OfTheChild; }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
             'ownMethodOfATraitIsUsedInsteadOfTheMethodItAdaptsFromAnotherTrait' => [
                 'code' => '<?php
                     trait T {
@@ -758,6 +990,27 @@ final class TraitTest extends TestCase
                     (new Plain)->overridden();
                     (new Narrowing)->exposed();',
             ],
+            'docblockOfATraitMethodLeftOutByInsteadofIsNotReported' => [
+                'code' => '<?php
+                    trait A {
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    trait B {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use A, B {
+                            A::run insteadof B;
+                        }
+                    }',
+            ],
             'insteadofPicksTheTraitListedSecond' => [
                 'code' => <<<'PHP'
                     <?php
@@ -902,6 +1155,72 @@ final class TraitTest extends TestCase
                             $this->doSomething();
                             $this->bar = "cow";
                         }
+                    }',
+            ],
+            'instanceofInterfaceInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof HasName) {
+                                $this->result = $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+            ],
+            'instanceofTwoInterfacesInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    interface HasName {
+                        public function name(): string;
+                    }
+
+                    interface HasAge {
+                        public function age(): int;
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof HasName && $this instanceof HasAge) {
+                                $this->result = $this->name() . $this->age() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
+                    }',
+            ],
+            'instanceofAnUnrelatedClassInATraitUsedByAFinalClass' => [
+                'code' => '<?php
+                    class Model {
+                        public function name(): string {
+                            return "model";
+                        }
+                    }
+
+                    trait Runs {
+                        public string $result = "none";
+
+                        public function run(): void {
+                            if ($this instanceof Model) {
+                                $this->result = $this->name() . $this->result;
+                            }
+                        }
+                    }
+
+                    final class Plain {
+                        use Runs;
                     }',
             ],
             'traitPropertiesTypedSelf' => [
@@ -1188,6 +1507,234 @@ final class TraitTest extends TestCase
                             $this->foo();
                         }
                     }',
+            ],
+            'privateImplementationOfAnAbstractProtectedTraitMethod' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected static function schedule(int $id): void;
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            self::schedule(1);
+                            $this->close();
+                        }
+                    }
+
+                    final class Response {
+                        use Loop;
+
+                        private static function schedule(int $id): void {
+                            echo $id;
+                        }
+
+                        private function close(): void {
+                            echo "closed";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractProtectedTraitMethodBeforePhp8' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    final class Response {
+                        use Loop;
+
+                        private function close(): void {}
+                    }',
+            ],
+            'protectedImplementationOfAnAbstractPublicTraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function foo(): void;
+                    }
+
+                    class A {
+                        use T;
+
+                        protected function foo(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractMethodOfANestedTrait' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Nested {
+                        use Loop;
+                    }
+
+                    final class Response {
+                        use Nested;
+
+                        private function close(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitUsingIt' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Closer {
+                        use Loop;
+
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Closer;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInAnotherTrait' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Closer, Loop;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'implementationOfAnAbstractTraitMethodImportedAsPrivate' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    trait Closer {
+                        public function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close as private;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'inheritedProtectedImplementationOfAnAbstractPublicTraitMethod' => [
+                'code' => '<?php
+                    trait T {
+                        abstract public function foo(): void;
+                    }
+
+                    class A {
+                        protected function foo(): void {}
+                    }
+
+                    class B extends A {
+                        use T;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateMethodInAChildOfAClassWithAPrivateImplementationOfAnAbstractTraitMethod' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    class A {
+                        use Loop;
+
+                        private function close(): void {}
+                    }
+
+                    class B extends A {
+                        private function close(): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedBeforeInANestedTraitBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    trait Nested {
+                        use Closer, Loop;
+                    }
+
+                    final class Response {
+                        use Nested;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodExcludedWithInsteadofBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close insteadof Loop;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'instanceOfTraitUser' => [
                 'code' => '<?php
@@ -3129,6 +3676,42 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'MethodSignatureMismatch',
             ],
+            'docblockOfAnAbstractTraitMethodIsChecked' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-taint-sink html $nope */
+                        abstract public function run(string $s): string;
+                    }
+
+                    final class U {
+                        use T;
+
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-sink names $nope, which is not a parameter in docblock for T::run',
+            ],
+            'docblockOfATraitMethodTheUsingClassOverridesIsChecked' => [
+                'code' => '<?php
+                    trait T {
+                        /** @psalm-taint-sink html $nope */
+                        public function run(string $s): string {
+                            return $s;
+                        }
+                    }
+
+                    final class U {
+                        use T;
+
+                        public function run(string $s): string {
+                            return strtoupper($s);
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - '
+                    . '@psalm-taint-sink names $nope, which is not a parameter in docblock for T::run',
+            ],
             'dontReportImplementerErrorOnAbstractTraitMethodTwice' => [
                 'code' => '<?php
                     trait B {
@@ -3144,6 +3727,234 @@ final class TraitTest extends TestCase
                         }
                     }',
                 'error_message' => 'MethodSignatureMismatch - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:',
+            ],
+            'privateOverrideOfAnAbstractTraitMethodOfTheParent' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    abstract class A {
+                        use Loop;
+                    }
+
+                    class B extends A {
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method B::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAbstractTraitMethodOfTheParentUsingTheTraitAgain' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    abstract class A {
+                        use Loop;
+                    }
+
+                    class B extends A {
+                        use Loop;
+
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method B::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAbstractTraitMethodOfTheGrandparent' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    abstract class A {
+                        use Loop;
+                    }
+
+                    abstract class B extends A {}
+
+                    class C extends B {
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method C::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfATraitMethodOfTheParent' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T;
+                    }
+
+                    class B extends A {
+                        private function foo(): void {}
+                    }',
+                'error_message' => 'Method B::foo has different access level than T::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfTheParentImplementationOfAnAbstractTraitMethod' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+
+                        public function run(): void {
+                            $this->close();
+                        }
+                    }
+
+                    class A {
+                        use Loop;
+
+                        protected function close(): void {}
+                    }
+
+                    class B extends A {
+                        private function close(): void {}
+                    }',
+                'error_message' => 'Method B::close has different access level than A::close',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedAfterBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer;
+                    }',
+                'error_message' => 'Method Response::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'implementationOfAnAbstractTraitMethodImportedAsPrivateBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        public function close(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::close as private;
+                        }
+                    }',
+                'error_message' => 'Method Closer::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'privateOverrideOfAnAliasedTraitMethodOfTheParentOverridingTheOriginal' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T {
+                            foo as bar;
+                        }
+
+                        protected function foo(): void {}
+                    }
+
+                    class B extends A {
+                        private function bar(): void {}
+                    }',
+                'error_message' => 'Method B::bar has different access level than T::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateOverrideOfAnAliasedTraitMethodOfTheParentExcludingTheOriginal' => [
+                'code' => '<?php
+                    trait T {
+                        protected function foo(): void {}
+                    }
+
+                    trait U {
+                        protected function foo(): void {}
+                    }
+
+                    class A {
+                        use T, U {
+                            T::foo insteadof U;
+                            U::foo as bar;
+                        }
+                    }
+
+                    class B extends A {
+                        private function bar(): void {}
+                    }',
+                'error_message' => 'Method B::bar has different access level than U::foo',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodInATraitListedAfterInANestedTraitBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function close(): void {}
+                    }
+
+                    trait Nested {
+                        use Loop, Closer;
+                    }
+
+                    final class Response {
+                        use Nested;
+                    }',
+                'error_message' => 'Method Response::close has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'privateImplementationOfAnAbstractTraitMethodImportedAsAnAliasBeforePhp85' => [
+                'code' => '<?php
+                    trait Loop {
+                        abstract protected function close(): void;
+                    }
+
+                    trait Closer {
+                        private function shut(): void {}
+                    }
+
+                    final class Response {
+                        use Loop, Closer {
+                            Closer::shut as close;
+                        }
+                    }',
+                'error_message' => 'Method Response::shut has different access level than Loop::close',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'missingTraitPropertyType' => [
                 'code' => '<?php

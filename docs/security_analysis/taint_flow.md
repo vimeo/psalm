@@ -483,6 +483,25 @@ function show(Model $model): void {
   the loop.
 + For a class with [`@psalm-taint-specialize`](index.md#specializing-classes), properties
   are tracked per object.
++ `return->` in place of `$this->` sets the properties of the copy of the object that the method returns, as the
+  `with...()` methods of an immutable object do. The copy holds what the object holds, with those properties set:
+
+  ```php
+  /** @psalm-flow ($value) -> return->properties[$name] */
+  public function with(string $name, mixed $value): static {
+      $copy = clone $this;
+      $copy->properties[$name] = $value;
+      return $copy;
+  }
+  ```
+
+  After `$query = $query->with('city', $_GET['city'])->with('page', '1')`, only the `city` of `$query` is tainted.
+  The flows add to what the body of the method returns, they don't replace it. Only the body's write that a flow
+  describes, `$copy->properties[$name] = $value` here, gets no path of its own: its key isn't a literal in the body, so
+  the value would be set under any key, while each call sets it under the key it is given. That is the case when the
+  write is of the parameters the flow names, as given to the method, into a variable that holds `clone $this` and is
+  only written to and returned. Every other flow of the body is kept, so a flow that misses some of what the body does
+  hides none of it. A method sets either the properties of `$this` or those of the copy it returns.
 
 ### Properties held in an array property
 
@@ -552,6 +571,61 @@ function show(Article $article): void {
   [a property and its elements](#a-property-and-its-elements) apply too.
 + In the bodies of the methods, an element under a key that isn't a literal, and the whole array, are only the array
   property: declare the flows of the methods setting and getting properties by name with `@psalm-flow`.
+
+### Property bags of a type
+
+The type of the property bag gives the properties it holds their types: with
+`@var array{id: int|string|null, ...<string, mixed>}`, the property `id` can't carry what only an array or an object
+can, as when [validating the type](index.md#validate-the-type). This applies to what flows into it, through any write
+or flow (`($values) -> $this->properties`, `($value) -> $this->properties[$name]`, `$this->properties['id'] = $value`,
+an assignment of `$object->id`...), and to what a flow reading it by name returns (`$this->properties[$name] -> return`
+for `get('id')`). The other properties keep their taints, and so does `id` for the taints its type can carry: a string
+still carries HTML. The type of the element under a key the shape doesn't name, `mixed` here, removes nothing.
+
+```php
+<?php // --taint-analysis
+/** @psalm-taint-property-bag $properties */
+abstract class Model
+{
+    /** @var array{id?: int|string|null, ...<string, mixed>} */
+    private array $properties = [];
+
+    /** @psalm-flow ($values) -> $this->properties */
+    public function setProperties(array $values): void {
+        foreach ($values as $name => $value) {
+            $this->set((string) $name, $value);
+        }
+    }
+
+    /** @psalm-flow ($value) -> $this->properties[$name] */
+    public function set(string $name, mixed $value): void {
+        if ($name === 'id') {
+            if ($value !== null && !is_int($value) && !is_string($value)) {
+                throw new InvalidArgumentException('An id must be an int, a string or null');
+            }
+            $this->properties['id'] = $value;
+            return;
+        }
+        $this->properties[$name] = $value;
+    }
+
+    /** @psalm-flow $this->properties[$name] -> return */
+    abstract public function get(string $name): mixed;
+}
+
+/** @psalm-taint-sink nosql $filter */
+function find(array $filter): void {}
+
+function update(Model $model): void {
+    $model->setProperties((array) json_decode($_GET['model'] ?? '', true));
+    find(['id' => $model->get('id')]);     // no issue: an int or a string is no query
+    find(['name' => $model->get('name')]); // TaintedNosql
+}
+```
+
+The analysis takes the type as declared: check the values where every write passes, as `set()` does here. An array
+the flows return whole (`$this->properties -> return`) still holds what any property may hold under each key, and so
+does what a method body reads from the array under a key that isn't a literal (`return $this->properties[$name];`).
 
 ### A property and its elements
 
