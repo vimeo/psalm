@@ -12,6 +12,7 @@ use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -25,6 +26,9 @@ use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\Comparator\IntegerRangeComparator;
+use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TypeVariableBounds;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\IssueBuffer;
@@ -38,6 +42,7 @@ use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -223,7 +228,13 @@ final class LoopAnalyzer
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
-            self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
+            self::updateLoopScopeContexts(
+                $loop_scope,
+                $loop_context,
+                $continue_context,
+                $loop_parent_context,
+                $body_end_is_reached,
+            );
 
             // a body that always breaks never gets to the condition or the post-expressions
             if (self::analyzeLoopEnd(
@@ -343,7 +354,13 @@ final class LoopAnalyzer
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
-            self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
+            self::updateLoopScopeContexts(
+                $loop_scope,
+                $loop_context,
+                $continue_context,
+                $original_parent_context,
+                $body_end_is_reached,
+            );
 
             $continue_context->protected_var_ids = $original_protected_var_ids;
 
@@ -722,7 +739,13 @@ final class LoopAnalyzer
                 // the conditions and the next pass don't run right after what the body assigned
                 $loop_scope->pass_assigned_types = [];
 
-                self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
+                self::updateLoopScopeContexts(
+                    $loop_scope,
+                    $loop_context,
+                    $continue_context,
+                    $original_parent_context,
+                    $body_end_is_reached,
+                );
 
                 $continue_context->protected_var_ids = $original_protected_var_ids;
 
@@ -764,7 +787,12 @@ final class LoopAnalyzer
                             $post_expressions,
                         );
 
-                        $widened_var_types = self::getWidenedIntRanges($vars_at_start, $vars_at_end, null);
+                        $widened_var_types = self::getWidenedIntRanges(
+                            $vars_at_start,
+                            $vars_at_end,
+                            null,
+                            $type_variable_tracker,
+                        );
 
                         if ($widened_var_types && $widening_passes !== 3) {
                             $widening_bounds ??= self::getWideningBounds(
@@ -775,6 +803,7 @@ final class LoopAnalyzer
                                 $vars_at_start,
                                 $vars_at_end,
                                 $widening_bounds,
+                                $type_variable_tracker,
                             );
                         }
 
@@ -966,7 +995,10 @@ final class LoopAnalyzer
             }
         }
 
-        if (!$does_always_break) {
+        // an iteration that always returns or throws doesn't go on to leave the loop
+        if (!$does_always_break
+            && ($body_end_is_reached || in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true))
+        ) {
             foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
                 if (!isset($continue_context->vars_in_scope[$var_id])) {
                     $loop_parent_context->removePossibleReference($var_id);
@@ -1466,6 +1498,7 @@ final class LoopAnalyzer
                 // all the `&&` operands of a while hold where it is entered, only the last comma condition of a for
                 $stmt instanceof PhpParser\Node\Stmt\For_ ? array_slice($pre_conditions, -1) : $pre_conditions,
                 $entry_vars_in_scope,
+                $vars_possibly_in_scope_before_loop,
             );
 
         if ($always_enters_loop) {
@@ -1640,6 +1673,13 @@ final class LoopAnalyzer
             true,
             $code_location,
         );
+
+        // what the condition says of an offset or a property narrows the variable it is read from
+        foreach ($vars_in_scope_reconciled as $var_id => $type) {
+            if (isset($exit_vars[$var_id]) && $type !== $exit_vars[$var_id]) {
+                $changed_var_ids[$var_id] = true;
+            }
+        }
 
         // a write the condition can skip (`$a && $n-- > 0`) leaves the value the variable had before, which the
         // condition being false narrows too
@@ -2120,6 +2160,20 @@ final class LoopAnalyzer
                     }
                 }
             } else {
+                // a variable assigned before the body holds after the loop what an iteration ended with, at the end
+                // of the body, at a break or at a continue
+                if ($has_break && !$loop_scope->breaks_through_finally
+                    && isset($loop_scope->vars_at_breaks[$var_id])
+                ) {
+                    $type = Type::combineUnionTypes($type, $loop_scope->vars_at_breaks[$var_id]);
+                }
+
+                if ($has_continue && !$loop_scope->continues_through_finally
+                    && isset($loop_scope->vars_at_continues[$var_id])
+                ) {
+                    $type = Type::combineUnionTypes($type, $loop_scope->vars_at_continues[$var_id]);
+                }
+
                 $context->vars_in_scope[$var_id] = $type;
             }
         }
@@ -2132,6 +2186,7 @@ final class LoopAnalyzer
      * @param list<PhpParser\Node\Expr> $evaluated_conditions the conditions that run before the loop is entered
      * @param list<PhpParser\Node\Expr> $conditions the conditions that all hold where the loop is entered
      * @param array<string, Union> $entry_vars_in_scope
+     * @param array<string, bool> $entry_vars_possibly_in_scope
      */
     private static function isConditionTrueOnEntry(
         StatementsAnalyzer $statements_analyzer,
@@ -2139,6 +2194,7 @@ final class LoopAnalyzer
         array $evaluated_conditions,
         array $conditions,
         array $entry_vars_in_scope,
+        array $entry_vars_possibly_in_scope,
     ): bool {
         // what the conditions change is not known on entry
         if ($conditions === []
@@ -2152,7 +2208,13 @@ final class LoopAnalyzer
         }
 
         foreach ($conditions as $condition) {
-            if (!self::isNegationRuledOut($statements_analyzer, $context, $condition, $entry_vars_in_scope)) {
+            if (!self::isNegationRuledOut(
+                $statements_analyzer,
+                $context,
+                $condition,
+                $entry_vars_in_scope,
+                $entry_vars_possibly_in_scope,
+            )) {
                 return false;
             }
         }
@@ -2164,12 +2226,14 @@ final class LoopAnalyzer
      * Whether the types of the variables rule out that the condition is false
      *
      * @param array<string, Union> $vars_in_scope
+     * @param array<string, bool> $vars_possibly_in_scope
      */
     private static function isNegationRuledOut(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $condition,
         array $vars_in_scope,
+        array $vars_possibly_in_scope,
     ): bool {
         $condition_id = spl_object_id($condition);
 
@@ -2196,7 +2260,21 @@ final class LoopAnalyzer
 
         foreach ($negated_truths as $var_id => $_) {
             if (!isset($vars_in_scope[$var_id])) {
-                return false;
+                $root_var_id = substr($var_id, 0, strcspn($var_id, '[-:'));
+
+                // a variable a function never defined, and what is read from it, is null
+                if (!$statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
+                    || !$context->check_variables
+                    || !str_starts_with($root_var_id, '$')
+                    || isset($vars_in_scope[$root_var_id])
+                    || isset($vars_possibly_in_scope[$root_var_id])
+                    || !self::isLoopVar($root_var_id)
+                    || $root_var_id === '$this'
+                ) {
+                    return false;
+                }
+
+                $vars_in_scope[$var_id] = Type::getNull();
             }
         }
 
@@ -2461,11 +2539,16 @@ final class LoopAnalyzer
             && !VariableFetchAnalyzer::isSuperGlobal($var_id);
     }
 
+    /**
+     * @param bool $body_end_is_reached whether an iteration can go on from the end of the body, not only from a
+     *                                  `continue`
+     */
     private static function updateLoopScopeContexts(
         LoopScope $loop_scope,
         Context $loop_context,
         Context $continue_context,
         Context $pre_outer_context,
+        bool $body_end_is_reached,
     ): void {
         if (!in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true)) {
             $loop_context->vars_in_scope = $pre_outer_context->vars_in_scope;
@@ -2525,6 +2608,15 @@ final class LoopAnalyzer
                         ) {
                             $continue_context->vars_in_scope[$var] = $at_continues;
                         }
+                    }
+                }
+
+                // a variable unset by the end of the body is defined where a `continue` kept it
+                foreach ($loop_scope->vars_at_continues as $var => $at_continues) {
+                    if (!isset($continue_context->vars_in_scope[$var]) && self::isLoopVar($var)) {
+                        $continue_context->vars_in_scope[$var] = $at_continues->setPossiblyUndefined(
+                            $at_continues->possibly_undefined || $body_end_is_reached,
+                        );
                     }
                 }
             }
@@ -2946,10 +3038,14 @@ final class LoopAnalyzer
      * @param array<string, Union> $vars_at_end
      * @param ?list<int> $bounds sorted
      * @return array<string, Union>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function getWidenedIntRanges(array $vars_at_start, array $vars_at_end, ?array $bounds): array
-    {
+    private static function getWidenedIntRanges(
+        array $vars_at_start,
+        array $vars_at_end,
+        ?array $bounds,
+        TypeVariableTracker $type_variable_tracker,
+    ): array {
         $widened_var_types = [];
 
         foreach ($vars_at_end as $var_id => $end_type) {
@@ -2957,7 +3053,12 @@ final class LoopAnalyzer
                 continue;
             }
 
-            $widened_type = self::widenIntRanges($vars_at_start[$var_id], $end_type, $bounds);
+            $widened_type = self::widenIntRanges(
+                $vars_at_start[$var_id],
+                $end_type,
+                $bounds,
+                $type_variable_tracker,
+            );
 
             if ($widened_type !== $end_type) {
                 $widened_var_types[$var_id] = $widened_type;
@@ -3086,11 +3187,15 @@ final class LoopAnalyzer
      * Literals are left alone: they come from assignments, so the passes reach all of them.
      *
      * @param ?list<int> $bounds sorted
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function widenIntRanges(Union $start_type, Union $end_type, ?array $bounds): Union
-    {
-        $end_type = self::widenArrayValueIntRanges($start_type, $end_type, $bounds);
+    private static function widenIntRanges(
+        Union $start_type,
+        Union $end_type,
+        ?array $bounds,
+        TypeVariableTracker $type_variable_tracker,
+    ): Union {
+        $end_type = self::widenArrayValueIntRanges($start_type, $end_type, $bounds, $type_variable_tracker);
 
         $start_bounds = self::getIntBounds($start_type);
 
@@ -3171,12 +3276,17 @@ final class LoopAnalyzer
 
     /**
      * @param ?list<int> $bounds sorted
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function widenArrayValueIntRanges(Union $start_type, Union $end_type, ?array $bounds): Union
-    {
+    private static function widenArrayValueIntRanges(
+        Union $start_type,
+        Union $end_type,
+        ?array $bounds,
+        TypeVariableTracker $type_variable_tracker,
+    ): Union {
         $types = [];
         $changed = false;
+        $widened_type_variables = [];
 
         foreach ($end_type->getAtomicTypes() as $key => $atomic) {
             if ($atomic instanceof TKeyedArray && !$atomic->is_callable) {
@@ -3187,7 +3297,7 @@ final class LoopAnalyzer
 
                     $properties[$offset] = $start_property === null
                         ? $property
-                        : self::widenIntRanges($start_property, $property, $bounds);
+                        : self::widenIntRanges($start_property, $property, $bounds, $type_variable_tracker);
                 }
 
                 $fallback_params = $atomic->fallback_params;
@@ -3198,7 +3308,12 @@ final class LoopAnalyzer
                     if ($start_value !== null) {
                         $fallback_params = [
                             $fallback_params[0],
-                            self::widenIntRanges($start_value, $fallback_params[1], $bounds),
+                            self::widenIntRanges(
+                                $start_value,
+                                $fallback_params[1],
+                                $bounds,
+                                $type_variable_tracker,
+                            ),
                         ];
                     }
                 }
@@ -3225,10 +3340,21 @@ final class LoopAnalyzer
                             $start_params[$i],
                             self::getGrowingLiteralIntsAsRange($start_params[$i], $end_param),
                             $bounds,
+                            $type_variable_tracker,
                         );
                     }
 
                     if ($type_params != $end_params) {
+                        foreach ($type_params as $i => $type_param) {
+                            $type_params[$i] = $widened_type_variables[$atomic->value][$i]
+                                ??= self::getWidenedTypeVariable(
+                                    $atomic->type_params[$i],
+                                    $type_param,
+                                    $type_variable_tracker,
+                                )
+                                ?? $type_param;
+                        }
+
                         // the objects of the class the type holds are one object with the widened arguments
                         $atomic = $atomic->setTypeParams($type_params);
                         $key = $atomic->getKey();
@@ -3239,7 +3365,12 @@ final class LoopAnalyzer
                 $start_value = self::getArrayValueType($start_type, null);
 
                 if ($start_value !== null) {
-                    $value = self::widenIntRanges($start_value, $atomic->type_params[1], $bounds);
+                    $value = self::widenIntRanges(
+                        $start_value,
+                        $atomic->type_params[1],
+                        $bounds,
+                        $type_variable_tracker,
+                    );
 
                     if ($value !== $atomic->type_params[1]) {
                         $atomic = $atomic->setTypeParams([$atomic->type_params[0], $value]);
@@ -3255,8 +3386,8 @@ final class LoopAnalyzer
     }
 
     /**
-     * The type arguments the objects of the class of $object the type holds have, all of them combined, null if it
-     * holds none or their arguments are not those of $object
+     * The type arguments the objects of the class of $object the type holds have, all of them combined, with what
+     * their type variables stand for, null if it holds none or their arguments are not those of $object
      *
      * @return ?non-empty-list<Union>
      * @psalm-capabilities read-props|write-this-props
@@ -3273,18 +3404,51 @@ final class LoopAnalyzer
                 continue;
             }
 
+            $atomic_type_params = array_map(
+                static fn(Union $type_param): Union => TypeVariableTracker::resolveTypeVariables($type_param, null),
+                $atomic->type_params,
+            );
+
             if ($type_params === null) {
-                $type_params = $atomic->type_params;
+                $type_params = $atomic_type_params;
 
                 continue;
             }
 
             foreach ($type_params as $i => $type_param) {
-                $type_params[$i] = Type::combineUnionTypes($type_param, $atomic->type_params[$i]);
+                $type_params[$i] = Type::combineUnionTypes($type_param, $atomic_type_params[$i]);
             }
         }
 
         return $type_params;
+    }
+
+    /**
+     * A type variable for the widened argument of an object whose argument was one, so that it stays open to a wider
+     * type (`Collection<int<2, max>>` given as a `Collection<int>`), or null if it wasn't
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    private static function getWidenedTypeVariable(
+        Union $type_param,
+        Union $widened_type_param,
+        TypeVariableTracker $type_variable_tracker,
+    ): ?Union {
+        foreach ($type_param->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTypeVariable) {
+                // the values of the iterations not analysed are only supposed: they aren't checked against the bounds
+                // of the variable
+                $bounds = new TypeVariableBounds(
+                    [new TemplateBound($widened_type_param, pos: $atomic->bounds->lower_bounds[0]->pos ?? null)],
+                    [],
+                    $atomic->bounds->from_call ?? false,
+                );
+
+                return new Union([new TTypeVariable($type_variable_tracker->addVariable($bounds), $bounds)]);
+            }
+        }
+
+        return null;
     }
 
     /**

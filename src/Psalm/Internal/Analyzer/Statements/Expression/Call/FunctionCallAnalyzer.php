@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\AssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
@@ -229,6 +230,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
+        $passes_list_references = false;
+
         if ($function_name instanceof PhpParser\Node\Name
             && !$is_first_class_callable
             && isset($args[0])
@@ -260,22 +263,23 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
                 // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
                 // variable would be turned into mixed and its by-reference parameter would get no variable
+                $passes_list_references = $list instanceof PhpParser\Node\Expr\Array_
+                    && array_all(
+                        $list->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack && $item->key === null,
+                    )
+                    && array_any(
+                        $list->items,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                    );
+
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    $list instanceof PhpParser\Node\Expr\Array_
-                        && array_all(
-                            $list->items,
-                            static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
-                                && $item->key === null,
-                        )
-                        && array_any(
-                            $list->items,
-                            static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
-                        )
+                    $passes_list_references
                         ? array_map(
                             static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
                                 $item->value,
-                                false,
+                                $item->byRef,
                                 false,
                                 $item->getAttributes(),
                             ),
@@ -503,6 +507,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             );
         }
 
+        if ($passes_list_references) {
+            self::forgetVarsPassedByReferenceToUnknownParams(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $function_call_info,
+                $context,
+            );
+        }
+
         // after the arguments, which may themselves give back `$this`
         MethodCallPurityAnalyzer::markFuncCallReturningThis(
             $codebase,
@@ -701,6 +714,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_call_info->callable_ids === []) {
             FunctionCallReturnTypeFetcher::taintCallableParamCall($statements_analyzer, $stmt, $real_stmt, $context);
+            self::taintCallOfUnknownCallable($statements_analyzer, $stmt, $real_stmt);
         }
 
         if ($function_name instanceof PhpParser\Node\Expr) {
@@ -927,6 +941,51 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * A call of a closure the analysis doesn't know the target of, e.g. of one a function-like returned, gives what
+     * the closure holds: what the closures it may be return (see ClosureAnalyzer::analyzeExpression()). Other callable
+     * values hold more than what calling them gives, as the object of a callable array.
+     */
+    private static function taintCallOfUnknownCallable(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        PhpParser\Node\Expr $real_stmt,
+    ): void {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph === null || $stmt->isFirstClassCallable() || !$stmt->name instanceof PhpParser\Node\Expr) {
+            return;
+        }
+
+        $callable_type = $statements_analyzer->node_data->getType($stmt->name);
+        $stmt_type = $statements_analyzer->node_data->getType($real_stmt);
+
+        if ($callable_type === null
+            || $stmt_type === null
+            || $callable_type->parent_nodes === []
+            || !array_all(
+                $callable_type->getAtomicTypes(),
+                static fn(Atomic $atomic): bool => $atomic instanceof TClosure,
+            )
+        ) {
+            return;
+        }
+
+        $result_node = DataFlowNode::getForAssignment('closure result', new CodeLocation($statements_analyzer, $stmt));
+        $graph->addNode($result_node);
+        // the call already uses the variable the closure is in
+        $statements_analyzer->variable_use_graph?->addTaintOnlySource($result_node);
+
+        foreach ($callable_type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $result_node, '=');
+        }
+
+        $statements_analyzer->node_data->setType(
+            $real_stmt,
+            $stmt_type->addParentNodes([$result_node->id => $result_node]),
+        );
     }
 
     /**
@@ -3500,6 +3559,46 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * A reference in the list given to call_user_func_array() (`[&$a]`) changes the variable when the callee takes
+     * it by reference. A callable type or an unknown callee may do that. A known function that takes it by value
+     * leaves it unchanged, and one that takes it by reference assigned it already, as did `__invoke()` of an
+     * invoked object.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function forgetVarsPassedByReferenceToUnknownParams(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+    ): void {
+        $params = $function_call_info->function_params;
+
+        if ($function_call_info->function_id !== null
+            || ($function_call_info->arguments_counted && $params === null)
+        ) {
+            return;
+        }
+
+        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
+
+        foreach ($args as $offset => $arg) {
+            if (!$arg->byRef || ($params[$offset] ?? ($last_param?->is_variadic ? $last_param : null))?->by_ref) {
+                continue;
+            }
+
+            AssignmentAnalyzer::assignByRefParam(
+                $statements_analyzer,
+                $arg->value,
+                Type::getMixed(),
+                Type::getMixed(),
+                $context,
+                false,
+            );
+        }
     }
 
     /**

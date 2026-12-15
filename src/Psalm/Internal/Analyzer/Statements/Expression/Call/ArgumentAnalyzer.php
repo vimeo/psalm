@@ -3348,14 +3348,23 @@ final class ArgumentAnalyzer
      */
     public static function mayTakeObjectsAndOthers(FunctionLikeParameter $param): bool
     {
-        return $param->type === null
-            || (!$param->type->holdsNoObject() && array_any(
-                $param->type->getAtomicTypes(),
-                static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
-                    && !$atomic instanceof TObject
-                    && !$atomic instanceof TNull
-                    && !$atomic instanceof TBool,
-            ));
+        return $param->type === null || self::mayBeObjectOrOther($param->type);
+    }
+
+    /**
+     * Whether a value of type $type may be an object, and may also be another value that can be tainted
+     *
+     * @psalm-pure
+     */
+    public static function mayBeObjectOrOther(Union $type): bool
+    {
+        return !$type->holdsNoObject() && array_any(
+            $type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof TNamedObject
+                && !$atomic instanceof TObject
+                && !$atomic instanceof TNull
+                && !$atomic instanceof TBool,
+        );
     }
 
     /**
