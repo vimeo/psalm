@@ -63,6 +63,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateIndexedAccess;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -1625,6 +1626,30 @@ final class TypeCombiner
                     $type->defining_class,
                     Type::combineUnionTypes($type->as, $existing_type->as, $codebase, false, false),
                     $type->from_docblock,
+                );
+            }
+
+            $combination->value_types[$type_key] = $type;
+
+            return null;
+        }
+
+        if ($type instanceof TTemplateIndexedAccess) {
+            $existing_type = $combination->value_types[$type_key] ?? null;
+
+            // the narrowed values of the array template are joined
+            if ($existing_type instanceof TTemplateIndexedAccess
+                && $existing_type->defining_class === $type->defining_class
+                && $existing_type->as !== null
+                && $type->as !== null
+                && !$existing_type->as->equals($type->as)
+            ) {
+                $type = new TTemplateIndexedAccess(
+                    $type->array_param_name,
+                    $type->offset,
+                    $type->defining_class,
+                    $type->from_docblock,
+                    Type::combineUnionTypes($type->as, $existing_type->as, $codebase, false, false),
                 );
             }
 
