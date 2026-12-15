@@ -1593,6 +1593,53 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'falseBranchOfARefinedTypeGuardDropsThePartsItHoldsWhole' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true callable-object $value */
+                    function isInvokable(mixed $value): bool {
+                        return is_object($value) && is_callable($value);
+                    }
+
+                    /** @psalm-assert-if-true non-empty-scalar $value */
+                    function isNonEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && (bool) $value;
+                    }
+
+                    /** @psalm-assert-if-true empty-scalar $value */
+                    function isEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && !$value;
+                    }
+
+                    function closureOrInt(Closure|int $c): void {
+                        if (!isInvokable($c)) {
+                            /** @psalm-check-type-exact $c = int */;
+                        }
+                    }
+
+                    /** @param positive-int|null $s */
+                    function positiveInt(?int $s): void {
+                        if (!isNonEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = null */;
+                        }
+                    }
+
+                    /** @param non-falsy-string|true|null $s */
+                    function nonFalsyString(string|bool|null $s): void {
+                        if (!isNonEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = null */;
+                        }
+                    }
+
+                    /** @param 0|\'\'|false|null $s */
+                    function emptyOnes(int|string|bool|null $s): void {
+                        if (!isEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'falseBranchOfAnObjectShapeGuardKeepsTheShapesItDoesNotHoldWhole' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true object{id: int} $value */
