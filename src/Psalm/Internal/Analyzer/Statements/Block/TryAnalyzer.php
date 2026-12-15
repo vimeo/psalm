@@ -168,7 +168,8 @@ final class TryAnalyzer
             foreach ($context->vars_in_scope as $var_id => $type) {
                 // what an item or a property held before the try is not known, so what the end of the body gives it
                 // is not all it may hold: the type of what it belongs to tells
-                if (!isset($try_context->finally_scope->vars_in_scope[$var_id]) && strpbrk($var_id, '[>:') !== false) {
+                if (!isset($try_context->finally_scope->vars_in_scope[$var_id])
+                    && FinallyScope::isUnknownBeforeTry($var_id)) {
                     continue;
                 }
 
@@ -598,23 +599,9 @@ final class TryAnalyzer
             }
 
             if ($try_context->finally_scope) {
-                foreach ($catch_context->vars_in_scope as $var_id => &$type) {
-                    if (isset($try_context->finally_scope->vars_in_scope[$var_id])) {
-                        if ($try_context->finally_scope->vars_in_scope[$var_id] !== $type) {
-                            $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $try_context->finally_scope->vars_in_scope[$var_id],
-                                $type,
-                                $statements_analyzer->getCodebase(),
-                            );
-                        }
-                    } else {
-                        $try_context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                            true,
-                            true,
-                        );
-                    }
+                foreach ($catch_context->vars_in_scope as $var_id => $type) {
+                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
-                unset($type);
             }
         }
 
