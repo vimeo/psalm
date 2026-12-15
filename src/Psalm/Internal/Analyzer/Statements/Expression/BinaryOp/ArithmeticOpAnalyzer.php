@@ -201,6 +201,11 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
+            // the operations that divide by zero throw, whatever the dividend is
+            if (self::isDivisionByZero($parent, $right_type)) {
+                $result_type = Type::getNever();
+            }
+
             // an operand that may already be a float from an overflow stays one after another int operation
             if ($int_operation === null
                 && ($left_type->from_calculation || $right_type->from_calculation)
@@ -363,8 +368,8 @@ final class ArithmeticOpAnalyzer
         PhpParser\Node $parent,
         ?Context $context,
     ): array {
-        $right_parts = self::getOperandParts($right_type, $right, $parent, false, $context);
-        $left_parts = self::getOperandParts($left_type, $left, $parent, true, $context);
+        $right_parts = self::getOperandParts($right_type, $right, $parent, $context);
+        $left_parts = self::getOperandParts($left_type, $left, $parent, $context);
 
         if (!self::givesMoreLiteralsThanTheLimit($parent, $left_parts, $right_parts)) {
             return [$left_parts, $right_parts];
@@ -463,7 +468,6 @@ final class ArithmeticOpAnalyzer
         Union $type,
         PhpParser\Node\Expr $operand,
         PhpParser\Node $parent,
-        bool $is_left,
         ?Context $context,
     ): array {
         $parts = self::expandNumericTemplates($type);
@@ -478,7 +482,9 @@ final class ArithmeticOpAnalyzer
             return $parts;
         }
 
-        if ($is_left && ($parent instanceof VirtualPlus || $parent instanceof VirtualMinus)) {
+        if ($parent instanceof PhpParser\Node\Expr\BinaryOp\Plus
+            || $parent instanceof PhpParser\Node\Expr\BinaryOp\Minus
+        ) {
             $parts = self::getLiteralIntsAsRange($parts);
         }
 
@@ -538,6 +544,37 @@ final class ArithmeticOpAnalyzer
             ? TypeCombiner::combine(array_values($literal_results))
             : Type::combineUnionTypes($result_type, new Union(array_values($literal_results)));
         $literal_results = [];
+    }
+
+    /**
+     * `/` by 0 and `%` by anything that converts to the int 0 throw, whatever the dividend is
+     *
+     * @psalm-pure
+     */
+    private static function isDivisionByZero(PhpParser\Node $operation, Union $divisor): bool
+    {
+        $is_mod = $operation instanceof PhpParser\Node\Expr\BinaryOp\Mod;
+
+        if (!$is_mod && !$operation instanceof PhpParser\Node\Expr\BinaryOp\Div) {
+            return false;
+        }
+
+        foreach ($divisor->getAtomicTypes() as $atomic) {
+            $is_zero = match (true) {
+                $atomic instanceof TLiteralInt => $atomic->value === 0,
+                $atomic instanceof TIntRange => $atomic->min_bound === 0 && $atomic->max_bound === 0,
+                $atomic instanceof TLiteralFloat => $is_mod
+                    ? LiteralCast::toInt($atomic->value) === 0
+                    : $atomic->value === 0.0,
+                default => false,
+            };
+
+            if (!$is_zero) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
