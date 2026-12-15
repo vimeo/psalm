@@ -336,6 +336,22 @@ final class NegatedAssertionReconciler extends Reconciler
                 && (!$late_static_assertion || self::isLateStatic($same_key_type))
                 && $existing_var_type->removeType($assertion_type->getKey());
 
+            // a part the asserted type holds whole is not what the value is, as for the arrays above: the parts of
+            // another key (`int<1, max>` of `non-empty-scalar`) are no direct hit; the objects go deeper below
+            if ($assertion_type
+                && !$assertion_type instanceof TNamedObject
+                && !$assertion_type instanceof TObjectWithProperties
+                && $subclass_of === null
+            ) {
+                foreach ($existing_var_type->getAtomicTypes() as $part_key => $existing_var_type_part) {
+                    if (!$existing_var_type_part instanceof TTemplateParam
+                        && AtomicTypeComparator::isContainedBy($codebase, $existing_var_type_part, $assertion_type)
+                    ) {
+                        $existing_var_type->removeType($part_key);
+                    }
+                }
+            }
+
             // go deeper than the direct hit, eliminating subtypes
             if ($assertion_type) {
                 // an object that is Traversable is iterable, with the same key and value types
