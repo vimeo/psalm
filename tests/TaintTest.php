@@ -3027,6 +3027,151 @@ final class TaintTest extends TestCase
         );
     }
 
+    /**
+     * What a closure holds is only for the taint graph: the paths only closures flow into don't count towards the
+     * complexity of a method
+     */
+    public function testClosuresDontMakeAMethodComplex(): void
+    {
+        $this->trackUnusedVariables();
+
+        $config = $this->project_analyzer->getConfig();
+        $config->limit_method_complexity = true;
+        $config->max_graph_size = 0;
+        $config->max_avg_path_length = 0;
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Handlers {
+                /** @return array<string, array<string, Closure(): string>> */
+                public static function get(): array {
+                    return [
+                        "a" => [
+                            "b" => fn(): string => "c",
+                            "d" => fn(): string => "e",
+                        ],
+                        "f" => [
+                            "g" => fn(): string => "h",
+                            "i" => fn(): string => "j",
+                        ],
+                    ];
+                }
+
+                /** @return Closure(): string */
+                private static function make(): Closure {
+                    return fn(): string => "k";
+                }
+
+                /** @return array<string, array<string, string>> */
+                public static function run(): array {
+                    return [
+                        "a" => [
+                            "b" => self::make()(),
+                            "d" => self::make()(),
+                        ],
+                        "f" => [
+                            "g" => self::make()(),
+                            "i" => self::make()(),
+                        ],
+                    ];
+                }
+            }');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertNotContains('ComplexMethod', array_map(
+            static fn(IssueData $issue): string => $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * A flow that gets out of a specialized call through a property and reaches a closure another function creates
+     * leaves the call there, rather than going on in the call through what the flows outside of it take too: each
+     * issue is reported once, and still is if the call is the only way to it
+     *
+     * @param list<array{int, string, string|null}> $expected_issues
+     */
+    #[DataProvider('providerClosuresReachedInASpecializedCall')]
+    public function testClosuresReachedInASpecializedCall(
+        string $writes,
+        array $expected_issues,
+        bool $track_unused_variables,
+    ): void {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class Proxy {
+                public function __construct(private string $target) {}
+                public function get(): string { return $this->target; }
+            }
+
+            function tap(string $value): Proxy { return new Proxy($value); }
+
+            class Request {
+                private ?Closure $resolver = null;
+                public function setResolver(Closure $resolver): void { $this->resolver = $resolver; }
+                public function resolve(): string { $f = $this->resolver; return $f ? (string) $f() : ""; }
+            }
+
+            function handle(Request $request, Proxy $proxy): void {
+                $route = $proxy->get();
+                $request->setResolver(fn (): string => $route);
+            }
+
+            function show(Request $request): void { echo $request->resolve(); }
+
+            ' . $writes);
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $source = $issue->taint_trace[0] ?? null;
+                $issues[] = [
+                    $issue->line_from,
+                    $issue->type,
+                    $source instanceof DataFlowNodeData ? $source->label : null,
+                ];
+            }
+        }
+
+        self::assertEqualsCanonicalizing($expected_issues, $issues);
+    }
+
+    /**
+     * @return iterable<string, array{string, list<array{int, string, string|null}>, bool}>
+     * @psalm-pure
+     */
+    public static function providerClosuresReachedInASpecializedCall(): iterable
+    {
+        $cases = [
+            'throughTheCallAndOutsideOfIt' => [
+                'new Proxy((string) $_COOKIE["c"]); tap((string) $_GET["a"]);',
+                [[20, 'TaintedHtml', '$_COOKIE'], [20, 'TaintedTextWithQuotes', '$_COOKIE']],
+            ],
+            'onlyThroughTheCall' => [
+                'tap((string) $_GET["a"]);',
+                [[20, 'TaintedHtml', '$_GET'], [20, 'TaintedTextWithQuotes', '$_GET']],
+            ],
+        ];
+
+        foreach ($cases as $name => [$writes, $expected_issues]) {
+            yield $name => [$writes, $expected_issues, false];
+            yield $name . 'TrackingUnusedVariables' => [$writes, $expected_issues, true];
+        }
+    }
+
     public function testTaintFlowThroughNestedSpecializedCallsAndStaticProperty(): void
     {
         $depth = 20;
@@ -14385,6 +14530,80 @@ final class TaintTest extends TestCase
 
                     $query = new Query("msk");
                     echo $query->getCityName() . $query->getUpperCityName();',
+            ],
+            'closureCapturingInputIsNotATaintedCallable' => [
+                'code' => '<?php
+                    function run(callable $callback): void {
+                        $callback();
+                    }
+
+                    $v = (string) $_GET["x"];
+                    run(fn (): string => $v);',
+            ],
+            'returnedClosuresOfDifferentCallsStayApart' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): string => $v;
+                    }
+
+                    make((string) $_GET["x"]);
+                    echo make("safe")();',
+            ],
+            'closuresReturnedByDifferentCallsOfATraitMethodStayApart' => [
+                'code' => '<?php
+                    trait Makes {
+                        private static function make(string $v): Closure {
+                            return fn (): string => $v;
+                        }
+                    }
+
+                    final class Maker {
+                        use Makes;
+
+                        public static function run(): void {
+                            self::make((string) $_GET["x"]);
+                            echo self::make("safe")();
+                        }
+                    }',
+            ],
+            'closuresReturnedByClosuresOfDifferentCallsStayApart' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): Closure => fn (): string => $v;
+                    }
+
+                    make((string) $_GET["x"]);
+                    $inner = make("safe")();
+                    if ($inner instanceof Closure) {
+                        echo $inner();
+                    }',
+            ],
+            'closureCreatedInAClosureBoundToAnotherClass' => [
+                'code' => '<?php
+                    final class Builder {
+                        /** @param-closure-this self $macro */
+                        public function macro(Closure $macro): void {
+                            $macro("");
+                        }
+                    }
+
+                    final class Scope {
+                        public static function extend(Builder $builder): void {
+                            $builder->macro(function (string $v): Closure {
+                                return fn (): string => $v;
+                            });
+                        }
+                    }',
+            ],
+            'returnedClosureNotReturningWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return function () use ($v): string {
+                            return strlen($v) > 3 ? "long" : "short";
+                        };
+                    }
+
+                    echo make((string) $_GET["x"])();',
             ],
             'specializedCallsStayApartThroughAnImpureHelper' => [
                 'code' => '<?php // --taint-analysis
@@ -35607,6 +35826,59 @@ final class TaintTest extends TestCase
                     $a->setX((string) $_GET["x"]);
                     echo $b->getX();',
                 'error_message' => 'InaccessibleProperty',
+            ],
+            'returnedClosureKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return fn (): string => $v;
+                    }
+
+                    $f = make((string) $_GET["x"]);
+                    echo $f();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'returnedUseClosureKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    function make(string $v): Closure {
+                        return function () use ($v): string {
+                            return $v;
+                        };
+                    }
+
+                    echo make((string) $_GET["x"])();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureReturnedByAMethodKeepsThePropertyItReads' => [
+                'code' => '<?php
+                    final class Holder {
+                        public function __construct(private string $s) {}
+
+                        public function getter(): Closure {
+                            return fn (): string => $this->s;
+                        }
+                    }
+
+                    echo (new Holder((string) $_GET["x"]))->getter()();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'closureStoredInAStaticPropertyKeepsWhatItCaptured' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<Closure(): string> */
+                        public static array $handlers = [];
+                    }
+
+                    function register(): void {
+                        $v = (string) $_GET["x"];
+                        Registry::$handlers[] = fn (): string => $v;
+                    }
+
+                    function runAll(): void {
+                        foreach (Registry::$handlers as $handler) {
+                            echo $handler();
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
             ],
             'specializedInstanceCannotChangeAnotherObject' => [
                 'code' => '<?php

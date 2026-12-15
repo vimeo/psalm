@@ -291,6 +291,14 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $shared_state = [];
 
     /**
+     * The ids of the nodes of the closures the code creates => the function-likes each is created in (see
+     * addClosure())
+     *
+     * @var array<string, list<string>>
+     */
+    private array $closures = [];
+
+    /**
      * The ids of the nodes of variables assigned a string the analysis knows the start of => that start, for the names
      * of the keyed stores (see TaintStore). Only used while analysing the function-like they are in, so never merged by
      * addGraph().
@@ -1455,6 +1463,19 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records that $node is a closure created in the bodies of $creators, the closures around it and the function-like
+     * they are in, as DataFlowNode::getFunctionLikeOfArgument() gives them: what another function-like calling it
+     * gives it, the closure holds where it was created, not in that call (see TaintFlowResolution::walk()).
+     *
+     * @param list<string> $creators
+     * @psalm-external-mutation-free
+     */
+    public function addClosure(DataFlowNode $node, array $creators): void
+    {
+        $this->closures[$node->id] = $creators;
+    }
+
+    /**
      * @psalm-mutation-free
      */
     public function isSharedState(DataFlowNode $node): bool
@@ -2143,6 +2164,7 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->specialized_calls += $other->specialized_calls;
         $this->generator_sent_nodes += $other->generator_sent_nodes;
         $this->shared_state += $other->shared_state;
+        $this->closures += $other->closures;
 
         foreach ($other->cli_output_sinks as $sink_id => $method_ids) {
             $this->cli_output_sinks[$sink_id] = ($this->cli_output_sinks[$sink_id] ?? []) + $method_ids;
@@ -2361,6 +2383,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $this->despecialized_calls,
                 $this->impure_functions,
                 $this->shared_state,
+                $this->closures,
                 $this->table,
                 Config::getInstance(),
                 $project_analyzer,
@@ -2385,6 +2408,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->despecialized_calls,
             $this->impure_functions,
             $this->shared_state,
+            $this->closures,
             $this->table,
             Config::getInstance(),
             $project_analyzer,
