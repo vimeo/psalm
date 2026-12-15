@@ -77,8 +77,9 @@ class Memcached
 
     /**
      * Feature support
+     *
+     * @var bool
      */
-    /** @var bool */
     public const HAVE_SESSION = true;
     /** @var bool */
     public const HAVE_SASL = false;
