@@ -2790,15 +2790,12 @@ final class TaintFlowResolution
 
         $known_open_assignments = $open_assignments;
 
-        // A fetch only ignores an open assignment the flow knows: the flows knowing none go everywhere this one would.
-        // Not if it made one of a property, with which it passes the conversion of any array (see
-        // getNextOpenAssignments()).
+        // a fetch only ignores an open assignment the flow knows: the flows knowing none go everywhere this one would
         if ($context === -1
             && $predecessor !== -1
             && $open_assignments !== self::UNKNOWN_OPEN_ASSIGNMENTS
             && isset($this->state_ids[$node_id][self::UNKNOWN_OPEN_ASSIGNMENTS])
             && ($added & ~$this->state_added[$this->state_ids[$node_id][self::UNKNOWN_OPEN_ASSIGNMENTS]]) === 0
-            && $this->open_assignments[$open_assignments][0][self::PROPERTY_FAMILY] === []
         ) {
             $open_assignments = self::UNKNOWN_OPEN_ASSIGNMENTS;
         }
