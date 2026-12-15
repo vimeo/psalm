@@ -2238,6 +2238,23 @@ final class IssetTest extends TestCase
                         }
                     }',
             ],
+            'issetCastOffset' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCast(array $d, bool $b): int {
+                        return isset($d[(int) $b]) ? $d[(int) $b] : 1;
+                    }',
+            ],
+            'assignCastOffset' => [
+                'code' => '<?php
+                    /** @var bool $b */
+                    $d = [0, 0];
+                    $d[(int) $b] = 123;
+                    $read = $d[(int) $b];',
+                'assertions' => [
+                    '$read===' => '123',
+                ],
+            ],
             'noRedundantConditionOnMixed' => [
                 'code' => '<?php
                     function testarray(array $data): void {
@@ -5288,6 +5305,50 @@ final class IssetTest extends TestCase
                         }
 
                         return "none";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetCastOffsetInvalidatedOnReassignment' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCastReassigned(array $d, bool $b): int {
+                        if (isset($d[(int) $b])) {
+                            $b = !$b;
+                            return $d[(int) $b];
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetCastOffsetArrayOperandMutated' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCastArrayMutated(array $d, array $flags): int {
+                        /** @psalm-suppress RiskyCast */
+                        if (isset($d[(int) $flags])) {
+                            unset($flags[0]);
+                            /** @psalm-suppress RiskyCast */
+                            return $d[(int) $flags];
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetCastOffsetStringOperandMutated' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: int, 1?: int} $d
+                     * @param \'0\'|\'1\' $s
+                     */
+                    function viaCastStringMutated(array $d, string $s): int {
+                        if (isset($d[(int) $s])) {
+                            $s[0] = \'1\';
+                            return $d[(int) $s];
+                        }
+
+                        return 1;
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
