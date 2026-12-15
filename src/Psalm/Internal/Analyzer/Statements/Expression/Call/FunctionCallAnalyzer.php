@@ -275,7 +275,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         ? array_map(
                             static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
                                 $item->value,
-                                false,
+                                $item->byRef,
                                 false,
                                 $item->getAttributes(),
                             ),
@@ -499,6 +499,15 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 null,
                 $template_result,
                 $code_location,
+                $context,
+            );
+        }
+
+        if (!$is_first_class_callable) {
+            self::forgetVarsPassedByReferenceToUnknownParams(
+                $statements_analyzer,
+                $stmt->getArgs(),
+                $function_call_info,
                 $context,
             );
         }
@@ -3546,6 +3555,51 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             ),
             $statements_analyzer->getSuppressedIssues(),
         );
+    }
+
+    /**
+     * A reference in the list given to call_user_func_array() (`[&$a]`) changes the variable when the callee takes
+     * it by reference. A callable type or an unknown callee may do that, unlike a known function taking it by value.
+     *
+     * @param list<PhpParser\Node\Arg> $args
+     */
+    private static function forgetVarsPassedByReferenceToUnknownParams(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        FunctionCallInfo $function_call_info,
+        Context $context,
+    ): void {
+        $params = $function_call_info->function_params;
+        $last_param = $params !== null && $params !== [] ? $params[count($params) - 1] : null;
+
+        foreach ($args as $offset => $arg) {
+            if (!$arg->byRef) {
+                continue;
+            }
+
+            $param = $params[$offset] ?? ($last_param?->is_variadic ? $last_param : null);
+
+            // a by-reference parameter assigned the variable its type already
+            if ($param?->by_ref || ($params !== null && $function_call_info->function_storage !== null)) {
+                continue;
+            }
+
+            $var_id = ExpressionIdentifier::getExtendedVarId(
+                $arg->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            );
+
+            if ($var_id === null) {
+                continue;
+            }
+
+            if (isset($context->vars_in_scope[$var_id])) {
+                $context->removeDescendents($var_id, $context->vars_in_scope[$var_id], null, $statements_analyzer);
+            }
+
+            $context->vars_in_scope[$var_id] = Type::getMixed();
+        }
     }
 
     /**
