@@ -341,6 +341,7 @@ final class NegatedAssertionReconciler extends Reconciler
             if ($assertion_type
                 && !$assertion_type instanceof TNamedObject
                 && !$assertion_type instanceof TObjectWithProperties
+                && !$assertion_type instanceof TTemplateParam
                 && $subclass_of === null
             ) {
                 foreach ($existing_var_type->getAtomicTypes() as $part_key => $existing_var_type_part) {
