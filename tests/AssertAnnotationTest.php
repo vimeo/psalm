@@ -323,6 +323,108 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertionOfOnlySomeTargetsOfACallDoesNotNarrow' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function check(mixed $_x): void {}
+                        public static function checkStatic(mixed $_x): void {}
+                    }
+
+                    final class AssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        /** @psalm-assert int $x */
+                        public static function checkStatic(mixed $x): void {}
+                    }
+
+                    final class AssertsString {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class AlsoAssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        public function other(mixed $_x): void {}
+                    }
+
+                    function getMixed(): mixed {
+                        return 1;
+                    }
+
+                    /** @var Plain|AssertsInt $receiver */
+                    $receiver = new Plain();
+                    $fromMethod = getMixed();
+                    $receiver->check($fromMethod);
+
+                    /** @var class-string<Plain>|class-string<AssertsInt> $class */
+                    $class = Plain::class;
+                    $fromStatic = getMixed();
+                    $class::checkStatic($fromStatic);
+
+                    /** @var "check"|"other" $name */
+                    $name = "check";
+                    $fromName = getMixed();
+                    (new AlsoAssertsInt())->$name($fromName);',
+                'assertions' => [
+                    '$fromMethod===' => 'mixed',
+                    '$fromStatic===' => 'mixed',
+                    '$fromName===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfEveryTargetOfACallNarrowToWhatAnyOfThemAsserts' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function check(mixed $_x): void {}
+                        public static function checkStatic(mixed $_x): void {}
+                    }
+
+                    final class AssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        /** @psalm-assert int $x */
+                        public static function checkStatic(mixed $x): void {}
+                    }
+
+                    final class AssertsString {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class AlsoAssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        public function other(mixed $_x): void {}
+                    }
+
+                    function getMixed(): mixed {
+                        return 1;
+                    }
+
+                    /** @var AssertsInt|AssertsString $either */
+                    $either = new AssertsInt();
+                    $intOrString = getMixed();
+                    $either->check($intOrString);
+
+                    /** @var AssertsInt|AlsoAssertsInt $both */
+                    $both = new AssertsInt();
+                    $int = getMixed();
+                    $both->check($int);
+
+                    /** @var AssertsInt|null $nullable */
+                    $nullable = new AssertsInt();
+                    $fromNullable = getMixed();
+                    $nullable->check($fromNullable);',
+                'assertions' => [
+                    '$intOrString===' => 'int|string',
+                    '$int===' => 'int',
+                    '$fromNullable===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
             'negatedArrayAssertionKeepsAWiderArrayOfAUnion' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true array<string, string> $value */
@@ -1453,6 +1555,102 @@ final class AssertAnnotationTest extends TestCase
                     function withShape(array $numbers): void {
                         if (!isNamed($numbers)) {
                             /** @psalm-check-type-exact $numbers = list<int> */;
+                        }
+                    }',
+            ],
+            'callAssignedInAConditionKeepsItsAssertIfFalseAssertionsWhereItIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-true null $i
+                     * @psalm-assert-if-false null $s
+                     * @psalm-assert-if-false int $i
+                     */
+                    function hasString(?string $s, ?int $i): bool {
+                        return $s !== null;
+                    }
+
+                    function inElse(?string $s, ?int $i): int {
+                        if ($r = hasString($s, $i)) {
+                            return strlen($s);
+                        }
+
+                        /** @psalm-check-type-exact $r = false */;
+                        return $i;
+                    }
+
+                    function negated(?string $s, ?int $i): int {
+                        if (!($r = hasString($s, $i))) {
+                            return $i;
+                        }
+
+                        /** @psalm-check-type-exact $r = true */;
+                        return strlen($s);
+                    }
+
+                    function comparedWithFalse(?string $s, ?int $i): int {
+                        if (($r = hasString($s, $i)) === false) {
+                            return $i;
+                        }
+
+                        return strlen($s);
+                    }',
+            ],
+            'assertIfFalseOfAVariableTheConditionOverwritesSaysNothingOfTheNewValue' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-false string $x
+                     */
+                    function rejects($x): bool {
+                        return !is_string($x);
+                    }
+
+                    /** @param mixed $x */
+                    function overwritten($x): string {
+                        if (!($x = rejects($x))) {
+                            return (string) $x;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'callWithSeveralAssertIfTrueComparedWithFalseAssertsThemWhereItIsNotFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $a
+                     * @psalm-assert-if-true string $b
+                     */
+                    function both(?string $a, ?string $b): bool {
+                        return $a !== null && $b !== null;
+                    }
+
+                    function identicalToFalse(?string $a, ?string $b): string {
+                        if (false === both($a, $b)) {
+                            throw new Exception();
+                        }
+
+                        return $a . $b;
+                    }
+
+                    final class Builder {
+                        private ?string $id = null;
+                        private ?string $handles = null;
+
+                        public function build(): string {
+                            if (false === $this->isValid()) {
+                                throw new Exception();
+                            }
+
+                            return $this->id . $this->handles;
+                        }
+
+                        /**
+                         * @psalm-assert-if-true string $this->id
+                         * @psalm-assert-if-true string $this->handles
+                         */
+                        private function isValid(): bool {
+                            return $this->id !== null && $this->handles !== null;
                         }
                     }',
             ],
@@ -7555,6 +7753,24 @@ final class AssertAnnotationTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfTrueOfACallThatIsAlwaysTrueComparedWithFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true int $a
+                     * @psalm-assert-if-true int $b
+                     * @return true
+                     */
+                    function checked(?int $a, ?int $b): bool {
+                        return true;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        if (false === checked($a, $b)) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
                 'code' => '<?php
