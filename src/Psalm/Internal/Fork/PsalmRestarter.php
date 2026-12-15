@@ -7,6 +7,7 @@ namespace Psalm\Internal\Fork;
 use Composer\XdebugHandler\XdebugHandler;
 use Override;
 
+use function addcslashes;
 use function array_merge;
 use function array_splice;
 use function assert;
@@ -19,8 +20,12 @@ use function implode;
 use function in_array;
 use function ini_get;
 use function intdiv;
+use function is_dir;
 use function is_int;
+use function is_writable;
 use function max;
+use function mkdir;
+use function preg_quote;
 use function preg_replace;
 use function putenv;
 use function strlen;
@@ -28,6 +33,7 @@ use function strtolower;
 use function trim;
 use function uniqid;
 
+use const PHP_EOL;
 use const PHP_OS_FAMILY;
 
 /**
@@ -81,12 +87,22 @@ final class PsalmRestarter extends XdebugHandler
 
     public bool $enableJit = false;
 
+    /**
+     * Where the restarted process keeps the compiled code of Psalm between runs (opcache.file_cache), if anywhere
+     */
+    public ?string $file_cache_directory = null;
+
     private bool $required = false;
 
     /**
      * @var string[]
      */
     private array $disabled_extensions = [];
+
+    /**
+     * @var array<string, ?string>
+     */
+    private array $ini_settings_to_restore = [];
 
     /**
      * @psalm-external-mutation-free
@@ -103,6 +119,17 @@ final class PsalmRestarter extends XdebugHandler
     public function disableExtensions(array $disable_extensions): void
     {
         $this->disabled_extensions = array_merge($this->disabled_extensions, $disable_extensions);
+    }
+
+    /**
+     * The restarted process runs the autoloaders again, so it has to start with the ini settings they found
+     *
+     * @param array<string, ?string> $ini_settings
+     * @psalm-external-mutation-free
+     */
+    public function restoreIniSettings(array $ini_settings): void
+    {
+        $this->ini_settings_to_restore = $ini_settings;
     }
 
     /**
@@ -180,12 +207,24 @@ final class PsalmRestarter extends XdebugHandler
     #[Override]
     protected function restart($command): void
     {
-        if ($this->required && $this->tmpIni) {
-            $regex = '/^\s*((?:zend_)?extension\s*=.*(' . implode('|', $this->disabled_extensions) . ').*)$/mi';
+        if ($this->tmpIni) {
             $content = file_get_contents($this->tmpIni);
             assert($content !== false);
 
-            $content = (string) preg_replace($regex, ';$1', $content);
+            if ($this->required) {
+                $regex = '/^\s*((?:zend_)?extension\s*=.*(' . implode('|', $this->disabled_extensions) . ').*)$/mi';
+                $content = (string) preg_replace($regex, ';$1', $content);
+            }
+
+            // the temporary ini ends with the settings changed at runtime, so these come after them
+            foreach ($this->ini_settings_to_restore as $name => $value) {
+                if ($value === null) {
+                    // an ini file can't leave a setting without a value, so only the runtime change set it
+                    $content = (string) preg_replace('/^' . preg_quote($name, '/') . '=.*$/m', ';$0', $content);
+                } else {
+                    $content .= $name . '="' . addcslashes($value, '\\"') . '"' . PHP_EOL;
+                }
+            }
 
             file_put_contents($this->tmpIni, $content);
         }
@@ -197,6 +236,25 @@ final class PsalmRestarter extends XdebugHandler
         // to tweak it
         $additional_options = $opcache_loaded ? [] : ['-dzend_extension=opcache'];
         $settings = $opcache_loaded ? $this->getOpcacheSettingsToPass() : $this->getEffectiveOpcacheSettings();
+
+        // On Windows, the file cache is turned off below
+        if (PHP_OS_FAMILY !== 'Windows') {
+            $file_cache = self::getOpcacheSetting('file_cache');
+
+            if ($file_cache === '' && $this->file_cache_directory !== null
+                && self::isUsableDirectory($this->file_cache_directory)
+            ) {
+                $file_cache = $this->file_cache_directory;
+            }
+
+            // XdebugHandler only keeps a file cache set in a php.ini file. Without validate_timestamps, a file cache
+            // would keep running the code of Psalm, a plugin or an autoloader as it was before an update
+            if ($file_cache !== '') {
+                $settings['file_cache'] = $file_cache;
+                $settings['validate_timestamps'] = 1;
+            }
+        }
+
         foreach ($settings as $key => $value) {
             $additional_options []= "-dopcache.{$key}={$value}";
         }
@@ -246,6 +304,12 @@ final class PsalmRestarter extends XdebugHandler
     private static function canUseHugePages(string $os_family, ?string $pool_size, ?string $pool_overcommit): bool
     {
         return $os_family === 'Linux' && $pool_size === '0' && $pool_overcommit === '0';
+    }
+
+    private static function isUsableDirectory(string $path): bool
+    {
+        // opcache ignores an opcache.file_cache that isn't the absolute path of a writable directory
+        return (is_dir($path) || @mkdir($path, 0777, true) || is_dir($path)) && is_writable($path);
     }
 
     private static function readKernelSetting(string $path): ?string
