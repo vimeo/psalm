@@ -113,7 +113,8 @@ final class NonComparisonOpAnalyzer
             }
 
             if (!$result_type) {
-                // a bitwise operation gives an int, or a string for two strings, whatever the operands are
+                // a bitwise, shift or modulo operation gives an int (a string for a bitwise one of two strings)
+                // whatever the operands are
                 $result_type = $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
@@ -125,6 +126,7 @@ final class NonComparisonOpAnalyzer
                         : (
                             $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
                             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
+                            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Mod
                                 ? new Union([new TInt()])
                                 : new Union([new TInt(), new TFloat()])
                         );
