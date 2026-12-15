@@ -5580,6 +5580,15 @@ final class BinaryOperationTest extends TestCase
                     echo $b + 5;',
                 'error_message' => 'PossiblyInvalidOperand',
             ],
+            'bitwiseOperationOfAnIntOrStringWithAnIntOrStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): void {
+                        echo $a & $b;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyInvalidConcat' => [
                 'code' => '<?php
                     $b = rand(0, 1) ? [] : "hello";
