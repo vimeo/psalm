@@ -131,11 +131,11 @@ final class ExpressionIdentifier
             && $stmt->class instanceof PhpParser\Node\Name
         ) {
             if (count($stmt->class->getParts()) === 1
-                && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             ) {
-                $first_part_lc = strtolower($stmt->class->getFirst());
+                $class_name_lc = strtolower($stmt->class->toString());
 
-                $parent_class = $first_part_lc === 'parent' && $source instanceof StatementsAnalyzer
+                $parent_class = $class_name_lc === 'parent' && $source instanceof StatementsAnalyzer
                     ? $source->getParentFQCLN()
                     : null;
 
@@ -154,7 +154,7 @@ final class ExpressionIdentifier
                 ) {
                     // the class redeclares the property of the class it extends: `parent` names another one
                     $fq_class_name = $parent_class;
-                } elseif (!$this_class_name || $first_part_lc === 'static') {
+                } elseif (!$this_class_name || $class_name_lc === 'static') {
                     // `static` may be a subclass redeclaring the property: it is not the property of `self`
                     $fq_class_name = $stmt->class->getFirst();
                 } else {
@@ -338,7 +338,7 @@ final class ExpressionIdentifier
                 } elseif ($stmt->dim instanceof PhpParser\Node\Expr\ClassConstFetch
                     && $stmt->dim->name instanceof PhpParser\Node\Identifier
                     && $stmt->dim->class instanceof PhpParser\Node\Name
-                    && $stmt->dim->class->getFirst() === 'static'
+                    && $stmt->dim->class->toString() === 'static'
                 ) {
                     $offset = 'static::' . $stmt->dim->name;
                 } elseif ($stmt->dim
