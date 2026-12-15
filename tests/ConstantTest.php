@@ -1084,11 +1084,17 @@ final class ConstantTest extends TestCase
                         }
                     }
 
+                    interface Marker {}
+
                     interface Named {
                         const string NAME = "named";
+                        final const string FINAL_NAME = "named";
 
                         /** @return static::NAME */
                         public static function name(): string;
+
+                        /** @return static::FINAL_NAME */
+                        public static function finalName(): string;
                     }
 
                     enum Suit {
@@ -1100,11 +1106,6 @@ final class ConstantTest extends TestCase
                         public static function name(): string {
                             return static::NAME;
                         }
-                    }
-
-                    /** @param class-string<Plugin> $class */
-                    function isSeo(Plugin $plugin, string $class): bool {
-                        return $plugin::name() === "seo" || $class::name() === "seo";
                     }
 
                     /**
@@ -1119,6 +1120,7 @@ final class ConstantTest extends TestCase
                         Plugin|Seo $plugin_or_seo,
                         Seo|Other $seo_or_other,
                         Named $named,
+                        Marker&Named $marked,
                         Suit $suit
                     ): void {
                         $late = $plugin::name();
@@ -1131,6 +1133,13 @@ final class ConstantTest extends TestCase
                         /** @psalm-check-type-exact $late_union = string */
                         $interface = $named::name();
                         /** @psalm-check-type-exact $interface = string */
+                        $intersection = $marked::name();
+                        /** @psalm-check-type-exact $intersection = string */
+                        $intersection_final = $marked::finalName();
+                        /** @psalm-check-type-exact $intersection_final = "named" */
+                        $plugin_class = get_class($plugin);
+                        $late_get_class = $plugin_class::name();
+                        /** @psalm-check-type-exact $late_get_class = string */
                         $final_constant = $plugin::finalName();
                         /** @psalm-check-type-exact $final_constant = "default" */
                         $final = $seo::name();
