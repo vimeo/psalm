@@ -22,6 +22,7 @@ use Psalm\Type\Union;
 use function array_any;
 use function array_shift;
 use function array_values;
+use function assert;
 
 /**
  * Replaces the template of a class-string-map by its bound, leaving every other template as it is
@@ -117,6 +118,7 @@ final class ClassStringMapBoundReplacer extends MutableTypeVisitor
         }
 
         $type = array_shift($parts);
+        assert($type !== null);
         $extra_types = [];
 
         foreach ($parts as $part) {
@@ -127,7 +129,7 @@ final class ClassStringMapBoundReplacer extends MutableTypeVisitor
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isObject(Atomic $type): bool
     {
