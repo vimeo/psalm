@@ -93,21 +93,29 @@ final class Base64Characters
             $values[] = $arg->value;
         }
 
-        return match ([$function_id, count($values)]) {
-            ['strtr', 2], ['strtr', 3] => self::translate(
-                self::getCharacters($statements_analyzer, $values[0]),
-                $values[1],
-                $values[2] ?? null,
-            ),
-            ['str_replace', 3] => self::replace(
-                self::getCharacters($statements_analyzer, $values[2]),
-                self::getStrings($values[0]),
-                $values[1] instanceof String_ ? $values[1]->value : self::getStrings($values[1]),
-            ),
-            ['rtrim', 2], ['trim', 2] => self::trim(
-                self::getCharacters($statements_analyzer, $values[0]),
-                $values[1],
-            ),
+        $count = count($values);
+        $first = $values[0] ?? null;
+        $second = $values[1] ?? null;
+        $third = $values[2] ?? null;
+
+        if ($first === null || $second === null) {
+            return null;
+        }
+
+        return match ($function_id) {
+            'strtr' => $count <= 3
+                ? self::translate(self::getCharacters($statements_analyzer, $first), $second, $third)
+                : null,
+            'str_replace' => $third !== null && $count === 3
+                ? self::replace(
+                    self::getCharacters($statements_analyzer, $third),
+                    self::getStrings($first),
+                    $second instanceof String_ ? $second->value : self::getStrings($second),
+                )
+                : null,
+            'rtrim', 'trim' => $count === 2
+                ? self::trim(self::getCharacters($statements_analyzer, $first), $second)
+                : null,
             default => null,
         };
     }
