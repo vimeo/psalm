@@ -62,7 +62,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`concat.literal_combinations`, `pow.combinations`|a concatenation or `**` of literals would give more than 64 results|
 |`concat.nesting`|a concatenation is nested more than 100 deep: it is a `string`|
 |`literal_string.length`|a literal string reaches `maxStringLength`|
-|`shaped_array.size`, `match.chain`|an array or a `match` has more items than `maxShapedArraySize`|
+|`shaped_array.size`, `match.chain`|an array, a `match` or the enum cases of `cases()` have more items than `maxShapedArraySize`|
 |`shapes.disjoint`|a union has more array shapes than `maxDisjointShapes` (8 by default) to keep apart|
 |`int_ranges.disjoint`|a union has more than 8 int ranges and literals with gaps between them: the smallest gaps are closed|
 |`arithmetic.literal_results`|a `+`, `-` or `*` of literal ints gives more than 512 results: the literals of each operand are the range they span|

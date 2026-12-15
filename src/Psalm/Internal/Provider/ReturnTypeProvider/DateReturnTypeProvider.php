@@ -43,13 +43,20 @@ final class DateReturnTypeProvider implements FunctionReturnTypeProviderInterfac
         $call_args = $event->getCallArgs();
 
         if ($event->getFunctionId() === 'date_format') {
-            return isset($call_args[1])
+            $codebase = $source->getCodebase();
+            $formatted_type = isset($call_args[1])
                 ? DateTimeFormatReturnTypeProvider::getFormattedType(
                     $source->node_data->getType($call_args[1]->value),
                     InternalCallMapHandler::getCallablesFromCallMap('date_format')[0]->return_type ?? null,
-                    $source->getCodebase()->analysis_php_version_id,
+                    $codebase->analysis_php_version_id,
                 )
                 : null;
+
+            return $formatted_type !== null && $formatted_type->isFalsable()
+                ? $formatted_type->setProperties([
+                    'ignore_falsable_issues' => $codebase->config->ignore_internal_falsable_issues,
+                ])
+                : $formatted_type;
         }
 
         $format_type = isset($call_args[0])

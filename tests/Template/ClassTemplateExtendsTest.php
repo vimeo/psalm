@@ -7859,6 +7859,48 @@ final class ClassTemplateExtendsTest extends TestCase
                     }',
                 'error_message' => 'InvalidTemplateParam',
             ],
+            'templateOfTheClassWrittenInsideAnArgumentOfATemplateBoundedByAnotherTemplateIsStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @template T */
+                    interface Foo {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<Foo<N>>, Edge<N>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam',
+            ],
+            'templateOfTheClassWrittenInsideTheBoundOfTheOtherTemplateIsStillChecked' => [
+                'code' => '<?php
+                    /** @template E */
+                    interface Node {}
+
+                    /** @template N */
+                    interface Edge {}
+
+                    /** @template T */
+                    interface Foo {}
+
+                    /**
+                     * @template N of Node<E>
+                     * @template E of Edge<N>
+                     */
+                    abstract class Graph {
+                        /** @param Graph<Node<E>, Edge<Foo<E>>> $graph */
+                        public function f(Graph $graph): void {}
+                    }',
+                'error_message' => 'InvalidTemplateParam - src' . DIRECTORY_SEPARATOR . 'somefile.php:16:36 - Extended template param E of',
+            ],
             'writtenTypeArgumentsOfTemplatesBoundedByEachOtherAreStillChecked' => [
                 'code' => '<?php
                     /** @template E */
