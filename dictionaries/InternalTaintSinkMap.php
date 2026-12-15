@@ -56,7 +56,6 @@ return [
 'system' => [TaintKind::INPUT_SHELL],
 'unserialize' => [TaintKind::INPUT_UNSERIALIZE],
 'popen' => [TaintKind::INPUT_SHELL],
-'proc_open' => [TaintKind::INPUT_SHELL],
 'curl_init' => [TaintKind::INPUT_SSRF|TaintKind::INPUT_URL_COMPONENT|TaintKind::INPUT_URL_PATH|TaintKind::INPUT_FILE],
 'curl_setopt' => [0, 0, TaintKind::INPUT_SSRF|TaintKind::INPUT_URL_COMPONENT|TaintKind::INPUT_URL_PATH],
 'curl_setopt_array' => [0, TaintKind::INPUT_SSRF|TaintKind::INPUT_URL_COMPONENT|TaintKind::INPUT_URL_PATH],

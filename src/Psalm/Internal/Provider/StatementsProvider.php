@@ -116,6 +116,24 @@ final class StatementsProvider
     }
 
     /**
+     * @psalm-capabilities read-props|write-props|write-refs
+     */
+    public function evictAllStatements(): void
+    {
+        $this->parser_cache_provider?->evictAllStatements();
+    }
+
+    public function packStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->packStatements($file_path);
+    }
+
+    public function unpackStatements(string $file_path): void
+    {
+        $this->parser_cache_provider?->unpackStatements($file_path);
+    }
+
+    /**
      * @return list<Stmt>
      */
     public function getStatementsForFile(
@@ -479,7 +497,6 @@ final class StatementsProvider
                 $stmts = $existing_statements;
             } else {
                 try {
-                    /** @var list<Stmt> */
                     $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
                 } catch (Throwable) {
                     $stmts = [];
@@ -489,7 +506,6 @@ final class StatementsProvider
             }
         } else {
             try {
-                /** @var list<Stmt> */
                 $stmts = self::$parser->parse($file_contents, $error_handler) ?: [];
             } catch (Throwable) {
                 $stmts = [];
