@@ -83,6 +83,7 @@ use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
 use function array_key_first;
+use function array_key_last;
 use function array_keys;
 use function array_map;
 use function array_reduce;
@@ -269,12 +270,22 @@ final class ArgumentsAnalyzer
 
         // the callee may call a closure it is given, which may write properties of what the closure captured, and what
         // it captured by reference
-        $in_call_map = $method_id !== null
+        $in_call_map = ($context->references_in_scope !== [] || $context->references_possibly_bound_to !== [])
+            && $method_id !== null
             && !str_contains($method_id, '::')
             && InternalCallMapHandler::inCallMap($method_id);
 
-        foreach ($args as $arg) {
-            if (!$in_call_map) {
+        $last_param = $function_params !== null && $function_params !== []
+            ? $function_params[array_key_last($function_params)]
+            : null;
+
+        foreach ($args as $argument_offset => $arg) {
+            // what a by-reference parameter leaves in the argument is its type, which the callee can't widen
+            $param = $function_params !== null
+                ? self::getParamOfArg($function_params, $last_param, $arg, $argument_offset)
+                : null;
+
+            if (!$in_call_map && !($param && $param->by_ref)) {
                 CallAnalyzer::forgetVarsBoundByReferenceInto($statements_analyzer, $context, $arg->value);
             }
 
