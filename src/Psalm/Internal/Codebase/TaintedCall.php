@@ -118,6 +118,16 @@ final class TaintedCall
 
             $graph->addArgumentKeySinks($param_node, $param->key_sinks);
 
+            ShellCommandTaints::addArgumentSink(
+                $graph,
+                $cased_function_id,
+                $param,
+                $argument_type ?? Type::getMixed(),
+                $argument_node,
+                $call_location,
+                false,
+            );
+
             $nodes_by_param[$param_offset][] = $argument_node;
 
             // the arguments of a variadic parameter all decide its conditions: one whose type isn't known, none
