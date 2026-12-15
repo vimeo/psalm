@@ -47,81 +47,6 @@ final class FunctionTemplateTest extends TestCase
         );
     }
 
-    public function testListIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate(): void
-    {
-        $this->project_analyzer->getConfig()->throw_exception = false;
-        $this->project_analyzer->setPhpVersion('8.1', 'tests');
-
-        $file_path = self::$src_dir_path . 'somefile.php';
-
-        $this->addFile(
-            $file_path,
-            '<?php
-                /**
-                 * @template T of array
-                 * @param T $a
-                 */
-                function isList(array $a): void {
-                    if (array_is_list($a)) {
-                        /** @psalm-trace $a */;
-                    }
-                }
-
-                /**
-                 * @template T of iterable|int
-                 * @param T $a
-                 */
-                function isIterable($a): void {
-                    if (is_iterable($a)) {
-                        /** @psalm-trace $a */;
-                    }
-                }
-
-                /**
-                 * @template T of array|int
-                 * @param T $a
-                 */
-                function isCountable($a): void {
-                    if (is_countable($a)) {
-                        /** @psalm-trace $a */;
-                    }
-                }
-
-                /**
-                 * @template T
-                 * @param T $t
-                 */
-                function isCountableUnbounded($t): void {
-                    if (is_countable($t)) {
-                        /** @psalm-trace $t */;
-                    }
-                }
-
-                /**
-                 * @template T
-                 * @param T $t
-                 */
-                function isTraversable($t): void {
-                    if ($t instanceof Traversable) {
-                        /** @psalm-trace $t */;
-                    }
-                }',
-        );
-
-        $this->analyzeFile($file_path, new Context());
-
-        self::assertSame(
-            [
-                '$a: T:fn-islist as list<mixed>',
-                '$a: T:fn-isiterable as iterable<mixed, mixed>',
-                '$a: T:fn-iscountable as array<array-key, mixed>',
-                '$t: T:fn-iscountableunbounded as Countable|array<array-key, mixed>',
-                '$t: T:fn-istraversable as Traversable',
-            ],
-            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'message'),
-        );
-    }
-
     /**
      * @psalm-pure
      */
@@ -129,40 +54,6 @@ final class FunctionTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
-            'negatedChecksOfATemplateLeaveTheOtherBranchNarrowedThroughItsBound' => [
-                'code' => '<?php
-                    /**
-                     * @template T of array|int
-                     * @param T $a
-                     */
-                    function countable($a): int {
-                        if (!is_countable($a)) {
-                            return 0;
-                        }
-
-                        return count($a);
-                    }
-
-                    /**
-                     * @template T of list<int>|int
-                     * @param T $a
-                     * @return list<int>
-                     */
-                    function aList($a): array {
-                        if (is_int($a)) {
-                            return [$a];
-                        }
-
-                        if (!array_is_list($a)) {
-                            return [];
-                        }
-
-                        return $a;
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.1',
-            ],
             'listIterableCountableAndTraversableChecksNarrowTheBoundOfATemplate' => [
                 'code' => '<?php
                     /**
@@ -245,6 +136,40 @@ final class FunctionTemplateTest extends TestCase
 
                         if (is_iterable($u)) {
                             return $u;
+                        }
+
+                        return $a;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'negatedChecksOfATemplateLeaveTheOtherBranchNarrowedThroughItsBound' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array|int
+                     * @param T $a
+                     */
+                    function countable($a): int {
+                        if (!is_countable($a)) {
+                            return 0;
+                        }
+
+                        return count($a);
+                    }
+
+                    /**
+                     * @template T of list<int>|int
+                     * @param T $a
+                     * @return list<int>
+                     */
+                    function aList($a): array {
+                        if (is_int($a)) {
+                            return [$a];
+                        }
+
+                        if (!array_is_list($a)) {
+                            return [];
                         }
 
                         return $a;
@@ -838,6 +763,39 @@ final class FunctionTemplateTest extends TestCase
                         $f = $a[0];
 
                         return $f;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'destructuringATemplateBoundedByAnArray' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{int, string}
+                     * @param T $m
+                     */
+                    function fromList(array $m): void {
+                        [$a, $b] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                        /** @psalm-check-type-exact $b = string */;
+                    }
+
+                    /**
+                     * @template T of array<string, int>
+                     * @param T $m
+                     */
+                    function fromKeys(array $m): void {
+                        ["x" => $a] = $m;
+                        /** @psalm-check-type-exact $a = int */;
+                    }
+
+                    /**
+                     * @template T of array{0: int}|array{0: string}
+                     * @param T $m
+                     */
+                    function fromUnion(array $m): void {
+                        [$a] = $m;
+                        /** @psalm-check-type-exact $a = int|string */;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -7964,6 +7922,47 @@ final class FunctionTemplateTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'destructuringATemplateBoundedByAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @template T of int
+                     * @param T $m
+                     */
+                    function f(int $m): void {
+                        [$a] = $m;
+                    }',
+                'error_message' => 'InvalidArrayOffset',
+            ],
+            'destructuringATemplateBoundedByACallable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of callable
+                     * @param T $handler
+                     */
+                    function f(callable $handler): void {
+                        [$class, $method] = $handler;
+                    }',
+                'error_message' => 'PossiblyInvalidArrayAccess',
+            ],
+            'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @template U
+                     * @param callable(T): U $c
+                     * @param list<T> $a
+                     * @return list<U>
+                     */
+                    function map(callable $c, array $a): array {
+                        return array_map($c, $a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+
+                    map(fn($i) => $i->foo(), $ints);',
+                'error_message' => 'InvalidMethodCall',
+            ],
             'iterableCheckOfATemplateWhoseBoundIsNotIterable' => [
                 'code' => '<?php
                     /**
@@ -7987,25 +7986,6 @@ final class FunctionTemplateTest extends TestCase
                         echo $s[2];
                     }',
                 'error_message' => 'InvalidArrayOffset',
-            ],
-            'closureBeforeTheArgumentBindingItsParamTemplateIsChecked' => [
-                'code' => '<?php
-                    /**
-                     * @template T
-                     * @template U
-                     * @param callable(T): U $c
-                     * @param list<T> $a
-                     * @return list<U>
-                     */
-                    function map(callable $c, array $a): array {
-                        return array_map($c, $a);
-                    }
-
-                    /** @var list<int> $ints */
-                    $ints = [];
-
-                    map(fn($i) => $i->foo(), $ints);',
-                'error_message' => 'InvalidMethodCall',
             ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
                 'code' => '<?php
