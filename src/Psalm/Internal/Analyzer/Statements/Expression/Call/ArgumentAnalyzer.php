@@ -3254,7 +3254,7 @@ final class ArgumentAnalyzer
     /**
      * Whether a value of type $type may be an object, and may also be another value that can be tainted
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function mayBeObjectOrOther(Union $type): bool
     {

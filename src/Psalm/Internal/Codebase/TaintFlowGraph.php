@@ -61,7 +61,6 @@ use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
-use function array_map;
 use function array_pop;
 use function array_reverse;
 use function array_slice;
@@ -999,8 +998,21 @@ final class TaintFlowGraph extends DataFlowGraph
         $narrowings = $this->object_narrowings;
         $this->object_parameters = $this->object_narrowings = [];
 
-        $this->non_object_arguments = array_filter(array_map(array_filter(...), $this->non_object_arguments));
-        $this->non_object_returns = array_filter(array_map(array_filter(...), $this->non_object_returns));
+        foreach ($this->non_object_arguments as $param_id => $arguments) {
+            $this->non_object_arguments[$param_id] = array_filter($arguments);
+
+            if ($this->non_object_arguments[$param_id] === []) {
+                unset($this->non_object_arguments[$param_id]);
+            }
+        }
+
+        foreach ($this->non_object_returns as $return_id => $values) {
+            $this->non_object_returns[$return_id] = array_filter($values);
+
+            if ($this->non_object_returns[$return_id] === []) {
+                unset($this->non_object_returns[$return_id]);
+            }
+        }
 
         if ($narrowings !== [] && ($this->non_object_arguments !== [] || $this->non_object_returns !== [])) {
             ksort($narrowings);
@@ -1033,7 +1045,7 @@ final class TaintFlowGraph extends DataFlowGraph
      * @param array<string, true> $returns
      * @param-out array<string, true> $returns
      * @return array<string, list<string>> by the node the paths lead to
-     * @psalm-capabilities write-refs
+     * @psalm-capabilities read-props|write-refs
      */
     private function getPredecessorsOfParameters(array $ids, array &$returns): array
     {
