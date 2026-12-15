@@ -783,24 +783,27 @@ abstract class Atomic implements TypeNode, Stringable
                 continue;
             }
 
-            if ($changed
-                && $key === 'extra_types'
-                && ($node instanceof TNamedObject
-                    || $node instanceof TTemplateParam
-                    || $node instanceof TIterable
-                    || $node instanceof TObjectWithProperties
-                    || $node instanceof TCallableObject)
-            ) {
-                /** @var array<Atomic> $value */
-                $node_orig = $node;
-                $node = $node->setIntersectionTypes(self::getIntersectedTypes($value));
-                $cloned = $cloned || $node !== $node_orig;
-            } elseif ($changed) {
-                if (!$cloned) {
-                    $node = clone $node;
-                    $cloned = true;
+            if ($changed) {
+                $is_intersection = $key === 'extra_types'
+                    && ($node instanceof TNamedObject
+                        || $node instanceof TTemplateParam
+                        || $node instanceof TIterable
+                        || $node instanceof TObjectWithProperties
+                        || $node instanceof TCallableObject);
+
+                if ($is_intersection) {
+                    /** @var array<Atomic> $value */
+                    $new_node = $node->setIntersectionTypes(self::getIntersectedTypes($value));
+                } else {
+                    $new_node = $cloned ? $node : clone $node;
                 }
-                $node->{$key} = $value;
+
+                $cloned = $cloned || $new_node !== $node;
+                $node = $new_node;
+
+                if (!$is_intersection) {
+                    $node->{$key} = $value;
+                }
             }
             if ($result === false) {
                 return false;

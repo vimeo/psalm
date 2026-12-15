@@ -69,6 +69,9 @@ final class MutableTypeVisitorTest extends TestCase
         self::getTemplateReplacer(new TInt())->traverse($type);
     }
 
+    /**
+     * @psalm-capabilities read-props
+     */
     private static function getIntersection(): Union
     {
         $template = self::getTemplate();
@@ -81,18 +84,30 @@ final class MutableTypeVisitorTest extends TestCase
         ]);
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getTemplate(): TTemplateParam
     {
         return new TTemplateParam('T', Type::getObject(), 'fn-f');
     }
 
+    /**
+     * @psalm-pure
+     */
     private static function getTemplateReplacer(Atomic $replacement): MutableTypeVisitor
     {
         return new class ($replacement) extends MutableTypeVisitor {
+            /**
+             * @psalm-mutation-free
+             */
             public function __construct(private readonly Atomic $replacement)
             {
             }
 
+            /**
+             * @psalm-capabilities read-props|write-this-props|write-refs
+             */
             #[Override]
             protected function enterNode(TypeNode &$type): ?int
             {
