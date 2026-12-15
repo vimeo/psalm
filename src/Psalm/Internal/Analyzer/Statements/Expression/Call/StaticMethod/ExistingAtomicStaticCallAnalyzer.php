@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTy
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NoDiscardAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ParamPropertyMutationResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\StaticCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
@@ -48,6 +49,9 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TDependentGetClass;
+use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -179,7 +183,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
         // a static call naming a class does not forward the late static binding: `static` is that class
         $static_is_called_class = $stmt->class instanceof PhpParser\Node\Name
-            && !in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && !in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             && self::getMethodStorage($codebase, $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id)
                 ?->is_static;
 
@@ -314,7 +318,12 @@ final class ExistingAtomicStaticCallAnalyzer
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
         $declaring_method_storage = self::getMethodStorage($codebase, $declaring_method_id);
-        $static_property_mutations = $declaring_method_storage?->static_property_mutations;
+        $static_property_mutations = $declaring_method_storage === null
+            ? []
+            : ParamPropertyMutationResolver::getStaticPropertyMutations(
+                $statements_analyzer,
+                $declaring_method_storage,
+            );
 
         if ($declaring_method_storage !== null) {
             CallAnalyzer::forgetArgumentPropertiesWrittenByCallee(
@@ -336,7 +345,7 @@ final class ExistingAtomicStaticCallAnalyzer
             }
         }
 
-        if ($static_property_mutations !== null
+        if ($static_property_mutations !== []
             && !$context->collect_initializations
         ) {
             $appearing_class = $codebase->methods->getAppearingMethodId($method_id)->fq_class_name
@@ -344,7 +353,7 @@ final class ExistingAtomicStaticCallAnalyzer
 
             // parent::, self:: and static:: forward the late static binding of the caller
             $forwards_static = $stmt->class instanceof PhpParser\Node\Name
-                && in_array(strtolower($stmt->class->getFirst()), ['parent', 'self', 'static'], true);
+                && in_array(strtolower($stmt->class->toString()), ['parent', 'self', 'static'], true);
 
             $context->resetMutatedStaticProperties(
                 $static_property_mutations,
@@ -572,7 +581,7 @@ final class ExistingAtomicStaticCallAnalyzer
             $assertion_static_class = $static_is_called_class
                 ? $fq_class_name
                 : ($stmt->class instanceof PhpParser\Node\Name
-                    && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+                    && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
                     ? 'static'
                     : null);
 
@@ -668,7 +677,7 @@ final class ExistingAtomicStaticCallAnalyzer
                             $new_fq_class_name,
                             $context,
                             strtolower($old_declaring_fq_class_name) !== strtolower($new_fq_class_name),
-                            $stmt->class->getFirst() === 'self',
+                            $stmt->class->toString() === 'self',
                         )) {
                             $moved_call = true;
                         }
@@ -809,12 +818,13 @@ final class ExistingAtomicStaticCallAnalyzer
                 ))->traverse($return_type_candidate);
             }
 
-            $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(
+            $return_type_candidate = MethodCallReturnTypeFetcher::getCallReturnType(
+                $statements_analyzer,
+                $stmt,
                 $return_type_candidate,
                 $template_result,
                 $method_id,
-                count($stmt->getArgs()),
-                $codebase,
+                $overload,
                 $class_storage,
             );
 
@@ -878,13 +888,20 @@ final class ExistingAtomicStaticCallAnalyzer
             $static_type = self::getTemplateParamOfClass($lhs_type_part);
         } elseif ($stmt->class instanceof PhpParser\Node\Name
             && count($stmt->class->getParts()) === 1
-            && in_array(strtolower($stmt->class->getFirst()), ['self', 'static', 'parent'], true)
+            && in_array(strtolower($stmt->class->toString()), ['self', 'static', 'parent'], true)
             && $lhs_type_part instanceof TNamedObject
             && $context->self
         ) {
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self);
             $context_final = $self_storage->final;
+        } elseif ($stmt->class instanceof PhpParser\Node\Expr
+            && ($receiver = self::getReceiverObject($codebase, $lhs_type_part, $fq_class_name)) !== null
+        ) {
+            // `$plugin::name()` and `$class::name()` are for that class or a subclass of it, as `$plugin->name()` is:
+            // `static` is the class when the object isn't late static, `static::NAME` when it is that class exactly
+            $static_type = $receiver;
+            $context_final = MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $receiver);
         } elseif ($context->calling_method_id !== null) {
             // differentiate between these cases:
             //   1. "static" comes from the CALLED static method - use $fq_class_name.
@@ -906,6 +923,60 @@ final class ExistingAtomicStaticCallAnalyzer
                         || $class_storage->final
                         || $context_final),
         ];
+    }
+
+    /**
+     * The object a static call through an object or a non-literal class-string is for: the class or a subclass of it,
+     * led by the member of an intersection that is $fq_class_name, the class the method was found on
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getReceiverObject(
+        Codebase $codebase,
+        Atomic $lhs_type_part,
+        string $fq_class_name,
+    ): ?TNamedObject {
+        $receiver = match (true) {
+            // a method called through an enum case is its enum's, as `get_class()` of the case is the enum
+            $lhs_type_part instanceof TEnumCase => new TNamedObject($lhs_type_part->value),
+            $lhs_type_part instanceof TNamedObject => $lhs_type_part,
+            $lhs_type_part instanceof TClassString => $lhs_type_part->as_type,
+            $lhs_type_part instanceof TDependentGetClass && $lhs_type_part->as_type->isSingleAtomic()
+                => $lhs_type_part->as_type->getSingleAtomic(),
+            default => null,
+        };
+
+        if (!$receiver instanceof TNamedObject) {
+            return null;
+        }
+
+        if (!$receiver->extra_types || self::isOrExtends($codebase, $receiver, $fq_class_name)) {
+            return $receiver;
+        }
+
+        // `$x::name()` with `Marker&Named $x` is for a `Named&Marker` when `name()` is found on `Named`
+        foreach ($receiver->extra_types as $key => $member) {
+            if ($member instanceof TNamedObject && self::isOrExtends($codebase, $member, $fq_class_name)) {
+                $first = $receiver->setIntersectionTypes([]);
+                $extra_types = [$first->getKey() => $first, ...$receiver->extra_types];
+                unset($extra_types[$key]);
+
+                return $member->setIntersectionTypes($extra_types);
+            }
+        }
+
+        return $receiver;
+    }
+
+    /**
+     * Whether the class of $type is known and is $fq_class_name or extends or implements it
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isOrExtends(Codebase $codebase, TNamedObject $type, string $fq_class_name): bool
+    {
+        return $codebase->classlike_storage_provider->has($type->value)
+            && TypeExpander::isOrExtends($codebase, $type->value, $fq_class_name);
     }
 
     /**
@@ -1028,7 +1099,8 @@ final class ExistingAtomicStaticCallAnalyzer
      */
     private static function hasStaticInType(Type\TypeNode $type): bool
     {
-        $visitor = new ContainsStaticVisitor;
+        // `@return static::NAME` is the constant of the called class, as `@return static` is the called class
+        $visitor = new ContainsStaticVisitor(with_class_constants: true);
         $visitor->traverse($type);
         return $visitor->matches();
     }
