@@ -172,7 +172,6 @@ namespace {
         /**
          * @param T|class-string<T>|enum-string<T>|string $objectOrClass
          * @psalm-pure
-         * @psalm-taint-sink callable $objectOrClass
          */
         public function __construct(object|string $objectOrClass) {}
 
