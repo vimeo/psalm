@@ -23,6 +23,7 @@ use Psalm\StatementsSource;
 use Psalm\Storage\ClassConstantStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TBool;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralClassString;
@@ -31,7 +32,9 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 use ReflectionProperty;
 
@@ -304,7 +307,7 @@ final class SimpleTypeInferer
             return $stmt_expr_type === null ? null : CastAnalyzer::getBoolCastType($stmt_expr_type, true);
         }
 
-        if ($stmt instanceof PhpParser\Node\Expr\Ternary && $stmt->if !== null) {
+        if ($stmt instanceof PhpParser\Node\Expr\Ternary) {
             $cond_type = self::infer(
                 $codebase,
                 $nodes,
@@ -320,15 +323,18 @@ final class SimpleTypeInferer
                 return null;
             }
 
-            $if_type = $cond_type->isAlwaysFalsy() ? null : self::infer(
-                $codebase,
-                $nodes,
-                $stmt->if,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            );
+            // the value of a short ternary is the condition when it is truthy
+            $if_type = $cond_type->isAlwaysFalsy() ? null : ($stmt->if === null
+                ? self::getTruthyPart($cond_type)
+                : self::infer(
+                    $codebase,
+                    $nodes,
+                    $stmt->if,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                ));
 
             if ($cond_type->isAlwaysTruthy()) {
                 return $if_type;
@@ -1004,5 +1010,25 @@ final class SimpleTypeInferer
         }
 
         return false;
+    }
+
+    /**
+     * What a condition of this type is when it is truthy
+     *
+     * @psalm-pure
+     */
+    private static function getTruthyPart(Union $type): ?Union
+    {
+        $parts = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TBool) {
+                $parts[] = new TTrue();
+            } elseif (!$atomic->isFalsy() && !$atomic instanceof TNull) {
+                $parts[] = $atomic;
+            }
+        }
+
+        return $parts === [] ? null : new Union($parts);
     }
 }

@@ -11,7 +11,9 @@ use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_filter;
 use function array_map;
+use function array_values;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -83,6 +85,40 @@ final class EnumTest extends TestCase
                 static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
                 IssueBuffer::getIssuesDataForFile($file_path),
             ),
+        );
+    }
+
+    public function testEnumCaseOfATernaryFetchingADeclaredConstantIsNotAnInvalidValueType(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum Level: int {
+                    /** @var int */
+                    public const BASE = PHP_VERSION_ID;
+
+                    case A = PHP_VERSION_ID > 80000 ? self::BASE : 2;
+                    case B = PHP_VERSION_ID > 80000 ? 1.5 : 2;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        // the value of the first case is not known to be anything but an int, that of the second is a float
+        self::assertSame(
+            [7],
+            array_values(array_map(
+                static fn(IssueData $issue): int => $issue->line_from,
+                array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => $issue->message
+                        === 'Case of a backed enum should have either string or int value',
+                ),
+            )),
         );
     }
 
