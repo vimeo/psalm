@@ -28,6 +28,8 @@ The options making curl throttle a transfer (`CURLOPT_MAX_RECV_SPEED_LARGE`, ...
 
 sleep(min((int) $_GET["seconds"], 5)); // safe
 sleep(max(0, (int) $_GET["seconds"])); // TaintedSleep: only the lower end is bounded
+sleep(min((int) $_GET["seconds"], 100000)); // TaintedSleep: a cap above 60 doesn't limit a delay
+sleep((int) $_GET["seconds"] & 0xFFFF); // TaintedSleep: 65535 seconds is still a long wait
 ```
 
 ## Further resources
