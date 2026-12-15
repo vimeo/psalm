@@ -7,10 +7,12 @@ namespace Psalm\Tests;
 use Override;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\IssueData;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
+use function array_column;
 use function array_map;
 use function implode;
 use function range;
@@ -117,6 +119,41 @@ final class EnumTest extends TestCase
         self::assertSame([], IssueBuffer::getIssuesDataForFile($namespaced_file));
     }
 
+    public function testCasesPastMaxShapedArraySizeAreCounted(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $cases = static fn(int $count): string => implode(' ', array_map(
+            static fn(int $i): string => 'case C' . $i . ';',
+            range(1, $count),
+        ));
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                enum AtTheLimit { ' . $cases(100) . ' }
+                enum PastTheLimit { ' . $cases(101) . ' }
+
+                $at = AtTheLimit::cases();
+                $past = PastTheLimit::cases();',
+        );
+
+        $context = new Context();
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', $context);
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        $this->assertStringStartsWith('list{', $context->vars_in_scope['$at']->getId());
+        $this->assertSame('non-empty-list<PastTheLimit>', $context->vars_in_scope['$past']->getId());
+        $this->assertNotNull($result);
+        $this->assertSame(['shaped_array.size' => 1], array_column($result['caps'], 'count', 'name'));
+    }
+
     /**
      * @psalm-pure
      */
@@ -148,9 +185,7 @@ final class EnumTest extends TestCase
                     }
 
                     $cases = Icon::cases();
-                    foreach (Icon::cases() as $case) {
-                        $value = $case->value;
-                    }',
+                    foreach (Icon::cases() as $case) {}',
                 'assertions' => [
                     '$cases===' => 'non-empty-list<Icon>',
                     '$case===' => 'Icon',
