@@ -3182,6 +3182,133 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'bitwiseOperationOfValuesThatMayBeIntsOrStringsMayGiveEither' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return int|string */
+                    function intOrString() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    /** @return array-key */
+                    function arrayKey() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    $a = intOrString();
+                    $b = intOrString();
+                    $and = $a & $b;
+                    $or = $a | $b;
+                    $xor = $a ^ $b;
+                    $keys = arrayKey() & arrayKey();
+                    $assigned = intOrString();
+                    $assigned |= intOrString();
+                    $strings = (string) $a & (string) $b;
+                    $with_string_on_the_right = $a ^ (string) $b;
+                    $with_string_on_the_left = (string) $a & $b;
+
+                    /** @return numeric-string|int */
+                    function numericStringOrInt() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    /** @return int|numeric-string */
+                    function intOrNumericString() {
+                        return rand(0, 1) ? 6 : "3";
+                    }
+
+                    $numeric_strings_first = numericStringOrInt() & numericStringOrInt();
+                    $ints_first = intOrNumericString() & intOrNumericString();
+                    PHP,
+                'assertions' => [
+                    '$and===' => 'int|string',
+                    '$or===' => 'int|string',
+                    '$xor===' => 'int|string',
+                    '$keys===' => 'int|string',
+                    '$assigned===' => 'int|string',
+                    '$strings===' => 'string',
+                    '$with_string_on_the_right===' => 'int|string',
+                    '$with_string_on_the_left===' => 'int|string',
+                    '$numeric_strings_first===' => 'int|string',
+                    '$ints_first===' => 'int|string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
+            'postIncrementOfAnIntCastToAStringIsThatString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $i): string {
+                        $s = (string) $i;
+                        return $s++;
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOnStringsOfAnyKindGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-decimal-int-string $a
+                     * @param non-decimal-int-string $b
+                     * @param interface-string $i
+                     * @param enum-string $e
+                     * @return list<string>
+                     */
+                    function f(int $id, string $mask, string $a, string $b, string $i, string $e): array {
+                        return [(string) $id | $mask, $a | $b, $i ^ $mask, $e & $mask];
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOnTemplatesBoundByAStringGivesAString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @template T of string
+                     * @param T|'x' $t
+                     */
+                    function unionWithALiteral(string $t, string $s): string {
+                        return $t & $s;
+                    }
+
+                    /**
+                     * @template T of string
+                     * @param T $t
+                     */
+                    function template(string $t, string $s): string {
+                        return $t | $s;
+                    }
+                    PHP,
+            ],
+            'bitwiseOperationOfAFloatAndAStringThatMayBeNumericMayGiveAnInt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @var float|string $a */
+                    $a = 1.0;
+                    /** @var string $s */
+                    $s = "3";
+
+                    $r = $a & $s;
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'int|string',
+                ],
+                'ignored_issues' => ['PossiblyInvalidOperand'],
+            ],
+            'incrementOfANonDecimalIntStringIsAStringIncrement' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @return non-decimal-int-string */
+                    function column() {
+                        return "A";
+                    }
+
+                    $a = column();
+                    $a++;
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'non-empty-string',
+                ],
+                'ignored_issues' => ['StringIncrement'],
+            ],
             'bitwiseOperationsOfNonNumbersGiveIntsOrStrings' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5571,6 +5698,15 @@ final class BinaryOperationTest extends TestCase
                     echo $b + 5;',
                 'error_message' => 'PossiblyInvalidOperand',
             ],
+            'bitwiseOperationOfAnIntOrStringWithAnIntOrStringIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): void {
+                        echo $a & $b;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'possiblyInvalidConcat' => [
                 'code' => '<?php
                     $b = rand(0, 1) ? [] : "hello";
@@ -5613,6 +5749,15 @@ final class BinaryOperationTest extends TestCase
                 'error_message' => 'StringIncrement - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - Incrementing a non-alphanumeric string is deprecated since PHP 8.3',
                 'error_levels' => [],
                 'php_version' => '8.2',
+            ],
+            'bitwiseOperationOfAnIntAndAStringThatMayNotBeNumericIsPossiblyInvalid' => [
+                'code' => '<?php
+                    function f(int|string $a, int|string $b): void {
+                        echo $a & $b;
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'incrementOfANumericStringOffsetMakesItANumber' => [
                 'code' => '<?php
