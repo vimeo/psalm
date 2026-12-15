@@ -549,7 +549,13 @@ final class TryAnalyzer
             }
 
             if ($catches_all && $try_context->finally_scope) {
-                self::addVarsOfCatchToFinally($try_context->finally_scope, $catch, $catch_context, $old_context, $codebase);
+                self::addVarsOfCatchToFinally(
+                    $try_context->finally_scope,
+                    $catch,
+                    $catch_context,
+                    $old_context,
+                    $codebase,
+                );
             }
 
             $old_catch_assigned_var_ids = $catch_context->assigned_var_ids;
