@@ -897,7 +897,7 @@ final class FunctionCallTest extends TestCase
                     runThis("Foo\\\\fooBar");',
                 'assertions' => [
                     '$a===' => 'int',
-                    '$c===' => 'string',
+                    '$c===' => "'Foo'",
                 ],
             ],
             'psalmOverloadIsChosenByTheTypeOfTheArgument' => [
