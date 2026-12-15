@@ -18,6 +18,7 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TCallableObject;
+use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassStringMap;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TFalse;
@@ -41,6 +42,8 @@ use function array_keys;
 use function array_map;
 use function array_reverse;
 use function array_slice;
+use function implode;
+use function in_array;
 use function ini_get;
 use function ini_set;
 use function range;
@@ -87,6 +90,34 @@ final class TypeCombinationTest extends TestCase
         $this->assertSame('non-empty-string', TypeCombiner::combine([...$words, new TLiteralString('0')])->getId());
         $this->assertSame('string', TypeCombiner::combine([new TLiteralString(''), ...$words])->getId());
         $this->assertSame('string', TypeCombiner::combine([...$words, new TLiteralString('')])->getId());
+    }
+
+    public function testLiteralsBesideACallableStringAreNotLostWhenTheyReachTheLimit(): void
+    {
+        foreach ([
+            ['a', '', 'b', 'c'],
+            ['a', 'b', '', 'c'],
+            ['a', 'b', 'c', ''],
+            ['', 'a', 'b', 'c'],
+            ['a', '', 'b', '0'],
+            ['a', 'b', 'c', '0'],
+            ['a', '0', 'b', 'c'],
+            ['0', 'a', 'b', 'c'],
+        ] as $order) {
+            $expected = in_array('', $order, true) ? 'string' : 'non-empty-string';
+            $literals = array_map(static fn(string $value): TLiteralString => new TLiteralString($value), $order);
+
+            $this->assertSame(
+                $expected,
+                TypeCombiner::combine([new TCallableString(), ...$literals], literal_limit: 3)->getId(),
+                'callable-string first, literals ' . implode(',', $order),
+            );
+            $this->assertSame(
+                $expected,
+                TypeCombiner::combine([...$literals, new TCallableString()], literal_limit: 3)->getId(),
+                'callable-string last, literals ' . implode(',', $order),
+            );
+        }
     }
 
     public function testCombiningCountsTheLiteralLimitOnceForEachKindItWidens(): void
@@ -691,6 +722,36 @@ final class TypeCombinationTest extends TestCase
                     '$x===' => "list{0?: 'TEXT', ...<non-empty-string>}",
                 ],
             ],
+            'literalCombinedWithAStringOffset' => [
+                'code' => '<?php
+                    function after(string $s, bool $c): string {
+                        $x = $c ? $s[0] : "abc";
+                        return $x[1];
+                    }
+
+                    function before(string $s, bool $c): string {
+                        $x = $c ? "abc" : $s[0];
+                        return $x[1];
+                    }',
+            ],
+            'literalNamingAFunctionCombinedWithACallableStringIsCallable' => [
+                'code' => '<?php
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function after(bool $c, string $f): string {
+                        return $c ? $f : "strlen";
+                    }
+
+                    /**
+                     * @param callable-string $f
+                     * @return callable-string
+                     */
+                    function before(bool $c, string $f): string {
+                        return $c ? "strlen" : $f;
+                    }',
+            ],
             'nonemptyliteralstring' => [
                 'code' => '<?php
                     /** @var non-empty-literal-string */
@@ -716,6 +777,41 @@ final class TypeCombinationTest extends TestCase
     public static function providerTestValidTypeCombination(): iterable
     {
         return [
+            'nonEmptyLowercaseStringAndNonLowercaseLiteral' => [
+                'non-empty-string',
+                [
+                    'non-empty-lowercase-string',
+                    '"N/A"',
+                ],
+            ],
+            'nonEmptyLowercaseStringAndLowercaseLiteral' => [
+                'non-empty-lowercase-string',
+                [
+                    'non-empty-lowercase-string',
+                    '"abc"',
+                ],
+            ],
+            'nonEmptyLiteralStringAndEmptyLiteral' => [
+                'literal-string',
+                [
+                    'non-empty-literal-string',
+                    '""',
+                ],
+            ],
+            'callableStringAndLiteral' => [
+                "'no_such_function'|callable-string",
+                [
+                    'callable-string',
+                    '"no_such_function"',
+                ],
+            ],
+            'literalAndCallableString' => [
+                "'no_such_function'|callable-string",
+                [
+                    '"no_such_function"',
+                    'callable-string',
+                ],
+            ],
             'shapeAndNonEmptyArrayOfLiteralKeys' => [
                 'non-empty-array{a?: int|string, b?: int}',
                 [
