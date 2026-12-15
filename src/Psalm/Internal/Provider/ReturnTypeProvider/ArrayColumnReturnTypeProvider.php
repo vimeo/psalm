@@ -132,33 +132,43 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                 // This incorrectly assumes that the array is sorted, may be problematic
                 // Will be fixed when order is enforced
                 $key = -1;
+                // without a column, every row is appended as it is, whatever its shape
+                $appends_rows = $value_column_name_is_null && $key_column_name === null;
+
                 foreach ($input_array->properties as $property) {
-                    $row_shape = self::getRowShape(
-                        $property,
-                        $statements_source,
-                        $context,
-                        $code_location,
-                    );
-                    if (!$row_shape) {
-                        // a named column is only read from a row that is an array or an object
-                        if ($value_column_name !== null
-                            && !$property->hasArray()
-                            && !$property->hasObjectType()
-                            && !$property->hasIterable()
-                            && !$property->hasMixed()
-                            && !$property->hasTemplate()
-                        ) {
-                            continue;
+                    if (!$appends_rows) {
+                        $row_shape = self::getRowShape(
+                            $property,
+                            $statements_source,
+                            $context,
+                            $code_location,
+                        );
+
+                        if (!$row_shape) {
+                            // a named column is only read from a row that is an array or an object
+                            if ($value_column_name !== null
+                                && !$property->hasArray()
+                                && !$property->hasObjectType()
+                                && !$property->hasIterable()
+                                && !$property->hasMixed()
+                                && !$property->hasTemplate()
+                            ) {
+                                continue;
+                            }
+                            $ok = false;
+                            break;
                         }
-                        $ok = false;
-                        break;
-                    }
-                    if (!$row_shape instanceof TKeyedArray) {
-                        if ($value_column_name !== null && $row_shape instanceof TArray && $row_shape->isEmptyArray()) {
-                            continue;
+
+                        if (!$row_shape instanceof TKeyedArray) {
+                            if ($value_column_name !== null
+                                && $row_shape instanceof TArray
+                                && $row_shape->isEmptyArray()
+                            ) {
+                                continue;
+                            }
+                            $ok = false;
+                            break;
                         }
-                        $ok = false;
-                        break;
                     }
 
                     if ($value_column_name !== null) {
