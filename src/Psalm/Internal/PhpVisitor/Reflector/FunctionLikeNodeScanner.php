@@ -1179,7 +1179,7 @@ final class FunctionLikeNodeScanner
         $param_type = null;
 
         $is_nullable = $param->default instanceof PhpParser\Node\Expr\ConstFetch &&
-            strtolower($param->default->name->getFirst()) === 'null';
+            $param->default->name->toLowerString() === 'null';
 
         $param_typehint = $param->type;
 
