@@ -4262,7 +4262,7 @@ final class ArrayFunctionCallTest extends TestCase
                     '$a===' => 'list<mixed>',
                     '$b===' => 'list<mixed>',
                     '$c===' => 'list<mixed>',
-                    '$d===' => 'list<5|array{a?: 1}>',
+                    '$d===' => 'list{array<never, never>, 5, array{a: 1}}',
                     '$e===' => 'list{1, 2}',
                     '$f===' => 'array<never, never>',
                 ],
