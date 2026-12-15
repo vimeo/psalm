@@ -571,6 +571,14 @@ final class CastAnalyzer
             return [self::getNumericLiteral(0, $is_int), self::getNumericLiteral(1, $is_int)];
         }
 
+        // ext/curl exposes the handle ID for integer casts only.
+        if ($is_int && $atomic_type instanceof TNamedObject && $codebase->analysis_php_version_id >= 8_00_00) {
+            $class = strtolower($atomic_type->value);
+            if ($class === 'curlhandle' || $class === 'curlmultihandle') {
+                return [];
+            }
+        }
+
         // could be invalid, but allow it, as it is allowed for TString above too
         if ($atomic_type instanceof TMixed
             || $atomic_type instanceof TClosedResource

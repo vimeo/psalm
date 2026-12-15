@@ -106,7 +106,8 @@ clears both.
 How the trace is displayed depends on the output format:
 
 - **`console` (default):** prints the full trace in the terminal.
-- **`compact` and `github`:** print the sink location only.
+- **`github`:** adds the full trace to the annotation on the sink.
+- **`compact`:** prints the sink location only.
 - **JSON:** includes the trace in the `taint_trace` field.
 - **[SARIF](#viewing-results-in-a-user-interface):** includes the trace as a navigable code flow for GitHub code
   scanning and IDE SARIF viewers.
@@ -257,6 +258,18 @@ if (preg_match('/^[a-z0-9-]+(\.[a-z0-9-]+)+$/D', $host)) {
     file_get_contents('https://api.example.com/sites/' . $host . '/stats'); // no issue
     file_get_contents('https://api.example.com/sites/' . substr($host, 2) . '/stats'); // TaintedUrlPath
 }
+```
+
+Base64 has `/`, `+` and `=`, so it keeps `file` and `url_component`. Base64url has none of them and removes both, when
+the calls of `strtr()`, `str_replace()`, `rtrim()` or `trim()` are written around `base64_encode()` with literal
+characters. Replacing the characters again, or decoding them, gives the taints back:
+
+```php
+<?php
+$token = rtrim(strtr(base64_encode($_GET['data']), '+/', '-_'), '=');
+unlink('/data/' . $token); // no issue
+unlink('/data/' . strtr($token, '-_', '+/')); // TaintedFile
+unlink('/data/' . base64_encode($_GET['data'])); // TaintedFile
 ```
 
 To keep a URL from reaching another server, check the host `parse_url()` extracts against a list of hosts. Psalm
@@ -903,9 +916,11 @@ issue:
 | `user_secret` | [TaintedUserSecret](../running_psalm/issues/TaintedUserSecret.md) | Leaking a user-supplied secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
 | `system_secret` | [TaintedSystemSecret](../running_psalm/issues/TaintedSystemSecret.md) | Leaking a system secret, also through a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)), or comparing it with `===` or `strcmp()` ([TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md)) |
 | `secret_key` | [TaintedTimingComparison](../running_psalm/issues/TaintedTimingComparison.md) | Comparing a token, a signature or a hash of a secret with `===` or `strcmp()`, or passing it to a parameter not marked `#[\SensitiveParameter]` ([TaintedStackTrace](../running_psalm/issues/TaintedStackTrace.md)) |
+| `hardcoded_secret` | [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md) | A string written in the code used as a key, a private key or its passphrase, an IV, a nonce or a salt (`openssl_encrypt()`, `openssl_sign()`, `sodium_crypto_secretbox()`, `hash_hmac()`, `crypt()`, ...) |
 
-`user_secret`, `system_secret` and `secret_key` aren't user input. All other kinds are, and built-in sources carry all
-of them. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
+`user_secret`, `system_secret`, `secret_key` and `hardcoded_secret` aren't user input. All other kinds are, and built-in
+sources carry all of them. `hardcoded_secret` needs no source: Psalm looks for the string literals that may reach its
+sinks. In annotations, `input` (or its alias `tainted`) matches all user-input kinds, and `input_except_sleep`
 matches all of them except `sleep`.
 
 Custom taint kinds are just names. A source and a sink naming the same new kind connect without any setup, and the

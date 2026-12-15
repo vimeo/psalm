@@ -36,6 +36,14 @@ final class TypeCombination
     /** @var array<string, TNamedObject>|null */
     public ?array $named_object_types = [];
 
+    /**
+     * The generic objects that have nothing but the widest of their purity arguments (`Stringable[impure]`): every
+     * subtype of one of them is one of them
+     *
+     * @var array<string, true>
+     */
+    public array $widest_generic_objects = [];
+
     /** @var list<Union> */
     public array $array_type_params = [];
 
