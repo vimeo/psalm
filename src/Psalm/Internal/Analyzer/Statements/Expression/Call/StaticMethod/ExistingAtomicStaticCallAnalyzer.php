@@ -49,6 +49,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
@@ -892,6 +893,13 @@ final class ExistingAtomicStaticCallAnalyzer
             $self_storage = $codebase->classlike_storage_provider->get($context->self);
             $static_type = ClassAnalyzer::getThisObjectType($self_storage, $context->self);
             $context_final = $self_storage->final;
+        } elseif ($stmt->class instanceof PhpParser\Node\Expr
+            && ($receiver = self::getReceiverObject($lhs_type_part)) !== null
+        ) {
+            // `$plugin::name()` and `$class::name()` are for that class or a subclass of it, as `$plugin->name()` is:
+            // `static` is the class when the object isn't late static, `static::NAME` when it is that class exactly
+            $static_type = $receiver;
+            $context_final = MethodCallReturnTypeFetcher::bindsStaticToReceiverClass($codebase, $receiver);
         } elseif ($context->calling_method_id !== null) {
             // differentiate between these cases:
             //   1. "static" comes from the CALLED static method - use $fq_class_name.
@@ -913,6 +921,20 @@ final class ExistingAtomicStaticCallAnalyzer
                         || $class_storage->final
                         || $context_final),
         ];
+    }
+
+    /**
+     * The object a static call through an object or a non-literal class-string is for: the class or a subclass of it
+     *
+     * @psalm-pure
+     */
+    private static function getReceiverObject(Atomic $lhs_type_part): ?TNamedObject
+    {
+        return match (true) {
+            $lhs_type_part instanceof TNamedObject => $lhs_type_part,
+            $lhs_type_part instanceof TClassString => $lhs_type_part->as_type,
+            default => null,
+        };
     }
 
     /**
