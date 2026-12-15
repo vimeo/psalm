@@ -545,6 +545,8 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
     ): void {
+        NullsafeChainState::reset($stmt);
+
         $was_inside_general_use = $context->inside_general_use;
 
         $context->inside_general_use = true;
@@ -705,7 +707,7 @@ final class StaticPropertyFetchAnalyzer
         if ($receiver_state !== NullsafeChainState::None && $stmt_class_type->isNullable()) {
             $receiver_state->afterLink($stmt_type)->markOn($stmt);
 
-            if (!$stmt_type->isNullable() && !$stmt_type->hasMixed()) {
+            if (!$stmt_type->isNullable()) {
                 $stmt_type = $stmt_type->getBuilder()->addType(new TNull)->freeze();
             }
         }

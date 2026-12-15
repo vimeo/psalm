@@ -139,6 +139,44 @@ final class PropertyTypeTest extends TestCase
         );
     }
 
+    public function testStaticPropertyFetchOfAMixedPropertyOnANullsafeChainIsNullable(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class K {
+                    public static mixed $m = 1;
+                }
+
+                final class N {
+                    public K $nb;
+
+                    public function __construct() {
+                        $this->nb = new K();
+                    }
+                }
+
+                function f(?N $a): int {
+                    return $a?->nb::$m;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertContains(
+            'NullableReturnStatement',
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testForgetPropertyAssignments(): void
     {
         $this->expectExceptionMessage('NullableReturnStatement');
