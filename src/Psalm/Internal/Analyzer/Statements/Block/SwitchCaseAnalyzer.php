@@ -539,7 +539,14 @@ final class SwitchCaseAnalyzer
         }
 
         if ($case_scope->null_array_offsets_read_at_breaks !== null) {
-            $switch_scope->addWayOut($case_scope->null_array_offsets_read_at_breaks);
+            $switch_scope->addWayOut(
+                $case_scope->null_array_offsets_read_at_breaks,
+                $case_scope->mixed_assignment_offsets_at_breaks,
+            );
+        }
+
+        if ($case_scope->released_references_at_breaks !== null) {
+            $switch_scope->keepReleasedReferences($case_scope->released_references_at_breaks);
         }
 
         self::addBreakVars($context, $case_context, $case_scope, $switch_scope, $case_exit_type, $ends_unless_breaking);
@@ -1156,6 +1163,15 @@ final class SwitchCaseAnalyzer
             ...$switch_scope->new_vars_possibly_in_scope,
         ];
 
+        foreach ($case_scope->break_vars as $var_id => $type) {
+            if (!isset($context->vars_in_scope[$var_id]) && isset($case_context->assigned_var_ids[$var_id])) {
+                $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                    $type,
+                    $switch_scope->partial_new_vars[$var_id] ?? null,
+                );
+            }
+        }
+
         if ($ends_unless_breaking && $switch_scope->new_vars_in_scope === null) {
             $switch_scope->new_vars_in_scope = array_diff_key($case_scope->break_vars, $context->vars_in_scope);
         } elseif ($switch_scope->new_vars_in_scope !== null) {
@@ -1262,6 +1278,7 @@ final class SwitchCaseAnalyzer
             $statements_analyzer->getCodebase(),
         );
         $context->keepReferencesPossiblyBoundIn($case_context);
+        $switch_scope->keepReleasedReferences($case_context->released_references);
 
         if (!$case->cond
             && $switch_var_id
@@ -1298,7 +1315,10 @@ final class SwitchCaseAnalyzer
                 ];
             }
         } else {
-            $switch_scope->addWayOut($case_context->null_array_offsets_read);
+            $switch_scope->addWayOut(
+                $case_context->null_array_offsets_read,
+                StatementsAnalyzer::getMixedAssignmentOffsets($case_context),
+            );
 
             $case_redefined_vars = $case_context->getRedefinedVars($original_context->vars_in_scope);
 
@@ -1338,11 +1358,20 @@ final class SwitchCaseAnalyzer
                 }
             }
 
+            $context_new_vars = array_diff_key($case_context->vars_in_scope, $context->vars_in_scope);
+
+            // the case leaves the switch through its end
+            foreach ($context_new_vars as $var_id => $type) {
+                if (isset($case_context->assigned_var_ids[$var_id])) {
+                    $switch_scope->partial_new_vars[$var_id] = Type::combineUnionTypes(
+                        $type,
+                        $switch_scope->partial_new_vars[$var_id] ?? null,
+                    );
+                }
+            }
+
             if ($switch_scope->new_vars_in_scope === null) {
-                $switch_scope->new_vars_in_scope = array_diff_key(
-                    $case_context->vars_in_scope,
-                    $context->vars_in_scope,
-                );
+                $switch_scope->new_vars_in_scope = $context_new_vars;
                 $switch_scope->new_vars_possibly_in_scope = array_diff_key(
                     $case_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,

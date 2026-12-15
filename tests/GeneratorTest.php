@@ -662,6 +662,52 @@ final class GeneratorTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'theValueOfAYieldIsWhatIsSentToTheGenerator' => [
+                'code' => '<?php
+                    $f = fn() => yield 1;
+
+                    function noDeclaredGenerator() {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = mixed */;
+                    }
+
+                    /** @return Generator<int, int, string, void> */
+                    function sendsString(): Generator {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = string */;
+                    }
+
+                    /** @return Generator<int, int, void, void> */
+                    function sendsNothing(): Generator {
+                        $x = yield 1;
+                        /** @psalm-check-type-exact $x = null */;
+                    }',
+                'assertions' => [
+                    '$f===' => 'Closure[pure]():Generator[pure]<int, 1, mixed, mixed>',
+                ],
+                'ignored_issues' => ['MissingReturnType', 'MissingClosureReturnType', 'MixedAssignment'],
+            ],
+            'theValueOfAYieldInATraitMethodIsWhatIsSentToTheGenerator' => [
+                'code' => '<?php
+                    trait T1 {
+                        /** @return Generator<int, int, string, void> */
+                        public function a(): Generator {
+                            $x = yield 1;
+                            if ($x === "sent") {}
+                        }
+
+                        public function b() {
+                            $x = yield 1;
+                            if ($x === null) {}
+                        }
+                    }
+
+                    final class C {
+                        use T1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingReturnType', 'MixedAssignment'],
+            ],
             'voidTReturnReadThroughATemplateOrAFirstClassCallableIsNull' => [
                 'code' => '<?php
                     /** @return Generator<int, string, mixed, void> */
@@ -1318,7 +1364,8 @@ final class GeneratorTest extends TestCase
                     $g = $arrow();',
                 'assertions' => [
                     '$r===' => '5',
-                    '$g===' => 'Generator[pure]<int, 1, mixed, 1>',
+                    // what `yield` gives is what is sent to the generator
+                    '$g===' => 'Generator[pure]<int, 1, mixed, mixed>',
                 ],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
@@ -1483,7 +1530,8 @@ final class GeneratorTest extends TestCase
                      * @return \Generator<int, string, void, string>
                      */
                     function test(): \Generator {
-                        return yield "value";
+                        yield "value";
+                        return "value";
                     }
 
                     function load(string $rsa_key): \Generator {
@@ -1541,6 +1589,8 @@ final class GeneratorTest extends TestCase
                 'assertions' => [
                     '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, RuntimeException>',
                 ],
+                // what `yield` gives is what is sent to the generator
+                'ignored_issues' => ['MixedArgument'],
             ],
             'detectYieldInArray' => [
                 'code' => '<?php
@@ -1548,7 +1598,8 @@ final class GeneratorTest extends TestCase
                     $_a = function() { return [yield "a"]; };
                     ',
                 'assertions' => [
-                    '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, list{string}>',
+                    // what `yield` gives is what is sent to the generator
+                    '$_a' => 'Closure[pure]():Generator[pure]<int, string, mixed, list{mixed}>',
                 ],
             ],
             'generatorReturnNullOrNothingWithIterableReturnType' => [
@@ -3015,6 +3066,28 @@ final class GeneratorTest extends TestCase
                         return 5;
                     }',
                 'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33 - The declared return type \'Generator<int, string, string, int>\' for gen is incorrect, got \'Generator<int, 1, mixed, 5',
+            ],
+            'returningTheValueOfAYieldOfAGeneratorWithAVoidSendType' => [
+                'code' => '<?php
+                    /** @return Generator<int, string, void, string> */
+                    function test(): Generator {
+                        return yield "value";
+                    }',
+                'error_message' => 'NullableReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - The declared return type \'string\' for test is not nullable, but the function returns \'null',
+            ],
+            'returningTheValueOfAYieldOfAGeneratorWithAVoidSendTypeInATrait' => [
+                'code' => '<?php
+                    trait T1 {
+                        /** @return Generator<int, string, void, string> */
+                        public function test(): Generator {
+                            return yield "value";
+                        }
+                    }
+
+                    final class C {
+                        use T1;
+                    }',
+                'error_message' => 'InvalidReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:37 - The declared return type \'Generator<int, string, void, string>\' for T1::test is incorrect, got \'Generator<int, \'value\', mixed, null',
             ],
             'yieldFromOfAnOuterGeneratorWithoutASendTypeToAnInnerOneExpectingInt' => [
                 'code' => '<?php
