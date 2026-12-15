@@ -7908,6 +7908,58 @@ final class CallableTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'privateMethodCallableOfASubclassObjectGivenToAFunctionOfAnotherScope' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function a(FormDisplay $other): void
+                        {
+                            takesCallable([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    function takesCallable(callable $c): void {
+                        $c("a", "b");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:43',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'privateMethodCallableOfASubclassObjectGivenToAMethodOfAnotherClass' => [
+                'code' => '<?php
+                    abstract class Display
+                    {
+                        public function a(FormDisplay $other): void
+                        {
+                            (new Sorter())->sort([$other, "compare"]);
+                        }
+
+                        private function compare(string $a, string $b): int
+                        {
+                            return $a <=> $b;
+                        }
+                    }
+
+                    final class FormDisplay extends Display {}
+
+                    final class Sorter
+                    {
+                        public function sort(callable $c): void
+                        {
+                            $c("a", "b");
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:50',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'callingACallableObjectOrAClassWithoutInvoke' => [
                 'code' => '<?php
                     final class Foo {}
