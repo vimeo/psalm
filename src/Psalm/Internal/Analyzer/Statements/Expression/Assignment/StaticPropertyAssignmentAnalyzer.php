@@ -88,6 +88,9 @@ final class StaticPropertyAssignmentAnalyzer
             }
         }
 
+        $stored_value_type = null;
+        $is_converted = false;
+
         foreach ($fq_class_names as $fq_class_name) {
             if (!$prop_name instanceof PhpParser\Node\Identifier) {
                 $was_inside_general_use = $context->inside_general_use;
@@ -287,14 +290,18 @@ final class StaticPropertyAssignmentAnalyzer
                 $class_storage->properties[$prop_name->name]->signature_type ?? null,
             );
 
-            if ($stored_type !== $assignment_value_type) {
-                $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, $stored_type);
-            }
+            // the value of the assignment is what the property of any of the classes holds
+            $is_converted = $is_converted || $stored_type !== $assignment_value_type;
+            $stored_value_type = Type::combineUnionTypes($stored_value_type, $stored_type, $codebase);
 
             if ($var_id) {
                 self::forgetAliasesOfStaticProperty($codebase, $context, $var_id);
                 $context->vars_in_scope[$var_id] = $stored_type;
             }
+        }
+
+        if ($is_converted) {
+            $stmt->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, $stored_value_type);
         }
 
         return null;

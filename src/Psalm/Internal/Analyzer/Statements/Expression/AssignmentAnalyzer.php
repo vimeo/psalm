@@ -1807,6 +1807,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
     ): bool {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
         // property that is not defined
         $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
@@ -3944,6 +3947,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
     ): void {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         if (!$assign_var->name instanceof PhpParser\Node\Identifier) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;

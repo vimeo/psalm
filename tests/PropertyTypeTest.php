@@ -1537,6 +1537,56 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfAnAssignmentToAPropertyNamedByAVariableIsNotTheConvertedValueOfAPreviousPass' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public float $total = 0.0;
+                        public int $count = 0;
+                    }
+
+                    function f(Invoice $i, bool $b): void {
+                        $name = "total";
+                        for ($k = 0; $k < 3; $k++) {
+                            $z = $i->{$name} = 5;
+                            /** @psalm-check-type-exact $z = 5 */;
+                            $name = $b ? "total" : "count";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnAssignmentToAStaticPropertyOfEachClassOfAUnionIsCombined' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public static float $sum = 0.0;
+                    }
+
+                    final class Other {
+                        public static float|int $sum = 0;
+                    }
+
+                    /** @param class-string<Invoice>|class-string<Other> $cls */
+                    function f(string $cls): void {
+                        $w = $cls::$sum = 5;
+                        /** @psalm-check-type-exact $w = 5|5.0 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'valueOfAnAssignmentToAStaticPropertyIsTheFloat' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public static float $sum = 0.0;
+                    }
+
+                    $x = Invoice::$sum = 5;
+                    /** @psalm-check-type-exact $x = 5.0 */;',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intOfATemplateAssignedToAFloatPropertyIsConvertedToFloat' => [
                 'code' => '<?php
                     final class Box {
