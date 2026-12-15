@@ -1050,4 +1050,52 @@ final class ListTest extends TestCase
             $issues,
         );
     }
+
+    public function testDestructuringTheFirstItemOfAGenericListGivesItsValueType(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param list<int> $list */
+                function unkeyed(array $list): void {
+                    [$fromIndex] = $list;
+                    /** @psalm-trace $fromIndex */;
+                    $read = $list[0];
+                    /** @psalm-trace $read */;
+                }
+                /** @param list<int> $list */
+                function keyed(array $list): void {
+                    [0 => $fromKey] = $list;
+                    /** @psalm-trace $fromKey */;
+                }
+                /** @param array<string, int> $data */
+                function keys(array $data): void {
+                    [$first] = array_keys($data);
+                    /** @psalm-trace $first */;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->line_from . ' ' . $issue->type . ' ' . $issue->message;
+        }
+
+        self::assertSame(
+            [
+                '4 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '5 Trace $fromIndex: int',
+                '7 Trace $read: int',
+                '11 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '12 Trace $fromKey: int',
+                '16 PossiblyUndefinedArrayOffset Possibly undefined array key',
+                '17 Trace $first: string',
+            ],
+            $issues,
+        );
+    }
 }
