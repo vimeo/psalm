@@ -768,8 +768,9 @@ final class Config
     ];
 
     /**
-     * A list of php extensions described in CallMap Psalm files
-     * as opposite to stub files loaded by condition (see stubs/extensions dir).
+     * A list of php extensions described in CallMap Psalm files, by their Composer name (without `ext-`),
+     * as opposite to stub files loaded by condition (see stubs/extensions dir): those of
+     * dictionaries/autogen/CallMapExtensions_*.php, and those that declare no symbol, like mysqlnd.
      *
      * @see https://www.php.net/manual/en/extensions.membership.php
      * @var list<non-empty-string>
@@ -778,61 +779,88 @@ final class Config
     public array $php_extensions_supported_by_psalm_callmaps = [
         'apache',
         'bcmath',
-        'bzip2',
+        'bz2',
         'calendar',
+        'core',
         'ctype',
         'curl',
+        'date',
+        'dba',
         'dom',
         'enchant',
+        'ev',
+        'event',
         'exif',
+        'fileinfo',
         'filter',
+        'ftp',
         'gd',
         'gettext',
         'gmp',
+        'grpc',
         'hash',
         'ibm_db2',
         'iconv',
+        'igbinary',
         'imap',
         'intl',
         'json',
         'ldap',
         'libxml',
         'mbstring',
+        'mhash',
         'mysqli',
         'mysqlnd',
-        'mhash',
         'oci8',
+        'odbc',
         'opcache',
         'openssl',
         'pcntl',
-        'PDO',
+        'pcre',
+        'pdo',
+        'pdo_dblib',
+        'pdo_firebird',
         'pdo_mysql',
-        'pdo-sqlite',
-        'pdo-pgsql',
+        'pdo_oci',
+        'pdo_odbc',
+        'pdo_pgsql',
+        'pdo_sqlite',
         'pgsql',
-        'pspell',
         'phar',
         'phpdbg',
         'posix',
-        'redis',
+        'pspell',
         'readline',
+        'redis',
+        'reflection',
         'session',
-        'sockets',
-        'sqlite3',
+        'shmop',
         'snmp',
         'soap',
+        'sockets',
         'sodium',
-        'shmop',
+        'spl',
+        'sqlite3',
+        'ssh2',
+        'standard',
+        'swoole',
+        'sysvmsg',
         'sysvsem',
+        'sysvshm',
         'tidy',
         'tokenizer',
-        'uodbc',
+        'uri',
+        'uv',
         'xml',
         'xmlreader',
+        'xmlrpc',
         'xmlwriter',
         'xsl',
+        'zend-opcache',
         'zip',
         'zlib',
+        'zmq',
+        'zookeeper',
     ];
 
     /**
@@ -1074,7 +1102,6 @@ final class Config
 
             $old_dom_document = $dom_document;
             $old_file_contents = $old_dom_document->saveXML();
-            assert($old_file_contents !== false && $old_file_contents !== '');
             $dom_document = self::loadDomDocument($base_dir, $old_file_contents);
         }
 

@@ -2348,6 +2348,35 @@ final class TypeAlgebraTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'anElseifReassigningAVariableTheIfAssignedToAnotherOneDoesNotKeepItsOldValue' => [
+                'code' => '<?php
+                    final class User {
+                        public string $name = "";
+                    }
+
+                    function find(): ?User {
+                        return rand(0, 1) ? new User() : null;
+                    }
+
+                    function show(?User $user, bool $online): void {
+                        if ($current = $user) {
+                            echo $current->name;
+                        } elseif (($user = find()) !== null && $online) {
+                            /** @psalm-check-type-exact $user = User */;
+                            echo $user->name;
+                        }
+                    }
+
+                    function chain(?User $user, bool $online): void {
+                        if ($current = ($previous = $user)) {
+                            echo $current->name;
+                            echo $previous->name;
+                        } elseif (($user = find()) !== null && $online) {
+                            /** @psalm-check-type-exact $user = User */;
+                            echo $user->name;
+                        }
+                    }',
+            ],
             'aVariablePassedByReferenceOnTheRightOfAnAndLosesWhatTheLeftSideTestedOfIt' => [
                 'code' => '<?php
                     function clear(?int &$v): bool {
@@ -2442,7 +2471,7 @@ final class TypeAlgebraTest extends TestCase
                             echo 1;
                         }
 
-                        if (is_int($x) && settype($x, "string") && is_string($x)) {
+                        if (is_int($x) && settype($x, "string") && $x === "5") {
                             echo 1;
                         }
                     }',
