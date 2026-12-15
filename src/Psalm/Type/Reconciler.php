@@ -373,6 +373,8 @@ class Reconciler
             $did_type_exist = isset($existing_types[$key]);
 
             $has_object_array_access = false;
+            $object_offset_type = null;
+            $has_unknown_object_offset = false;
 
             $offsets_are_set = false;
 
@@ -388,6 +390,8 @@ class Reconciler
                 $has_empty,
                 $inside_loop,
                 $has_object_array_access,
+                $object_offset_type,
+                $has_unknown_object_offset,
                 $offsets_are_set,
                 $types_before_reconciling,
                 $statements_analyzer,
@@ -484,6 +488,9 @@ class Reconciler
                 $record_alternatives = $report_location !== null && count($new_type_part_parts) > 1;
                 $recorded_issues = [];
                 $any_alternative_possible = false;
+                // the alternatives of the clause are ORed: it can't hold only when none of them can
+                $all_alternatives_empty = true;
+                $any_alternative_failed = false;
 
                 // of several alternatives, the nested assertions each one holds are joined, not applied in turn
                 $types_before_alternatives = $existing_types;
@@ -603,6 +610,8 @@ class Reconciler
                         IssueBuffer::startRecording();
                     }
 
+                    $failed_alternative = self::RECONCILIATION_OK;
+
                     $result_type_candidate = ($not_set_reads_through_magic_getter
                             && $result_type
                             && $new_type_part_part instanceof IsNotIsset)
@@ -623,9 +632,14 @@ class Reconciler
                             $template_type_map,
                             $report_location,
                             $suppressed_issues,
-                            $failed_reconciliation,
+                            $failed_alternative,
                             $negated,
                         );
+
+                    $all_alternatives_empty = $all_alternatives_empty
+                        && $failed_alternative === self::RECONCILIATION_EMPTY;
+                    $any_alternative_failed = $any_alternative_failed
+                        || $failed_alternative !== self::RECONCILIATION_OK;
 
                     if ($record_alternatives) {
                         $alternative_issues = IssueBuffer::clearRecordingLevel();
@@ -669,6 +683,10 @@ class Reconciler
                     );
                 }
 
+                $clause_reconciliation = $all_alternatives_empty
+                    ? self::RECONCILIATION_EMPTY
+                    : ($any_alternative_failed ? self::RECONCILIATION_REDUNDANT : self::RECONCILIATION_OK);
+
                 if ($nested_alternatives && !$has_unnested_alternative) {
                     $existing_types = self::joinNestedAlternatives(
                         $nested_alternatives,
@@ -700,8 +718,16 @@ class Reconciler
                     }
 
                     if ($any_alternative_possible) {
-                        $failed_reconciliation = self::RECONCILIATION_OK;
+                        $clause_reconciliation = self::RECONCILIATION_OK;
                     }
+                }
+
+                // the clauses of the key are ANDed: one that can't hold makes the type impossible whatever the others
+                // say, and one that is redundant is only overridden by one that can't hold
+                if ($clause_reconciliation === self::RECONCILIATION_EMPTY
+                    || $failed_reconciliation === self::RECONCILIATION_OK
+                ) {
+                    $failed_reconciliation = $clause_reconciliation;
                 }
 
                 $result_type = $may_stay_unset && $orred_type ? $orred_type->setPossiblyUndefined(true) : $orred_type;
@@ -907,9 +933,18 @@ class Reconciler
                 ]);
             }
 
-            // narrowing doesn't change the value: an object nothing else references stays so
+            // narrowing doesn't change the value: an object nothing else references stays so, as do one that may not
+            // be mutated (`$this` of a mutation-free method) and a closure's own state
             if ($before_adjustment && $before_adjustment->reference_free) {
                 $result_type = $result_type->setProperties(['reference_free' => true]);
+            }
+
+            if ($before_adjustment && !$before_adjustment->allow_mutations) {
+                $result_type = $result_type->setProperties(['allow_mutations' => false]);
+            }
+
+            if ($before_adjustment && $before_adjustment->closure_state) {
+                $result_type = $result_type->setProperties(['closure_state' => true]);
             }
 
             // nor what can change it: a readonly property stays unchanged by calls, unless it may be uninitialized
@@ -1062,8 +1097,35 @@ class Reconciler
             if (!$has_object_array_access) {
                 $existing_types[$key] = $result_type;
             } elseif (!$did_type_exist) {
-                // the offset of an object isn't tracked, nor what its array alternatives gave before the narrowing
-                unset($existing_types[$key]);
+                // the offset of an object isn't tracked: what a read of it gives is what its array alternatives give
+                // after isset() and what offsetGet() is declared to return
+                $offset_is_asserted_alone = true;
+
+                foreach ($new_types as $new_key => $_) {
+                    if (str_starts_with($new_key, $key . '[')
+                        || str_starts_with($new_key, $key . '->')
+                        || str_starts_with($new_key, $key . '::$')
+                    ) {
+                        $offset_is_asserted_alone = false;
+                        break;
+                    }
+                }
+
+                if ($offset_is_asserted_alone
+                    && $has_isset
+                    && !$has_inverted_isset
+                    && !$has_inverted_key_exists
+                    && !$has_empty
+                    && $object_offset_type !== null
+                    && !$has_unknown_object_offset
+                    && !$result_type->possibly_undefined
+                    && !$result_type->hasMixed()
+                    && !$object_offset_type->hasTemplate()
+                ) {
+                    $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
+                } else {
+                    unset($existing_types[$key]);
+                }
             }
 
             if (!$did_type_exist && isset($existing_types[$key]) && isset($reference_graph[$key_parts[0]])) {
@@ -2248,6 +2310,8 @@ class Reconciler
         bool $has_empty,
         bool $inside_loop,
         bool &$has_object_array_access,
+        ?Union &$object_offset_type,
+        bool &$has_unknown_object_offset,
         bool &$offsets_are_set,
         array $types_before_reconciling,
         ?StatementsAnalyzer $statements_analyzer = null,
@@ -2480,6 +2544,23 @@ class Reconciler
                             // the object's offset is unknown, only its array alternatives are narrowed; for the
                             // offset of a path that goes on, what the object gives has to be indexable as well
                             $has_object_array_access = $has_object_part = true;
+
+                            if ($key_parts === []) {
+                                $declared_offset_type = ArrayFetchAnalyzer::getDeclaredOffsetGetType(
+                                    $codebase,
+                                    $existing_key_type_part,
+                                );
+
+                                if ($declared_offset_type === null || $declared_offset_type->hasMixed()) {
+                                    $has_unknown_object_offset = true;
+                                } else {
+                                    $object_offset_type = Type::combineUnionTypes(
+                                        $object_offset_type,
+                                        $declared_offset_type,
+                                        $codebase,
+                                    );
+                                }
+                            }
 
                             if ($key_parts !== []) {
                                 $indexable_value_type = self::getIndexableValueTypeOfArrayAccess(

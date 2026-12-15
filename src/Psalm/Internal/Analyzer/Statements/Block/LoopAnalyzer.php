@@ -25,6 +25,9 @@ use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scope\LoopScope;
 use Psalm\Internal\Type\Comparator\IntegerRangeComparator;
+use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TypeVariableBounds;
+use Psalm\Internal\Type\TypeVariableTracker;
 use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\KnownArraySizesCollector;
 use Psalm\IssueBuffer;
@@ -33,9 +36,12 @@ use Psalm\Storage\Assertion;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
+use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
 use Psalm\Type\Atomic\TKeyedArray;
+use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -514,16 +520,29 @@ final class LoopAnalyzer
                     }
                 }
 
+                $clause_count = count($pre_loop_context->clauses);
+
                 // a clause on what the loop writes holds where it starts, not where the next iteration does, even when
                 // the write leaves the type as it was (`mixed`)
                 foreach ($assignment_mapper->getWrittenVarIds() as $var_id => $_) {
-                    $clause_count = count($pre_loop_context->clauses);
-
                     $pre_loop_context->removeVarFromConflictingClauses($var_id);
+                }
 
-                    if (count($pre_loop_context->clauses) !== $clause_count) {
-                        $has_changes = true;
+                // and so does one on a property a call in the body wrote (`$this->p`). Stamps on variables are left
+                // out: they also come from narrowing one (iterating it in a nested foreach) or passing it to a
+                // callable that may take it by reference
+                $changed_var_stamps = [];
+
+                foreach ($continue_context->parent_remove_vars as $var_id => $stamp) {
+                    if (str_contains($var_id, '->') || str_contains($var_id, '::')) {
+                        $changed_var_stamps[$var_id] = $stamp;
                     }
+                }
+
+                $pre_loop_context->removeClausesOfVarsChangedWith($changed_var_stamps);
+
+                if (count($pre_loop_context->clauses) !== $clause_count) {
+                    $has_changes = true;
                 }
 
                 // a variable the body unset is gone where the next iteration starts only if the body ran:
@@ -749,7 +768,12 @@ final class LoopAnalyzer
                             $post_expressions,
                         );
 
-                        $widened_var_types = self::getWidenedIntRanges($vars_at_start, $vars_at_end, null);
+                        $widened_var_types = self::getWidenedIntRanges(
+                            $vars_at_start,
+                            $vars_at_end,
+                            null,
+                            $type_variable_tracker,
+                        );
 
                         if ($widened_var_types && $widening_passes !== 3) {
                             $widening_bounds ??= self::getWideningBounds(
@@ -760,8 +784,11 @@ final class LoopAnalyzer
                                 $vars_at_start,
                                 $vars_at_end,
                                 $widening_bounds,
+                                $type_variable_tracker,
                             );
                         }
+
+                        $widened_var_types = self::getWidenedLists($vars_at_start, $vars_at_end, $widened_var_types);
                     }
 
                     if ($widened_var_types || $widening_passes === 1) {
@@ -964,9 +991,11 @@ final class LoopAnalyzer
                     ;
 
                     // a mixed value the loop condition narrowed (`non-empty-mixed`) is not narrowed where the loop
-                    // is left, so it is combined with the type it had before the loop
+                    // is left, and a narrowed mixed the loop assigned may not hold the type before the loop, which is
+                    // still there where the loop is left before it ran: they are combined
                     $loop_parent_context->vars_in_scope[$var_id] = $loop_parent_context->vars_in_scope[$var_id]
                         ->hasMixed()
+                        || !$continue_context->vars_in_scope[$var_id]->isVanillaMixed()
                         ? Type::combineUnionTypes(
                             $loop_parent_context->vars_in_scope[$var_id],
                             $continue_context->vars_in_scope[$var_id],
@@ -2927,10 +2956,14 @@ final class LoopAnalyzer
      * @param array<string, Union> $vars_at_end
      * @param ?list<int> $bounds sorted
      * @return array<string, Union>
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function getWidenedIntRanges(array $vars_at_start, array $vars_at_end, ?array $bounds): array
-    {
+    private static function getWidenedIntRanges(
+        array $vars_at_start,
+        array $vars_at_end,
+        ?array $bounds,
+        TypeVariableTracker $type_variable_tracker,
+    ): array {
         $widened_var_types = [];
 
         foreach ($vars_at_end as $var_id => $end_type) {
@@ -2938,7 +2971,12 @@ final class LoopAnalyzer
                 continue;
             }
 
-            $widened_type = self::widenIntRanges($vars_at_start[$var_id], $end_type, $bounds);
+            $widened_type = self::widenIntRanges(
+                $vars_at_start[$var_id],
+                $end_type,
+                $bounds,
+                $type_variable_tracker,
+            );
 
             if ($widened_type !== $end_type) {
                 $widened_var_types[$var_id] = $widened_type;
@@ -2949,14 +2987,133 @@ final class LoopAnalyzer
     }
 
     /**
+     * A list each pass makes longer (`$l = array_merge($l, [3, 4])`) would be longer still on the iterations not
+     * analysed, and the passes stop before the union of its lengths gets too long to keep them apart: the elements
+     * past those all its lists have are widened to any number of them.
+     *
+     * @param array<string, Union> $vars_at_start
+     * @param array<string, Union> $vars_at_end
+     * @param array<string, Union> $widened_var_types
+     * @return array<string, Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getWidenedLists(
+        array $vars_at_start,
+        array $vars_at_end,
+        array $widened_var_types,
+    ): array {
+        foreach ($vars_at_end as $var_id => $end_type) {
+            if (!isset($vars_at_start[$var_id])) {
+                continue;
+            }
+
+            $type = $widened_var_types[$var_id] ?? $end_type;
+            $widened_type = self::widenGrowingLists($vars_at_start[$var_id], $type);
+
+            if ($widened_type !== $type) {
+                $widened_var_types[$var_id] = $widened_type;
+            }
+        }
+
+        return $widened_var_types;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function widenGrowingLists(Union $start_type, Union $end_type): Union
+    {
+        $longest_start_list = null;
+
+        foreach ($start_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray && $atomic->is_list) {
+                if (!$atomic->isSealed()) {
+                    return $end_type;
+                }
+
+                $longest_start_list = max($longest_start_list ?? 0, count($atomic->properties));
+            } elseif ($atomic instanceof TArray && $atomic->isEmptyArray()) {
+                $longest_start_list ??= 0;
+            }
+        }
+
+        if ($longest_start_list === null) {
+            return $end_type;
+        }
+
+        $lists = [];
+        $other_types = [];
+        $grows = false;
+
+        foreach ($end_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TKeyedArray && $atomic->is_list && !$atomic->is_callable) {
+                $lists[] = $atomic;
+                $grows = $grows || ($atomic->isSealed() && count($atomic->properties) > $longest_start_list);
+            } elseif ($atomic instanceof TArray && $atomic->isEmptyArray()) {
+                $lists[] = null;
+            } else {
+                $other_types[] = $atomic;
+            }
+        }
+
+        if (!$grows) {
+            return $end_type;
+        }
+
+        $kept_count = PHP_INT_MAX;
+
+        foreach ($lists as $list) {
+            $kept_count = min($kept_count, $list === null ? 0 : $list->getMinCount());
+        }
+
+        $kept_properties = [];
+        $widened_value = null;
+
+        foreach ($lists as $list) {
+            if ($list === null) {
+                continue;
+            }
+
+            foreach ($list->properties as $offset => $value) {
+                if ($offset < $kept_count) {
+                    $kept_properties[$offset] = Type::combineUnionTypes($kept_properties[$offset] ?? null, $value);
+                } else {
+                    $widened_value = Type::combineUnionTypes(
+                        $widened_value,
+                        $value->setPossiblyUndefined(false),
+                    );
+                }
+            }
+
+            if ($list->fallback_params !== null) {
+                $widened_value = Type::combineUnionTypes($widened_value, $list->fallback_params[1]);
+            }
+        }
+
+        if ($widened_value === null) {
+            return $end_type;
+        }
+
+        $other_types[] = $kept_properties === []
+            ? Type::getListAtomic($widened_value)
+            : TKeyedArray::make($kept_properties, null, [Type::getListKey(), $widened_value], true);
+
+        return $end_type->setTypes($other_types);
+    }
+
+    /**
      * Literals are left alone: they come from assignments, so the passes reach all of them.
      *
      * @param ?list<int> $bounds sorted
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function widenIntRanges(Union $start_type, Union $end_type, ?array $bounds): Union
-    {
-        $end_type = self::widenArrayValueIntRanges($start_type, $end_type, $bounds);
+    private static function widenIntRanges(
+        Union $start_type,
+        Union $end_type,
+        ?array $bounds,
+        TypeVariableTracker $type_variable_tracker,
+    ): Union {
+        $end_type = self::widenArrayValueIntRanges($start_type, $end_type, $bounds, $type_variable_tracker);
 
         $start_bounds = self::getIntBounds($start_type);
 
@@ -3037,12 +3194,17 @@ final class LoopAnalyzer
 
     /**
      * @param ?list<int> $bounds sorted
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    private static function widenArrayValueIntRanges(Union $start_type, Union $end_type, ?array $bounds): Union
-    {
+    private static function widenArrayValueIntRanges(
+        Union $start_type,
+        Union $end_type,
+        ?array $bounds,
+        TypeVariableTracker $type_variable_tracker,
+    ): Union {
         $types = [];
         $changed = false;
+        $widened_type_variables = [];
 
         foreach ($end_type->getAtomicTypes() as $key => $atomic) {
             if ($atomic instanceof TKeyedArray && !$atomic->is_callable) {
@@ -3053,7 +3215,7 @@ final class LoopAnalyzer
 
                     $properties[$offset] = $start_property === null
                         ? $property
-                        : self::widenIntRanges($start_property, $property, $bounds);
+                        : self::widenIntRanges($start_property, $property, $bounds, $type_variable_tracker);
                 }
 
                 $fallback_params = $atomic->fallback_params;
@@ -3064,7 +3226,12 @@ final class LoopAnalyzer
                     if ($start_value !== null) {
                         $fallback_params = [
                             $fallback_params[0],
-                            self::widenIntRanges($start_value, $fallback_params[1], $bounds),
+                            self::widenIntRanges(
+                                $start_value,
+                                $fallback_params[1],
+                                $bounds,
+                                $type_variable_tracker,
+                            ),
                         ];
                     }
                 }
@@ -3079,11 +3246,49 @@ final class LoopAnalyzer
                     );
                     $changed = true;
                 }
+            } elseif ($atomic instanceof TGenericObject) {
+                $start_params = self::getGenericObjectTypeParams($start_type, $atomic);
+                $end_params = self::getGenericObjectTypeParams($end_type, $atomic);
+
+                if ($start_params !== null && $end_params !== null) {
+                    $type_params = [];
+
+                    foreach ($end_params as $i => $end_param) {
+                        $type_params[] = self::widenIntRanges(
+                            $start_params[$i],
+                            self::getGrowingLiteralIntsAsRange($start_params[$i], $end_param),
+                            $bounds,
+                            $type_variable_tracker,
+                        );
+                    }
+
+                    if ($type_params != $end_params) {
+                        foreach ($type_params as $i => $type_param) {
+                            $type_params[$i] = $widened_type_variables[$atomic->value][$i]
+                                ??= self::getWidenedTypeVariable(
+                                    $atomic->type_params[$i],
+                                    $type_param,
+                                    $type_variable_tracker,
+                                )
+                                ?? $type_param;
+                        }
+
+                        // the objects of the class the type holds are one object with the widened arguments
+                        $atomic = $atomic->setTypeParams($type_params);
+                        $key = $atomic->getKey();
+                        $changed = true;
+                    }
+                }
             } elseif ($atomic instanceof TArray) {
                 $start_value = self::getArrayValueType($start_type, null);
 
                 if ($start_value !== null) {
-                    $value = self::widenIntRanges($start_value, $atomic->type_params[1], $bounds);
+                    $value = self::widenIntRanges(
+                        $start_value,
+                        $atomic->type_params[1],
+                        $bounds,
+                        $type_variable_tracker,
+                    );
 
                     if ($value !== $atomic->type_params[1]) {
                         $atomic = $atomic->setTypeParams([$atomic->type_params[0], $value]);
@@ -3096,6 +3301,109 @@ final class LoopAnalyzer
         }
 
         return $changed ? $end_type->setTypes($types) : $end_type;
+    }
+
+    /**
+     * The type arguments the objects of the class of $object the type holds have, all of them combined, with what
+     * their type variables stand for, null if it holds none or their arguments are not those of $object
+     *
+     * @return ?non-empty-list<Union>
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getGenericObjectTypeParams(Union $type, TGenericObject $object): ?array
+    {
+        $type_params = null;
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (!$atomic instanceof TGenericObject
+                || $atomic->value !== $object->value
+                || count($atomic->type_params) !== count($object->type_params)
+            ) {
+                continue;
+            }
+
+            $atomic_type_params = array_map(
+                static fn(Union $type_param): Union => TypeVariableTracker::resolveTypeVariables($type_param, null),
+                $atomic->type_params,
+            );
+
+            if ($type_params === null) {
+                $type_params = $atomic_type_params;
+
+                continue;
+            }
+
+            foreach ($type_params as $i => $type_param) {
+                $type_params[$i] = Type::combineUnionTypes($type_param, $atomic_type_params[$i]);
+            }
+        }
+
+        return $type_params;
+    }
+
+    /**
+     * A type variable for the widened argument of an object whose argument was one, so that it stays open to a wider
+     * type (`Collection<int<2, max>>` given as a `Collection<int>`), or null if it wasn't
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    private static function getWidenedTypeVariable(
+        Union $type_param,
+        Union $widened_type_param,
+        TypeVariableTracker $type_variable_tracker,
+    ): ?Union {
+        foreach ($type_param->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TTypeVariable) {
+                // the values of the iterations not analysed are only supposed: they aren't checked against the bounds
+                // of the variable
+                $bounds = new TypeVariableBounds(
+                    [new TemplateBound($widened_type_param, pos: $atomic->bounds->lower_bounds[0]->pos ?? null)],
+                    [],
+                    $atomic->bounds->from_call ?? false,
+                );
+
+                return new Union([new TTypeVariable($type_variable_tracker->addVariable($bounds), $bounds)]);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Literal ints that go past those the type started with are the next ones of a chain a pass can't follow to
+     * its end (`Collection<R>` of a `map()` adding 1): they are the range they span, to be widened as one
+     *
+     * @psalm-pure
+     */
+    private static function getGrowingLiteralIntsAsRange(Union $start_type, Union $end_type): Union
+    {
+        $start_bounds = self::getIntBounds($start_type);
+        $end_bounds = self::getIntBounds($end_type);
+
+        if ($start_bounds === null
+            || $end_bounds === null
+            || $start_bounds[0] === null
+            || $start_bounds[1] === null
+            || $end_bounds[0] === null
+            || $end_bounds[1] === null
+            || ($end_bounds[0] >= $start_bounds[0] && $end_bounds[1] <= $start_bounds[1])
+        ) {
+            return $end_type;
+        }
+
+        foreach ($end_type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TInt && !$atomic instanceof TLiteralInt) {
+                return $end_type;
+            }
+        }
+
+        $types = array_filter(
+            $end_type->getAtomicTypes(),
+            static fn(Atomic $atomic): bool => !$atomic instanceof TInt,
+        );
+        $types[] = new TIntRange(min($start_bounds[0], $end_bounds[0]), max($start_bounds[1], $end_bounds[1]));
+
+        return $end_type->setTypes($types);
     }
 
     /**
@@ -3284,6 +3592,7 @@ final class LoopAnalyzer
             || $type->possibly_filled_by_include !== $other_type->possibly_filled_by_include
             || $type->reference_free !== $other_type->reference_free
             || $type->closure_state !== $other_type->closure_state
+            || $type->allow_mutations !== $other_type->allow_mutations
             || array_diff_key($type->getAtomicTypes(), $other_type->getAtomicTypes()) !== []
             || array_diff_key($other_type->getAtomicTypes(), $type->getAtomicTypes()) !== []
             || $type->containsFromTypeVariable() !== $other_type->containsFromTypeVariable()
