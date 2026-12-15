@@ -21,12 +21,14 @@ use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Analyzer\FileAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Block\ForeachAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\StaticPropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ArithmeticOpAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -1470,6 +1472,49 @@ final class AssignmentAnalyzer
         }
 
         $context->vars_in_scope[$var_id] = $var_comment_type->setParentNodes($existing_var_type->parent_nodes ?? []);
+
+        if ($var_id === '$this') {
+            self::scopeToDocblockThis($statements_analyzer, $var_comment_type, $context);
+        }
+    }
+
+    private static function isInsideClassLike(StatementsAnalyzer $statements_analyzer): bool
+    {
+        $source = $statements_analyzer->getSource();
+
+        while (!$source instanceof FileAnalyzer) {
+            if ($source instanceof ClassLikeAnalyzer) {
+                return true;
+            }
+
+            $source = $source->getSource();
+        }
+
+        return false;
+    }
+
+    /**
+     * A @var of $this makes the code that of its class; outside a class, it scopes the code to the class as
+     * `@psalm-scope-this` does: the code runs bound to an object of it, which may access its protected and private
+     * members
+     */
+    public static function scopeToDocblockThis(
+        StatementsAnalyzer $statements_analyzer,
+        Union $this_type,
+        Context $context,
+    ): void {
+        $this_type = $this_type->isSingleAtomic() ? $this_type->getSingleAtomic() : null;
+
+        if ($this_type instanceof TNamedObject
+            && $statements_analyzer->getCodebase()->classExists($this_type->value, null, $context)
+        ) {
+            $statements_analyzer->setFQCLN($this_type->value);
+
+            // inside a class, the code stays in the scope of that class
+            if (!self::isInsideClassLike($statements_analyzer)) {
+                $context->self = $this_type->value;
+            }
+        }
     }
 
     /**
@@ -2016,6 +2061,17 @@ final class AssignmentAnalyzer
                 || VariableFetchAnalyzer::isReadAsSetSuperGlobal($rhs_var_id)
                 ? $rhs_type
                 : $rhs_type->getBuilder()->addType(new TNull())->freeze();
+        } elseif ($stmt->expr instanceof ArrayDimFetch
+            && !$rhs_was_set
+            && !$rhs_type->isNullable()
+            && !$rhs_type->hasMixed()
+            && !self::isOffsetSet($statements_analyzer, $stmt->expr)
+            && $statements_analyzer->node_data->getType($stmt->expr->var)?->isArray() === true
+        ) {
+            // an offset of unknown key outside a condition is taken as set, as a read of it is, but the binding
+            // creates it as null when it is not: a check against null is no contradiction
+            $context->vars_in_scope[$rhs_var_id] = $rhs_type->getBuilder()->addType(new TNull())->freeze()
+                ->setProperties(['ignore_nullable_issues' => true]);
         }
 
         FunctionLikeAnalyzer::unbindByRefParam($statements_analyzer->getCodebase(), $context, $lhs_var_id);
@@ -4066,6 +4122,11 @@ final class AssignmentAnalyzer
                     $assign_value_type,
                     $context,
                 );
+            } else {
+                InstancePropertyAssignmentAnalyzer::checkAssignmentUnderUnknownName(
+                    $statements_analyzer,
+                    $assign_var,
+                );
             }
 
             if (!$assign_var->name instanceof PhpParser\Node\Identifier
@@ -4577,8 +4638,19 @@ final class AssignmentAnalyzer
                 $codebase->getInputTaints(),
             );
 
-            // the start of a string assigned, for the keys of the keyed stores it is used as
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+            // what a call returned, once narrowed to an object, isn't what it returns that is none
+            if ($taint_flow_graph
+                && $assign_value instanceof PhpParser\Node\Expr\CallLike
+                && ArgumentAnalyzer::mayBeObjectOrOther($context->vars_in_scope[$var_id])
+            ) {
+                foreach ($context->vars_in_scope[$var_id]->parent_nodes as $var_node) {
+                    $taint_flow_graph->addObjectParameter($var_node);
+                }
+            }
+
+            // the start of a string assigned, for the keys of the keyed stores it is used as
             if ($assign_value && $taint_flow_graph) {
                 $assigned_type = $statements_analyzer->node_data->getType($assign_value);
                 foreach ($context->vars_in_scope[$var_id]->parent_nodes as $var_node) {
