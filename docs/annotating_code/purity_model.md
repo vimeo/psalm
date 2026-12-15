@@ -1351,7 +1351,8 @@ it forgets refinements after a call, but only those the call could invalidate:
 | `write-globals`                   | static properties and superglobals                |
 | none of these                     | nothing                                           |
 
-This applies to function calls, method calls, static calls and `new`. With
+This applies to function calls, method calls, static calls and `new`. After `Fiber::suspend()`, `yield` and
+`yield from`, Psalm forgets all of these: the rest of the program runs before the function resumes. With
 `rememberPropertyAssignmentsAfterCall="false"`, this code reports one issue:
 
 ```php
