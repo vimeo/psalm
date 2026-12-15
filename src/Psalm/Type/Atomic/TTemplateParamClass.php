@@ -93,14 +93,24 @@ final class TTemplateParamClass extends TClassString
     public function replaceTemplateBound(Union $bound): self
     {
         $bound_atomic_type = $bound->isSingleAtomic() ? $bound->getSingleAtomic() : null;
+        $bound_template = $bound_atomic_type instanceof TTemplateParam ? $bound_atomic_type : null;
+
+        // the class a template bound stands for is the one its own bound names
+        $bound_class = $bound_template !== null
+            ? ($bound_template->as->isSingleAtomic() ? $bound_template->as->getSingleAtomic() : null)
+            : $bound_atomic_type;
+
+        if (!$bound_class instanceof TNamedObject) {
+            $bound_class = null;
+        }
 
         return new self(
             $this->param_name,
-            $bound_atomic_type instanceof TNamedObject ? $bound_atomic_type->value : 'object',
-            $bound_atomic_type instanceof TNamedObject ? $bound_atomic_type : null,
+            $bound_class->value ?? 'object',
+            $bound_class,
             $this->defining_class,
             $this->from_docblock,
-            $bound_atomic_type instanceof TTemplateParam ? $bound_atomic_type : null,
+            $bound_template,
         );
     }
 

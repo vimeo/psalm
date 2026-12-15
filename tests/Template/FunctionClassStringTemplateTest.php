@@ -140,8 +140,53 @@ final class FunctionClassStringTemplateTest extends TestCase
 
                     /** @param Shelter<Dog> $shelter */
                     function test(Shelter $shelter): Dog {
-                        return $shelter->adopt(Dog::class);
+                        $adopted = $shelter->adopt(Dog::class);
+                        /** @psalm-check-type-exact $adopted = Dog */;
+
+                        return $adopted;
                     }',
+            ],
+            'genericChildRedeclaringAMethodTemplateBoundedByTheClassTemplate' => [
+                'code' => '<?php
+                    class Animal {}
+
+                    /** @template T of Animal */
+                    abstract class Base {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $c
+                         */
+                        abstract public function register(string $c): void;
+
+                        /**
+                         * @template C of T
+                         * @param list<class-string<C>> $cs
+                         */
+                        abstract public function registerAll(array $cs): void;
+                    }
+
+                    /**
+                     * @template T of Animal
+                     * @extends Base<T>
+                     */
+                    final class Generic extends Base {
+                        /**
+                         * @template C of T
+                         * @param class-string<C> $c
+                         */
+                        #[Override]
+                        public function register(string $c): void {}
+
+                        /**
+                         * @template C of T
+                         * @param list<class-string<C>> $cs
+                         */
+                        #[Override]
+                        public function registerAll(array $cs): void {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
             ],
             'objectOfAClassStringOfATemplateBoundedByAnotherTemplateIsOfThatTemplate' => [
                 'code' => '<?php
