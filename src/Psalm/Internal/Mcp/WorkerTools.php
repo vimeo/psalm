@@ -306,6 +306,12 @@ final class WorkerTools implements Tools
 
             [$status, $text] = $answer;
 
+            if ($status === Worker::CRASHED) {
+                // the analysis that crashed left part of its issues and state behind
+                $this->stopWorker();
+                throw new ToolError($text);
+            }
+
             if ($status !== Worker::OUTDATED) {
                 return $status === Worker::TEXT ? $text : throw new ToolError($text);
             }
