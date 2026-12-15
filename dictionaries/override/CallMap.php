@@ -2946,11 +2946,11 @@ return array (
   ),
   'connection_aborted' => 
   array (
-    0 => 'int',
+    0 => '0|1',
   ),
   'connection_status' => 
   array (
-    0 => 'int',
+    0 => 'int<0, 3>',
   ),
   'connection_timeout' => 
   array (
@@ -6642,17 +6642,17 @@ return array (
   ),
   'decbin' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'dechex' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'decoct' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'int',
   ),
   'define' => 
@@ -12963,7 +12963,6 @@ return array (
     0 => 'false|list<mixed>|null',
     'stream' => 'resource',
     'format' => 'string',
-    '&...w vars=' => 'mixed',
   ),
   'fscanf\'1' => 
   array (
@@ -15207,7 +15206,7 @@ return array (
   ),
   'gettimeofday' => 
   array (
-    0 => 'array<string, int>',
+    0 => 'array{dsttime: int, minuteswest: int, sec: int, usec: int}',
     'as_float=' => 'bool',
   ),
   'gettimeofday\'1' => 
@@ -29147,7 +29146,7 @@ return array (
   ),
   'localeconv' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array{currency_symbol: string, decimal_point: string, frac_digits: int, grouping: list<int>, int_curr_symbol: string, int_frac_digits: int, mon_decimal_point: string, mon_grouping: list<int>, mon_thousands_sep: string, n_cs_precedes: int, n_sep_by_space: int, n_sign_posn: int, negative_sign: string, p_cs_precedes: int, p_sep_by_space: int, p_sign_posn: int, positive_sign: string, thousands_sep: string}',
   ),
   'localtime' => 
   array (
@@ -30957,7 +30956,7 @@ return array (
   ),
   'microtime' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'as_float=' => 'false',
   ),
   'microtime\'1' => 
@@ -34207,7 +34206,7 @@ return array (
   ),
   'mt_rand\'1' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
   ),
   'mt_srand' => 
   array (
@@ -36990,7 +36989,7 @@ return array (
   ),
   'number_format' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'num' => 'float',
     'decimals=' => 'int',
     'decimal_separator=' => 'null|string',
@@ -39743,9 +39742,13 @@ return array (
     'command' => 'string',
     '&w result_code=' => 'int',
   ),
+  'password_algos' => 
+  array (
+    0 => 'list<string>',
+  ),
   'password_get_info' => 
   array (
-    0 => 'array<array-key, mixed>',
+    0 => 'array{algo: null|string, algoName: string, options: array<string, mixed>}',
     'hash' => 'string',
   ),
   'password_hash' => 
@@ -45710,7 +45713,7 @@ return array (
   ),
   'rand\'1' => 
   array (
-    0 => 'int',
+    0 => 'int<0, max>',
   ),
   'random_bytes' => 
   array (
@@ -50240,7 +50243,7 @@ return array (
   ),
   'serialize' => 
   array (
-    0 => 'string',
+    0 => 'non-empty-string',
     'value' => 'mixed',
   ),
   'serverrequest::withinput' => 
@@ -50469,7 +50472,7 @@ return array (
   ),
   'session_status' => 
   array (
-    0 => 'int',
+    0 => '0|1|2',
   ),
   'session_unregister' => 
   array (
@@ -50700,7 +50703,7 @@ return array (
   ),
   'sha1' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'string' => 'string',
     'binary=' => 'bool',
   ),
@@ -55916,7 +55919,7 @@ return array (
   ),
   'spl_object_hash' => 
   array (
-    0 => 'string',
+    0 => 'non-falsy-string',
     'object' => 'object',
   ),
   'spl_object_id' => 
@@ -59133,7 +59136,7 @@ return array (
   ),
   'strcasecmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
   ),
@@ -59146,7 +59149,7 @@ return array (
   ),
   'strcmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
   ),
@@ -59660,14 +59663,14 @@ return array (
   ),
   'strncasecmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
     'length' => 'int<0, max>',
   ),
   'strncmp' => 
   array (
-    0 => 'int<-1, 1>',
+    0 => 'int',
     'string1' => 'string',
     'string2' => 'string',
     'length' => 'int<0, max>',

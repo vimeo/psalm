@@ -10,7 +10,6 @@ use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\PropertyItem;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
@@ -19,6 +18,7 @@ use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
@@ -77,6 +77,7 @@ use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTemplateParamClass;
+use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 use UnexpectedValueException;
 
@@ -90,7 +91,6 @@ use function array_values;
 use function count;
 use function explode;
 use function implode;
-use function in_array;
 use function reset;
 use function str_ends_with;
 use function strtolower;
@@ -410,6 +410,7 @@ final class InstancePropertyAssignmentAnalyzer
             $context->include_location,
         );
 
+        $matching_results = [];
         $replacement_type = null;
         $can_narrow_property = true;
         foreach ($assigned_properties as $assigned_property) {
@@ -455,6 +456,10 @@ final class InstancePropertyAssignmentAnalyzer
                 }
             }
 
+            if ($type_match_found) {
+                $matching_results[] = $union_comparison_results;
+            }
+
             if ($type_match_found
                 && ($union_comparison_results->type_variable_lower_bounds
                     || $union_comparison_results->type_variable_upper_bounds)
@@ -495,9 +500,64 @@ final class InstancePropertyAssignmentAnalyzer
             }
         }
 
+        $common_result = new TypeComparisonResult();
+        $common_result->addCommonEmptyConstructionTypes($matching_results);
+        self::bindObjectsBuiltEmpty($codebase, $context, $common_result);
+
         // the value may fit the property of another of the classes the object can be of
         foreach ($mismatch_reporters as $mismatch_reporter) {
             $mismatch_reporter->reportDeferredMismatch($has_valid_assignment_value_type);
+        }
+    }
+
+    /**
+     * Once in a `Bag<string>` property, an object built empty (`new Bag()`) is a `Bag<string>` for every variable it
+     * is in
+     */
+    public static function bindObjectsBuiltEmpty(
+        Codebase $codebase,
+        Context $context,
+        TypeComparisonResult $comparison_result,
+    ): void {
+        if ($comparison_result->empty_construction_types === []) {
+            return;
+        }
+
+        foreach ($context->vars_in_scope as $var_id => $type) {
+            $atomic_types = [];
+            $changed = false;
+
+            foreach ($type->getAtomicTypes() as $atomic_type) {
+                if ($atomic_type instanceof TGenericObject) {
+                    $type_params = $atomic_type->type_params;
+
+                    foreach ($type_params as $i => $type_param) {
+                        $variable = $type_param->isSingleAtomic() ? $type_param->getSingleAtomic() : null;
+
+                        if ($variable instanceof TTypeVariable) {
+                            $type_params[$i] = $comparison_result->empty_construction_types[$variable->name]
+                                ?? $type_param;
+                        }
+                    }
+
+                    if ($type_params !== $atomic_type->type_params) {
+                        $atomic_type = $atomic_type->setTypeParams($type_params);
+                        $changed = true;
+                    }
+                }
+
+                $atomic_types[] = $atomic_type;
+            }
+
+            if ($changed) {
+                $context->vars_in_scope[$var_id] = $type->setTypes(
+                    TypeCombiner::combine($atomic_types, $codebase)->getAtomicTypes(),
+                );
+
+                if ($context->inside_conditional && !isset($context->assigned_var_ids[$var_id])) {
+                    $context->assigned_var_ids[$var_id] = 0;
+                }
+            }
         }
     }
 
@@ -576,6 +636,7 @@ final class InstancePropertyAssignmentAnalyzer
             $stmt,
             $property_id,
             $property_storage,
+            $declaring_class_storage,
             $context,
             $property_var_pure_compatible,
             $modifies_value,
@@ -668,11 +729,28 @@ final class InstancePropertyAssignmentAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         string $property_id,
         PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_class_storage,
         Context $context,
         bool $property_var_pure_compatible,
         bool $modifies_value,
     ): bool {
         $codebase = $statements_analyzer->getCodebase();
+
+        // a virtual property with only a get hook has no value to write
+        if ($property_storage->is_virtual
+            && $property_storage->hook_get !== null
+            && $property_storage->hook_set === null
+            && !$property_storage->is_abstract
+            && !$declaring_class_storage->is_interface
+        ) {
+            IssueBuffer::maybeAdd(
+                new InaccessibleProperty(
+                    'Cannot modify read-only virtual property ' . $property_id,
+                    new CodeLocation($statements_analyzer->getSource(), $stmt),
+                ),
+                $statements_analyzer->getSuppressedIssues(),
+            );
+        }
 
         $appearing_property_class = $codebase->properties->getAppearingClassForProperty($property_id);
 
@@ -1445,15 +1523,6 @@ final class InstancePropertyAssignmentAnalyzer
         // Hack has a similar issue: https://github.com/facebook/hhvm/issues/5164
         if ($lhs_type_part instanceof TObject
             || $codebase->classlikes->isUniversalObjectCrate($lhs_type_part->value, $prop_name)
-            || in_array(
-                strtolower($lhs_type_part->value),
-                Config::getInstance()->getUniversalObjectCrates() + [
-                    'dateinterval',
-                    'domdocument',
-                    'domnode',
-                ],
-                true,
-            )
         ) {
             if ($var_id) {
                 if (($lhs_type_part instanceof TNamedObject
@@ -1470,6 +1539,15 @@ final class InstancePropertyAssignmentAnalyzer
                     $context->vars_in_scope[$var_id] = $assignment_value_type;
                 } else {
                     $context->vars_in_scope[$var_id] = Type::getMixed();
+                }
+
+                if ($lhs_var_id !== null && isset($context->vars_in_scope[$lhs_var_id])) {
+                    $context->vars_in_scope[$lhs_var_id] = CallAnalyzer::replacePropertyInCreationShape(
+                        $codebase,
+                        $context->vars_in_scope[$lhs_var_id],
+                        $prop_name,
+                        $context->vars_in_scope[$var_id],
+                    );
                 }
             }
 
@@ -2376,10 +2454,13 @@ final class InstancePropertyAssignmentAnalyzer
             ],
         );
 
+        $property_var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
         MethodCallAnalyzer::analyze(
             $statements_analyzer,
             $fake_method_call,
-            $context,
+            // a property that isset() or property_exists() found is written directly: the call changes nothing
+            $property_var_id !== null && $context->hasFoundProperty($property_var_id) ? clone $context : $context,
             false,
         );
 

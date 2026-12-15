@@ -254,6 +254,337 @@ final class PureAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'intlGettersOfAnObject' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function calendar(IntlCalendar $calendar, IntlGregorianCalendar $gregorian): array {
+                        return [
+                            $calendar->getTime(),
+                            $calendar->get(IntlCalendar::FIELD_YEAR),
+                            $calendar->getTimeZone(),
+                            $calendar->before($gregorian),
+                            $gregorian->getTime(),
+                            $gregorian->isLeapYear(2024),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function timeZone(IntlTimeZone $zone, IntlTimeZone $other): array {
+                        return [
+                            $zone->getRawOffset(),
+                            $zone->getID(),
+                            $zone->useDaylightTime(),
+                            $zone->getDSTSavings(),
+                            $zone->hasSameRules($other),
+                            $zone->getDisplayName(false, IntlTimeZone::DISPLAY_LONG, "en"),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function formatters(
+                        IntlDateFormatter $date,
+                        NumberFormatter $number,
+                        Collator $collator
+                    ): array {
+                        return [
+                            $date->getPattern(),
+                            $date->getTimeZoneId(),
+                            $number->getPattern(),
+                            $number->getSymbol(NumberFormatter::CURRENCY_SYMBOL),
+                            $collator->getStrength(),
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intlStaticMethodsReadingTheirArguments' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function locale(string $locale): array {
+                        return [
+                            Locale::getRegion($locale),
+                            Locale::getPrimaryLanguage($locale),
+                            Locale::getScript($locale),
+                            Locale::parseLocale($locale),
+                            Locale::getDisplayLanguage($locale, "en"),
+                            Locale::isRightToLeft($locale),
+                        ];
+                    }
+
+                    /** @psalm-pure */
+                    function timeZone(string $id): array {
+                        return [
+                            IntlTimeZone::createTimeZone($id),
+                            IntlTimeZone::getRegion($id),
+                            IntlTimeZone::getCanonicalID($id),
+                            IntlTimeZone::getCanonicalID($id, $is_system_id),
+                        ];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.5',
+            ],
+            'intlGettersAreReadAgainAfterAChange' => [
+                'code' => '<?php
+                    function calendar(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            $calendar->setTime(1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function procedural(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            intlcal_set_time($calendar, 1.0);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                        if ($calendar->getTime() === 2.0) {
+                            intlcal_field_difference($calendar, 86400000.0, IntlCalendar::FIELD_DATE);
+                            if ($calendar->getTime() === 86400000.0) {
+                                echo "advanced";
+                            }
+                        }
+                    }
+
+                    function advance(IntlCalendar $calendar): void {
+                        $calendar->add(IntlCalendar::FIELD_DATE, 1);
+                    }
+
+                    function untilWeekday(IntlCalendar $calendar): void {
+                        if ($calendar->isWeekend()) {
+                            advance($calendar);
+                            if ($calendar->isWeekend()) {
+                                advance($calendar);
+                            }
+                        }
+                    }
+
+                    function setPattern(NumberFormatter $formatter): void {
+                        $formatter->setPattern("b");
+                    }
+
+                    function formatter(NumberFormatter $formatter): void {
+                        if ($formatter->getPattern() === "a") {
+                            setPattern($formatter);
+                            if ($formatter->getPattern() === "b") {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function errors(IntlTimeZone $zone): void {
+                        if ($zone->getErrorCode() !== 0) {
+                            return;
+                        }
+                        echo (string) $zone->getDisplayName(false, 99);
+                        if ($zone->getErrorCode() !== 0) {
+                            echo "failed";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'gettersAreReadAgainAfterAUserFunctionCallsANativeSetter' => [
+                'code' => '<?php
+                    /** @param SplObjectStorage<object, mixed> $storage */
+                    function fill(SplObjectStorage $storage): void {
+                        $storage->offsetSet(new stdClass());
+                    }
+
+                    /** @param SplObjectStorage<object, mixed> $storage */
+                    function nativeStorage(SplObjectStorage $storage): void {
+                        if ($storage->count() === 0) {
+                            fill($storage);
+                            if ($storage->count() === 1) {
+                                echo "filled";
+                            }
+                        }
+                    }
+
+                    function reset_time(IntlCalendar $calendar): void {
+                        intlcal_set_time($calendar, 1.0);
+                    }
+
+                    function viaFunction(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            reset_time($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    final class Mover {
+                        public function __construct(IntlCalendar $calendar) {
+                            $calendar->setTime(1.0);
+                        }
+
+                        public static function move(IntlCalendar $calendar): void {
+                            $calendar->setTime(1.0);
+                        }
+                    }
+
+                    function viaConstructor(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            $mover = new Mover($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo $mover::class;
+                            }
+                        }
+                    }
+
+                    function viaStaticMethod(IntlCalendar $calendar): void {
+                        if ($calendar->getTime() === 0.0) {
+                            Mover::move($calendar);
+                            if ($calendar->getTime() === 1.0) {
+                                echo "set";
+                            }
+                        }
+                    }
+
+                    function viaClosure(IntlCalendar $calendar): void {
+                        $move = function () use ($calendar): void {
+                            $calendar->setTime(1.0);
+                        };
+                        $moveWithFunction = function () use ($calendar): void {
+                            intlcal_set_time($calendar, 2.0);
+                        };
+                        if ($calendar->getTime() === 0.0) {
+                            $move();
+                            if ($calendar->getTime() === 1.0) {
+                                $moveWithFunction();
+                                if ($calendar->getTime() === 2.0) {
+                                    echo "set";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'nativeSetterKeepsThePropertiesOfUserCode' => [
+                'code' => '<?php
+                    function reset_date(DateTime $date): void {
+                        date_timestamp_set($date, 1);
+                    }
+
+                    function set_date(DateTime $date): void {
+                        $date->setTimestamp(1);
+                    }
+
+                    final class Direct extends DateTime {
+                        public string $name;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            date_timestamp_set($this, 1);
+                        }
+                    }
+
+                    final class ViaFunction extends DateTime {
+                        public string $name;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            reset_date($this);
+                        }
+                    }
+
+                    final class ViaMethod extends DateTime {
+                        public string $name;
+                        public ?string $label = null;
+                        public function __construct() {
+                            parent::__construct();
+                            $this->name = "a";
+                            set_date($this);
+                        }
+
+                        public function change(): void {
+                            date_timestamp_set($this, 1);
+                        }
+
+                        public function changeViaFunction(): void {
+                            set_date($this);
+                        }
+
+                        public function changed(): string {
+                            if ($this->label === null) {
+                                return "";
+                            }
+                            $this->change();
+                            return $this->label;
+                        }
+                    }
+
+                    function changed(ViaMethod $date): string {
+                        if ($date->label === null) {
+                            return "";
+                        }
+                        $date->change();
+                        $date->changeViaFunction();
+                        return $date->label;
+                    }
+
+                    function label(ViaMethod $date): string {
+                        if ($date->label === null) {
+                            return "";
+                        }
+                        set_date($date);
+                        return $date->label;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'builtinThatMayDoAnythingIsNotKnownToChangeItsArguments' => [
+                'code' => '<?php
+                    final class Label {
+                        public ?string $text = null;
+
+                        /** @psalm-mutation-free */
+                        public function getText(): ?string {
+                            return $this->text;
+                        }
+                    }
+
+                    function dump_label(Label $label): void {
+                        call_user_func("var_dump", $label);
+                    }
+
+                    function text(Label $label): string {
+                        if ($label->getText() === null) {
+                            return "";
+                        }
+                        dump_label($label);
+                        return $label->getText();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ForbiddenCode'],
+                'php_version' => '8.1',
+            ],
+            'intlStubsKeepTheReturnTypesOfTheCallMap' => [
+                'code' => '<?php
+                    $calendar = new IntlGregorianCalendar(2024, 0, 1);
+                    $calendar->set(IntlCalendar::FIELD_YEAR, 2025);
+                    $time = $calendar->getTime();
+                    $zone = IntlTimeZone::createTimeZone("Europe/Paris");
+                    $id = IntlTimeZone::getCanonicalID("Europe/Paris", $is_system_id);',
+                'assertions' => [
+                    '$time===' => 'false|float',
+                    '$zone===' => 'IntlTimeZone|null',
+                    '$id===' => 'false|string',
+                    '$is_system_id===' => 'bool',
+                ],
+                'ignored_issues' => ['DeprecatedMethod'],
+                'php_version' => '8.1',
+            ],
             'sortFunctionPure' => [
                 'code' => '<?php
                     /**
