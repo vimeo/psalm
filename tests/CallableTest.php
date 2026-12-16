@@ -789,6 +789,24 @@ final class CallableTest extends TestCase
                             $f($v) => $v,
                             default => $v,
                         };
+                    }
+                    function takes(int $i): bool {
+                        return $i > 2;
+                    }
+                    function inMatchCondition(): int {
+                        $f = "assertsInt";
+                        $v = value();
+                        return match (true) {
+                            rand(0, 1) === 1, $f($v) && takes($v) => 3,
+                            default => 4,
+                        };
+                    }
+                    function ofAUnion(bool $b): string {
+                        $f = $b ? fn(string $_s): int => rand(0, 1) : "strtoupper";
+                        do {
+                            $r = "";
+                        } while (($r = $f(uniqid())) === "A");
+                        return is_int($r) ? "int" : $r;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],

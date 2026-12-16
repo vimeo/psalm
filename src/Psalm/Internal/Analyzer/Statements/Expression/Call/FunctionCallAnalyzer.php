@@ -1236,7 +1236,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         ?Union $type,
     ): ?Union {
         foreach (array_slice($function_call_info->function_names, 0, -1) as $function_name) {
-            if ($type?->isMixed()) {
+            // their taints are still followed
+            if ($type?->isMixed() && $statements_analyzer->getTaintFlowGraphWithSuppressed() === null) {
                 break;
             }
 

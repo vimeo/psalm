@@ -5462,6 +5462,15 @@ final class TaintTest extends TestCase
                 foreach ($joined as &$w) { $w .= (string) $_GET["x"]; }
                 unset($w);
                 call_user_func_array("system", $joined); // TaintedShell',
+            'callsOfUnionsOfFunctionNames' => '
+                /** @var callable(string):mixed $unknown */
+                $unknown = $GLOBALS["callback"];
+                $command = (string) $_GET["x"];
+                $named = rand(0, 1) ? "system" : "strtoupper";
+                $named($command); // TaintedShell
+                $mixed = rand(0, 1) ? $unknown : (rand(0, 1) ? "system" : "strtoupper");
+                $mixed($command); // TaintedShell
+                $named("ls");',
             'configurationObjects' => '
                 final class Config {
                     /** @param array<string, string> $values */
