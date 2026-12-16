@@ -986,8 +986,9 @@ final class ArgumentAnalyzer
                 && $declared_atomic->param_name === $template_type->param_name
                 && !$arg_type->hasMixed();
 
+            // an argument that never gets a value gives the templates of its parameter no value either
             $fallback_bound = new TemplateBound(
-                $is_param_itself
+                $is_param_itself || $arg_type->isNever()
                     ? $arg_type
                     : $template_result->upper_bounds[$template_type->param_name][$template_type->defining_class]->type
                         ?? self::getBound($template_result, $template_type),
