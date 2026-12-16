@@ -656,11 +656,6 @@ final class Functions
             return Capabilities::NONE;
         }
 
-        if (($function_id === 'parse_str' || $function_id === 'mb_parse_str') && isset($args[1])) {
-            $must_use = false;
-            return Capabilities::WRITE_REFS;
-        }
-
         if ((
                 $function_id === 'count'
                 || $function_id === 'sizeof'
@@ -713,10 +708,7 @@ final class Functions
             null,
         );
 
-        if (!isset($function_callable->params)
-            || ($args !== null && count($args) === 0)
-            || ($function_callable->return_type && $function_callable->return_type->isVoid())
-        ) {
+        if (!isset($function_callable->params) || ($args !== null && count($args) === 0)) {
             return Capabilities::ALL;
         }
 
@@ -757,6 +749,11 @@ final class Functions
                 $must_use = false;
                 $writes_refs = true;
             }
+        }
+
+        // a function returning nothing is called for an effect: writing its by-reference arguments, or an unknown one
+        if (!$writes_refs && $function_callable->return_type && $function_callable->return_type->isVoid()) {
+            return Capabilities::ALL;
         }
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer
