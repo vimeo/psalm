@@ -39,6 +39,7 @@ use function array_key_exists;
 use function array_key_first;
 use function array_key_last;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function count;
 use function in_array;
@@ -644,6 +645,8 @@ final class IfAnalyzer
             }
         }
 
+        $assigned_as_a_whole = null;
+
         foreach ($possibly_redefined_vars as $var_id => $type) {
             // what the condition of an elseif assigned is a new value, not a narrowed one from before the if
             if (!isset($possibly_assigned_var_ids[$var_id])
@@ -655,13 +658,16 @@ final class IfAnalyzer
             } elseif (isset($outer_context->vars_in_scope[$var_id])
                 && !isset($assigned_in_conditional_var_ids[$var_id])
                 && self::isNarrowedMixed($codebase, $type, $outer_context->vars_in_scope[$var_id])
-                && !self::mayAssignAsAWhole($branch_nodes, $var_id, $statements_analyzer)
             ) {
+                $assigned_as_a_whole ??= self::getVarIdsAssignedAsAWhole($branch_nodes, $statements_analyzer);
+
                 // with the data flow of the branch only: where the variable keeps the nodes it had before, another
                 // way past the if keeps them, and when every other branch leaves, a type narrowed away from taints
                 // (see Reconciler) would get them back
-                $possibly_redefined_vars[$var_id] = $outer_context->vars_in_scope[$var_id]
-                    ->setParentNodes($type->parent_nodes);
+                if (!isset($assigned_as_a_whole[$var_id])) {
+                    $possibly_redefined_vars[$var_id] = $outer_context->vars_in_scope[$var_id]
+                        ->setParentNodes($type->parent_nodes);
+                }
             }
         }
 
@@ -724,78 +730,95 @@ final class IfAnalyzer
     }
 
     /**
-     * Whether the statements may assign the variable as a whole, in nested blocks too: an assignment to it
-     * (`$a = `, `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of
-     * it, `unset($a)`, or passing it by reference to a call or a closure. The condition of the branch itself is
-     * left out, as the assignments the condition records are
+     * The variables the statements may assign as a whole, in nested blocks too: by an assignment to them (`$a = `,
+     * `$a .= `, `[$a] = `, `$a = &$b`, `$b = &$a`, `$a++`), a foreach, static or global declaration of them,
+     * `unset($a)`, or passing them by reference to a call or a closure. The condition of the branch itself is left
+     * out, as the assignments the condition records are
      *
      * @param array<PhpParser\Node> $nodes
+     * @return array<string, true>
      */
-    public static function mayAssignAsAWhole(
-        array $nodes,
-        string $var_id,
-        StatementsAnalyzer $statements_analyzer,
-    ): bool {
-        $is_target = static fn(?PhpParser\Node\Expr $expr): bool
-            => self::isTarget($expr, $var_id, $statements_analyzer);
+    public static function getVarIdsAssignedAsAWhole(array $nodes, StatementsAnalyzer $statements_analyzer): array
+    {
+        $var_ids = [];
 
-        return (new PhpParser\NodeFinder())->findFirst(
+        $assigning_nodes = (new PhpParser\NodeFinder())->find(
             array_filter($nodes, static fn(PhpParser\Node $node): bool => $node instanceof PhpParser\Node\Stmt),
-            static fn(PhpParser\Node $node): bool => match (true) {
-                $node instanceof PhpParser\Node\Expr\CallLike => array_any(
-                    $node->getRawArgs(),
-                    static fn(PhpParser\Node $arg): bool => $arg instanceof PhpParser\Node\Arg
-                        && $statements_analyzer->node_data->isWrittenByReference($arg->value)
-                        && $is_target($arg->value),
-                ),
-                // an alias of it may be written whole too
-                $node instanceof PhpParser\Node\Expr\AssignRef => $is_target($node->var) || $is_target($node->expr),
-                $node instanceof PhpParser\Node\Expr\Assign,
-                $node instanceof PhpParser\Node\Expr\AssignOp,
-                $node instanceof PhpParser\Node\Expr\PreInc,
-                $node instanceof PhpParser\Node\Expr\PreDec,
-                $node instanceof PhpParser\Node\Expr\PostInc,
-                $node instanceof PhpParser\Node\Expr\PostDec => $is_target($node->var),
-                $node instanceof PhpParser\Node\Stmt\Foreach_ => $is_target($node->keyVar)
-                    || $is_target($node->valueVar),
-                $node instanceof PhpParser\Node\Stmt\Unset_,
-                $node instanceof PhpParser\Node\Stmt\Global_ => array_any($node->vars, $is_target),
-                $node instanceof PhpParser\Node\Stmt\Static_ => array_any(
-                    $node->vars,
-                    static fn(PhpParser\Node\StaticVar $static_var): bool => $is_target($static_var->var),
-                ),
-                $node instanceof PhpParser\Node\Expr\Closure => array_any(
-                    $node->uses,
-                    static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef && $is_target($use->var),
-                ),
-                default => false,
-            },
-        ) !== null;
+            static fn(PhpParser\Node $node): bool => self::getTargets($node, $statements_analyzer) !== [],
+        );
+
+        foreach ($assigning_nodes as $node) {
+            foreach (self::getTargets($node, $statements_analyzer) as $target) {
+                self::addTargetVarIds($target, $statements_analyzer, $var_ids);
+            }
+        }
+
+        return $var_ids;
     }
 
     /**
-     * Whether the expression is the variable, or a list() destructuring into it
+     * The expressions the node itself assigns as a whole
+     *
+     * @return array<?PhpParser\Node\Expr>
      */
-    private static function isTarget(
+    private static function getTargets(PhpParser\Node $node, StatementsAnalyzer $statements_analyzer): array
+    {
+        return match (true) {
+            $node instanceof PhpParser\Node\Expr\CallLike => array_map(
+                static fn(PhpParser\Node\Arg $arg): PhpParser\Node\Expr => $arg->value,
+                array_filter(
+                    $node->getRawArgs(),
+                    static fn(PhpParser\Node $arg): bool => $arg instanceof PhpParser\Node\Arg
+                        && $statements_analyzer->node_data->isWrittenByReference($arg->value),
+                ),
+            ),
+            // an alias of it may be written whole too
+            $node instanceof PhpParser\Node\Expr\AssignRef => [$node->var, $node->expr],
+            $node instanceof PhpParser\Node\Expr\Assign,
+            $node instanceof PhpParser\Node\Expr\AssignOp,
+            $node instanceof PhpParser\Node\Expr\PreInc,
+            $node instanceof PhpParser\Node\Expr\PreDec,
+            $node instanceof PhpParser\Node\Expr\PostInc,
+            $node instanceof PhpParser\Node\Expr\PostDec => [$node->var],
+            $node instanceof PhpParser\Node\Stmt\Foreach_ => [$node->keyVar, $node->valueVar],
+            $node instanceof PhpParser\Node\Stmt\Unset_,
+            $node instanceof PhpParser\Node\Stmt\Global_ => $node->vars,
+            $node instanceof PhpParser\Node\Stmt\Static_ => array_map(
+                static fn(PhpParser\Node\StaticVar $static_var): PhpParser\Node\Expr => $static_var->var,
+                $node->vars,
+            ),
+            $node instanceof PhpParser\Node\Expr\Closure => array_map(
+                static fn(PhpParser\Node\ClosureUse $use): PhpParser\Node\Expr => $use->var,
+                array_filter($node->uses, static fn(PhpParser\Node\ClosureUse $use): bool => $use->byRef),
+            ),
+            default => [],
+        };
+    }
+
+    /**
+     * Adds the variable the expression is, or those a list() destructures into
+     *
+     * @param array<string, true> $var_ids
+     */
+    private static function addTargetVarIds(
         ?PhpParser\Node\Expr $expr,
-        string $var_id,
         StatementsAnalyzer $statements_analyzer,
-    ): bool {
+        array &$var_ids,
+    ): void {
         if ($expr instanceof PhpParser\Node\Expr\List_ || $expr instanceof PhpParser\Node\Expr\Array_) {
             foreach ($expr->items as $item) {
-                if ($item && self::isTarget($item->value, $var_id, $statements_analyzer)) {
-                    return true;
-                }
+                self::addTargetVarIds($item?->value, $statements_analyzer, $var_ids);
             }
 
-            return false;
+            return;
         }
 
-        return $expr !== null
-            && ExpressionIdentifier::getExtendedVarId(
-                $expr,
-                $statements_analyzer->getFQCLN(),
-                $statements_analyzer,
-            ) === $var_id;
+        $var_id = $expr === null
+            ? null
+            : ExpressionIdentifier::getExtendedVarId($expr, $statements_analyzer->getFQCLN(), $statements_analyzer);
+
+        if ($var_id !== null) {
+            $var_ids[$var_id] = true;
+        }
     }
 }

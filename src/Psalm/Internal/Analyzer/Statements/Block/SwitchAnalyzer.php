@@ -19,6 +19,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 use SplFixedArray;
 
+use function array_diff_key;
 use function array_intersect_key;
 use function array_merge;
 use function array_unique;
@@ -245,20 +246,16 @@ final class SwitchAnalyzer
             }
 
             if ($switch_scope->possibly_redefined_vars) {
-                foreach ($switch_scope->possibly_redefined_vars as $var_id => $type) {
-                    if (!isset($switch_scope->redefined_vars[$var_id])
-                        && !isset($switch_scope->new_vars_in_scope[$var_id])
-                        && isset($context->vars_in_scope[$var_id])
-                    ) {
-                        $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
-                            $statements_analyzer,
-                            $stmt,
-                            $var_id,
-                            $type,
-                            $context->vars_in_scope[$var_id],
-                        );
-                    }
-                }
+                self::addPossiblyRedefinedVars(
+                    $statements_analyzer,
+                    $stmt,
+                    array_diff_key(
+                        $switch_scope->possibly_redefined_vars,
+                        $switch_scope->redefined_vars ?? [],
+                        $switch_scope->new_vars_in_scope ?? [],
+                    ),
+                    $context,
+                );
             }
 
             // every way through the switch assigns these, as the branches of an if with an else do
@@ -272,17 +269,12 @@ final class SwitchAnalyzer
 
             $stmt->setAttribute('allMatched', true);
         } elseif ($switch_scope->possibly_redefined_vars) {
-            foreach ($switch_scope->possibly_redefined_vars as $var_id => $type) {
-                if (isset($context->vars_in_scope[$var_id])) {
-                    $context->vars_in_scope[$var_id] = self::addPossiblyRedefinedType(
-                        $statements_analyzer,
-                        $stmt,
-                        $var_id,
-                        $type,
-                        $context->vars_in_scope[$var_id],
-                    );
-                }
-            }
+            self::addPossiblyRedefinedVars(
+                $statements_analyzer,
+                $stmt,
+                $switch_scope->possibly_redefined_vars,
+                $context,
+            );
         }
 
         if ($switch_scope->new_assigned_var_ids) {
@@ -349,22 +341,37 @@ final class SwitchAnalyzer
     }
 
     /**
-     * The type of a variable after the switch, from its type before and the one some cases leave it with
+     * Adds the types some cases leave the variables with to those they have before the switch
+     *
+     * @param array<string, Union> $case_types
      */
-    private static function addPossiblyRedefinedType(
+    private static function addPossiblyRedefinedVars(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Stmt\Switch_ $stmt,
-        string $var_id,
-        Union $case_type,
-        Union $type,
-    ): Union {
-        if (IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
-            && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer)
-        ) {
-            return $type->addParentNodes($case_type->parent_nodes);
-        }
+        array $case_types,
+        Context $context,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $assigned_var_ids = null;
 
-        return Type::combineUnionTypes($case_type, $type);
+        foreach ($case_types as $var_id => $case_type) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            if ($type === null || $type === $case_type) {
+                continue;
+            }
+
+            if (IfAnalyzer::isNarrowedMixed($codebase, $case_type, $type)) {
+                $assigned_var_ids ??= IfAnalyzer::getVarIdsAssignedAsAWhole($stmt->cases, $statements_analyzer);
+
+                if (!isset($assigned_var_ids[$var_id])) {
+                    $context->vars_in_scope[$var_id] = $type->addParentNodes($case_type->parent_nodes);
+                    continue;
+                }
+            }
+
+            $context->vars_in_scope[$var_id] = Type::combineUnionTypes($case_type, $type);
+        }
     }
 
     /**

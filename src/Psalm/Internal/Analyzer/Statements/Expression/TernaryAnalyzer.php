@@ -557,7 +557,9 @@ final class TernaryAnalyzer
         return $branch !== null
             && !isset($condition_assigned_var_ids[$var_id])
             && IfAnalyzer::isNarrowedMixed($codebase, $branch_type, $outer_type)
-            && !IfAnalyzer::mayAssignAsAWhole([new VirtualExpression($branch)], $var_id, $statements_analyzer);
+            && !isset(
+                IfAnalyzer::getVarIdsAssignedAsAWhole([new VirtualExpression($branch)], $statements_analyzer)[$var_id],
+            );
     }
 
     /**
