@@ -37,6 +37,13 @@ final class FunctionCallInfo
      */
     public ?array $function_params = null;
 
+    /**
+     * The params of each closure, or callable of a known signature, the call may run: $function_params is the last
+     *
+     * @var list<list<FunctionLikeParameter>|null>
+     */
+    public array $callables_params = [];
+
     public bool $function_params_from_provider = false;
 
     /**

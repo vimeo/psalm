@@ -6,6 +6,9 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use Closure;
 use PhpParser;
+use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\MethodCall;
+use PhpParser\Node\Expr\StaticCall;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -48,6 +51,8 @@ use function array_pop;
  * A closure given to the call is analysed for each receiver type too, with the parameter types that one gives it: a
  * condition, a cast or a call in it is only redundant if it is for each receiver type.
  *
+ * The callables a call may run (`$closure_or_invokable(...)`) are its receiver types.
+ *
  * @internal
  */
 final class UnionReceiverAssertions
@@ -83,7 +88,7 @@ final class UnionReceiverAssertions
      * @psalm-capabilities read-props
      */
     private function __construct(
-        private readonly PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
+        private readonly MethodCall|StaticCall|FuncCall $call,
         private readonly ?self $previous,
     ) {
         foreach ($call->isFirstClassCallable() ? [] : $call->getArgs() as $arg) {
@@ -96,7 +101,7 @@ final class UnionReceiverAssertions
     }
 
     public static function startCall(
-        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $call,
+        MethodCall|StaticCall|FuncCall $call,
         Context $context,
         int $receiver_count,
         bool $has_several_bounds = false,
@@ -177,6 +182,18 @@ final class UnionReceiverAssertions
     public function startReceiverBound(): void
     {
         $this->is_new_receiver = true;
+    }
+
+    /**
+     * A callee of unknown signature may give the closures any argument: no condition in them is redundant for it
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addUnknownReceiver(): void
+    {
+        if ($this->closures !== []) {
+            $this->closure_issues[] = [];
+        }
     }
 
     public function startArguments(StatementsAnalyzer $statements_analyzer): void
