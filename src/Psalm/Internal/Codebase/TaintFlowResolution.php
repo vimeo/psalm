@@ -2851,16 +2851,7 @@ final class TaintFlowResolution
             && $this->open_assignments[$open_assignments][1][self::ARRAY_FAMILY] === self::FORGOTTEN
             && !isset($this->merging_states[$state])
         ) {
-            if ($caller !== -1) {
-                $link = $this->getLink($caller, $link);
-                $caller = -1;
-            }
-
-            $this->shared_reaches[$state][] = $predecessor;
-            $this->shared_reaches[$state][] = $link;
-            $this->shared_reaches[$state][] = $path_type;
-            $this->shared_reaches[$state][] = $this->sequence;
-            $this->shared_reaches[$state][] = $added & ~$new_added;
+            $this->keepSharedReach($state, $predecessor, $caller, $link, $path_type, $added & ~$new_added);
         }
 
         if ($new_kept === 0 && $new_added === 0) {
@@ -2884,6 +2875,27 @@ final class TaintFlowResolution
             $this->queue[] = $state;
             $this->queued[$state] = true;
         }
+    }
+
+    /**
+     * Keeps how a flow of taints $taints state $state already had reached it (see $shared_reaches, and reach() for the
+     * parameters)
+     *
+     * @psalm-external-mutation-free
+     */
+    private function keepSharedReach(
+        int $state,
+        int $predecessor,
+        int $caller,
+        int $link,
+        int $path_type,
+        int $taints,
+    ): void {
+        $this->shared_reaches[$state][] = $predecessor;
+        $this->shared_reaches[$state][] = $caller === -1 ? $link : $this->getLink($caller, $link);
+        $this->shared_reaches[$state][] = $path_type;
+        $this->shared_reaches[$state][] = $this->sequence;
+        $this->shared_reaches[$state][] = $taints;
     }
 
     /**
@@ -5551,11 +5563,12 @@ final class TaintFlowResolution
         $seen = [];
         [$origin, $shared, $is_shared] = $this->findSharedStates($state, $link, $taint, $which, PHP_INT_MAX, $seen);
 
-        if (!$is_shared || $origin === null) {
+        if (!$is_shared) {
             return [];
         }
 
-        $origins = [$origin => []];
+        // none if it loops
+        $origins = $origin === null ? [] : [$origin => []];
         // [the states and the taint followed at each, the reaches to them]
         $queue = [[$shared, []]];
 
@@ -6048,26 +6061,7 @@ final class TaintFlowResolution
             }
 
             if ($path_type !== -1 && !$stable_origin) {
-                $to_id = $this->state_nodes[$state];
-                $skipped_id = $this->getSkippedChain($this->state_nodes[$predecessor], $to_id);
-
-                if ($skipped_id === null) {
-                    $steps[] = [$to_id, $path_type];
-                } else {
-                    // the edge skips a chain of pass-through nodes (see contractPassThroughNodes())
-                    $skipped_steps = [[$skipped_id, $path_type]];
-
-                    for (; $skipped_id !== $to_id; $skipped_id = $this->pass_through_next[$skipped_id]) {
-                        $skipped_steps[] = [
-                            $this->pass_through_next[$skipped_id],
-                            $this->pass_through_path_types[$skipped_id],
-                        ];
-                    }
-
-                    for ($i = count($skipped_steps) - 1; $i >= 0; $i--) {
-                        $steps[] = $skipped_steps[$i];
-                    }
-                }
+                $this->addTraceSteps($steps, $this->state_nodes[$predecessor], $this->state_nodes[$state], $path_type);
             }
 
             $which = $this->getTracedAfterStep($predecessor, $link, $path_type, $sequence, $taint, $which, $time);
@@ -6097,6 +6091,38 @@ final class TaintFlowResolution
         }
 
         return $trace;
+    }
+
+    /**
+     * Adds to $steps, the steps of a trace from the last one (see buildTrace()), those of the edge of type $path_type
+     * from node $from_id to node $to_id, which may skip a chain of pass-through nodes (see contractPassThroughNodes())
+     *
+     * @param list<array{string, int}> $steps
+     * @param-out list<array{string, int}> $steps
+     * @psalm-external-mutation-free
+     */
+    private function addTraceSteps(array &$steps, string $from_id, string $to_id, int $path_type): void
+    {
+        $skipped_id = $this->getSkippedChain($from_id, $to_id);
+
+        if ($skipped_id === null) {
+            $steps[] = [$to_id, $path_type];
+
+            return;
+        }
+
+        $skipped_steps = [[$skipped_id, $path_type]];
+
+        for (; $skipped_id !== $to_id; $skipped_id = $this->pass_through_next[$skipped_id]) {
+            $skipped_steps[] = [
+                $this->pass_through_next[$skipped_id],
+                $this->pass_through_path_types[$skipped_id],
+            ];
+        }
+
+        for ($i = count($skipped_steps) - 1; $i >= 0; $i--) {
+            $steps[] = $skipped_steps[$i];
+        }
     }
 
     /**
