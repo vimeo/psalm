@@ -3603,10 +3603,10 @@ final class AnnotationTest extends TestCase
             ],
             'unparsableMethodParamTypeIsReportedWithTheExceptionMessageOnly' => [
                 'code' => '<?php
-                    /** @method void edge1((array<) $x) */
+                    /** @method void edge1(int<5, 3> $x) */
                     final class E1 {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:3:33 - edge1((array<) $x) is not a valid method: Unterminated bracket in docblock for E1',
+                    . 'somefile.php:3:33 - Badly-formatted @method string edge1(int<5,3> $x) - Min bound can\'t be greater than max bound, int<5, 3> given in docblock for E1',
             ],
             'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
