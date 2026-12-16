@@ -3497,6 +3497,121 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'arraySumAndProductOfAnArrayReadFromACollectionOfFloatsAreFloats' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    $floats = new Collection([1.5]);
+                    $sum = array_sum($floats->toArray());
+                    $product = array_product($floats->toArray());',
+                'assertions' => [
+                    '$sum===' => 'float',
+                    '$product===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arraySumOfAnArrayReadFromACollectionOfIntsIsAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    $ints = new Collection([1, 2]);
+                    $sum = array_sum($ints->toArray());',
+                'assertions' => [
+                    '$sum===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arraySumOfAnArrayReadFromACollectionThatGotAFloatLaterIsNotAnInt' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    $mixed = new Collection([1]);
+                    $mixed->add(1.5);
+                    $sum = array_sum($mixed->toArray());',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'conditionalReturnTypeOnAnArrayReadFromACollectionOfFloatsTakesTheElseBranch' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @param array<mixed> $array
+                     * @return ($array is array<int|bool|null> ? int : int|float)
+                     */
+                    function mysum(array $array): int|float {
+                        return 0;
+                    }
+
+                    $floats = new Collection([1.5]);
+                    $sum = mysum($floats->toArray());',
+                'assertions' => [
+                    '$sum===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arraySumAndProductWithAnObjectAndAFloat' => [
                 'code' => '<?php
                     $sum = array_sum([gmp_init(42), 2.5]);

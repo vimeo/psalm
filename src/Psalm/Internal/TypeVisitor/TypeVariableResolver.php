@@ -106,6 +106,19 @@ final class TypeVariableResolver extends MutableTypeVisitor
     }
 
     /**
+     * Replaces the variables the arrays of a type hold with the values they stand for so far, leaving those of
+     * objects live. An array is a copy: what is added to the collection it was read from later is not in it.
+     */
+    public static function resolveInArrays(Union $type, ?Codebase $codebase): Union
+    {
+        if ($type->hasArray()) {
+            (new self($codebase, construction_site_only: false, only_in_arrays: true))->traverse($type);
+        }
+
+        return $type;
+    }
+
+    /**
      * The type as a message shows it: `Box<int>` for a `Box<`_0>` a call returned, whose variable holds an int
      */
     public static function resolveForMessage(Union $type, Codebase $codebase): Union
