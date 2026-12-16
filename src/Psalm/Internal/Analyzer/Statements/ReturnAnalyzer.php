@@ -1005,7 +1005,7 @@ final class ReturnAnalyzer
 
     /**
      * The declared conditional return type, if the return may give back an object that only its `$this` branch
-     * accepts. Overrides keep the promise of the method they override.
+     * accepts. Overrides keep the promise of every method they override.
      */
     private static function returnsOtherThanThisBranch(
         StatementsAnalyzer $statements_analyzer,
@@ -1014,34 +1014,38 @@ final class ReturnAnalyzer
         MethodIdentifier $method_id,
     ): ?string {
         $codebase = $statements_analyzer->getCodebase();
-        $declaring_storage = self::findConditionalThisStorage($codebase, $storage, $method_id);
 
-        if ($declaring_storage?->conditional_this_return_type === null) {
-            return null;
+        foreach (self::getConditionalThisStorages($codebase, $storage, $method_id) as $declaring_storage) {
+            if ($declaring_storage->conditional_this_return_type !== null
+                && self::mayReturnObjectOutside(
+                    $statements_analyzer,
+                    $expr,
+                    self::getOtherThanThisBranches(
+                        $codebase,
+                        $declaring_storage->conditional_this_return_type,
+                        $method_id,
+                    ),
+                )
+            ) {
+                return $declaring_storage->conditional_this_docblock_return_type;
+            }
         }
 
-        return self::mayReturnObjectOutside(
-            $statements_analyzer,
-            $expr,
-            self::getOtherThanThisBranches($codebase, $declaring_storage->conditional_this_return_type, $method_id),
-        )
-            ? $declaring_storage->conditional_this_docblock_return_type
-            : null;
+        return null;
     }
 
     /**
-     * The method, or the first method it overrides, whose conditional return type has a `$this` branch
+     * The method and the methods it overrides whose conditional return type has a `$this` branch
      *
+     * @return list<MethodStorage>
      * @psalm-mutation-free
      */
-    public static function findConditionalThisStorage(
+    private static function getConditionalThisStorages(
         Codebase $codebase,
         MethodStorage $storage,
         MethodIdentifier $method_id,
-    ): ?MethodStorage {
-        if ($storage->conditional_this_return_type !== null) {
-            return $storage;
-        }
+    ): array {
+        $storages = $storage->conditional_this_return_type !== null ? [$storage] : [];
 
         $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
 
@@ -1049,11 +1053,11 @@ final class ReturnAnalyzer
             $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
 
             if ($overridden_storage->conditional_this_return_type !== null) {
-                return $overridden_storage;
+                $storages[] = $overridden_storage;
             }
         }
 
-        return null;
+        return $storages;
     }
 
     /**
