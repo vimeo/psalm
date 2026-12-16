@@ -2,65 +2,8 @@
 
 This is a **security issue**, reported by [security analysis](https://psalm.dev/docs/security_analysis/): it flags a potential vulnerability.
 
-Emitted when personal data (a value a `@psalm-taint-source pii` gives) is written to a log or to debug output, or
-passed to a parameter that stack traces print. Showing it to its owner is fine, so `echo`, `print`, `printf()` and the
-response aren't sinks of it:
-
-```php
-<?php // --taint-analysis
-
-/** @psalm-taint-source pii */
-function customerEmail(): string { return ''; }
-
-$email = customerEmail();
-error_log('Login of ' . $email);              // TaintedPii
-var_dump($email);                             // TaintedPii
-error_log(hash('sha256', $email));            // no issue
-echo $email;                                  // no issue
-```
-
-Psalm reports personal data passed to `error_log()`, `syslog()`, the message and the context of the methods of
-`Psr\Log\LoggerInterface` (and so of Monolog and of your own loggers), Monolog's `Logger::addRecord()`, `var_dump()`,
-`debug_zval_dump()`, and `print_r()` and `var_export()` when they print:
-
-```php
-<?php // --taint-analysis
-
-use Psr\Log\LoggerInterface;
-
-/** @psalm-taint-source pii */
-function customerPhone(): string { return ''; }
-
-/** @psalm-taint-escape pii */
-function maskPhone(#[\SensitiveParameter] string $phone): string { return '***' . substr($phone, -2); }
-
-function logLogin(LoggerInterface $logger): void {
-    $logger->info('Login of ' . customerPhone());                    // TaintedPii
-    $logger->info('Login', ['phone' => customerPhone()]);            // TaintedPii
-    $logger->info('Login', ['phone' => maskPhone(customerPhone())]); // no issue
-    $summary = print_r(['phone' => customerPhone()], true);          // no issue: print_r() returns it
-    $logger->debug($summary);                                        // TaintedPii
-}
-```
-
-In PHP 8.2 and later, Psalm reports personal data passed to a parameter that isn't marked `#[\SensitiveParameter]`, as
-[TaintedStackTrace](TaintedStackTrace.md) does for secrets:
-
-```php
-<?php // --taint-analysis
-
-/** @psalm-taint-source pii */
-function customerName(): string { return ''; }
-
-function greet(string $name): string { return 'Hello ' . $name; }                              // TaintedPii
-function greetSafely(#[\SensitiveParameter] string $name): string { return 'Hello ' . $name; } // no issue
-
-echo greet(customerName());
-echo greetSafely(customerName());
-```
-
-Psalm follows the values the sources give. An object holding them, like the `Customer` itself, carries none of the
-taints of its getters:
+Emitted when personal data is written to a log or to debug output. Personal data (`pii`) is what a function marked
+`@psalm-taint-source pii` returns, and only a source that names `pii` gives it:
 
 ```php
 <?php // --taint-analysis
@@ -70,29 +13,71 @@ use Psr\Log\LoggerInterface;
 final class Customer {
     /** @psalm-taint-source pii */
     public function getEmail(): string { return ''; }
+
+    /** @psalm-taint-source ~header */
+    public function getPhone(): string { return ''; }
 }
 
-function logCustomer(LoggerInterface $logger, Customer $customer): void {
-    $logger->info('Login', ['email' => $customer->getEmail()]); // TaintedPii
-    $logger->info('Login', ['customer' => $customer]);          // no issue
-    var_dump($customer);                                        // no issue
+function logLogin(LoggerInterface $logger, Customer $customer): void {
+    $email = $customer->getEmail();
+
+    error_log('Login of ' . $email);             // TaintedPii
+    syslog(LOG_INFO, $email);                    // TaintedPii
+    $logger->info('Login of ' . $email);         // TaintedPii
+    $logger->info('Login', ['email' => $email]); // TaintedPii
+    var_dump($email);                            // TaintedPii
+    $dump = print_r($email, true);               // no issue: print_r() returns the dump
+    $logger->debug($dump);                       // TaintedPii
+
+    error_log(hash('sha256', $email));           // no issue: a hash removes pii
+    echo $email;                                 // no issue: showing it to its owner is fine
+    printf('<b>%s</b>', $email);                 // no issue
+    error_log($customer->getPhone());            // no issue: a complement doesn't give pii
+    var_dump($customer);                         // no issue: an object carries none of the taints of its getters
 }
 ```
 
-Mark the sources of personal data `@psalm-taint-source pii`: a complement like `@psalm-taint-source ~header` doesn't
-give it. Declare the sinks of your own logger with `@psalm-taint-sink log $message`. `log` names what logs must not
-get, which may be more than `pii` in a later version, so use `log` for sinks and `pii` for sources. In PHP 8.2 and
-later, mark that parameter `#[\SensitiveParameter]` too, or that parameter is also reported.
+`error_log()` and `syslog()` are sinks of their message, not of their other arguments. `print_r()` and `var_export()`
+when they print, `debug_zval_dump()` and Monolog's `Logger::addRecord()` are sinks too. So is every method of
+`Psr\Log\LoggerInterface`, in every class that implements it.
+
+In PHP 8.2 and later, Psalm reports personal data passed to a parameter that isn't marked `#[\SensitiveParameter]`,
+because stack traces print its arguments. It checks the functions, methods and closures of your code, not builtin
+functions. Mark the parameter your own logger writes both `@psalm-taint-sink log` and `#[\SensitiveParameter]`:
+
+```php
+<?php // --taint-analysis
+
+/** @psalm-taint-source pii */
+function customerName(): string { return ''; }
+
+function greet(string $name): void {}                              // TaintedPii
+function greetSafely(#[\SensitiveParameter] string $name): void {} // no issue
+greet(customerName());
+greetSafely(customerName());
+strlen(customerName());                                            // no issue: a builtin function
+
+/** @psalm-taint-sink log $message */
+function audit(#[\SensitiveParameter] string $message): void {}    // TaintedPii: a log sink
+audit(customerName());
+
+/** @psalm-taint-escape pii */
+function mask(#[\SensitiveParameter] string $name): string { return $name[0] . '***'; }
+error_log(mask(customerName()));                                   // no issue
+```
+
+Use `pii` in sources and `log` in sinks: `log` names what logs must not get, which may be more than `pii` in a later
+version. Secrets have their own issues: [TaintedUserSecret](TaintedUserSecret.md),
+[TaintedSystemSecret](TaintedSystemSecret.md) and [TaintedStackTrace](TaintedStackTrace.md).
 
 ## Risk
 
-Logs, debug output and stack traces are often kept longer, and read by more people, than the database the personal
-data comes from, without its access controls. Whoever reads them gets the data, and privacy laws (GDPR, CCPA) may make
-a leak of them a reportable breach.
+Logs, debug output and stack traces are kept longer and read by more people than the database the personal data comes
+from. Privacy laws (GDPR, CCPA) may make a leak of them a reportable breach.
 
 ## Mitigations
 
-- Log an id, or a hash of the value (`hash('sha256', $email)`), instead of the value. A hash of guessable data, like an
+- Log an id or a hash of the value (`hash('sha256', $email)`) instead of the value. A hash of guessable data, like an
   email address, can still be matched: use `hash_hmac()` with a secret key where that matters.
 - Mask the value in a function marked `@psalm-taint-escape pii`.
 - Mark the parameters that take personal data `#[\SensitiveParameter]`.
