@@ -40,6 +40,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
@@ -706,6 +707,9 @@ final class NegatedAssertionReconciler extends Reconciler
                         if ($existing_atomic::class === TNonEmptyString::class) {
                             $existing_var_type->removeType($existing_key);
                             $existing_var_type->addType(new TNonFalsyString());
+                        } elseif ($existing_atomic::class === TNonEmptyNonspecificLiteralString::class) {
+                            $existing_var_type->removeType($existing_key);
+                            $existing_var_type->addType(new TNonFalsyNonspecificLiteralString());
                         }
                     }
                 }

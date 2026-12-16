@@ -2389,8 +2389,8 @@ final class BinaryOperationTest extends TestCase
 
                         $literal_interpolated = "x$literal";
                         $literal_concatenated = "x" . $literal;
-                        /** @psalm-check-type-exact $literal_interpolated = non-empty-literal-string */
-                        /** @psalm-check-type-exact $literal_concatenated = non-empty-literal-string */
+                        /** @psalm-check-type-exact $literal_interpolated = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $literal_concatenated = literal-string&non-falsy-string */
 
                         $truthy_interpolated = "$truthy$any";
                         $truthy_concatenated = $truthy . $any;
@@ -2512,7 +2512,7 @@ final class BinaryOperationTest extends TestCase
                      */
                     function f(int $a, int $b): void {
                         $digits = "$a$b";
-                        /** @psalm-check-type-exact $digits = non-empty-literal-string */
+                        /** @psalm-check-type-exact $digits = literal-string&non-falsy-string */
                     }',
             ],
             'interpolationWithAnIntIsALowercaseString' => [
@@ -4438,6 +4438,67 @@ final class BinaryOperationTest extends TestCase
                     '$d===' => 'non-falsy-string',
                 ],
             ],
+            'concatOfManyNonFalsyLiteralsIsANonFalsyLiteralString' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function takesNonFalsy(string $s): void {}
+
+                    /** @param literal-string $s */
+                    function takesLiteral(string $s): void {}
+
+                    /**
+                     * @param "Mon"|"Tue"|"Wed"|"Thu"|"Fri"|"Sat"|"Sun" $day
+                     * @param "Jan"|"Feb"|"Mar"|"Apr"|"May"|"Jun"|"Jul"|"Aug"|"Sep"|"Oct"|"Nov"|"Dec" $month
+                     */
+                    function f(string $day, string $month): void {
+                        $concatenated = $day . " " . $month;
+                        $interpolated = "$day $month";
+                        /** @psalm-check-type-exact $concatenated = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $interpolated = literal-string&non-falsy-string */
+                        takesNonFalsy($concatenated);
+                        takesNonFalsy($interpolated);
+                        takesLiteral($concatenated);
+                        takesLiteral($interpolated);
+                    }',
+            ],
+            'concatOfLiteralStringsIsNonFalsyWhenTwoPartsAreNonEmptyOrOneIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param literal-string $literal
+                     * @param non-empty-literal-string $non_empty
+                     * @param literal-string&non-falsy-string $non_falsy
+                     * @param non-falsy-string $any_non_falsy
+                     * @param lowercase-string $lowercase
+                     */
+                    function f(
+                        string $literal,
+                        string $non_empty,
+                        string $non_falsy,
+                        string $any_non_falsy,
+                        string $lowercase,
+                    ): void {
+                        $a = $non_empty . $non_empty;
+                        $b = $literal . $non_falsy;
+                        $c = $non_falsy . $literal;
+                        $d = $non_empty . $literal;
+                        $e = $literal . $literal;
+                        $f = $non_falsy . $any_non_falsy;
+                        $g = $non_falsy . $lowercase;
+                        $h = $non_empty . 0;
+                        $i = "$non_empty$literal$non_empty";
+                        $j = "$literal$non_empty";
+                        /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $c = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $d = non-empty-literal-string */
+                        /** @psalm-check-type-exact $e = literal-string */
+                        /** @psalm-check-type-exact $f = non-falsy-string */
+                        /** @psalm-check-type-exact $g = non-falsy-string */
+                        /** @psalm-check-type-exact $h = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $i = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $j = non-empty-literal-string */
+                    }',
+            ],
             'coalesceOnSeveralCallsOfOneExpressionKeepsTheirOwnTypes' => [
                 'code' => '<?php
                     function getInt(): ?int {
@@ -5664,6 +5725,36 @@ final class BinaryOperationTest extends TestCase
                     foo(foo("123") . foo("-456"));
                 ',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'concatOfManyPossiblyFalsyLiteralsIsNotNonFalsy' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function takesNonFalsy(string $s): void {}
+
+                    /**
+                     * @param ""|"0"|"1"|"2"|"3"|"4"|"5"|"6"|"7" $a
+                     * @param ""|"a"|"b"|"c"|"d"|"e"|"f"|"g"|"h" $b
+                     */
+                    function f(string $a, string $b): void {
+                        takesNonFalsy($a . $b);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:39'
+                    . ' - Argument 1 of takesNonFalsy expects non-falsy-string, but parent type literal-string provided',
+            ],
+            'concatOfManyNonFalsyLiteralsIsAlwaysTruthy' => [
+                'code' => '<?php
+                    /**
+                     * @param "Mon"|"Tue"|"Wed"|"Thu"|"Fri"|"Sat"|"Sun" $day
+                     * @param "Jan"|"Feb"|"Mar"|"Apr"|"May"|"Jun"|"Jul"|"Aug"|"Sep"|"Oct"|"Nov"|"Dec" $month
+                     */
+                    function f(string $day, string $month): bool {
+                        $date = $day . " " . $month;
+                        if ($date) {
+                            return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'additionWithClassInWeakMode' => [
                 'code' => '<?php

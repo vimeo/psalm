@@ -843,10 +843,24 @@ final class TypeParseTest extends TestCase
         $this->assertSame("'1e3'", Type::parseString("('1e3'|'1E3')&lowercase-string&numeric-string")->getId());
     }
 
-    public function testIntersectionOfLiteralStringAndNonFalsyStringRejected(): void
+    public function testIntersectionOfLiteralStringAndNonFalsyString(): void
     {
-        $this->expectExceptionMessage('Psalm has no type for the intersection of literal-string and non-falsy-string');
-        Type::parseString('literal-string&non-falsy-string');
+        foreach ([
+            'literal-string&non-falsy-string',
+            'non-falsy-string&literal-string',
+            'non-empty-literal-string&non-falsy-string',
+            'literal-string&non-empty-string&non-falsy-string',
+        ] as $type) {
+            $this->assertSame('literal-string&non-falsy-string', Type::parseString($type)->getId(), $type);
+        }
+
+        $this->assertSame("'a'", Type::parseString("(''|'0'|'a')&literal-string&non-falsy-string")->getId());
+    }
+
+    public function testIntersectionOfLiteralStringAndLowercaseStringRejected(): void
+    {
+        $this->expectExceptionMessage('Psalm has no type for the intersection of literal-string and lowercase-string');
+        Type::parseString('literal-string&lowercase-string');
     }
 
     public function testIntersectionOfObjectAndScalarRejected(): void
