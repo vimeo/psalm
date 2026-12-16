@@ -19,8 +19,10 @@ use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
+use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NotInArray;
+use Psalm\Storage\Assertion\NotNestedAssertions;
 use Psalm\Storage\ImmutableNonCloneableTrait;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TEnumCase;
@@ -208,8 +210,8 @@ final class Clause implements Stringable
     }
 
     /**
-     * Whether an assertion of the clause compares with the variable or something under it: a change of the variable
-     * leaves the comparison unknown
+     * Whether an assertion of the clause compares with the variable or something under it, or has a nested assertion of
+     * it: a change of the variable leaves the comparison unknown
      *
      * @psalm-mutation-free
      */
@@ -230,6 +232,10 @@ final class Clause implements Stringable
                     if ($comparand !== null && ExpressionIdentifier::dependsOnVar($comparand, $var_id)) {
                         return true;
                     }
+                } elseif (($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions)
+                    && self::nestedAssertionsMention($assertion->assertions, $var_id)
+                ) {
+                    return true;
                 } else {
                     continue;
                 }
@@ -241,6 +247,34 @@ final class Clause implements Stringable
                         || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether nested assertions (what `$a = $b` in a condition says of `$b`, and of `$c` in `$a = ($b = $c)`) are
+     * about the variable or something under it
+     *
+     * @param array<string, list<list<Assertion>>> $assertions
+     * @psalm-pure
+     */
+    private static function nestedAssertionsMention(array $assertions, string $var_id): bool
+    {
+        foreach ($assertions as $nested_var_id => $anded_assertions) {
+            if ($nested_var_id === $var_id || ExpressionIdentifier::dependsOnVar($nested_var_id, $var_id)) {
+                return true;
+            }
+
+            foreach ($anded_assertions as $orred_assertions) {
+                foreach ($orred_assertions as $assertion) {
+                    if (($assertion instanceof NestedAssertions || $assertion instanceof NotNestedAssertions)
+                        && self::nestedAssertionsMention($assertion->assertions, $var_id)
+                    ) {
+                        return true;
+                    }
                 }
             }
         }
@@ -455,6 +489,7 @@ final class Clause implements Stringable
                 // `$a !== $b` being false makes the two identical, so `$a` has the type of `$b`: this is so for a
                 // comparison with an operand, not for `$a === $b` being false, nor for an assertion of a docblock
                 if (!$type->hasEquality()
+                    || $type instanceof IsNotType
                     || ($type instanceof IsNotIdentical && $type->comparand !== null)
                     // an object whose class is not the one compared with: only a final class is then excluded
                     || $type instanceof IsClassEqual
