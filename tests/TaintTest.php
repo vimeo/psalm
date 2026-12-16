@@ -589,19 +589,22 @@ final class TaintTest extends TestCase
         );
 
         // the ids of the nodes keep the temporary variable: the code of a receiver may hold what the graph reads in ids
-        $graph = $this->project_analyzer->getCodebase()->taint_flow_graph;
+        $codebase = $this->project_analyzer->getCodebase();
+        $graph = $codebase->taint_flow_graph;
         $this->assertNotNull($graph);
+
+        $contents = $codebase->getFileContents($file_path);
 
         $fetches = ['getA()?->s' => '->s', 'getSpecialized()?->s' => '->s', 'getObject()?->dynamic' => '->dynamic'];
 
         foreach ($fetches as $fetch => $property) {
-            $start = (int) strpos($code, $fetch);
+            $start = (int) strpos($contents, $fetch);
 
             $this->assertTrue(
                 $graph->hasNode(DataFlowNode::getForAssignment(
                     '$__tmp_nullsafe__' . $start . $property,
                     new Raw(
-                        $code,
+                        $contents,
                         $file_path,
                         'src' . DIRECTORY_SEPARATOR . 'somefile.php',
                         $start,
