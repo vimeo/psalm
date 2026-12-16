@@ -263,6 +263,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
+                'code' => '<?php
+                    function f(string $state): string {
+                        return sodium_crypto_secretstream_xchacha20poly1305_push(
+                            $state,
+                            "m",
+                            "",
+                            3,
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
                 'code' => '<?php
                     $file = fopen("php://memory", "r+");
