@@ -604,6 +604,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             (bool) $template_types,
         );
 
+        self::addParamSources($statements_analyzer, $params);
+
         if (!$this->checkGlobalTypes($storage, $context)) {
             $check_stmts = false;
         }
@@ -2662,6 +2664,38 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             TaintFlowGraph::STACK_TRACE_SECRETS,
         );
         $graph->addStackTraceSink($sink, $arguments);
+    }
+
+    /**
+     * Makes what the body gets in the parameters with `@psalm-taint-source` sources (the nodes processParams() assigns
+     * them to), not the arguments of the calls nor what the function-like returns. Like any source, a parameter has
+     * only the taints its native type can hold.
+     *
+     * @param list<FunctionLikeParameter> $params
+     */
+    private static function addParamSources(StatementsAnalyzer $statements_analyzer, array $params): void
+    {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($graph === null) {
+            return;
+        }
+
+        $input_taints = $statements_analyzer->getCodebase()->getInputTaints();
+
+        foreach ($params as $param) {
+            if ($param->taint_source_types === 0 || $param->location === null) {
+                continue;
+            }
+
+            $taints = $param->taint_source_types
+                & ~($param->signature_type?->getTaintsToRemove($input_taints) ?? 0);
+
+            if ($taints !== 0) {
+                $graph->addSource(
+                    DataFlowNode::getForAssignment('$' . $param->name, $param->location)->setTaints($taints),
+                );
+            }
+        }
     }
 
     private static function typeAllowsNull(

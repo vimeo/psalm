@@ -413,6 +413,54 @@ final class FunctionLikeDocblockParser
     }
 
     /**
+     * Whether the docblock of a property is `@psalm-taint-source none`: a read of it is no source of what the property
+     * it overrides or implements is a source of
+     *
+     * @psalm-capabilities read-props
+     */
+    public static function isNoTaintSource(ParsedDocblock $docblock): bool
+    {
+        $sources = $docblock->tags['psalm-taint-source'] ?? [];
+
+        return count($sources) === 1 && trim(implode('', $sources)) === 'none';
+    }
+
+    /**
+     * The taints of `@psalm-taint-source` in the docblock of a $declaration (a constant, a property, a parameter):
+     * what reading it is a source of
+     *
+     * @param list<CodeIssue> $docblock_issues
+     * @param list<CodeIssue> $scan_issues
+     */
+    public static function getDeclarationTaintSources(
+        Codebase $codebase,
+        ParsedDocblock $docblock,
+        CodeLocation $location,
+        string $declaration,
+        array &$docblock_issues,
+        array &$scan_issues,
+    ): int {
+        $taints = 0;
+
+        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
+            $taint_type = explode(' ', trim($source))[0];
+
+            if ($taint_type === '' || $taint_type[0] === '(') {
+                $docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a ' . $declaration . ' expects a taint',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $taints |= self::registerTaint($codebase, $taint_type, $location, $scan_issues) ?? 0;
+        }
+
+        return $taints;
+    }
+
+    /**
      * Reads `@psalm-taint-sink (<conditional>) $param`
      */
     private static function parseConditionalTaintSink(
@@ -535,10 +583,13 @@ final class FunctionLikeDocblockParser
         }
 
         if (isset($parsed_docblock->tags['psalm-taint-source'])) {
+            $return_source_count = 0;
+
             foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
                 if (str_starts_with(trim($param), '(')) {
                     $line_parts = CommentAnalyzer::splitDocLine(trim($param));
                     $info->conditional_taint_sources[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+                    ++$return_source_count;
 
                     continue;
                 }
@@ -547,6 +598,17 @@ final class FunctionLikeDocblockParser
                 if ($param_parts === false) {
                     throw new AssertionError(preg_last_error_msg());
                 }
+
+                if (isset($param_parts[1]) && str_starts_with($param_parts[1], '$')) {
+                    $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
+                    if ($t !== null) {
+                        $info->taint_source_params[] = ['name' => $param_parts[1], 'taint' => $t];
+                    }
+
+                    continue;
+                }
+
+                ++$return_source_count;
 
                 if ($param_parts[0] === 'none' && !str_starts_with($param_parts[1] ?? '', 'return[')) {
                     $info->no_taint_source = true;
@@ -579,7 +641,7 @@ final class FunctionLikeDocblockParser
                 }
             }
 
-            if ($info->no_taint_source && count($parsed_docblock->tags['psalm-taint-source']) > 1) {
+            if ($info->no_taint_source && $return_source_count > 1) {
                 $info->docblock_issues[] = new InvalidDocblock(
                     '@psalm-taint-source none can\'t be combined with another source in docblock for '
                         . $cased_function_id,

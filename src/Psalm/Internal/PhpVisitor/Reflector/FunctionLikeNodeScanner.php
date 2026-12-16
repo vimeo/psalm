@@ -230,6 +230,17 @@ final class FunctionLikeNodeScanner
             $is_functionlike_override,
         );
 
+        // a promoted property is a source if the docblock of its parameter says so, a name in the docblock of the
+        // constructor only makes the parameter one
+        $promoted_taint_sources = [];
+        if ($method_name_lc === '__construct') {
+            foreach ($storage->params as $param_storage) {
+                if ($param_storage->taint_source_types !== 0) {
+                    $promoted_taint_sources[$param_storage->name] = $param_storage->taint_source_types;
+                }
+            }
+        }
+
         if ($stmt instanceof PhpParser\Node\PropertyHook) {
             $this->addPropertyTypeToHook($stmt, $storage);
         }
@@ -606,6 +617,8 @@ final class FunctionLikeNodeScanner
                 $property_storage->readonly = $property_storage->native_readonly;
                 $fq_classlike_name = $classlike_storage->name;
                 $property_storage->attributes = $param_storage->attributes;
+                $property_storage->taint_source_types = $promoted_taint_sources[$param_storage->name] ?? 0;
+                $property_storage->no_taint_source = self::hasNoTaintSource($param);
                 self::applyPromotedPropertyDocblockAndAttributes($property_storage, $fq_classlike_name, $var_comment);
                 $param_storage->promoted_property = true;
                 $property_storage->is_promoted = true;
@@ -821,6 +834,19 @@ final class FunctionLikeNodeScanner
         }
 
         return [$promotes || $stmt->stmts !== [] ? Capabilities::WRITE_THIS_PROPS : Capabilities::NONE, $assigned];
+    }
+
+    /**
+     * Whether the docblock of $param is `@psalm-taint-source none`, which only the property of a promoted parameter
+     * takes
+     */
+    private static function hasNoTaintSource(PhpParser\Node\Param $param): bool
+    {
+        $doc_comment = $param->getDocComment();
+
+        return $doc_comment !== null
+            && str_contains($doc_comment->getText(), '@psalm-taint-source')
+            && FunctionLikeDocblockParser::isNoTaintSource(DocComment::parsePreservingLength($doc_comment, true));
     }
 
     /**
@@ -1740,6 +1766,22 @@ final class FunctionLikeNodeScanner
             $param_storage = $this->getTranslatedFunctionParam($param, $stmt, $fake_method, $fq_classlike_name);
 
             $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
+
+            $param_doc_comment = $param->getDocComment();
+            if ($param_doc_comment !== null
+                && str_contains($param_doc_comment->getText(), '@psalm-taint-source')
+                // the property of a promoted parameter takes `none`, see start()
+                && !($param->flags !== 0 && self::hasNoTaintSource($param))
+            ) {
+                $param_storage->taint_source_types = FunctionLikeDocblockParser::getDeclarationTaintSources(
+                    $this->codebase,
+                    DocComment::parsePreservingLength($param_doc_comment, true),
+                    new CodeLocation($this->file_scanner, $param, null, true),
+                    'parameter',
+                    $storage->docblock_issues,
+                    $this->file_storage->scan_issues,
+                );
+            }
 
             if (isset($overridden_params[$param_storage->name])) {
                 $overridden_param = $overridden_params[$param_storage->name];

@@ -2654,6 +2654,63 @@ final class TaintTest extends TestCase
         );
     }
 
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testATaintSourceOnAPropertyIsNoSourceOfItsReadsThroughGet(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-sink tracking_id $id */
+            function track(string $id): void {}
+
+            final class Visitor {
+                /** @psalm-taint-source tracking_id */
+                private string $id = "";
+
+                public function __get(string $name): string { return "anonymous"; }
+
+                public function visit(): void {
+                    track($this->id);
+                }
+            }
+
+            /** @property-read string $id */
+            final class Guest {
+                /** @psalm-taint-source tracking_id */
+                private string $id = "";
+
+                public function __get(string $name): string { return "anonymous"; }
+            }
+
+            function visit(Visitor $visitor, Guest $guest): void {
+                track($visitor->id);
+                track($visitor->id);
+                track($guest->id);
+                track($guest->id);
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // one flow, from the read in visit()
+        self::assertSame(
+            ['TaintedCustom'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
     public function testTaintAddedByAPluginToASuperglobalStartsAFlowAtEachRead(): void
     {
         $this->testConfig->throw_exception = false;
@@ -7047,6 +7104,262 @@ final class TaintTest extends TestCase
 
                     function show(RetriedRequest $request): void {
                         echo $request->get();
+                    }',
+            ],
+            'taintSourceNamingAParameterIsNoSourceOfTheReturn' => [
+                'code' => '<?php
+                    /** @psalm-taint-source html $id */
+                    function normalize(string $id): string {
+                        return "public";
+                    }
+
+                    echo normalize("");',
+            ],
+            'taintSourceNamingAParameterNextToNoTaintSource' => [
+                'code' => '<?php
+                    abstract class Request {
+                        /** @psalm-taint-source html */
+                        abstract public function get(string $name): string;
+                    }
+
+                    final class QueuedRequest extends Request {
+                        /**
+                         * @psalm-taint-source none
+                         * @psalm-taint-source html $name
+                         */
+                        public function get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(QueuedRequest $request): void {
+                        echo $request->get("a");
+                    }',
+            ],
+            'reassignedParameterWithATaintSourceIsNoSource' => [
+                'code' => '<?php
+                    function show(/** @psalm-taint-source html */ string $id): void {
+                        $id = "public";
+                        echo $id;
+                    }',
+            ],
+            'privatePropertyReadOnAChildIsThePropertyOfTheClassReadingIt' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    class Visitor {
+                        /** @psalm-taint-source html */
+                        private string $id = "";
+
+                        public function show(): void {
+                            track($this->id);
+                        }
+
+                        public function showAfterAWrite(string $id): void {
+                            $this->id = $id;
+                            track($this->id);
+                        }
+                    }
+
+                    final class Guest extends Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        private string $id = "";
+                    }
+
+                    $guest = new Guest();
+                    $guest->show();
+                    $guest->showAfterAWrite("");',
+            ],
+            'propertyNamedLikeAPrivatePropertyOfTheParentIsNoSource' => [
+                'code' => '<?php
+                    class Visitor {
+                        /** @psalm-taint-source html */
+                        private string $id = "";
+                    }
+
+                    final class Guest extends Visitor {
+                        public string $id = "";
+                    }
+
+                    function show(Guest $guest): void {
+                        echo $guest->id;
+                    }',
+            ],
+            'redeclaredPropertyHasTheSourceOfTheNearestPropertyItOverrides' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $id = "";
+                    }
+
+                    class Visitor extends Person {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    final class Guest extends Visitor {
+                        public string $id = "";
+                    }
+
+                    function show(Guest $guest): void {
+                        echo $guest->id;
+                    }',
+            ],
+            'redeclaredPropertyWithNoTaintSourceIsNoSource' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Author extends Person {
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+            ],
+            'promotedPropertyWithNoTaintSourceIsNoSource' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Author extends Person {
+                        public function __construct(
+                            /** @psalm-taint-source none */
+                            public string $bio = "",
+                        ) {}
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+            ],
+            'propertyOfANestedTraitWithNoTaintSourceIsNoSource' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    trait HasNoBio {
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    trait HasProfile {
+                        use HasNoBio;
+                    }
+
+                    final class Author extends Person {
+                        use HasProfile;
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+            ],
+            'propertyWithNoTaintSourceOfATraitOverTheSourceOfAnotherTraitIsNoSource' => [
+                'code' => '<?php
+                    trait HasBio {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    trait HasNoBio {
+                        use HasBio;
+
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    final class Author {
+                        use HasNoBio;
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+            ],
+            'propertyWithNoTaintSourceStaysNoSourceInAChildImplementingTheInterfaceAgain' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    class Author implements Person {
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    final class Editor extends Author implements Person {}
+
+                    function show(Editor $editor): void {
+                        echo $editor->bio;
+                    }',
+                'php_version' => '8.4',
+            ],
+            'propertyWithNoTaintSourceStaysNoSourceInAChildImplementingAnInterfaceExtendingTheInterface' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    interface Writer extends Person {}
+
+                    class Author implements Person {
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    final class Editor extends Author implements Writer {}
+
+                    function show(Editor $editor): void {
+                        echo $editor->bio;
+                    }',
+                'php_version' => '8.4',
+            ],
+            'propertyOfATraitIsNoSourceOutsideOfTheImplementationOfAnInterface' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    trait HasBio {
+                        public string $bio = "";
+                    }
+
+                    final class Author implements Person {
+                        use HasBio;
+                    }
+
+                    final class Page {
+                        use HasBio;
+                    }
+
+                    function show(Page $page): void {
+                        echo $page->bio;
+                    }',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOfAPropertyOrParameterHasOnlyTheTaintsItsTypeCanHold' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @psalm-taint-source input */
+                        public int $id = 0;
+                    }
+
+                    function show(Row $row, /** @psalm-taint-source input */ int $page): void {
+                        echo "row " . $row->id;
+                        echo "page " . $page;
                     }',
             ],
             'arrayObjectUksortOfTaintedValuesPassesSafeKeys' => [
@@ -20758,6 +21071,20 @@ final class TaintTest extends TestCase
                         public const KEY = "";
                     }',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source of a constant expects a taint',
+            ],
+            'conditionalTaintSourceOfAProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-taint-source ($x is "a" ? "html" : null) */
+                        public string $bio = "";
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source of a property expects a taint',
+            ],
+            'taintSourceNamingAParameterThatDoesNotExist' => [
+                'code' => '<?php
+                    /** @psalm-taint-source html $nope */
+                    function show(string $bio): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - @psalm-taint-source names $nope, which is not a parameter',
             ],
             'taintOfAnArgumentAfterTheFirstOneReachesAVariadicOverrideCalledThroughTheParentType' => [
                 'code' => '<?php
@@ -34618,6 +34945,472 @@ final class TaintTest extends TestCase
 
                     echo Request::getName();',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAProperty' => [
+                'code' => '<?php
+                    final class Profile {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyOfASpecializedClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Profile {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyOfATraitReadByTheUsingClass' => [
+                'code' => '<?php
+                    trait HasBio {
+                        /** @psalm-taint-source html */
+                        protected string $bio = "";
+                    }
+
+                    final class Profile {
+                        use HasBio;
+
+                        public function show(): void {
+                            echo $this->bio;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyOfAParentReadThroughAChild' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Author extends Person {}
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyRedeclaredByAChild' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Author extends Person {
+                        public string $bio = "";
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyRedeclaredByAPromotedParameterOfAChild' => [
+                'code' => '<?php
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Author extends Person {
+                        public function __construct(public string $bio = "") {}
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyRedeclaredTwiceIsTheNearestOne' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $id = "";
+                    }
+
+                    class Visitor extends Person {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    final class Guest extends Visitor {
+                        public string $id = "";
+                    }
+
+                    function show(Guest $guest): void {
+                        track($guest->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceImplementedByAPropertyOfATrait' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    trait HasBio {
+                        public string $bio = "";
+                    }
+
+                    final class Author implements Person {
+                        use HasBio;
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfTheParentAndOfAnInterfaceOfTheChild' => [
+                'code' => '<?php
+                    interface Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id { get; }
+                    }
+
+                    class Person {
+                        /** @psalm-taint-source html */
+                        public string $id = "";
+                    }
+
+                    final class Guest extends Person implements Visitor {}
+
+                    function show(Guest $guest): void {
+                        echo $guest->id;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfAMixinOfAnInterfaceReadInScope' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    final class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public ?string $id = null;
+                    }
+
+                    /** @mixin Visitor */
+                    interface Guest {}
+
+                    function visit(Guest $guest): void {
+                        if (isset($guest->id)) {
+                            track($guest->id);
+                        }
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceImplementedByAPropertyOfTheParent' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    class Page {
+                        public string $bio = "";
+                    }
+
+                    final class Author extends Page implements Person {}
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceReadThroughTheImplementingClass' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    final class Author implements Person {
+                        public string $bio = "";
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceReadAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    interface Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id { get; set; }
+                    }
+
+                    function visit(Visitor $visitor, string $id): void {
+                        $visitor->id = $id;
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfATemplateTypeReadAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    /**
+                     * @template T of Visitor
+                     * @param T $visitor
+                     */
+                    function visit(Visitor $visitor): void {
+                        $visitor->id = "anonymous";
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyReadAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    final class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        $visitor->id = "anonymous";
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyReadUnderALiteralNameAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    final class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    function visit(Visitor $visitor, string $id): void {
+                        $name = "id";
+                        $visitor->{$name} = $id;
+                        track($visitor->{$name});
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyReadThroughNullsafe' => [
+                'code' => '<?php
+                    final class Profile {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    function show(?Profile $profile): void {
+                        echo $profile?->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAStaticProperty' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @psalm-taint-source html */
+                        public static string $title = "";
+                    }
+
+                    echo Page::$title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAStaticPropertyReadAgain' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @psalm-taint-source html */
+                        public static string $title = "";
+                    }
+
+                    if (Page::$title !== "") {
+                        echo Page::$title;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAStaticPropertyRedeclaredByAChild' => [
+                'code' => '<?php
+                    class Page {
+                        /** @psalm-taint-source html */
+                        public static string $title = "";
+                    }
+
+                    final class Post extends Page {
+                        public static string $title = "";
+                    }
+
+                    echo Post::$title;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAStaticPropertyOfAChildReadInTheParent' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    class Person {
+                        /** @psalm-taint-source html */
+                        private static string $id = "";
+
+                        public static function show(): void {
+                            track(Guest::$id);
+                        }
+                    }
+
+                    final class Guest extends Person {
+                        /** @psalm-taint-source tracking_id */
+                        public static string $id = "";
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAStaticPropertyReadUnderAVariableName' => [
+                'code' => '<?php
+                    final class Page {
+                        /** @psalm-taint-source html */
+                        public static string $title = "";
+                    }
+
+                    $name = "title";
+                    echo Page::$$name;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPromotedPropertyOfASpecializedClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-specialize */
+                    final class Profile {
+                        public function __construct(
+                            /** @psalm-taint-source html */
+                            public string $bio,
+                        ) {}
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPromotedPropertyReadAsAParameter' => [
+                'code' => '<?php
+                    final class Profile {
+                        public function __construct(
+                            /** @psalm-taint-source html */
+                            public string $bio,
+                        ) {
+                            echo $bio;
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceNamingAPromotedParameterReachesThePropertyThroughThePromotionOnly' => [
+                'code' => '<?php
+                    final class Profile {
+                        /** @psalm-taint-source html $bio */
+                        public function __construct(public string $bio) {
+                            $this->bio = "";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'Detected tainted HTML in path: $bio (',
+            ],
+            'taintSourceOnAParameter' => [
+                'code' => '<?php
+                    function show(/** @psalm-taint-source html */ string $bio): void {
+                        echo $bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAParameterOfAClosure' => [
+                'code' => '<?php
+                    $show = function (/** @psalm-taint-source html */ string $bio): void {
+                        echo $bio;
+                    };',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceNamingAParameterOfAnArrowFunction' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    $visit =
+                        /** @psalm-taint-source tracking_id $id */
+                        fn(string $id): null => track($id);',
+                'error_message' => 'TaintedCustom',
+                'php_version' => '8.2',
+            ],
+            'taintSourceOnAByReferenceParameterFlowsBackToTheCaller' => [
+                'code' => '<?php
+                    function fill(/** @psalm-taint-source html */ string &$bio): void {}
+
+                    $bio = "";
+                    fill($bio);
+                    echo $bio;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceNamingAParameter' => [
+                'code' => '<?php
+                    /** @psalm-taint-source html $bio */
+                    function show(string $bio): string {
+                        echo $bio;
+                        return "";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'customTaintSourceOnAParameter' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    function visit(/** @psalm-taint-source tracking_id */ string $id): void {
+                        track($id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'customTaintSourceOnAProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    final class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
             ],
             'taintedInputFromGetArray' => [
                 'code' => '<?php

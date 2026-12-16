@@ -58,6 +58,21 @@ final class PropertyStorage implements HasAttributesInterface
     public ?Union $signature_type = null;
 
     /**
+     * The taints a read of the property is a source of (`@psalm-taint-source`)
+     *
+     * @internal
+     */
+    public int $taint_source_types = 0;
+
+    /**
+     * `@psalm-taint-source none`: a read of the property isn't a source of what the property it overrides or implements
+     * is a source of
+     *
+     * @internal
+     */
+    public bool $no_taint_source = false;
+
+    /**
      * Whether $type comes from the property's own docblock
      *
      * @internal

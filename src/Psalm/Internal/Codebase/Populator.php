@@ -1039,6 +1039,7 @@ final class Populator
         }
 
         $this->inheritPropertyTypes($storage);
+        $this->populatePropertyTaintSources($storage);
 
         $this->populateOverriddenMethods($storage, $storage_provider);
 
@@ -2675,6 +2676,61 @@ final class Populator
 
             $storage->inheritable_property_ids[$property_name] = $inheritable_property_id;
         }
+    }
+
+    /**
+     * Sets what a read of each property of the objects of the class is a source of. A property the class or one of
+     * its traits declares with `@psalm-taint-source` is a source of its own taints, and with `@psalm-taint-source none`
+     * of none (an entry of 0). Otherwise, like a method, it is a source of what the nearest property it overrides is a
+     * source of, and of what the properties of the interfaces the class implements are, wherever the class gets it
+     * from, unless the nearest class declaring it opts out.
+     */
+    private function populatePropertyTaintSources(ClassLikeStorage $storage): void
+    {
+        $sources = [];
+
+        if ($storage->parent_class !== null && $this->classlike_storage_provider->has($storage->parent_class)) {
+            $parent_storage = $this->classlike_storage_provider->get($storage->parent_class);
+
+            foreach ($parent_storage->property_taint_sources as $property_name => $taints) {
+                if (!$this->isPrivateProperty($parent_storage, $property_name)) {
+                    $sources[$property_name] = $taints;
+                }
+            }
+        }
+
+        $interfaces = $storage->is_interface ? $storage->direct_interface_parents : $storage->direct_class_interfaces;
+
+        foreach ($interfaces as $interface_lc => $_) {
+            if (!$this->classlike_storage_provider->has($interface_lc)) {
+                continue;
+            }
+
+            $interface_storage = $this->classlike_storage_provider->get($interface_lc);
+
+            foreach ($interface_storage->property_taint_sources as $property_name => $taints) {
+                // the `none` of the parent class (an entry of 0) wins, whatever interface brings the property again
+                if (($sources[$property_name] ?? null) !== 0) {
+                    $sources[$property_name] = ($sources[$property_name] ?? 0) | $taints;
+                }
+            }
+        }
+
+        foreach ($storage->used_traits as $trait_lc => $_) {
+            if (!$this->classlike_storage_provider->has($trait_lc)) {
+                continue;
+            }
+
+            $sources = $this->classlike_storage_provider->get($trait_lc)->property_taint_sources + $sources;
+        }
+
+        foreach ($storage->properties as $property_name => $property_storage) {
+            if ($property_storage->taint_source_types !== 0 || $property_storage->no_taint_source) {
+                $sources[$property_name] = $property_storage->taint_source_types;
+            }
+        }
+
+        $storage->property_taint_sources = $sources;
     }
 
     /**

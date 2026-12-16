@@ -937,5 +937,85 @@ final class InstancePropertyFetchAnalyzer
                 }
             }
         }
+
+        // the type in scope keeps where the value came from, the read itself is still a source
+        if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
+            $statements_analyzer->node_data->setType($stmt, self::addDeclaredSources(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $statements_analyzer->node_data->getType($stmt) ?? $stmt_type,
+            ));
+        }
+    }
+
+    /**
+     * Adds the sources of the declared properties a read of a property in scope reads (`@psalm-taint-source`), not of
+     * those an object reads through __get() instead
+     */
+    private static function addDeclaredSources(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+        Union $stmt_type,
+    ): Union {
+        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
+        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($prop_name === null || $stmt_var_type === null) {
+            return $stmt_type;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic) {
+            // the object of a template type is one of its bound
+            foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $lhs_type_part) {
+                if (!$lhs_type_part instanceof TNamedObject
+                    || !($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))
+                ) {
+                    continue;
+                }
+
+                // an interface without the property has it through its mixin
+                if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
+                    $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);
+                    $class_storage = $mixin !== null ? $codebase->classlikes->getStorageFor($mixin->value) : null;
+
+                    if ($class_storage === null) {
+                        continue;
+                    }
+                }
+
+                if (isset($class_storage->declaring_method_ids['__get'])
+                    && isset($class_storage->declaring_property_ids[$prop_name])
+                    && PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $class_storage->name . '::$' . $prop_name,
+                        $class_storage->name,
+                        $stmt_var_id,
+                        false,
+                    )
+                ) {
+                    continue;
+                }
+
+                $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $class_storage,
+                    $prop_name,
+                    $context,
+                    0,
+                );
+            }
+        }
+
+        return $stmt_type;
     }
 }
