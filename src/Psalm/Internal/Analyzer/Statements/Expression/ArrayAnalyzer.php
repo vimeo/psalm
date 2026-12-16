@@ -1211,8 +1211,11 @@ final class ArrayAnalyzer
                             if ($previous_value === null) {
                                 foreach ($array_creation_info->items_at_unknown_keys as [$item_key_type, $item_type]) {
                                     if (self::mayBeKey($codebase, $array_creation_info, $key, $item_key_type)) {
-                                        $property_value = Type::combineUnionTypes($property_value, $item_type, $codebase)
-                                            ->setPossiblyUndefined(true);
+                                        $property_value = Type::combineUnionTypes(
+                                            $property_value,
+                                            $item_type,
+                                            $codebase,
+                                        )->setPossiblyUndefined(true);
                                     }
                                 }
                             }

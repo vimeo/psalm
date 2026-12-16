@@ -190,7 +190,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
      * @param list<array{Union, Union}> $sources
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function addValuesOfSourcesHolding(array $sources, int|string $key, Union $type): Union
+    private static function addValuesOfSources(array $sources, int|string $key, Union $type): Union
     {
         if (!$type->possibly_undefined) {
             return $type;
@@ -347,7 +347,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 if ($unpacking_possibly_empty) {
                                     $type = $type->setPossiblyUndefined(true);
                                 }
-                                $generic_properties[$key] = self::addValuesOfSourcesHolding($generic_sources, $key, $type);
+                                $generic_properties[$key] = self::addValuesOfSources($generic_sources, $key, $type);
                             } else {
                                 $was_possibly_undefined = $generic_properties[$key]->possibly_undefined;
 
