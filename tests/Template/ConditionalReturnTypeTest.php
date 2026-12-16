@@ -1058,6 +1058,66 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intsInAListAreOutsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<int> $ints */
+                    $ints = [];
+                    $total = total($ints);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intsInAShapeAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array{a: int|float}
+                     * @param T $a
+                     * @return (T is array{a: float} ? float : int)
+                     */
+                    function shaped(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array{a: int} $shape */
+                    $shape = ["a" => 1];
+                    $total = shaped($shape);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<int|float>
+                     * @param T $a
+                     * @return (T is array<float> ? float : int)
+                     */
+                    function total(array $a): int|float {
+                        return (int) array_sum($a);
+                    }
+
+                    /** @var list<float> $floats */
+                    $floats = [];
+                    $total = total($floats);',
+                'assertions' => [
+                    '$total===' => 'float',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intIsOutsideAFloatConditionInTheElseBranchOfTheSplit' => [
                 'code' => '<?php
                     /** @template TKey of int */
