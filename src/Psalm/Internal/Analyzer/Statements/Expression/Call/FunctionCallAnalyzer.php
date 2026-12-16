@@ -294,6 +294,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         if ($function_name instanceof PhpParser\Node\Expr) {
+            // of an earlier analysis of the call, as of the condition of a `do`
+            $previous_type = $statements_analyzer->node_data->getType($real_stmt);
+
             $function_call_info = self::getAnalyzeNamedExpression(
                 $statements_analyzer,
                 $stmt,
@@ -302,6 +305,14 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $context,
             );
 
+            $unnamed_callees_type = $statements_analyzer->node_data->getType($real_stmt);
+
+            if ($unnamed_callees_type === null) {
+                $statements_analyzer->node_data->setType($real_stmt, Type::getMixed());
+            } elseif ($unnamed_callees_type === $previous_type) {
+                $unnamed_callees_type = null;
+            }
+
             if ($function_call_info->function_exists === false) {
                 return true;
             }
@@ -309,7 +320,16 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($function_call_info->new_function_name) {
                 // a literal callable string: from here on it is a call of the named function
                 $function_name = $function_call_info->new_function_name;
-                $other_callees_type = $is_first_class_callable ? null : $function_call_info->other_callees_type;
+
+                if (!$is_first_class_callable) {
+                    $other_callees_type = self::addTypeOfOtherFunctions(
+                        $statements_analyzer,
+                        $context,
+                        $stmt,
+                        $function_call_info,
+                        $unnamed_callees_type,
+                    );
+                }
 
                 $named_function_id = strtolower(implode('\\', $function_name->getParts()));
 
@@ -781,6 +801,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
         if ($function_name instanceof PhpParser\Node\Name
             && $function_name->getParts() === ['assert']
+            && $other_callees_type === null
             && isset($stmt->getArgs()[0])
         ) {
             self::processAssertFunctionEffects(
@@ -1162,23 +1183,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            $statements_analyzer->node_data->startTrial();
-            IssueBuffer::startRecording();
-
-            // the call's arguments were counted already
-            $analyzer = $statements_analyzer->getCodebase()->analyzer;
-            $file_path = $statements_analyzer->getFilePath();
-            $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
-
-            try {
-                ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
-                $parent_nodes = $statements_analyzer->node_data->getType($call)->parent_nodes ?? [];
-            } finally {
-                $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
-                IssueBuffer::clearRecordingLevel();
-                IssueBuffer::stopRecording();
-                $statements_analyzer->node_data->rollbackTrial();
-            }
+            $parent_nodes = self::getTypeOfTrialCall($statements_analyzer, $context, $call)->parent_nodes ?? [];
 
             if ($parent_nodes !== []) {
                 $statements_analyzer->node_data->setType(
@@ -1191,9 +1196,68 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * A call of a callable array or string returns what the method or function it names returns
+     * The type of a call one of the callables of a call gives, from a trial analysis that leaves the context, the node
+     * types and the issues alone
      */
-    private static function addReturnTypeOfNamedCallable(
+    private static function getTypeOfTrialCall(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr $call,
+    ): ?Union {
+        $statements_analyzer->node_data->startTrial();
+        IssueBuffer::startRecording();
+
+        // the arguments are counted by the analysis of the real call
+        $analyzer = $statements_analyzer->getCodebase()->analyzer;
+        $file_path = $statements_analyzer->getFilePath();
+        $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+        try {
+            ExpressionAnalyzer::analyze($statements_analyzer, $call, clone $context);
+
+            return $statements_analyzer->node_data->getType($call);
+        } finally {
+            $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->node_data->rollbackTrial();
+        }
+    }
+
+    /**
+     * Adds what the functions named by a union return for the arguments of the call to $type, what its other callables
+     * return, except the last function: the call is analysed as a call of it
+     */
+    private static function addTypeOfOtherFunctions(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        FunctionCallInfo $function_call_info,
+        ?Union $type,
+    ): ?Union {
+        foreach (array_slice($function_call_info->function_names, 0, -1) as $function_name) {
+            if ($type?->isMixed()) {
+                break;
+            }
+
+            $type = Type::combineUnionTypes(
+                self::getTypeOfTrialCall(
+                    $statements_analyzer,
+                    $context,
+                    new VirtualFuncCall($function_name, $stmt->getArgs(), $stmt->getAttributes()),
+                ) ?? Type::getMixed(),
+                $type,
+                $statements_analyzer->getCodebase(),
+            );
+        }
+
+        return $type;
+    }
+
+    /**
+     * A call of a callable array or `Class::method` string returns what the method it names returns
+     */
+    private static function setCallableMethodReturnType(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\FuncCall $real_stmt,
@@ -1283,7 +1347,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $has_new_function_name = $function_call_info->new_function_name !== null;
 
         if ($potential_method_id) {
-            self::addReturnTypeOfNamedCallable($statements_analyzer, $context, $real_stmt, $var_type_part);
+            self::setCallableMethodReturnType($statements_analyzer, $context, $real_stmt, $var_type_part);
         } elseif (!$var_type_part instanceof TLiteralString) {
             // a literal string names a function, whose call gives the type
             self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
@@ -2702,8 +2766,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $invalid_function_call_types = [];
             $has_valid_function_call_type = false;
-            $callee_count = 0;
-            $named_function = null;
 
             $var_atomic_types = $stmt_name_type->getAtomicTypes();
 
@@ -2715,10 +2777,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 if ($called_types !== null) {
                     $var_atomic_types = [...$called_types[0], ...$var_atomic_types, ...$called_types[1]];
                     continue;
-                }
-
-                if (!$var_type_part instanceof TNull) {
-                    $callee_count++;
                 }
 
                 if ($var_type_part instanceof TClosure || $var_type_part instanceof TCallable) {
@@ -2807,21 +2865,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
                             $potential_method_id = new MethodIdentifier($fq_class_name, $parts[1]);
                         } else {
-                            // the call is analysed as one of the last function named: the others give their type
-                            if ($named_function !== null) {
-                                self::addReturnTypeOfNamedCallable(
-                                    $statements_analyzer,
-                                    $context,
-                                    $real_stmt,
-                                    $named_function,
-                                );
-                            }
-
-                            $named_function = $var_type_part;
                             $function_call_info->new_function_name = new VirtualFullyQualified(
                                 $var_type_part->value,
                                 $function_name->getAttributes(),
                             );
+                            $function_call_info->function_names[] = $function_call_info->new_function_name;
                         }
                     }
 
@@ -2873,10 +2921,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $var_type_part,
                     );
                 }
-            }
-
-            if ($named_function !== null && $callee_count > 1) {
-                $function_call_info->other_callees_type = $statements_analyzer->node_data->getType($real_stmt);
             }
 
             if ($invalid_function_call_types) {
@@ -2949,10 +2993,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     );
                 }
             }
-        }
-
-        if (!$statements_analyzer->node_data->getType($real_stmt)) {
-            $statements_analyzer->node_data->setType($real_stmt, Type::getMixed());
         }
 
         return $function_call_info;

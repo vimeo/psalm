@@ -49,9 +49,11 @@ final class FunctionCallInfo
     public ?PhpParser\Node\Name $new_function_name = null;
 
     /**
-     * What the other callees return when $new_function_name is one of several the call may run
+     * The functions the callee may name, $new_function_name being the last
+     *
+     * @var list<PhpParser\Node\Name>
      */
-    public ?Union $other_callees_type = null;
+    public array $function_names = [];
 
     /**
      * When the call target is a callable value (closure / first-class callable) whose

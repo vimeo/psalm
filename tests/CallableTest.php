@@ -718,16 +718,79 @@ final class CallableTest extends TestCase
                     $r8 = ($b ? "strtoupper" : (rand(0, 1) ? "strlen" : "is_numeric"))("x");
                     $r9 = ($b ? "get_class" : fn(object $_o): int => 1)(new Foo());',
                 'assertions' => [
-                    '$r1' => 'int<0, max>|string',
+                    '$r1' => 'int|string',
                     '$r2' => 'int|string',
                     '$r3' => 'int|string',
                     '$r4' => 'int|string',
                     '$r5' => 'int|string',
                     '$r6' => 'int|string',
                     '$r7' => 'bool|float|string',
-                    '$r8' => 'bool|int<0, max>|string',
+                    '$r8' => 'bool|int|string',
                     '$r9' => 'class-string<Foo>|int',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionOfFunctionNamesInfersEachReturnTypeFromTheArguments' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function ints(): array {
+                        return [1];
+                    }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function identity(mixed $value): mixed {
+                        return $value;
+                    }
+                    $b = rand(0, 1) === 1;
+                    $i = rand(0, 5);
+                    $s = (string) $i;
+                    $minMax = ($b ? "min" : "max")($i, rand(6, 9));
+                    $replace = ($b ? "str_replace" : "str_ireplace")("a", "b", $s);
+                    $list = ($b ? "array_values" : "array_reverse")(ints());
+                    $export = ($b ? "var_export" : "print_r")($i, true);
+                    $templated = ($b ? "identity" : "strtoupper")($s);
+                    $called = call_user_func($b ? "str_replace" : "str_ireplace", "a", "b", $s);',
+                'assertions' => [
+                    '$minMax' => 'int<0, 9>',
+                    '$replace' => 'string',
+                    '$list' => 'list<int>',
+                    '$export' => 'string',
+                    '$templated' => 'string',
+                    '$called' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAFunctionNameInAConditionAnalysedTwiceKeepsItsAssertions' => [
+                'code' => '<?php
+                    /** @psalm-assert int $x */
+                    function assertsInt(mixed $x): bool {
+                        return is_int($x) ? $x > 0 : throw new RuntimeException();
+                    }
+                    /** @return int|string */
+                    function value(): mixed {
+                        return 1;
+                    }
+                    function inDoWhile(): int {
+                        $f = "assertsInt";
+                        do {
+                            $v = value();
+                        } while (!$f($v));
+                        return $v;
+                    }
+                    function inMatch(): int {
+                        $f = "assertsInt";
+                        $v = value();
+                        return match (true) {
+                            $f($v) => $v,
+                            default => $v,
+                        };
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -779,8 +842,11 @@ final class CallableTest extends TestCase
                     $w = value();
                     if (!($b ? c() : "isInt")($w)) {
                         throw new RuntimeException();
-                    }',
+                    }
+                    $x = value();
+                    ($b ? c() : "assert")(is_int($x));',
                 'assertions' => [
+                    '$x' => 'int|string',
                     '$v' => 'int|string',
                     '$w' => 'int|string',
                 ],
