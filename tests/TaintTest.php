@@ -15,6 +15,7 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
 use Psalm\Context;
@@ -23,6 +24,7 @@ use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\HardcodedSecretSearch;
 use Psalm\Internal\Codebase\TaintShadows;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -44,6 +46,7 @@ use function array_fill;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
@@ -63,6 +66,7 @@ use function range;
 use function sort;
 use function str_repeat;
 use function str_starts_with;
+use function strlen;
 use function strpos;
 use function substr_count;
 use function trim;
@@ -518,6 +522,98 @@ final class TaintTest extends TestCase
         }
 
         self::assertEqualsCanonicalizing($expected_traces, $traces);
+    }
+
+    public function testTracesOfANullsafeFetchOnACallNameTheCodeOfTheReceiver(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $code = '<?php
+            final class A {
+                public string $s = "";
+            }
+
+            /** @psalm-taint-specialize */
+            final class Specialized {
+                public string $s = "";
+            }
+
+            function getA(): ?A {
+                $a = new A;
+                $a->s = (string) $_GET["a"];
+                return $a;
+            }
+
+            function getSpecialized(): ?Specialized {
+                $specialized = new Specialized;
+                $specialized->s = (string) $_GET["s"];
+                return $specialized;
+            }
+
+            function getObject(): ?object {
+                return json_decode((string) $_GET["o"]);
+            }
+
+            echo getA()?->s;
+            echo ($a = getA())?->s;
+            echo getSpecialized()?->s;
+            echo getObject()?->dynamic;';
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $labels = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            foreach ($issue->taint_trace ?? [] as $node) {
+                // the nodes of the echo statements
+                if ($node instanceof DataFlowNodeData && $node->file_path === $file_path && $node->line_from >= 27) {
+                    $labels[$node->label] = true;
+                }
+            }
+        }
+
+        self::assertSame(
+            [
+                'getA()->s',
+                'call to echo',
+                '($a = getA())->s',
+                'getSpecialized()',
+                'getSpecialized()->s',
+                'getObject()->dynamic',
+            ],
+            array_keys($labels),
+        );
+
+        // the ids of the nodes keep the temporary variable: the code of a receiver may hold what the graph reads in ids
+        $codebase = $this->project_analyzer->getCodebase();
+        $graph = $codebase->taint_flow_graph;
+        $this->assertNotNull($graph);
+
+        $contents = $codebase->getFileContents($file_path);
+
+        $fetches = ['getA()?->s' => '->s', 'getSpecialized()?->s' => '->s', 'getObject()?->dynamic' => '->dynamic'];
+
+        foreach ($fetches as $fetch => $property) {
+            $start = (int) strpos($contents, $fetch);
+
+            $this->assertTrue(
+                $graph->hasNode(DataFlowNode::getForAssignment(
+                    '$__tmp_nullsafe__' . $start . $property,
+                    new Raw(
+                        $contents,
+                        $file_path,
+                        'src' . DIRECTORY_SEPARATOR . 'somefile.php',
+                        $start,
+                        $start + strlen($fetch) - 1,
+                    ),
+                )),
+                $fetch,
+            );
+        }
     }
 
     /**
