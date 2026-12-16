@@ -8836,6 +8836,39 @@ final class ArrayFunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $int_keys_kept = array<"k", "t"|non-empty-array<array-key, mixed>> */;
                     }',
             ],
+            'arrayMergeRecursiveOfListsUnderASharedKeyAppendsThem' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $a
+                     * @param list<int> $b
+                     * @return list<int>
+                     */
+                    function lists(array $a, array $b): array {
+                        return array_merge_recursive(["k" => $a], ["k" => $b])["k"];
+                    }
+
+                    /**
+                     * @param list<int> $a
+                     * @param non-empty-list<string> $c
+                     * @param array{from: list<mixed>, where: list<mixed>} $bindings
+                     * @param array{from: list<mixed>, where: list<mixed>} $other
+                     * @param array{a: int, ...<int, string>} $int_keys
+                     */
+                    function f(array $a, array $c, array $bindings, array $other, array $int_keys): void {
+                        $non_empty = array_merge_recursive(["k" => $a], ["k" => $c]);
+                        /** @psalm-check-type-exact $non_empty = array{k: non-empty-list<int|string>} */;
+                        $scalar = array_merge_recursive(["k" => 1], ["k" => $a], ["k" => null]);
+                        /** @psalm-check-type-exact $scalar = array{k: list{1, ...<int|null>}} */;
+                        $merged_bindings = array_merge_recursive($bindings, $other);
+                        /** @psalm-check-type-exact $merged_bindings = array{from: list<mixed>, where: list<mixed>} */;
+                        $shape_and_list = array_merge_recursive(["k" => ["a" => 1]], ["k" => $a]);
+                        /** @psalm-check-type-exact $shape_and_list = array{k: array{a: 1, ...<int, int>}} */;
+                        $unknown_int_keys = array_merge_recursive(["a" => 1], $int_keys);
+                        /** @psalm-check-type-exact $unknown_int_keys = array{a: list{1, int}|string, ...<int, string>} */;
+                        $unknown_int_keys_first = array_merge_recursive(["k" => $int_keys], ["k" => $a]);
+                        /** @psalm-check-type-exact $unknown_int_keys_first = array<"k", array<array-key, mixed>> */;
+                    }',
+            ],
             'writeUnderTheLastKeyOfAListKeepsAList' => [
                 'code' => '<?php
                     /**
