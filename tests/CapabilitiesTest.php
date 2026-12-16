@@ -669,6 +669,30 @@ final class CapabilitiesTest extends TestCase
                         return sodium_crypto_sign_seed_keypair($seed);
                     }',
             ],
+            'parseStrIntoALocalVariableIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query): array {
+                        parse_str($query, $result);
+                        return $result;
+                    }',
+            ],
+            'mbParseStrIntoALocalVariableIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query): array {
+                        mb_parse_str($query, $result);
+                        return $result;
+                    }',
+            ],
+            'sodiumIncrementOfALocalVariableIsPure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function nextNonce(string $nonce): string {
+                        sodium_increment($nonce);
+                        return $nonce;
+                    }',
+            ],
             'externalMutationFreeCalleesCostWriteRefsOnlyThroughTheirByReferenceArguments' => [
                 'code' => '<?php
                     final class Box {
@@ -7694,6 +7718,42 @@ final class CapabilitiesTest extends TestCase
                         return $copy;
                     }',
                 'error_message' => 'ImpureByReferenceAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - The context is pure but variable $ref passed by reference requires write-refs',
+            ],
+            'parseStrIntoAReferenceParameterWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query, array &$result): void {
+                        parse_str($query, $result);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires write-refs',
+            ],
+            'parseStrIntoAPropertyWritesIt' => [
+                'code' => '<?php
+                    final class Request {
+                        public array $query = [];
+                    }
+
+                    /** @psalm-pure */
+                    function parseQuery(Request $request, string $query): void {
+                        parse_str($query, $request->query);
+                    }',
+                'error_message' => 'ImpurePropertyAssignment - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:43 - The context is pure but property assignment to Request::$query requires write-props',
+            ],
+            'parseStrIntoTheLocalScopeIsImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function parseQuery(string $query): void {
+                        parse_str($query);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on parse_str requires impure',
+            ],
+            'sodiumMemzeroOfAReferenceParameterWritesIt' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function wipe(string &$key): void {
+                        sodium_memzero($key);
+                    }',
+                'error_message' => 'ImpureFunctionCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - The context is pure but function call on sodium_memzero requires write-refs',
             ],
             'igbinaryUnserializeIsImpure' => [
                 'code' => '<?php
