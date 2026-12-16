@@ -1564,6 +1564,46 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'filterVarSanitizingAFloatMayGiveANonNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric $n */
+                    function f(float $f, int $i, $n): void {
+                        $float = filter_var($f, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $default = filter_var($f);
+                        $encoded = filter_var($f, FILTER_SANITIZE_ENCODED);
+                        $email = filter_var($f, FILTER_SANITIZE_EMAIL);
+                        $url = filter_var($f, FILTER_SANITIZE_URL);
+                        $numeric = filter_var($n, FILTER_SANITIZE_ADD_SLASHES);
+                        $int = filter_var($i, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $literal = filter_var(1.5, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $literal_email = filter_var(1.5, FILTER_SANITIZE_EMAIL);
+                        $infinite = filter_var(1e400, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number = filter_var(NAN, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number_email = filter_var(NAN, FILTER_SANITIZE_EMAIL);
+                        $exponent = filter_var(1e25, FILTER_SANITIZE_ENCODED);
+                        $exponent_special = filter_var(1e25, FILTER_SANITIZE_SPECIAL_CHARS);
+
+                        /** @psalm-check-type-exact $float = non-empty-string */
+                        /** @psalm-check-type-exact $default = non-empty-string */
+                        /** @psalm-check-type-exact $encoded = non-empty-string */
+                        /** @psalm-check-type-exact $email = non-empty-string */
+                        /** @psalm-check-type-exact $url = non-empty-string */
+                        /** @psalm-check-type-exact $numeric = non-empty-string */
+                        /** @psalm-check-type-exact $int = numeric-string */
+                        /** @psalm-check-type-exact $literal = numeric-string */
+                        /** @psalm-check-type-exact $literal_email = numeric-string */
+                        /** @psalm-check-type-exact $infinite = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number_email = non-empty-string */
+                        /** @psalm-check-type-exact $exponent = non-empty-string */
+                        /** @psalm-check-type-exact $exponent_special = numeric-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classExistsComparedWithTrueGuardsTheRightOperandOfAnd' => [
                 'code' => '<?php
                     function check(): bool {
