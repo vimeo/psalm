@@ -16,7 +16,9 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
+use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
@@ -1469,6 +1471,40 @@ final class FunctionLikeDocblockScanner
                     && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
                         ? $docblock_return_type
                         : null;
+
+                $storage->conditional_this_return_type = null;
+                $storage->conditional_this_docblock_return_type = null;
+
+                if (!$fake_method
+                    && !$storage->is_static
+                    && $storage->return_type->isSingleAtomic()
+                    && $storage->return_type->getSingleAtomic() instanceof TConditional
+                    && array_any($fixed_type_tokens, static fn(array $token): bool => $token[0] === '$this')
+                ) {
+                    $receiver_template = MethodCallPurityAnalyzer::RECEIVER_TEMPLATE;
+                    $conditional_this_return_type = TypeParser::parseTokens(
+                        array_map(
+                            static function (array $token) use ($receiver_template): array {
+                                if ($token[0] === '$this') {
+                                    $token[0] = $receiver_template;
+                                }
+
+                                return $token;
+                            },
+                            array_values($fixed_type_tokens),
+                        ),
+                        null,
+                        $function_template_types + $class_template_types
+                            + [$receiver_template => [$receiver_template => Type::getObject()]],
+                        $type_aliases,
+                        true,
+                    );
+
+                    if (ReturnAnalyzer::hasThisBranch($conditional_this_return_type)) {
+                        $storage->conditional_this_return_type = $conditional_this_return_type;
+                        $storage->conditional_this_docblock_return_type = $docblock_return_type;
+                    }
+                }
             }
 
             if ($storage->signature_return_type) {
