@@ -4294,6 +4294,32 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'overridesRedeclaringTheConditionalOfTheMethodsTheyOverrideReturningThisAreFine' => [
+                'code' => '<?php
+                    interface Lockable {
+                        /** @return ($copy is true ? int : $this) */
+                        public function lock(bool $copy): int|static;
+                    }
+
+                    class Lock implements Lockable {
+                        /** @return ($copy is true ? int : $this) */
+                        #[Override]
+                        public function lock(bool $copy): int|static {
+                            return $copy ? 0 : $this;
+                        }
+                    }
+
+                    final class SharedLock extends Lock {
+                        /** @return ($copy is true ? int : $this) */
+                        #[Override]
+                        public function lock(bool $copy): int|static {
+                            return $copy ? 1 : $this;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'methodWithAConditionalReturnUsingThisOnlyAsATypeArgumentNeedNotReturnThis' => [
                 'code' => '<?php
                     /** @template TParent */
@@ -11545,6 +11571,71 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:36 - The declared return type \'($seconds is null ? int : $this)\' for CachedRoute::lock requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideRedeclaringAConditionalWhoseThisBranchItsParentDoesNotHaveIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($copy is true ? int : $this) */
+                        public function get(bool $copy): int|static {
+                            return $copy ? 0 : $this;
+                        }
+
+                        /** @return $this */
+                        public function same(): static {
+                            return $this->get(false);
+                        }
+                    }
+
+                    final class SwappedRoute extends Route {
+                        /** @return ($copy is true ? $this : static) */
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return $copy ? $this : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:36 - The declared return type \'($copy is true ? int : $this)\' for SwappedRoute::get requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'overrideRedeclaringAConditionalWhoseThisBranchItsGrandparentDoesNotHaveIsNotThis' => [
+                'code' => '<?php
+                    class Route {
+                        /** @return ($copy is true ? int : $this) */
+                        public function get(bool $copy): int|static {
+                            return $copy ? 0 : $this;
+                        }
+                    }
+
+                    class SignedRoute extends Route {}
+
+                    final class SwappedRoute extends SignedRoute {
+                        /** @return ($copy is true ? $this : static) */
+                        #[Override]
+                        public function get(bool $copy): static {
+                            return $copy ? $this : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:36 - The declared return type \'($copy is true ? int : $this)\' for SwappedRoute::get requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'implementationRedeclaringAConditionalWhoseThisBranchItsInterfaceDoesNotHaveIsNotThis' => [
+                'code' => '<?php
+                    interface Lockable {
+                        /** @return ($copy is true ? int : $this) */
+                        public function lock(bool $copy): int|static;
+                    }
+
+                    final class Lock implements Lockable {
+                        /** @return ($copy is true ? $this : static) */
+                        #[Override]
+                        public function lock(bool $copy): static {
+                            return $copy ? $this : clone $this;
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:36 - The declared return type \'($copy is true ? int : $this)\' for Lock::lock requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
