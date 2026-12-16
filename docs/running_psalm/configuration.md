@@ -1009,6 +1009,19 @@ the same `preloadClasses` attribute:
 </stubs>
 ```
 
+In a stub, a `@var` on a class constant is the type of the constant, as for a global constant, because the value in a stub is the one of the build it was written for:
+
+```php
+class Names {
+    /** @var list<string> */
+    const NAMES = ['a', 'b'];   // list<string>
+    const FIXED = ['a', 'b'];   // list{'a', 'b'}
+    /** @var int */
+    const LIMIT = 10;           // int
+    const OTHER = 10;           // 10
+}
+```
+
 Stubs aren't analyzed, but the issues of their docblocks (e.g. `InvalidDocblock`) are reported, also for the stubs
 plugins add, so that an annotation a stub gets wrong isn't silently dropped.
 
