@@ -14,6 +14,7 @@ use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Codebase\MixinLookup;
 use Psalm\Internal\Codebase\PhpDeprecations;
+use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
@@ -32,6 +33,7 @@ use Psalm\Issue\DeprecatedSyntax;
 use Psalm\Issue\InaccessibleProperty;
 use Psalm\Issue\InternalClass;
 use Psalm\Issue\InvalidClass;
+use Psalm\Issue\InvalidDocblock;
 use Psalm\Issue\InvalidTemplateParam;
 use Psalm\Issue\MissingDependency;
 use Psalm\Issue\MissingTemplateParam;
@@ -1113,8 +1115,9 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * Reports the docblock issues found when the class-like was scanned, and the template defaults naming undefined
-     * classes or outside their bounds, which can only be checked once the codebase is populated.
+     * Reports the docblock issues found when the class-like was scanned, and those that can only be found once the
+     * codebase is populated: the template defaults naming undefined classes or outside their bounds, and the
+     * `@psalm-taint-source` naming no `@property` that can be read.
      *
      * @param array<string> $suppressed_issues
      */
@@ -1125,6 +1128,28 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     ): void {
         foreach ($storage->docblock_issues as $docblock_issue) {
             IssueBuffer::maybeAdd($docblock_issue);
+        }
+
+        $location = $storage->location ?? $storage->stmt_location;
+        $classlike_storage_provider = $source->getCodebase()->classlike_storage_provider;
+
+        foreach ($storage->declared_pseudo_property_taint_sources as $property_name => $_) {
+            if ($location === null
+                || Properties::hasReadablePseudoProperty($classlike_storage_provider, $storage, $property_name)
+            ) {
+                continue;
+            }
+
+            IssueBuffer::maybeAdd(
+                new InvalidDocblock(
+                    '@psalm-taint-source names $' . $property_name . ', '
+                        . (isset($storage->pseudo_property_get_types['$' . $property_name])
+                            ? 'a public property of ' . $storage->name . ': annotate its declaration'
+                            : 'which is not a @property of ' . $storage->name . ' that can be read'),
+                    $location,
+                ),
+                $suppressed_issues,
+            );
         }
 
         TemplateDefaults::checkBounds(

@@ -1440,6 +1440,24 @@ final class MagicPropertyTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UndefinedMagicPropertyFetch', 'MixedAssignment'],
             ],
+            'magicGetterCallLeavesTheVariablesOfTheCodeAlone' => [
+                'code' => '<?php
+                    /** @psalm-no-seal-properties */
+                    final class Getter {
+                        public function __get(string $key): string {
+                            return $key;
+                        }
+                    }
+
+                    function identifier(Getter $p, string $__tmp_property_name_var__): string {
+                        return $p->customer . $__tmp_property_name_var__;
+                    }
+
+                    function dynamic(Getter $p, string $__tmp_property_name_var__): string {
+                        $name = "customer";
+                        return $p->{$name} . $__tmp_property_name_var__;
+                    }',
+            ],
             'propertyDocblock' => [
                 'code' => '<?php
                     namespace Bar;

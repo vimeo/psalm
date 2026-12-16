@@ -145,6 +145,13 @@ final class ClassLikeDocblockComment
     public ?string $taint_property_bag = null;
 
     /**
+     * The `@psalm-taint-source` lines, which name a `@property`
+     *
+     * @var list<string>
+     */
+    public array $taint_sources = [];
+
+    /**
      * @var array<int, string>
      */
     public array $suppressed_issues = [];

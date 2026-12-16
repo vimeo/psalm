@@ -23,6 +23,7 @@ use Psalm\Type\Union;
 use function array_column;
 use function array_fill_keys;
 use function array_key_first;
+use function array_values;
 use function count;
 use function explode;
 use function preg_match;
@@ -256,6 +257,8 @@ final class ClassLikeDocblockParser
 
             $info->taint_property_bag = $matches[1];
         }
+
+        $info->taint_sources = array_values($parsed_docblock->tags['psalm-taint-source'] ?? []);
 
         if (isset($parsed_docblock->tags['psalm-override-property-visibility'])) {
             $info->override_property_visibility = true;

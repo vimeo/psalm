@@ -437,8 +437,9 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
                 $lhs_type_part,
             );
 
+            // the `@property` type, of what the call returns
             if ($getter_return_type) {
-                $return_type_candidate = $getter_return_type;
+                $return_type_candidate = $getter_return_type->setParentNodes($return_type_candidate->parent_nodes);
             }
         }
 

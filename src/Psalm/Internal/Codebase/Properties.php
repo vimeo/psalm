@@ -52,6 +52,31 @@ final class Properties
     }
 
     /**
+     * Whether a read of $property_name on an object of the class-like can read its `@property` or `@property-read`
+     * (its own or inherited): no public instance property of that name hides it
+     *
+     * @psalm-mutation-free
+     */
+    public static function hasReadablePseudoProperty(
+        ClassLikeStorageProvider $classlike_storage_provider,
+        ClassLikeStorage $storage,
+        string $property_name,
+    ): bool {
+        if (!isset($storage->pseudo_property_get_types['$' . $property_name])) {
+            return false;
+        }
+
+        $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+        $property = $declaring_class !== null && $classlike_storage_provider->has($declaring_class)
+            ? $classlike_storage_provider->get($declaring_class)->properties[$property_name] ?? null
+            : null;
+
+        return $property === null
+            || $property->is_static
+            || $property->visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC;
+    }
+
+    /**
      * Whether or not a given property exists
      */
     public function propertyExists(

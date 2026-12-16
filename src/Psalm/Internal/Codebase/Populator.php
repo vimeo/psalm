@@ -863,6 +863,7 @@ final class Populator
 
         // the sources the class declares first, which the inherited ones don't replace (inheritPropertiesFromParent())
         $storage->property_taint_sources = [];
+        $storage->pseudo_property_taint_sources = [];
 
         if ($this->tracks_taint_sources) {
             foreach ($storage->properties as $property_name => $property_storage) {
@@ -870,6 +871,8 @@ final class Populator
                     $storage->property_taint_sources[$property_name] = $property_storage->taint_source_types;
                 }
             }
+
+            $storage->pseudo_property_taint_sources = $storage->declared_pseudo_property_taint_sources;
         }
 
         $trait_storages = [];
@@ -1057,6 +1060,14 @@ final class Populator
         }
 
         $this->inheritPropertyTypes($storage);
+
+        // a tag naming no `@property` the class can read is no source, of its children either (ClassLikeAnalyzer
+        // reports it)
+        foreach ($storage->declared_pseudo_property_taint_sources as $property_name => $_) {
+            if (!Properties::hasReadablePseudoProperty($this->classlike_storage_provider, $storage, $property_name)) {
+                unset($storage->pseudo_property_taint_sources[$property_name]);
+            }
+        }
 
         $this->populateOverriddenMethods($storage, $storage_provider);
 
@@ -1919,6 +1930,19 @@ final class Populator
             }
         }
 
+        // the same for the `@property` tags, which apply to the reads of a class declaring or inheriting the tag of
+        // the interface itself (see AtomicPropertyFetchAnalyzer::readsPseudoProperty())
+        foreach ($interface_storage->pseudo_property_taint_sources as $property_name => $taints) {
+            $sources = $storage->pseudo_property_taint_sources[$property_name] ?? null;
+
+            if ($taints !== 0
+                && $sources !== 0
+                && !$this->declaresPseudoPropertyTaintSource($storage, $property_name)
+            ) {
+                $storage->pseudo_property_taint_sources[$property_name] = ($sources ?? 0) | $taints;
+            }
+        }
+
         $new_parents = array_keys($interface_storage->parent_interfaces);
         $new_parents[] = $interface_storage->name;
         foreach ($new_parents as $new_parent) {
@@ -2715,7 +2739,28 @@ final class Populator
                     $storage->property_taint_sources[$property_name] ??= $taints;
                 }
             }
+
+            // so do the `@property` tags, which the class gets with the parent's and the first trait's
+            foreach ($parent_storage->pseudo_property_taint_sources as $property_name => $taints) {
+                if (!$parent_storage->is_trait
+                    || $this->getTraitDeclaringProperty($storage, $property_name, true)?->name === $parent_storage->name
+                ) {
+                    $storage->pseudo_property_taint_sources[$property_name] ??= $taints;
+                }
+            }
         }
+    }
+
+    /**
+     * Whether the class or the trait declaring the `@property` declares what a read of it is a source of
+     *
+     * @psalm-capabilities read-props
+     */
+    private function declaresPseudoPropertyTaintSource(ClassLikeStorage $storage, string $property_name): bool
+    {
+        return isset($storage->declared_pseudo_property_taint_sources[$property_name])
+            || isset($this->getTraitDeclaringProperty($storage, $property_name, true)
+                ->pseudo_property_taint_sources[$property_name]);
     }
 
     /**
@@ -2735,16 +2780,23 @@ final class Populator
     }
 
     /**
-     * The first of the traits of the class declaring the property, whose property PHP and Psalm take
+     * The first of the traits of the class declaring the property, or the `@property` with $pseudo_property, whose
+     * property PHP and Psalm take
      *
      * @psalm-capabilities read-props
      */
-    private function getTraitDeclaringProperty(ClassLikeStorage $storage, string $property_name): ?ClassLikeStorage
-    {
+    private function getTraitDeclaringProperty(
+        ClassLikeStorage $storage,
+        string $property_name,
+        bool $pseudo_property = false,
+    ): ?ClassLikeStorage {
         foreach ($storage->used_traits as $trait_lc => $_) {
             $trait_storage = $this->classlikes->getStorageFor($trait_lc);
 
-            if (isset($trait_storage->declaring_property_ids[$property_name])) {
+            if ($pseudo_property
+                ? isset($trait_storage->pseudo_property_get_types['$' . $property_name])
+                : isset($trait_storage->declaring_property_ids[$property_name])
+            ) {
                 return $trait_storage;
             }
         }

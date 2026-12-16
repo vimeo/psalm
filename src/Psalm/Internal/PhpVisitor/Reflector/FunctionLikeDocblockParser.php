@@ -477,6 +477,68 @@ final class FunctionLikeDocblockParser
     }
 
     /**
+     * The taints of `@psalm-taint-source <taint> $name` in the docblock of a class-like, by name: what a read of its
+     * `@property` `$name` is a source of, 0 for `none`
+     *
+     * @param list<string> $sources
+     * @param list<CodeIssue> $docblock_issues
+     * @param list<CodeIssue> $scan_issues
+     * @return array<string, int>
+     */
+    public static function getNamedTaintSources(
+        Codebase $codebase,
+        array $sources,
+        CodeLocation $location,
+        array &$docblock_issues,
+        array &$scan_issues,
+    ): array {
+        $taints_by_name = [];
+        $no_taint_source_names = [];
+
+        foreach ($sources as $source) {
+            $parts = preg_split('/\s+/', trim($source));
+            if ($parts === false) {
+                throw new AssertionError(preg_last_error_msg());
+            }
+
+            if ($parts[0] === ''
+                || $parts[0][0] === '('
+                || preg_match('/^\$([a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*)$/', $parts[1] ?? '', $matches) !== 1
+            ) {
+                $docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a class-like expects a taint and the name of a @property',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $name = $matches[1];
+
+            if ($parts[0] === 'none') {
+                $no_taint_source_names[$name] = true;
+                $taints_by_name[$name] ??= 0;
+
+                continue;
+            }
+
+            $taints_by_name[$name] = ($taints_by_name[$name] ?? 0)
+                | (self::registerTaint($codebase, $parts[0], $location, $scan_issues) ?? 0);
+        }
+
+        foreach ($no_taint_source_names as $name => $_) {
+            if ($taints_by_name[$name] !== 0) {
+                $docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source none $' . $name . ' can\'t be combined with another source of $' . $name,
+                    $location,
+                );
+            }
+        }
+
+        return $taints_by_name;
+    }
+
+    /**
      * Reads `@psalm-taint-sink (<conditional>) $param`
      */
     private static function parseConditionalTaintSink(

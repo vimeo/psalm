@@ -973,6 +973,14 @@ final class ClassLikeNodeScanner
                 }
             }
 
+            $storage->declared_pseudo_property_taint_sources = FunctionLikeDocblockParser::getNamedTaintSources(
+                $this->codebase,
+                $docblock_info->taint_sources,
+                $name_location ?? $class_location,
+                $storage->docblock_issues,
+                $this->file_storage->scan_issues,
+            );
+
             $psalm_tagged_pseudo_methods = ['static' => [], 'instance' => []];
 
             foreach ($docblock_info->methods as $method) {

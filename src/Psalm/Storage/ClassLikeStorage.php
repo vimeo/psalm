@@ -442,6 +442,24 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $property_taint_sources = [];
 
     /**
+     * The taints `@psalm-taint-source <taint> $name` in the docblock of the class-like itself makes a read of its
+     * `@property` `$name` a source of, by name: an entry of 0 for `none`
+     *
+     * @internal
+     * @var array<string, int>
+     */
+    public array $declared_pseudo_property_taint_sources = [];
+
+    /**
+     * The taints a read of each `@property` of the objects of the class is a source of, by name: those the class-like
+     * declares, or else those it inherits (set by the populator)
+     *
+     * @internal
+     * @var array<string, int>
+     */
+    public array $pseudo_property_taint_sources = [];
+
+    /**
      * @var array<string, string>
      */
     public array $declaring_property_ids = [];

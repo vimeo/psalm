@@ -1003,6 +1003,45 @@ final class InstancePropertyFetchAnalyzer
                 continue;
             }
 
+            if (AtomicPropertyFetchAnalyzer::readsPseudoProperty(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $class_storage,
+                $prop_name,
+                $stmt_var_id,
+            )) {
+                $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                    $statements_analyzer,
+                    $stmt,
+                    $stmt_type,
+                    $class_storage,
+                    $prop_name,
+                    $context,
+                    null,
+                    true,
+                );
+
+                // PHP calls __get() again
+                if (PropertyAccessAnalyzer::magicMethodExists(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    new MethodIdentifier($lhs_type_part->value, '__get'),
+                )) {
+                    $stmt_type = AtomicPropertyFetchAnalyzer::addMagicGetterTaints(
+                        $statements_analyzer,
+                        $stmt,
+                        $context,
+                        $lhs_type_part,
+                        $prop_name,
+                        $stmt_type,
+                    );
+                }
+
+                continue;
+            }
+
             // an interface without the property has it through its mixin
             if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
                 $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);

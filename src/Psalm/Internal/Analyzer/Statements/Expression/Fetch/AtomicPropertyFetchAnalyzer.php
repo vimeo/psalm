@@ -24,6 +24,7 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\MixinLookup;
+use Psalm\Internal\Codebase\Properties;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
@@ -39,6 +40,7 @@ use Psalm\Issue\MissingPropertyType;
 use Psalm\Issue\NoInterfaceProperties;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualMethodCall;
+use Psalm\Node\Expr\VirtualVariable;
 use Psalm\Node\Scalar\VirtualString;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualIdentifier;
@@ -74,6 +76,12 @@ use function strtolower;
  */
 final class AtomicPropertyFetchAnalyzer
 {
+    /**
+     * The variable that gives the __get() call of a read under a dynamic name the name the read evaluated, followed by
+     * the offset of the name: no code can write it
+     */
+    private const PROPERTY_NAME_VAR_PREFIX = '<tmp property name>';
+
     /**
      * @param array<string> $invalid_fetch_types $invalid_fetch_types
      * @psalm-suppress ComplexMethod Unavoidably complex method.
@@ -892,18 +900,33 @@ final class AtomicPropertyFetchAnalyzer
             $receiver_type?->setTypes([$lhs_type_part]) ?? new Union([$lhs_type_part]),
         );
 
+        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
+
+        // a property that isset() or property_exists() found is read directly: the call changes nothing
+        $call_context = $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : $context;
+
+        // the name as written keeps its type (`A::class` is a class-string), as the fetch evaluated it: the call gets
+        // that value, without evaluating the expression again
+        $name_type = $stmt->name instanceof PhpParser\Node\Expr
+            ? $statements_analyzer->node_data->getType($stmt->name)
+            : null;
+
+        $name_var = $name_type !== null
+            ? self::PROPERTY_NAME_VAR_PREFIX . (int) $stmt->name->getAttribute('startFilePos')
+            : null;
+
+        if ($name_var !== null && $name_type !== null) {
+            $call_context->vars_in_scope['$' . $name_var] = $name_type;
+        }
+
         $fake_method_call = new VirtualMethodCall(
             $stmt->var,
             new VirtualIdentifier('__get', $stmt->name->getAttributes()),
             [
                 new VirtualArg(
-                    // the name as written keeps its type (`A::class` is a class-string)
-                    $stmt->name instanceof PhpParser\Node\Expr
-                        ? $stmt->name
-                        : new VirtualString(
-                            $prop_name,
-                            $stmt->name->getAttributes(),
-                        ),
+                    $name_var !== null
+                        ? new VirtualVariable($name_var, $stmt->name->getAttributes())
+                        : new VirtualString($prop_name, $stmt->name->getAttributes()),
                 ),
             ],
         );
@@ -914,15 +937,13 @@ final class AtomicPropertyFetchAnalyzer
             $statements_analyzer->addSuppressedIssues(['InternalMethod']);
         }
 
-        $var_id = ExpressionIdentifier::getExtendedVarId($stmt, $context->self, $statements_analyzer);
-
-        MethodCallAnalyzer::analyze(
-            $statements_analyzer,
-            $fake_method_call,
-            // a property that isset() or property_exists() found is read directly: the call changes nothing
-            $var_id !== null && $context->hasFoundProperty($var_id) ? clone $context : $context,
-            false,
-        );
+        try {
+            MethodCallAnalyzer::analyze($statements_analyzer, $fake_method_call, $call_context, false);
+        } finally {
+            if ($name_var !== null) {
+                unset($call_context->vars_in_scope['$' . $name_var]);
+            }
+        }
 
         if ($receiver_type !== null) {
             $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
@@ -1218,7 +1239,9 @@ final class AtomicPropertyFetchAnalyzer
      * Adds to what a read of the property $prop_name of an object of $class_storage gives the source of the taints the
      * property is a source of (see ClassLikeStorage::$property_taint_sources), in a taint analysis. Like any source,
      * it has only the taints the native type of the property can hold, and none the plugins remove from the read:
-     * $removed_taints, or those they return for it if null.
+     * $removed_taints, or those they return for it if null. With $of_pseudo_property, the read is one of a `@property`
+     * (see readsPseudoProperty()), which has sources of its own (ClassLikeStorage::$pseudo_property_taint_sources)
+     * and no native type.
      */
     public static function addDeclaredSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1228,6 +1251,7 @@ final class AtomicPropertyFetchAnalyzer
         string $prop_name,
         Context $context,
         ?int $removed_taints,
+        bool $of_pseudo_property = false,
     ): Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
         if ($graph === null || $class_storage === null) {
@@ -1247,7 +1271,9 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage = $codebase->classlike_storage_provider->get($self);
         }
 
-        $source_taints = $class_storage->property_taint_sources[$prop_name] ?? 0;
+        $source_taints = ($of_pseudo_property
+            ? $class_storage->pseudo_property_taint_sources
+            : $class_storage->property_taint_sources)[$prop_name] ?? 0;
         if ($source_taints === 0) {
             return $type;
         }
@@ -1256,7 +1282,7 @@ final class AtomicPropertyFetchAnalyzer
             new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase),
         );
 
-        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+        $declaring_class = $of_pseudo_property ? null : $class_storage->declaring_property_ids[$prop_name] ?? null;
         $property = $declaring_class !== null
             ? $codebase->classlikes->getStorageFor($declaring_class)->properties[$prop_name] ?? null
             : null;
@@ -1877,7 +1903,7 @@ final class AtomicPropertyFetchAnalyzer
             $declaring_property_class,
         );
 
-        self::processTaints(
+        $removed_taints = self::processTaints(
             $statements_analyzer,
             $stmt,
             $stmt_type,
@@ -1887,12 +1913,158 @@ final class AtomicPropertyFetchAnalyzer
             $context,
         );
 
+        if (!$in_assignment) {
+            $stmt_type = self::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $class_storage,
+                $prop_name,
+                $context,
+                $removed_taints,
+                true,
+            );
+        }
+
+        if ($through_magic_getter) {
+            $stmt_type = self::addMagicGetterTaints(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $lhs_type_part,
+                $prop_name,
+                $stmt_type,
+            );
+        }
+
         $combined_type = Type::combineUnionTypes($stmt_type, $statements_analyzer->node_data->getType($stmt));
 
         $statements_analyzer->node_data->setType(
             $stmt,
             $through_magic_getter ? self::keepIssetOfMagicPropertyOpen($context, $combined_type) : $combined_type,
         );
+    }
+
+    /**
+     * Whether a read of $prop_name on an object of $class_storage reads a `@property` of the class, which PHP sends to
+     * __get(): the class has one that can be read, and no property visible from here, like the private property of
+     * the class the code is in, hides it
+     */
+    public static function readsPseudoProperty(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+        ?string $stmt_var_id,
+    ): bool {
+        $codebase = $statements_analyzer->getCodebase();
+        $self = $context->self;
+
+        if (!Properties::hasReadablePseudoProperty($codebase->classlike_storage_provider, $class_storage, $prop_name)
+            || ($self !== null
+                && InheritedMethodTaints::isPrivateIn($codebase, $self, $prop_name)
+                && ($self === $class_storage->name || $codebase->classlikes->classExtends($class_storage->name, $self)))
+        ) {
+            return false;
+        }
+
+        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+
+        return $declaring_class === null
+            || ($codebase->classlikes->getStorageFor($declaring_class)->properties[$prop_name]->is_static ?? false)
+            || PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $class_storage->name . '::$' . $prop_name,
+                $class_storage->name,
+                $stmt_var_id,
+                false,
+            );
+    }
+
+    /**
+     * Adds to $type, what a read of a `@property` of $lhs_type_part gives, the taints of what the __get() PHP calls
+     * for it returns, as for a property without `@property`, in a taint analysis: the call is analysed for them only
+     */
+    public static function addMagicGetterTaints(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        string $prop_name,
+        Union $type,
+    ): Union {
+        if ($statements_analyzer->getTaintFlowGraphWithSuppressed() === null
+            || self::magicGetterGivesNoTaints(
+                $statements_analyzer->getCodebase(),
+                new MethodIdentifier($lhs_type_part->value, '__get'),
+            )
+        ) {
+            return $type;
+        }
+
+        // nor does it count for the purity of the code (signalMutation()) or its type coverage
+        $getter_context = clone $context;
+        $getter_context->inside_type_only_call = true;
+        $file_path = $statements_analyzer->getFilePath();
+        $mixed_counts = $statements_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path);
+
+        IssueBuffer::startRecording();
+
+        try {
+            $getter_type = self::analyzeMagicGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $getter_context,
+                $lhs_type_part,
+                $prop_name,
+            );
+        } finally {
+            IssueBuffer::clearRecordingLevel();
+            IssueBuffer::stopRecording();
+            $statements_analyzer->getCodebase()->analyzer->setMixedCountsForFile($file_path, $mixed_counts);
+        }
+
+        return $getter_type !== null ? $type->addParentNodes($getter_type->parent_nodes) : $type;
+    }
+
+    /**
+     * Whether the __get() $getter_id gives what it returns no taint: Psalm doesn't analyse its body (a dependency), it
+     * has no annotation that does (a source, a flow), overrides no method and isn't overridden, and no plugin adds
+     * taints
+     *
+     * @psalm-mutation-free
+     */
+    private static function magicGetterGivesNoTaints(Codebase $codebase, MethodIdentifier $getter_id): bool
+    {
+        $declaring_id = $codebase->methods->getDeclaringMethodId($getter_id);
+
+        if ($declaring_id === null) {
+            return true;
+        }
+
+        $storage = $codebase->methods->getStorage($declaring_id);
+        $declaring_class_storage = $codebase->classlike_storage_provider->get($declaring_id->fq_class_name);
+
+        // the builtin classes have flows of their own (InternalTaintObjectFlowMap), and plugins may add taints
+        return $declaring_class_storage->user_defined
+            && $codebase->config->eventDispatcher->add_call_taints_checks === []
+            && ($storage->location === null || !$codebase->config->isInProjectDirs($storage->location->file_path))
+            && $storage->taint_source_types === 0
+            && $storage->taint_source_keys === []
+            && $storage->conditional_taint_sources === []
+            && $storage->return_source_params === []
+            && $storage->return_source_this === null
+            && $storage->return_source_callable_params === []
+            && $storage->taint_store_reads === []
+            && $storage->taint_property_reads === []
+            && !$storage->taint_keyed_property_read
+            && $storage->taint_named_property_reads === []
+            && ($declaring_class_storage->overridden_method_ids['__get'] ?? []) === []
+            && ($storage->final
+                || $codebase->classlike_storage_provider->get($getter_id->fq_class_name)->dependent_classlikes === []);
     }
 
     private static function handleNonExistentProperty(

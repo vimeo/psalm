@@ -24,8 +24,10 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\HardcodedSecretSearch;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
@@ -61,6 +63,7 @@ use function memory_reset_peak_usage;
 use function preg_match;
 use function range;
 use function sort;
+use function str_ends_with;
 use function str_repeat;
 use function str_starts_with;
 use function strpos;
@@ -2712,6 +2715,243 @@ final class TaintTest extends TestCase
                 )),
             ),
         );
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testTheMagicGetterOfAPseudoPropertyIsAnalysedForItsTaintsOnly(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->remember_property_assignments_after_call = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @property-read string $id */
+            final class Visitor {
+                public ?string $name = null;
+
+                /** @psalm-taint-source html */
+                public function __get(string $key): string {
+                    $this->name = null;
+                    return "";
+                }
+            }
+
+            /** @psalm-pure */
+            function id(Visitor $visitor): string {
+                return $visitor->id;
+            }
+
+            function show(Visitor $visitor): void {
+                if ($visitor->name === null) {
+                    return;
+                }
+
+                echo $visitor->id;
+                echo strlen($visitor->name);
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // neither ImpureMethodCall nor PossiblyNullArgument, which the call of __get() would give
+        self::assertSame(
+            [[23, 'TaintedHtml']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+                )),
+            ),
+        );
+    }
+
+    /**
+     * The analysis of the __get() of a read of a `@property` for its taints doesn't count for what the code reading it
+     * may do nor for the type coverage: they are what a run without taint analysis gives
+     */
+    public function testTheMagicGetterOfAPseudoPropertyDoesNotChangeThePuritySuggestion(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->suggest_purity_annotations = true;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @property string $name */
+            final class Bag {
+                /** @var array<string, string> */
+                private array $data = [];
+
+                public function __get(string $key): string {
+                    return $this->data[$key] ?? "";
+                }
+            }
+
+            function readName(Bag $bag): string {
+                return $bag->name;
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context(), false, true);
+        $this->project_analyzer->consolidateAnalyzedData();
+
+        $suggestions = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => $issue->type === 'MissingPureAnnotation' && $issue->line_from === 12,
+        ));
+
+        self::assertCount(1, $suggestions);
+        self::assertStringContainsString('readName could be marked @psalm-pure', $suggestions[0]->message);
+        // nor for the type coverage: [mixed, not mixed] of the expressions of the file
+        self::assertSame([0, 6], $this->project_analyzer->getCodebase()->analyzer->getMixedCountsForFile($file_path));
+    }
+
+    /**
+     * The __get() of a dependency gives the `@property` reads reaching it what its annotations and its overrides give:
+     * only one giving nothing is not analysed
+     */
+    public function testTheMagicGetterOfADependencyGivesThePseudoPropertyReadsItsTaints(): void
+    {
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'acme' . DIRECTORY_SEPARATOR
+                . 'model.php',
+            '<?php
+                abstract class Model {
+                    public function __get(string $key): string {
+                        return "";
+                    }
+                }
+
+                abstract class Request {
+                    /** @psalm-taint-source tracking_id */
+                    public function __get(string $key): string {
+                        return "";
+                    }
+                }
+
+                abstract class Row {
+                    /** @psalm-flow ($key) -> return */
+                    public function __get(string $key): string {
+                        return "";
+                    }
+                }
+
+                abstract class Entry extends Request {
+                    #[Override]
+                    public function __get(string $key): string {
+                        return "";
+                    }
+                }
+            ',
+        );
+
+        self::assertSame([26, 27, 28, 29], $this->trackCallLinesOfPseudoPropertyReads());
+    }
+
+    /**
+     * A plugin adding taints to what the __get() of a dependency returns adds them to the `@property` reads too
+     */
+    public function testACallTaintHookOfTheMagicGetterOfADependencyTaintsThePseudoPropertyReads(): void
+    {
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'acme' . DIRECTORY_SEPARATOR
+                . 'model.php',
+            '<?php
+                abstract class Model {
+                    public function __get(string $key): string {
+                        return "";
+                    }
+                }
+
+                abstract class Request extends Model {}
+
+                abstract class Row extends Model {}
+
+                abstract class Entry extends Model {}
+            ',
+        );
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements AddCallTaintsInterface {
+            #[Override]
+            public static function addCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                return $event->getArgumentOffset() === null && str_ends_with($event->getFunctionId(), '::__get')
+                    ? $event->getCodebase()->getOrRegisterTaint('tracking_id')
+                    : 0;
+            }
+        })::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        self::assertSame([26, 27, 28, 29], $this->trackCallLinesOfPseudoPropertyReads());
+    }
+
+    /**
+     * The lines of the calls to track() that the `@property` reads of a User, a Search, a Post and a Tag reach (lines
+     * 26 to 29), when the classes they extend come from a dependency
+     *
+     * @return list<int>
+     */
+    private function trackCallLinesOfPseudoPropertyReads(): array
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-sink tracking_id $id */
+            function track(string $id): void {}
+
+            /** @property string $name */
+            class User extends Model {}
+
+            final class Admin extends User {
+                /** @psalm-taint-source tracking_id */
+                public function __get(string $key): string {
+                    return "";
+                }
+            }
+
+            /** @property string $query */
+            final class Search extends Request {}
+
+            /** @property string $title */
+            final class Post extends Row {}
+
+            /**
+             * @param "title" $name
+             * @psalm-taint-source tracking_id $name
+             */
+            function show(User $user, Search $search, Post $post, string $name, Tag $tag): void {
+                track($user->name);
+                track($search->query);
+                track($post->{$name});
+                track($tag->label);
+            }
+
+            /** @property string $label */
+            final class Tag extends Entry {}
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $call_lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            foreach ($issue->type === 'TaintedCustom' ? $issue->taint_trace ?? [] : [] as $node) {
+                if ($node instanceof DataFlowNodeData && $node->label === 'call to track') {
+                    $call_lines[] = $node->line_from;
+                }
+            }
+        }
+
+        sort($call_lines);
+
+        return $call_lines;
     }
 
     public function testAPrivatePropertyReadOnAChildIsThePropertyOfTheClassReadingIt(): void
@@ -7323,6 +7563,166 @@ final class TaintTest extends TestCase
                         public function __get(string $n): string {
                             return $n;
                         }
+                    }',
+            ],
+            'invalidTaintSourceOfAClassIsNoSourceOfItsChild' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-taint-source html $bio
+                     * @psalm-suppress InvalidDocblock
+                     */
+                    class Person {}
+
+                    /** @property string $bio */
+                    final class Author extends Person {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+            ],
+            'taintSourceOnAPseudoPropertyOfTheSecondTraitDeclaringIt' => [
+                'code' => '<?php
+                    /** @property string $bio */
+                    trait HasBio {}
+
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    trait HasMarkedBio {}
+
+                    final class Profile {
+                        use HasBio;
+                        use HasMarkedBio;
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+            ],
+            'taintSourceOnAPseudoPropertyNextToAStaticPropertyOfThatName' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source html $id
+                     */
+                    final class Visitor {
+                        public static string $id = "";
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }',
+            ],
+            'taintSourceOnAPseudoPropertyOfAnInterfaceIsNoSourceOfAClassWithoutIt' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source html $id
+                     */
+                    interface Contract {}
+
+                    /** @psalm-no-seal-properties */
+                    final class Visitor implements Contract {
+                        public function __get(string $name): string {
+                            return "anonymous";
+                        }
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        echo $visitor->id;
+                        echo $visitor->id;
+                    }',
+            ],
+            'taintSourceOnAPseudoPropertyOfAClassOrTraitReplacesTheOneOfItsInterface' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    interface Contract {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source html $id
+                     */
+                    final class Visitor implements Contract {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source html $id
+                     */
+                    trait HasId {}
+
+                    final class Guest implements Contract {
+                        use HasId;
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function visit(Visitor $visitor, Guest $guest): void {
+                        track($visitor->id);
+                        track($guest->id);
+                    }',
+            ],
+            'noTaintSourceOfAPseudoPropertyOfTheParentWinsOverTheOneOfAnInterface' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    interface Marked {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source none $id
+                     */
+                    class Guest {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Visitor extends Guest implements Marked {}
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->id);
+                    }',
+            ],
+            'cleanMagicGetterReadThroughAPseudoProperty' => [
+                'code' => '<?php
+                    /** @property string $bio */
+                    final class Profile {
+                        public string $raw = "";
+
+                        public function __get(string $name): string {
+                            return "anonymous";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        $profile->raw = (string) $_GET["x"];
+                        echo $profile->bio;
                     }',
             ],
             'magicGetterWithoutTaintReadBehindIsset' => [
@@ -17976,6 +18376,15 @@ final class TaintTest extends TestCase
                     echo $xml->child;',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedSimpleXmlChildReadThroughAPseudoProperty' => [
+                'code' => '<?php
+                    /** @property-read string $title */
+                    final class Feed extends SimpleXMLElement {}
+
+                    $feed = new Feed((string) $_GET["x"]);
+                    echo $feed->title;',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedSimpleXmlAttribute' => [
                 'code' => '<?php
                     $xml = new SimpleXMLElement((string) $_GET["x"]);
@@ -21880,6 +22289,21 @@ final class TaintTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:21 - '
                     . '@psalm-taint-source none can\'t be combined with another source',
             ],
+            'noTaintSourceOfAPseudoPropertyNextToATaintSourceOfIt' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source none $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    final class Profile {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:33 - '
+                    . '@psalm-taint-source none $bio can\'t be combined with another source of $bio',
+            ],
             'conditionalTaintSourceThatIsNotAConditional' => [
                 'code' => '<?php
                     /** @psalm-taint-source ("secret_key") */
@@ -21907,6 +22331,57 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-source html $nope */
                     function show(string $bio): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - @psalm-taint-source names $nope, which is not a parameter',
+            ],
+            'taintSourceNamingAPseudoPropertyThatDoesNotExist' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $nope
+                     */
+                    final class Profile {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - @psalm-taint-source names $nope, which is not a @property of Profile that can be read',
+            ],
+            'taintSourceNamingAWriteOnlyPseudoProperty' => [
+                'code' => '<?php
+                    /**
+                     * @property-write string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    final class Profile {
+                        public function __set(string $name, string $value): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - @psalm-taint-source names $bio, which is not a @property of Profile that can be read',
+            ],
+            'taintSourceOfAClassNamingAPublicProperty' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    final class Profile {
+                        public string $bio = "";
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:33 - @psalm-taint-source names $bio, a public property of Profile: annotate its declaration',
+            ],
+            'taintSourceOfAClassNamingNoProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-source html */
+                    final class Profile {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - @psalm-taint-source of a class-like expects a taint and the name of a @property',
+            ],
+            'taintSourceOfAClassNamingANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source html $0 */
+                    final class Profile {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:33 - @psalm-taint-source of a class-like expects a taint and the name of a @property',
             ],
             'taintOfAnArgumentAfterTheFirstOneReachesAVariadicOverrideCalledThroughTheParentType' => [
                 'code' => '<?php
@@ -26966,6 +27441,163 @@ final class TaintTest extends TestCase
 
                     function show(Request $row, string $name): void {
                         echo (string) $row->$name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOfAMagicGetterReadThroughAPseudoProperty' => [
+                'code' => '<?php
+                    /** @property string $name */
+                    final class Request {
+                        /** @psalm-taint-source input */
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Request $request): void {
+                        echo $request->name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOfAMagicGetterReadAgainThroughAPseudoProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @property-read string $id */
+                    final class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        if ($visitor->id === "") {
+                            return;
+                        }
+
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOfAMagicGetterReadThroughAPseudoPropertyAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @property string $id */
+                    final class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public function __get(string $name): string {
+                            return "";
+                        }
+
+                        public function __set(string $name, string $value): void {}
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        $visitor->id = "anonymous";
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintEscapeOfAMagicGetterForTheNameOfAPseudoProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source tracking_id */
+                    function loadId(): string {
+                        return "";
+                    }
+
+                    /**
+                     * @property-read string $safe
+                     * @property-read string $raw
+                     */
+                    final class Visitor {
+                        /** @psalm-taint-escape ($name is "safe" ? "tracking_id" : null) */
+                        public function __get(string $name): string {
+                            return loadId();
+                        }
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->safe);
+                        track($visitor->raw);
+                    }',
+                'error_message' => 'call to track (src' . DIRECTORY_SEPARATOR . 'somefile.php:23:',
+            ],
+            'taintEscapeOfAMagicGetterForTheNameOfAPseudoPropertyEvaluatedOnce' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source tracking_id */
+                    function loadId(): string {
+                        return "";
+                    }
+
+                    /**
+                     * @property-read string $key1
+                     * @property-read string $key2
+                     */
+                    final class Visitor {
+                        /** @psalm-taint-escape ($name is "key1" ? "tracking_id" : null) */
+                        public function __get(string $name): string {
+                            return loadId();
+                        }
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        $i = 0;
+                        track($visitor->{"key" . ++$i});
+                        track($visitor->key2);
+                    }',
+                'error_message' => 'call to track (src' . DIRECTORY_SEPARATOR . 'somefile.php:24:',
+            ],
+            'taintOfTheNameOfAPseudoPropertyReturnedByTheMagicGetter' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @property-read string $id */
+                    final class Visitor {
+                        /** @psalm-flow ($name) -> return */
+                        public function __get(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @param "id" $name
+                     * @psalm-taint-source tracking_id $name
+                     */
+                    function visit(Visitor $visitor, string $name): void {
+                        track($visitor->{$name});
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintFlowingThroughAnInheritedMagicGetterReadThroughAPseudoProperty' => [
+                'code' => '<?php
+                    abstract class Row {
+                        private string $raw = "";
+
+                        public function load(): void {
+                            $this->raw = (string) $_GET["bio"];
+                        }
+
+                        public function __get(string $name): string {
+                            return $this->raw;
+                        }
+                    }
+
+                    /** @property string $bio */
+                    final class Profile extends Row {}
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -36279,6 +36911,365 @@ final class TaintTest extends TestCase
                         echo $profile?->bio;
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPseudoProperty' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    final class Profile {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAReadOnlyPseudoProperty' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    final class Profile {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'customTaintSourceOnAPsalmPseudoProperty' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @psalm-property string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    final class Visitor {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPseudoPropertyBackedByAPrivatePropertyIsNoSourceOfItsReadsInTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $email
+                     * @psalm-taint-source html $email
+                     */
+                    final class Signup {
+                        private string $email = "";
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+
+                        public function show(): void {
+                            echo $this->email;
+                        }
+                    }
+
+                    function show(Signup $signup): void {
+                        echo $signup->email;
+                    }',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:19:',
+            ],
+            'taintSourceOnAPseudoPropertyBackedByAProtectedPropertyIsNoSourceOfItsReadsInAChild' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $email
+                     * @psalm-taint-source html $email
+                     */
+                    abstract class Account {
+                        protected string $email = "";
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Signup extends Account {
+                        public function show(): void {
+                            echo $this->email;
+                        }
+                    }
+
+                    function show(Signup $signup): void {
+                        echo $signup->email;
+                    }',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:21:',
+            ],
+            'taintSourceOnAPseudoPropertyBackedByAPrivatePropertyIsNoSourceOfItsReadsAgainInTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $email
+                     * @psalm-taint-source html $email
+                     */
+                    class Account {
+                        private string $email = "";
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+
+                        public function show(): void {
+                            echo $this->email;
+                            echo $this->email;
+                        }
+
+                        public function compare(Profile $other): void {
+                            echo $other->email;
+                            echo $other->email;
+                        }
+                    }
+
+                    final class Profile extends Account {}
+
+                    function show(Profile $profile): void {
+                        echo $profile->email;
+                    }',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:27:',
+            ],
+            'taintSourceOnAPseudoPropertyBackedByAPropertyOfAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source html $id
+                     */
+                    final class Visitor {
+                        private int $id = 0;
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Visitor $visitor): void {
+                        echo $visitor->id;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPseudoPropertyReadAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @property string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    final class Visitor {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+
+                        public function __set(string $name, string $value): void {}
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        $visitor->id = "anonymous";
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPseudoPropertyOfAParentReadThroughAChild' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    class Person {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    final class Author extends Person {}
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPseudoPropertyOptedOutByAChild' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    class Person {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /** @psalm-taint-source none $bio */
+                    final class Author extends Person {}
+
+                    function show(Author $author, Person $person): void {
+                        echo $author->bio;
+                        echo $person->bio;
+                    }',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:',
+            ],
+            'taintSourceOnAPseudoPropertyOfATraitReadByTheUsingClass' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    trait HasBio {}
+
+                    final class Profile {
+                        use HasBio;
+
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPseudoPropertyOfAnInterface' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    interface Profile {
+                        public function __get(string $name): string;
+
+                        public function __set(string $name, string $value): void;
+                    }
+
+                    /** @psalm-suppress NoInterfaceProperties */
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPseudoPropertyOfAnInterfaceRedeclaredByTheClass' => [
+                'code' => '<?php
+                    /**
+                     * @property string $bio
+                     * @psalm-taint-source html $bio
+                     */
+                    interface HasBio {}
+
+                    /** @property string $bio */
+                    final class Profile implements HasBio {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPseudoPropertyOfAnInterfaceOfTheParentRedeclaredByTheChild' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    interface Marked {}
+
+                    class Guest implements Marked {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /** @property-read string $id */
+                    final class Visitor extends Guest {}
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPseudoPropertyOfAnInterfaceOfTheChildAndNoneOfAnInterfaceOfTheParent' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source none $id
+                     */
+                    interface Unmarked {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    interface Marked {}
+
+                    class Guest implements Unmarked {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    /** @property-read string $id */
+                    final class Visitor extends Guest implements Marked {}
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPseudoPropertyOfAnInterfaceNextToNoneOfAnother' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source none $id
+                     */
+                    interface Unmarked {}
+
+                    /**
+                     * @property-read string $id
+                     * @psalm-taint-source tracking_id $id
+                     */
+                    interface Marked {}
+
+                    /** @property-read string $id */
+                    final class Visitor implements Unmarked, Marked {
+                        public function __get(string $name): string {
+                            return "";
+                        }
+                    }
+
+                    function visit(Visitor $visitor): void {
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
             ],
             'taintSourceOnAStaticProperty' => [
                 'code' => '<?php
