@@ -2112,6 +2112,22 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'mixedStaysMixedAfterAMatchWithAnArmThatLeavesItMixed' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        !$a => 1,
+                        is_int($a) => 2,
+                        default => throw new LogicException(),
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'mixedStaysMixedAfterAMatchWithAThrowingArmAndADefaultThatCompletes' => [
                 'code' => '<?php
                     /** @var mixed $a */
