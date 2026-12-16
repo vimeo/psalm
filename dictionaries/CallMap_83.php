@@ -62612,7 +62612,7 @@ return array (
   array (
     -1 => 'false|null|string',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_fetch_result\'1' => 
@@ -62633,14 +62633,14 @@ return array (
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_is_null\'1' => 
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_name' => 
@@ -62659,14 +62659,14 @@ return array (
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int|string',
+    'row' => 'int|null|string',
     'field=' => 'int|string',
   ),
   'pg_field_prtlen\'1' => 
   array (
     -1 => 'false|int',
     'result' => 'PgSql\\Result',
-    'row' => 'int',
+    'row' => 'int|null',
     'field' => 'int|string',
   ),
   'pg_field_size' => 

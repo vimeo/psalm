@@ -20,6 +20,7 @@ use Psalm\Issue\TaintedCustom;
 use Psalm\Issue\TaintedEval;
 use Psalm\Issue\TaintedExtract;
 use Psalm\Issue\TaintedFile;
+use Psalm\Issue\TaintedHardcodedSecret;
 use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
@@ -27,6 +28,7 @@ use Psalm\Issue\TaintedInclude;
 use Psalm\Issue\TaintedLdap;
 use Psalm\Issue\TaintedLlmPrompt;
 use Psalm\Issue\TaintedNosql;
+use Psalm\Issue\TaintedPii;
 use Psalm\Issue\TaintedRedirect;
 use Psalm\Issue\TaintedSSRF;
 use Psalm\Issue\TaintedShell;
@@ -137,8 +139,11 @@ final class TaintFlowGraph extends DataFlowGraph
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
 
-    /** The secrets that must not reach a parameter stack traces print (see DataFlowNode::getForStackTrace()) */
+    /** The secrets that must not reach a parameter stack traces print, reported as TaintedStackTrace */
     public const STACK_TRACE_SECRETS = TaintKind::USER_SECRET | TaintKind::SYSTEM_SECRET | TaintKind::SECRET_KEY;
+
+    /** What must not reach a parameter stack traces print (see DataFlowNode::getForStackTrace()) */
+    public const STACK_TRACE_TAINTS = self::STACK_TRACE_SECRETS | TaintKind::PII;
 
     /**
      * The separator DataFlowNode uses to build a specialized node id from its
@@ -179,7 +184,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The sinks of the parameters stack traces print (see addStackTraceSink()), kept out of the graph until there is
-     * a source of the secrets they take
+     * a source of the secrets or the personal data they take
      *
      * @var array<string, string|DataFlowNode>
      */
@@ -267,6 +272,13 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, array<string, true>>
      */
     private array $generator_sends = [];
+
+    /**
+     * The same for what is only strings written in the code (see addLiteralGeneratorSend())
+     *
+     * @var array<string, array<string, true>>
+     */
+    private array $literal_generator_sends = [];
 
     /**
      * The ids of the nodes holding a stream that writes to the response (see OutputStreamTaintAnalyzer). Only used
@@ -398,6 +410,34 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, string>
      */
     private array $compared_operands = [];
+
+    /**
+     * The operands of the comparisons taking the same time whatever they compare (hash_equals()): only the MACs they
+     * check are followed (see connectTimingComparisons())
+     *
+     * @var array<string, true>
+     */
+    private array $constant_time_operands = [];
+
+    /**
+     * The operands of the comparisons of equality (`===`, `strcmp()`, hash_equals()), which may check a MAC (see
+     * reportKeyedMacs())
+     *
+     * @var array<string, true>
+     */
+    private array $equality_operands = [];
+
+    /**
+     * The MACs keyed with a string written in the code (see HardcodedSecretSearch::findKeyOfMac()), by the first
+     * operands of the comparisons checking them and the parts of the comparisons the sinks are (`mac <function>
+     * <hash>`, see $timing_sinks): the flow of the string to the operand, and the sink of the operand
+     *
+     * @var array<string, array<string, array{DataFlowNode, DataFlowNode}>>
+     */
+    private array $mac_keys = [];
+
+    /** The search of the strings written in the code, while the sinks of keys and the MACs are searched */
+    private ?HardcodedSecretSearch $secret_search = null;
 
     /**
      * The results of functions computing hashes, by the id of their node: the function, whether the hash is a secret,
@@ -924,6 +964,20 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records that a string written in the code is sent to the generator with the parent nodes $generator_nodes: only
+     * HardcodedSecretSearch follows it, and the graph isn't linked through it for the other taints.
+     *
+     * @param array<string, DataFlowNode> $generator_nodes
+     * @psalm-external-mutation-free
+     */
+    public function addLiteralGeneratorSend(DataFlowNode $sent_node, array $generator_nodes): void
+    {
+        foreach ($generator_nodes as $generator_node) {
+            $this->literal_generator_sends[$sent_node->id][$generator_node->id] = true;
+        }
+    }
+
+    /**
      * The taints of a source, or those an escape removes: what a system secret goes into, such as a hash, is no less
      * secret. Complements list what they leave out.
      *
@@ -967,8 +1021,9 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Adds the sink of a parameter stack traces print, which takes only secrets, from the nodes of its arguments. It
-     * goes in the graph only if a secret has a source (see addStackTraceSinks()): there is one on every parameter.
+     * Adds the sink of a parameter stack traces print, which takes only secrets and personal data, from the nodes of
+     * its arguments. It goes in the graph only if one of those has a source (see addStackTraceSinks()): there is one
+     * on every parameter.
      *
      * @param list<DataFlowNode> $arguments
      * @psalm-capabilities read-props|write-this-props|write-props
@@ -1287,7 +1342,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * Puts the sinks of the parameters stack traces print in the graph, with the paths from their arguments that only
-     * secrets take
+     * secrets and personal data take
      *
      * @psalm-capabilities read-props|write-this-props
      */
@@ -1298,7 +1353,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->nodes[$id] = $row;
         }
 
-        $removed_taints = ~self::STACK_TRACE_SECRETS | TaintShadows::of(~self::STACK_TRACE_SECRETS);
+        $removed_taints = ~self::STACK_TRACE_TAINTS | TaintShadows::of(~self::STACK_TRACE_TAINTS);
 
         foreach ($this->stack_trace_arguments as $from_id => $sink_ids) {
             foreach ($sink_ids as $sink_id => $length) {
@@ -1470,12 +1525,28 @@ final class TaintFlowGraph extends DataFlowGraph
      * @param array{DataFlowNode, array<string, non-empty-list<string>>} $first the sink of the operand, and the types
      *                                                                        of the paths of what flows there
      * @param array{DataFlowNode, array<string, non-empty-list<string>>} $second
+     * @param bool $is_constant_time whether it takes the same time whatever it compares: only a MAC it checks matters
+     * @param bool $is_equality whether it compares two strings for equality, as a check of a MAC does
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
-    public function addTimingComparison(array $first, array $second): void
-    {
+    public function addTimingComparison(
+        array $first,
+        array $second,
+        bool $is_constant_time = false,
+        bool $is_equality = false,
+    ): void {
         $this->compared_operands[$first[0]->id] = $second[0]->id;
         $this->compared_operands[$second[0]->id] = $first[0]->id;
+
+        if ($is_constant_time) {
+            $this->constant_time_operands[$first[0]->id] = true;
+            $this->constant_time_operands[$second[0]->id] = true;
+        }
+
+        if ($is_equality) {
+            $this->equality_operands[$first[0]->id] = true;
+            $this->equality_operands[$second[0]->id] = true;
+        }
 
         foreach ([$first, $second] as [$operand, $paths]) {
             $this->comparison_operands[$operand->id] = $this->table->encode($operand);
@@ -2170,6 +2241,8 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->compared_operands += $other->compared_operands;
+        $this->constant_time_operands += $other->constant_time_operands;
+        $this->equality_operands += $other->equality_operands;
 
         foreach ($other->comparison_paths as $operand => $paths) {
             $this->comparison_paths[$operand] ??= [];
@@ -2259,6 +2332,10 @@ final class TaintFlowGraph extends DataFlowGraph
 
         foreach ($other->generator_sends as $key => $map) {
             $this->generator_sends[$key] = ($this->generator_sends[$key] ?? []) + $map;
+        }
+
+        foreach ($other->literal_generator_sends as $key => $map) {
+            $this->literal_generator_sends[$key] = ($this->literal_generator_sends[$key] ?? []) + $map;
         }
 
         foreach ($other->speculative_calls as $key => $map) {
@@ -2386,13 +2463,13 @@ final class TaintFlowGraph extends DataFlowGraph
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
 
         // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
-        // secrets: resolved with the others, the walk would record them in every function-like any flow enters, and
-        // replay them through each of its calls. They go in the graph only if a secret has a source, before the graph
-        // is prepared, and are resolved first, by themselves, from the sources of secrets: only what a secret enters
-        // is walked. The edges adding taints are all there already: the preparation adds none adding a secret.
-        $secret_sources = $this->stack_trace_sinks === [] ? [] : $this->getSourcesOf(self::STACK_TRACE_SECRETS);
+        // secrets and personal data: resolved with the others, the walk would record them in every function-like any
+        // flow enters, and replay them through each of its calls. They go in the graph only if one of those has a
+        // source, before the graph is prepared, and are resolved first, by themselves, from those sources: only what
+        // they enter is walked. The edges adding taints are all there already: the preparation adds none adding them.
+        $stack_trace_sources = $this->stack_trace_sinks === [] ? [] : $this->getSourcesOf(self::STACK_TRACE_TAINTS);
 
-        if ($secret_sources !== []) {
+        if ($stack_trace_sources !== []) {
             $this->addStackTraceSinks();
         }
 
@@ -2424,7 +2501,13 @@ final class TaintFlowGraph extends DataFlowGraph
             unset($reverse);
         }
 
-        $this->connectTimingComparisons($codebase->getInputTaints());
+        // the sinks of keys are taken out of the graph, which has no source for them (see HardcodedSecretSearch), and
+        // before connectTimingComparisons() removes paths only secrets take
+        Perf\Collector::step('taint.hardcoded_secrets');
+        $this->reportHardcodedSecrets($this->takeKeySinks(), $codebase);
+        $this->secret_search = null;
+
+        $this->connectTimingComparisons($codebase);
 
         Perf\Collector::step('taint.prepare.object_arguments');
         $this->separateObjectArguments();
@@ -2451,12 +2534,12 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
-        if ($secret_sources !== []) {
+        if ($stack_trace_sources !== []) {
             (new TaintFlowResolution(
                 $this,
                 $this->forward_edges,
                 $this->nodes,
-                $secret_sources,
+                $stack_trace_sources,
                 array_intersect_key($this->sinks, $this->stack_trace_sinks),
                 $this->specializations,
                 $this->specialized_calls,
@@ -2474,7 +2557,7 @@ final class TaintFlowGraph extends DataFlowGraph
             gc_mem_caches();
         }
 
-        unset($secret_sources);
+        unset($stack_trace_sources);
         $this->stack_trace_sinks = [];
 
         $resolution = new TaintFlowResolution(
@@ -2519,6 +2602,119 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * The sinks of keys (TaintKind::HARDCODED_SECRET), which only HardcodedSecretSearch uses: the flows of the other
+     * taints are resolved as without them
+     *
+     * @return array<string, DataFlowNode>
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function takeKeySinks(): array
+    {
+        $key_sinks = [];
+
+        foreach ($this->sinks as $id => $row) {
+            $taints = $this->table->getTaints($row);
+
+            if (($taints & TaintKind::HARDCODED_SECRET) === 0) {
+                continue;
+            }
+
+            $sink = $this->table->decode($id, $row);
+            // every taint but some doesn't include it
+            if ($taints > 0) {
+                $key_sinks[$id] = $sink->setTaints(TaintKind::HARDCODED_SECRET);
+            }
+
+            $taints &= ~TaintKind::HARDCODED_SECRET;
+            if ($taints === 0) {
+                unset($this->sinks[$id]);
+            } else {
+                $this->sinks[$id] = $this->table->encode($sink->setTaints($taints));
+            }
+        }
+
+        foreach (HardcodedSecretSearch::OPTION_SINKS as $param_id => $_) {
+            foreach ($this->specializations[$param_id] ?? [] as $id) {
+                $key_sinks[$id] = $this->table->decode($id, $this->nodes[$id])
+                    ->setTaints(TaintKind::HARDCODED_SECRET);
+            }
+        }
+
+        ksort($key_sinks);
+
+        return $key_sinks;
+    }
+
+    /**
+     * Reports the strings written in the code the sinks of keys $sinks may be given
+     *
+     * @param array<string, DataFlowNode> $sinks
+     */
+    private function reportHardcodedSecrets(array $sinks, Codebase $codebase): void
+    {
+        foreach ($sinks as $sink_id => $sink) {
+            $option = HardcodedSecretSearch::OPTION_SINKS[$sink->unspecialized_id ?? $sink_id] ?? null;
+            $found = $this->getSecretSearch($codebase)->find($sink_id, $option === null ? [] : ["'" . $option . "'"]);
+
+            foreach ($found as [$label, $location, $trail]) {
+                $this->reportTaintedFlow(
+                    $this->getFlowOfFound($label, $location, $trail, $sink_id),
+                    $sink,
+                    TaintKind::HARDCODED_SECRET,
+                    Config::getInstance(),
+                    $codebase,
+                );
+            }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private function getSecretSearch(Codebase $codebase): HardcodedSecretSearch
+    {
+        if ($this->secret_search === null) {
+            // the graphs of the forked workers are merged in any order
+            ksort($this->literal_generator_sends);
+
+            $this->secret_search = new HardcodedSecretSearch(
+                $codebase,
+                $this->table,
+                $this->forward_edges,
+                $this->nodes,
+                $this->sources,
+                $this->specializations,
+                $this->shared_state,
+                $this->literal_generator_sends,
+            );
+        }
+
+        return $this->secret_search;
+    }
+
+    /**
+     * The flow of a string written in the code HardcodedSecretSearch found, labelled $label, at $location, through the
+     * nodes $trail to the node $to_id
+     *
+     * @param list<string> $trail
+     * @psalm-mutation-free
+     */
+    private function getFlowOfFound(string $label, CodeLocation $location, array $trail, string $to_id): DataFlowNode
+    {
+        $node = DataFlowNode::getForTaint($label, $location, TaintKind::HARDCODED_SECRET);
+
+        foreach ($trail as $id) {
+            $row = $this->nodes[$id] ?? null;
+
+            if ($row !== null && $id !== $to_id) {
+                $node = $this->table->decode($id, $row)->withFlow(TaintKind::HARDCODED_SECRET, $node, [], null);
+            }
+        }
+
+        return $node;
+    }
+
+    /**
      * Finds the secrets that reach the comparisons (see addTimingComparison()) directly, and adds the sinks of their
      * operands, only where they may be reached, as the resolution replays a sink inside a function-like for each of its
      * calls: for secrets and user input where a secret may reach one of them, and for user input where a plain hash
@@ -2527,8 +2723,9 @@ final class TaintFlowGraph extends DataFlowGraph
      * Removes the paths only secrets take, such as those of hashes, where no secret can reach: a path from a node
      * keeps its specializations (see connectSinksAndSources()), which changes how flows of user input leave them.
      */
-    private function connectTimingComparisons(int $input_taints): void
+    private function connectTimingComparisons(Codebase $codebase): void
     {
+        $input_taints = $codebase->getInputTaints();
         Perf\Collector::step('taint.prepare.secrets_reach');
         $reached = $this->getNodesSecretsMayReach();
 
@@ -2546,7 +2743,7 @@ final class TaintFlowGraph extends DataFlowGraph
             foreach ($paths as $from_id => $_) {
                 $operands_of_nodes[$from_id][] = $operand;
 
-                if (isset($reached[$from_id])) {
+                if (isset($reached[$from_id]) && !isset($this->constant_time_operands[$operand])) {
                     $comparison = $this->getComparison($operand);
 
                     foreach ([$operand, $this->compared_operands[$operand]] as $sink_id) {
@@ -2562,6 +2759,28 @@ final class TaintFlowGraph extends DataFlowGraph
         Perf\Collector::step('taint.prepare.follow_secrets');
         $compared_hashes = $operands_of_nodes === [] ? [] : $this->followSecrets($operands_of_nodes);
 
+        // A plain hash compared with user input is a MAC if what it hashes has a string written in the code (see
+        // HardcodedSecretSearch::findKeyOfMac()), whatever the time of the comparison
+        Perf\Collector::step('taint.prepare.mac_keys');
+        $mac_keys = [];
+        foreach ($compared_hashes as $index => [$operand, $hash, $hash_id, $is_direct]) {
+            // a MAC is checked for equality, and compared itself, not as what a parameter or a property holds
+            if ($hash['data'] === null || !$is_direct || !isset($this->equality_operands[$operand])) {
+                continue;
+            }
+            $operand_node = $this->table->decode($operand, $this->comparison_operands[$operand]);
+            $found = $operand_node->code_location === null ? null : $this->getSecretSearch($codebase)->findKeyOfMac(
+                $hash_id,
+                $operand,
+                $operand_node->code_location,
+                array_keys($this->comparison_paths[$operand]),
+            );
+            if ($found !== null) {
+                $mac_keys[$index] = [$this->getFlowOfFound(...$found, to_id: $operand), $operand_node];
+            }
+        }
+        $this->secret_search = null;
+
         Perf\Collector::step('taint.prepare.incoming_paths');
         $incoming = $compared_hashes !== [] && $this->hasETags() ? $this->getIncomingPaths() : null;
 
@@ -2570,8 +2789,15 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->removePathsOfSecrets($reached);
         Perf\Collector::step('taint.prepare.timing_sinks');
 
-        foreach ($compared_hashes as [$operand, $hash]) {
+        foreach ($compared_hashes as $index => [$operand, $hash, $hash_id]) {
+            $is_constant_time = isset($this->constant_time_operands[$operand]);
             $comparison = $this->getComparison($operand);
+            $mac_key = $mac_keys[$index] ?? null;
+
+            if ($is_constant_time && $mac_key === null) {
+                continue;
+            }
+
             $compared_operand = $this->compared_operands[$operand];
             $kind = 'hash ' . $hash['function'];
 
@@ -2583,10 +2809,20 @@ final class TaintFlowGraph extends DataFlowGraph
 
             if ($compared_ids !== []) {
                 $operand_taints[$compared_operand] = ($operand_taints[$compared_operand] ?? 0) | $input_taints;
-                $timing_sinks[$compared_operand][] = [$comparison, $kind];
+
+                if (!$is_constant_time) {
+                    $timing_sinks[$compared_operand][] = [$comparison, $kind];
+                }
+
+                if ($mac_key !== null) {
+                    $part = 'mac ' . $hash['function'] . ' ' . $hash_id;
+                    $timing_sinks[$compared_operand][] = [$comparison, $part];
+                    $this->mac_keys[$comparison][$part] = $mac_key;
+                }
             }
 
-            if ($hash['data'] !== null) {
+            // user input hashed only matters to a comparison taking a time that depends on it
+            if ($hash['data'] !== null && !$is_constant_time) {
                 [$sink_id, $row, $from_ids] = $hash['data'];
 
                 if (!isset($timing_sinks[$sink_id])) {
@@ -2651,7 +2887,10 @@ final class TaintFlowGraph extends DataFlowGraph
      * @return list<array{
      *     string,
      *     array{function: string, data: array{string, string|DataFlowNode, list<string>}|null, ...},
-     * }> the operands the other hashes reach, and those secret ones reach through parameters and properties
+     *     string,
+     *     bool,
+     * }> the operands the other hashes reach, and those secret ones reach through parameters and properties, with
+     *    the ids of the nodes of the hashes and whether not through a parameter or a property
      * @psalm-capabilities read-props|write-this-props|write-props
      */
     private function followSecrets(array $operands_of_nodes): array
@@ -2676,11 +2915,14 @@ final class TaintFlowGraph extends DataFlowGraph
         foreach ($secrets as $id => [$taints, $row, $hash]) {
             $reached = $this->getOperandsReached($id, $taints, $hash, $operands_of_nodes);
             foreach ($reached as $operand => [$is_direct, $trail]) {
-                if ($is_direct && ($hash === null || $hash['is_secret'])) {
+                if ($is_direct
+                    && ($hash === null || $hash['is_secret'])
+                    && !isset($this->constant_time_operands[$operand])
+                ) {
                     $this->compared_secrets[$this->getComparison($operand)]
                         ??= [$operand, $id, $row, $hash['function'] ?? null, $trail];
                 } elseif ($hash !== null) {
-                    $compared_hashes[] = [$operand, $hash];
+                    $compared_hashes[] = [$operand, $hash, $id, $is_direct];
                 }
             }
         }
@@ -3674,7 +3916,19 @@ final class TaintFlowGraph extends DataFlowGraph
             . ' -> ' . $this->getSuccessorPath($sink);
 
         if (DataFlowNode::isStackTrace($sink->id)) {
-            self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
+            if (($taints & TaintKind::PII) !== 0) {
+                IssueBuffer::maybeAdd(new TaintedPii(
+                    'Detected personal data passed to a parameter that stack traces print: mark it'
+                        . ' #[\\SensitiveParameter]',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ));
+            }
+
+            if (($taints & self::STACK_TRACE_SECRETS) !== 0) {
+                self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
+            }
 
             return;
         }
@@ -3774,6 +4028,18 @@ final class TaintFlowGraph extends DataFlowGraph
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
                     'Detected a secret compared in a time that depends on how much of it the other value matches:'
                         . ' use hash_equals()',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::PII => new TaintedPii(
+                    'Detected personal data written to a log, a debug output or another sink of personal data',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::HARDCODED_SECRET => new TaintedHardcodedSecret(
+                    'Detected a key, passphrase, IV, nonce or salt written in the code: anyone who has the code has it',
                     $issue_location,
                     $issue_trace,
                     $path,
@@ -3901,8 +4167,57 @@ final class TaintFlowGraph extends DataFlowGraph
             ));
         }
 
+        $this->reportKeyedMacs();
+
         $this->timing_flows = $this->timing_sinks = $this->compared_secrets = [];
         $this->comparison_operands = $this->compared_operands = [];
+        $this->constant_time_operands = $this->equality_operands = $this->mac_keys = [];
+    }
+
+    /**
+     * Reports each comparison of user input with a plain hash of a value joined with one written in the code: a MAC
+     * anyone who has the code can compute, whatever the time of the comparison. User input reaches what the hash is
+     * compared with (`mac <function> <hash>`), and a string written in the code what it is computed from (see
+     * HardcodedSecretSearch::findKeyOfMac()).
+     */
+    private function reportKeyedMacs(): void
+    {
+        $timing_flows = $this->timing_flows;
+        ksort($timing_flows);
+
+        // a method may be analyzed for each class inheriting it
+        $reported_locations = [];
+
+        foreach ($timing_flows as $comparison => $flows) {
+            foreach ($flows as $part => $flow) {
+                $key = $this->mac_keys[$comparison][$part] ?? null;
+                $location = $this->table->decode($comparison, $this->comparison_operands[$comparison])->code_location;
+
+                if ($key === null || !isset($flow['input']) || $location === null) {
+                    continue;
+                }
+
+                $location_key = $location->file_path . ':' . $location->raw_file_start . '-' . $location->raw_file_end;
+
+                if (isset($reported_locations[$location_key])) {
+                    continue;
+                }
+
+                $reported_locations[$location_key] = true;
+
+                [$predecessor, $sink] = $key;
+
+                $function = explode(' ', $part)[1] ?? '';
+
+                IssueBuffer::maybeAdd(new TaintedHardcodedSecret(
+                    'Detected user input compared with the result of ' . $function . '() of a value joined with one'
+                        . ' written in the code: a MAC whose key anyone who has the code has',
+                    $location,
+                    $this->getIssueTrace($predecessor),
+                    $this->getPredecessorPath($predecessor) . ' -> ' . $this->getSuccessorPath($sink),
+                ));
+            }
+        }
     }
 
     /**
