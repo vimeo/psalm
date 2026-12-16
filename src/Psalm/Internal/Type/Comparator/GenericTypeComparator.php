@@ -33,6 +33,7 @@ final class GenericTypeComparator
         Atomic $container_type_part,
         bool $allow_interface_equality = false,
         ?TypeComparisonResult $atomic_comparison_result = null,
+        bool $allow_float_int_equality = true,
     ): bool {
         $all_types_contain = true;
         $container_was_iterable = false;
@@ -218,6 +219,7 @@ final class GenericTypeComparator
                 $input_param->ignore_falsable_issues,
                 $param_comparison_result,
                 $allow_interface_equality,
+                $allow_float_int_equality,
             )) {
                 if ($contravariant) {
                     // what is mixed is the param the container asks for, not the value given
@@ -310,6 +312,7 @@ final class GenericTypeComparator
                             $container_param->ignore_falsable_issues,
                             $param_comparison_result,
                             $allow_interface_equality,
+                            $allow_float_int_equality,
                         );
 
                         // lower bounds this reverse check recorded are mirrors

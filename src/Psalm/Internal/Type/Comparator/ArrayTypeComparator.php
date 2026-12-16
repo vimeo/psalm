@@ -37,6 +37,7 @@ final class ArrayTypeComparator
         TArray|TKeyedArray $input_type_part,
         TKeyedArray $list,
         bool $allow_interface_equality,
+        bool $allow_float_int_equality = true,
     ): bool {
         if ($input_type_part instanceof TKeyedArray) {
             foreach ($input_type_part->properties as $key => $_) {
@@ -67,6 +68,7 @@ final class ArrayTypeComparator
             false,
             $comparison_result,
             $allow_interface_equality,
+            $allow_float_int_equality,
         ) || $comparison_result->type_coerced === true;
     }
 
@@ -80,6 +82,7 @@ final class ArrayTypeComparator
         Atomic $container_type_part,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality = true,
     ): bool {
         if ($input_type_part instanceof TClassStringMap
             && $container_type_part instanceof TClassStringMap
@@ -153,7 +156,13 @@ final class ArrayTypeComparator
             )
         ) {
             if ($atomic_comparison_result
-                && self::canBeList($codebase, $input_type_part, $container_type_part, $allow_interface_equality)
+                && self::canBeList(
+                    $codebase,
+                    $input_type_part,
+                    $container_type_part,
+                    $allow_interface_equality,
+                    $allow_float_int_equality,
+                )
             ) {
                 $atomic_comparison_result->type_coerced = true;
             }
@@ -238,6 +247,7 @@ final class ArrayTypeComparator
                     $input_part->ignore_falsable_issues,
                     $param_comparison_result,
                     $allow_interface_equality,
+                    $allow_float_int_equality,
                 )) {
                     $atomic_comparison_result?->mergeFailedPart($param_comparison_result);
 
