@@ -2052,6 +2052,98 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'mixedIsNarrowedAfterAMatchWithAThrowingDefault' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        is_numeric($a) => 1,
+                        is_string($a) => 2,
+                        default => throw new LogicException(),
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'numeric|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedIsNarrowedAfterAMatchWithThreeArmsAndAThrowingDefault' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        is_int($a) => 1,
+                        is_string($a) => 2,
+                        is_bool($a) => 3,
+                        default => throw new LogicException(),
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'bool|int|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedIsNarrowedAfterAMatchWithoutDefault' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        is_int($a) => 1,
+                        is_string($a) => 2,
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'int|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedIsNarrowedAfterAStackedTernaryThatThrows' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    is_int($a) ? 1 : (is_string($a) ? 2 : throw new LogicException());
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'int|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedStaysMixedAfterAMatchWithAnArmThatLeavesItMixed' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        !$a => 1,
+                        is_int($a) => 2,
+                        default => throw new LogicException(),
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedStaysMixedAfterAMatchWithAThrowingArmAndADefaultThatCompletes' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        is_int($a) => 1,
+                        is_null($a) => throw new LogicException(),
+                        default => 2,
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
             'identicalKeyedArraysWithTheSameKeysInAnotherOrder' => [
                 'code' => '<?php
                     /**
@@ -7869,6 +7961,22 @@ final class ConditionalTest extends TestCase
                     $after = $u;',
                 'assertions' => [
                     '$after===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'mixedVarWrittenAtAnOffsetInEveryCompletingMatchArmIsNarrowed' => [
+                'code' => '<?php
+                    /** @var mixed $a */
+                    $a = 1;
+                    match (true) {
+                        is_array($a) => $a["k"] = 1,
+                        $a instanceof ArrayObject => $a["k"] = 2,
+                        default => throw new LogicException(),
+                    };
+                    $copy = $a;',
+                'assertions' => [
+                    '$copy===' => 'ArrayObject|array{k: 1, ...<array-key, mixed>}',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
