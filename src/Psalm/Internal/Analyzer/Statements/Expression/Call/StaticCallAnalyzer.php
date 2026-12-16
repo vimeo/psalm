@@ -419,6 +419,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $target_count);
         $targets_vars = CallTargetsVars::startCall($context, $target_count);
+        $had_returned = $context->has_returned;
+        $all_targets_exited = true;
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
@@ -449,6 +451,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
                 $found_method = $has_existing_method;
                 $has_existing_method = $had_existing_method || $found_method;
+                // An exit in a forwarded call belongs to that target until all targets have been analysed.
+                $target_exited = $context->has_returned && !$had_returned;
+                $context->has_returned = $had_returned;
+                $all_targets_exited = $all_targets_exited && $target_exited;
 
                 $fq_class_name = match (true) {
                     $lhs_type_part instanceof TNamedObject => $lhs_type_part->value,
@@ -458,13 +464,13 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 };
 
                 // a method that never returns leaves what the other classes assert
-                $never_returns = $found_method
+                $never_returns = $target_exited || ($found_method
                     && $fq_class_name !== null
                     && $method_name instanceof PhpParser\Node\Identifier
                     && UnionReceiverAssertions::neverReturn(
                         $statements_analyzer->getCodebase(),
                         [$fq_class_name . '::' . $method_name->toLowerString()],
-                    );
+                    ));
 
                 // __callStatic() asserts nothing, and null has no method to call
                 if (!$never_returns && ($found_method || !$lhs_type_part instanceof TNull)) {
@@ -491,6 +497,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
+        $context->has_returned = $had_returned || $all_targets_exited;
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 

@@ -475,6 +475,8 @@ final class AtomicStaticCallAnalyzer
             // the forwarded call is analysed in the caller's context, so that the assertions of the method and its
             // writes to by-ref arguments apply after the static call too; the receiver lives only for the call
             if ($mixin !== null && $mixin['declared'] instanceof TGenericObject) {
+                $has_existing_method = true;
+                $args_analyzed = true;
                 $context->vars_in_scope['$__tmp_mixin_var__'] = new Union([
                     $receiver instanceof TNamedObject ? $receiver : new TNamedObject($fq_class_name),
                 ]);
@@ -495,6 +497,8 @@ final class AtomicStaticCallAnalyzer
             }
 
             if ($mixin !== null) {
+                $has_existing_method = true;
+                $args_analyzed = true;
                 $context->vars_in_scope['$__tmp_mixin_var__'] = new Union([$mixin['type']]);
 
                 $forwarded = self::forwardCallToInstanceMethod(

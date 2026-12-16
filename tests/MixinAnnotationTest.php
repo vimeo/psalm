@@ -1311,6 +1311,181 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'staticCallThroughMixinKeepsAssertionsAndByRefWrites' => [
+                'code' => '<?php
+                    final class Asserter
+                    {
+                        /** @psalm-assert string $value */
+                        public function assertString(mixed $value, int $index): void
+                        {
+                        }
+
+                        /** @param-out int $out */
+                        public function fill(mixed &$out): void
+                        {
+                            $out = 1;
+                        }
+                    }
+
+                    /** @mixin Asserter */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    function getValue(): int|string
+                    {
+                        return 1;
+                    }
+
+                    $i = 0;
+                    $a = getValue();
+                    Host::assertString($a, $i++);
+                    $y = "a";
+                    Host::fill($y);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => 'string',
+                    '$y===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallThroughGenericMixinKeepsAssertionsAndByRefWrites' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Asserter
+                    {
+                        /** @psalm-assert string $value */
+                        public function assertString(mixed $value, int $index): void
+                        {
+                        }
+
+                        /** @param-out int $out */
+                        public function fill(mixed &$out): void
+                        {
+                            $out = 1;
+                        }
+                    }
+
+                    /** @mixin Asserter<static> */
+                    abstract class Model
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class Post extends Model {}
+
+                    function getValue(): int|string
+                    {
+                        return 1;
+                    }
+
+                    $i = 0;
+                    $a = getValue();
+                    Post::assertString($a, $i++);
+                    $y = "a";
+                    Post::fill($y);',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => 'string',
+                    '$y===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMixinAssertionIsLimitedToItsUnionTarget' => [
+                'code' => '<?php
+                    final class Asserter
+                    {
+                        /** @psalm-assert string $value */
+                        public function check(mixed $value): void {}
+                    }
+
+                    /** @mixin Asserter */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class Checker
+                    {
+                        public function check(mixed $value): void {}
+                    }
+
+                    /** @mixin Checker */
+                    final class HostB
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @return class-string<HostA>|class-string<HostB> */
+                    function getHost(): string
+                    {
+                        return rand(0, 1) ? HostA::class : HostB::class;
+                    }
+
+                    $class = getHost();
+                    $value = rand(0, 1) ? 1 : "a";
+                    $class::check($value);',
+                'assertions' => ['$value===' => "'a'|1"],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'neverStaticMixinLeavesReturningUnionTargetReachable' => [
+                'code' => '<?php
+                    final class Stopper
+                    {
+                        public function run(): never
+                        {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @mixin Stopper */
+                    final class HostA
+                    {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    final class HostB
+                    {
+                        public static function run(): void {}
+                    }
+
+                    /** @return class-string<HostA>|class-string<HostB> */
+                    function getHost(): string
+                    {
+                        return rand(0, 1) ? HostA::class : HostB::class;
+                    }
+
+                    $class = getHost();
+                    $class::run();
+                    $after = 1;',
+                'assertions' => ['$after===' => '1'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticCallThroughAMixinIsTheInstanceCall' => [
                 'code' => '<?php
                     /** @template TModel of Model */
@@ -4050,105 +4225,6 @@ final class MixinAnnotationTest extends TestCase
                         return $host::read();
                     }',
                 'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'staticCallThroughMixinKeepsAssertionsAndByRefWrites' => [
-                'code' => '<?php
-                    final class Asserter
-                    {
-                        /** @psalm-assert string $value */
-                        public function assertString(mixed $value): void
-                        {
-                        }
-
-                        /** @param-out int $out */
-                        public function fill(mixed &$out): void
-                        {
-                            $out = 1;
-                        }
-                    }
-
-                    /** @mixin Asserter */
-                    final class Host
-                    {
-                        /** @param list<mixed> $args */
-                        public function __call(string $name, array $args): mixed
-                        {
-                            return null;
-                        }
-
-                        /** @param list<mixed> $args */
-                        public static function __callStatic(string $name, array $args): mixed
-                        {
-                            return null;
-                        }
-                    }
-
-                    function getValue(): int|string
-                    {
-                        return 1;
-                    }
-
-                    $a = getValue();
-                    Host::assertString($a);
-                    $y = "a";
-                    Host::fill($y);',
-                'assertions' => [
-                    '$a===' => 'string',
-                    '$y===' => 'int',
-                ],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'staticCallThroughGenericMixinKeepsAssertionsAndByRefWrites' => [
-                'code' => '<?php
-                    /** @template T */
-                    final class Asserter
-                    {
-                        /** @psalm-assert string $value */
-                        public function assertString(mixed $value): void
-                        {
-                        }
-
-                        /** @param-out int $out */
-                        public function fill(mixed &$out): void
-                        {
-                            $out = 1;
-                        }
-                    }
-
-                    /** @mixin Asserter<static> */
-                    abstract class Model
-                    {
-                        /** @param list<mixed> $args */
-                        public function __call(string $name, array $args): mixed
-                        {
-                            return null;
-                        }
-
-                        /** @param list<mixed> $args */
-                        public static function __callStatic(string $name, array $args): mixed
-                        {
-                            return null;
-                        }
-                    }
-
-                    final class Post extends Model {}
-
-                    function getValue(): int|string
-                    {
-                        return 1;
-                    }
-
-                    $a = getValue();
-                    Post::assertString($a);
-                    $y = "a";
-                    Post::fill($y);',
-                'assertions' => [
-                    '$a===' => 'string',
-                    '$y===' => 'int',
-                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
