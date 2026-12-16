@@ -1909,8 +1909,8 @@ final class Populator
 
         $this->extendTemplateParams($storage, $interface_storage, false);
 
-        // the sources of the properties of the interfaces add up, whatever their order, unless the class chain or a
-        // trait declares the property with `none` (an entry of 0) or the class or a trait declares its own sources
+        // the sources of the properties of the interfaces add up, whatever their order, unless the class chain declares
+        // the property with `none` (an entry of 0), or the class or the trait declaring it declare its sources
         foreach ($interface_storage->property_taint_sources as $property_name => $taints) {
             $sources = $storage->property_taint_sources[$property_name] ?? null;
 
@@ -2704,11 +2704,14 @@ final class Populator
             $storage->inheritable_property_ids[$property_name] = $inheritable_property_id;
         }
 
-        // the class populates its traits before its parent: a source of the class wins over the one of its first trait
+        // the class populates its traits before its parent: a source of the class wins over the one of the trait
         // declaring the property, which wins over the one of the parent (see populateInterfaceData() for interfaces)
         if (!$parent_storage->is_interface) {
             foreach ($parent_storage->property_taint_sources as $property_name => $taints) {
-                if ($parent_storage->is_trait || !$this->isPrivateProperty($parent_storage, $property_name)) {
+                if ($parent_storage->is_trait
+                    ? $this->getTraitDeclaringProperty($storage, $property_name)?->name === $parent_storage->name
+                    : !$this->isPrivateProperty($parent_storage, $property_name)
+                ) {
                     $storage->property_taint_sources[$property_name] ??= $taints;
                 }
             }
@@ -2716,25 +2719,37 @@ final class Populator
     }
 
     /**
-     * Whether the class or one of its traits declares what a read of the property is a source of
+     * Whether the class or the trait declaring the property declares what a read of it is a source of
      *
      * @psalm-capabilities read-props
      */
     private function declaresTaintSource(ClassLikeStorage $storage, string $property_name): bool
     {
-        if (isset($storage->properties[$property_name])) {
-            return $storage->properties[$property_name]->taint_source_types !== null;
+        if (($storage->properties[$property_name]->taint_source_types ?? null) !== null) {
+            return true;
         }
 
-        $declaring_class = $storage->declaring_property_ids[$property_name] ?? null;
+        $trait_storage = $this->getTraitDeclaringProperty($storage, $property_name);
 
-        if ($declaring_class === null || !$this->classlike_storage_provider->has($declaring_class)) {
-            return false;
+        return isset($trait_storage->property_taint_sources[$property_name]);
+    }
+
+    /**
+     * The first of the traits of the class declaring the property, whose property PHP and Psalm take
+     *
+     * @psalm-capabilities read-props
+     */
+    private function getTraitDeclaringProperty(ClassLikeStorage $storage, string $property_name): ?ClassLikeStorage
+    {
+        foreach ($storage->used_traits as $trait_lc => $_) {
+            $trait_storage = $this->classlikes->getStorageFor($trait_lc);
+
+            if (isset($trait_storage->declaring_property_ids[$property_name])) {
+                return $trait_storage;
+            }
         }
 
-        $declaring_storage = $this->classlike_storage_provider->get($declaring_class);
-
-        return $declaring_storage->is_trait && isset($declaring_storage->property_taint_sources[$property_name]);
+        return null;
     }
 
     /**

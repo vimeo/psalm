@@ -7721,6 +7721,25 @@ final class TaintTest extends TestCase
                         echo $author->bio;
                     }',
             ],
+            'taintSourceOnAPropertyOfTheSecondOfTwoTraitsDeclaringItIsNoSource' => [
+                'code' => '<?php
+                    trait HasPlainBio {
+                        public string $bio = "";
+                    }
+
+                    trait HasBio {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    final class Author {
+                        use HasPlainBio, HasBio;
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+            ],
             'propertyWithNoTaintSourceStaysNoSourceInAChildImplementingTheInterfaceAgain' => [
                 'code' => '<?php
                     interface Person {
@@ -7772,6 +7791,32 @@ final class TaintTest extends TestCase
                     function visit(Guest $guest, Member $member): void {
                         track($guest->id);
                         track($member->id);
+                    }',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOfATraitKeptByARedeclarationReplacesTheOneOfTheInterface' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    interface Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id { get; }
+                    }
+
+                    trait HasId {
+                        /** @psalm-taint-source html */
+                        public string $id = "";
+                    }
+
+                    final class Guest implements Visitor {
+                        use HasId;
+
+                        public string $id = "";
+                    }
+
+                    function visit(Guest $guest): void {
+                        track($guest->id);
                     }',
                 'php_version' => '8.4',
             ],
@@ -35504,6 +35549,32 @@ final class TaintTest extends TestCase
                         echo $profile->bio;
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceImplementedWithTheFirstOfTwoTraitsDeclaringIt' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    trait HasPlainBio {
+                        public string $bio = "";
+                    }
+
+                    trait HasNoBio {
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    final class Author implements Person {
+                        use HasPlainBio, HasNoBio;
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
             ],
             'taintSourceOnAPropertyFollowedByAComment' => [
                 'code' => '<?php
