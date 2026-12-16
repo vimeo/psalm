@@ -7607,26 +7607,27 @@ final class TaintTest extends TestCase
                         echo $author->bio;
                     }',
             ],
-            'propertyWithNoTaintSourceStaysNoSourceInAChildImplementingTheInterfaceAgain' => [
+            'propertyWithNoTaintSourceOfTheFirstOfTwoTraitsDeclaringItIsNoSource' => [
                 'code' => '<?php
-                    interface Person {
-                        /** @psalm-taint-source html */
-                        public string $bio { get; }
-                    }
-
-                    class Author implements Person {
+                    trait HasNoBio {
                         /** @psalm-taint-source none */
                         public string $bio = "";
                     }
 
-                    final class Editor extends Author implements Person {}
+                    trait HasBio {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
 
-                    function show(Editor $editor): void {
-                        echo $editor->bio;
+                    final class Author {
+                        use HasNoBio, HasBio;
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
                     }',
-                'php_version' => '8.4',
             ],
-            'propertyWithNoTaintSourceStaysNoSourceInAChildImplementingAnInterfaceExtendingTheInterface' => [
+            'propertyWithNoTaintSourceStaysNoSourceInAChildImplementingTheInterfaceAgain' => [
                 'code' => '<?php
                     interface Person {
                         /** @psalm-taint-source html */
@@ -7640,10 +7641,43 @@ final class TaintTest extends TestCase
                         public string $bio = "";
                     }
 
-                    final class Editor extends Author implements Writer {}
+                    final class Editor extends Author implements Person {}
 
-                    function show(Editor $editor): void {
+                    final class Columnist extends Author implements Writer {}
+
+                    function show(Editor $editor, Columnist $columnist): void {
                         echo $editor->bio;
+                        echo $columnist->bio;
+                    }',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfTheClassOrATraitReplacesTheOneOfTheInterface' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    interface Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id { get; }
+                    }
+
+                    trait HasId {
+                        /** @psalm-taint-source html */
+                        public string $id = "";
+                    }
+
+                    final class Guest implements Visitor {
+                        /** @psalm-taint-source html */
+                        public string $id = "";
+                    }
+
+                    final class Member implements Visitor {
+                        use HasId;
+                    }
+
+                    function visit(Guest $guest, Member $member): void {
+                        track($guest->id);
+                        track($member->id);
                     }',
                 'php_version' => '8.4',
             ],
@@ -35308,6 +35342,45 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintSourceOnAPropertyOfAnAliasedTrait' => [
+                'code' => '<?php
+                    trait HasBio {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    class_alias(HasBio::class, "Biography");
+
+                    final class Profile {
+                        use \Biography;
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintSourceOnAPropertyOfTheFirstOfTwoTraitsDeclaringIt' => [
+                'code' => '<?php
+                    trait HasBio {
+                        /** @psalm-taint-source html */
+                        public string $bio = "";
+                    }
+
+                    trait HasNoBio {
+                        /** @psalm-taint-source none */
+                        public string $bio = "";
+                    }
+
+                    final class Profile {
+                        use HasBio, HasNoBio;
+                    }
+
+                    function show(Profile $profile): void {
+                        echo $profile->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintSourceOnAPropertyFollowedByAComment' => [
                 'code' => '<?php
                     final class Profile {
@@ -35548,6 +35621,25 @@ final class TaintTest extends TestCase
                     }
 
                     final class Author implements Person {
+                        public string $bio = "";
+                    }
+
+                    function show(Author $author): void {
+                        echo $author->bio;
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.4',
+            ],
+            'taintSourceOnAPropertyOfAnAliasedInterface' => [
+                'code' => '<?php
+                    interface Person {
+                        /** @psalm-taint-source html */
+                        public string $bio { get; }
+                    }
+
+                    class_alias(Person::class, "Writer");
+
+                    final class Author implements \Writer {
                         public string $bio = "";
                     }
 

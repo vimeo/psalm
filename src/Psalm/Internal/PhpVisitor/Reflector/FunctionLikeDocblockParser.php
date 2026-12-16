@@ -418,19 +418,6 @@ final class FunctionLikeDocblockParser
     }
 
     /**
-     * Whether the docblock of a property is `@psalm-taint-source none`: a read of it is no source of what the property
-     * it overrides or implements is a source of
-     *
-     * @psalm-capabilities read-props
-     */
-    public static function isNoTaintSource(ParsedDocblock $docblock): bool
-    {
-        $sources = $docblock->tags['psalm-taint-source'] ?? [];
-
-        return count($sources) === 1 && self::getFirstWord(implode('', $sources)) === 'none';
-    }
-
-    /**
      * The first word of the text of a tag, which the lines of the docblock after the tag may follow
      *
      * @psalm-pure
@@ -444,7 +431,8 @@ final class FunctionLikeDocblockParser
 
     /**
      * The taints of `@psalm-taint-source` in the docblock of a $declaration (a constant, a property, a parameter):
-     * what reading it is a source of
+     * what reading it is a source of. Null without the annotation, and 0 for `@psalm-taint-source none` where
+     * $allows_none (a property: none of the sources of the property it overrides or implements).
      *
      * @param list<CodeIssue> $docblock_issues
      * @param list<CodeIssue> $scan_issues
@@ -454,13 +442,24 @@ final class FunctionLikeDocblockParser
         ParsedDocblock $docblock,
         CodeLocation $location,
         string $declaration,
+        bool $allows_none,
         array &$docblock_issues,
         array &$scan_issues,
-    ): int {
+    ): ?int {
+        $sources = $docblock->tags['psalm-taint-source'] ?? [];
+
+        if ($sources === []) {
+            return null;
+        }
+
         $taints = 0;
 
-        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
+        foreach ($sources as $source) {
             $taint_type = self::getFirstWord($source);
+
+            if ($allows_none && $taint_type === 'none' && count($sources) === 1) {
+                return 0;
+            }
 
             if ($taint_type === '' || $taint_type[0] === '(') {
                 $docblock_issues[] = new InvalidDocblock(
