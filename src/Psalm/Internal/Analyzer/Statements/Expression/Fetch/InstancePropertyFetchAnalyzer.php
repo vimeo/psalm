@@ -941,13 +941,7 @@ final class InstancePropertyFetchAnalyzer
         // the type in scope keeps where the value came from, the read itself is still a source, also of what a
         // reference to the property takes
         if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
-            $stmt_type = self::addDeclaredSources(
-                $statements_analyzer,
-                $stmt,
-                $context,
-                $stmt_var_id,
-                $statements_analyzer->node_data->getType($stmt) ?? $stmt_type,
-            );
+            $stmt_type = self::addDeclaredSources($statements_analyzer, $stmt, $context, $stmt_var_id, $stmt_type);
 
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -973,51 +967,60 @@ final class InstancePropertyFetchAnalyzer
         }
 
         $codebase = $statements_analyzer->getCodebase();
+        $lhs_type_parts = [];
 
         foreach ($stmt_var_type->getAtomicTypes() as $atomic) {
-            // the object of a template type is one of its bound
-            foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $lhs_type_part) {
-                if (!$lhs_type_part instanceof TNamedObject
-                    || !($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))
-                ) {
+            // the object of a template type is one of its bound, and an object of an intersection type an instance of
+            // each type in it
+            foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $object_type) {
+                if ($object_type instanceof TNamedObject) {
+                    $lhs_type_parts = [...$lhs_type_parts, $object_type, ...$object_type->getIntersectionTypes()];
+                }
+            }
+        }
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            if (!$lhs_type_part instanceof TNamedObject
+                || !($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))
+            ) {
+                continue;
+            }
+
+            // an interface without the property has it through its mixin
+            if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
+                $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);
+                $class_storage = $mixin !== null ? $codebase->classlikes->getStorageFor($mixin->value) : null;
+
+                if ($class_storage === null) {
                     continue;
                 }
+            }
 
-                // an interface without the property has it through its mixin
-                if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
-                    $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);
-                    $class_storage = $mixin !== null ? $codebase->classlikes->getStorageFor($mixin->value) : null;
-
-                    if ($class_storage === null) {
-                        continue;
-                    }
-                }
-
-                if (isset($class_storage->declaring_method_ids['__get'])
-                    && isset($class_storage->declaring_property_ids[$prop_name])
-                    && PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                        $statements_analyzer,
-                        $stmt,
-                        $context,
-                        $class_storage->name . '::$' . $prop_name,
-                        $class_storage->name,
-                        $stmt_var_id,
-                        false,
-                    )
-                ) {
-                    continue;
-                }
-
-                $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+            if (isset($class_storage->declaring_method_ids['__get'])
+                && isset($class_storage->declaring_property_ids[$prop_name])
+                && PropertyAccessAnalyzer::isInaccessibleFromOutside(
                     $statements_analyzer,
                     $stmt,
-                    $stmt_type,
-                    $class_storage,
-                    $prop_name,
                     $context,
-                    0,
-                );
+                    $class_storage->name . '::$' . $prop_name,
+                    $class_storage->name,
+                    $stmt_var_id,
+                    false,
+                )
+            ) {
+                continue;
             }
+
+            // the plugins have yet to see the read
+            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $class_storage,
+                $prop_name,
+                $context,
+                null,
+            );
         }
 
         return $stmt_type;

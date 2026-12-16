@@ -670,7 +670,7 @@ final class AtomicPropertyFetchAnalyzer
             $unset_charged,
         );
 
-        self::processTaints(
+        $removed_taints = self::processTaints(
             $statements_analyzer,
             $stmt,
             $class_property_type,
@@ -678,9 +678,20 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage,
             $in_assignment,
             $context,
-            // PHP reads the property through __get() where it can't read it
-            $property_storage !== null && !$has_magic_getter,
         );
+
+        // PHP reads the property through __get() where it can't read it
+        if (!$in_assignment && $property_storage !== null && !$has_magic_getter) {
+            $class_property_type = self::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $class_property_type,
+                $class_storage,
+                $prop_name,
+                $context,
+                $removed_taints,
+            );
+        }
 
         // a readonly property of an object that can't be replaced keeps its value after a call
         if ($class_storage->isMutationFree()
@@ -1071,8 +1082,7 @@ final class AtomicPropertyFetchAnalyzer
     }
 
     /**
-     * @param bool $declared_read whether the fetch reads a declared property, not through __get(), which then makes the
-     *                            read a source (see addDeclaredSource())
+     * @return int the taints the plugins remove from what the read gives
      */
     public static function processTaints(
         StatementsAnalyzer $statements_analyzer,
@@ -1082,10 +1092,9 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $class_storage,
         bool $in_assignment,
         ?Context $context = null,
-        bool $declared_read = false,
-    ): void {
+    ): int {
         if (!$statements_analyzer->data_flow_graph) {
-            return;
+            return 0;
         }
 
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
@@ -1128,20 +1137,9 @@ final class AtomicPropertyFetchAnalyzer
                     $added_taints,
                     $removed_taints,
                 );
-                if ($declared_read) {
-                    $type = self::addDeclaredSource(
-                        $statements_analyzer,
-                        $stmt,
-                        $type,
-                        $class_storage,
-                        explode('::$', $property_id, 2)[1] ?? '',
-                        $context,
-                        $removed_taints,
-                    );
-                }
             }
 
-            return;
+            return $removed_taints;
         }
 
         // The assignment node is keyed by location, so a temporary receiver needs only a label.
@@ -1164,7 +1162,7 @@ final class AtomicPropertyFetchAnalyzer
             if ($var_type) {
                 $statements_analyzer->node_data->setType($stmt->var, $var_type->setParentNodes([]));
             }
-            return;
+            return $removed_taints;
         }
 
         $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
@@ -1207,46 +1205,41 @@ final class AtomicPropertyFetchAnalyzer
 
         $type = $type->setParentNodes([$property_node->id => $property_node], true);
 
-        if ($declared_read && !$in_assignment) {
-            $type = self::addDeclaredSource(
-                $statements_analyzer,
-                $stmt,
-                $type,
-                $class_storage,
-                explode('::$', $property_id, 2)[1] ?? '',
-                $context,
-                $removed_taints,
-            );
-        }
-
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
             $taint_source = $var_node->setTaints($taints);
             $graph->addSource($taint_source);
         }
+
+        return $removed_taints;
     }
 
     /**
      * Adds to what a read of the property $prop_name of an object of $class_storage gives the source of the taints the
-     * property is a source of (see ClassLikeStorage::$property_taint_sources). Like any source, it has only the taints
-     * the native type of the property can hold.
-     *
-     * @param ?Context $context the context of an instance property read: the code of a class reads its own private
-     *                          property on the objects of its children too
+     * property is a source of (see ClassLikeStorage::$property_taint_sources), in a taint analysis. Like any source,
+     * it has only the taints the native type of the property can hold, and none the plugins remove from the read:
+     * $removed_taints, or those they return for it if null.
      */
     public static function addDeclaredSource(
         StatementsAnalyzer $statements_analyzer,
-        PhpParser\Node\Expr $stmt,
+        PhpParser\Node\Expr\PropertyFetch|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Union $type,
-        ClassLikeStorage $class_storage,
+        ?ClassLikeStorage $class_storage,
         string $prop_name,
-        ?Context $context,
-        int $removed_taints,
+        Context $context,
+        ?int $removed_taints,
     ): Union {
-        $codebase = $statements_analyzer->getCodebase();
-        $self = $context?->self;
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($graph === null || $class_storage === null) {
+            return $type;
+        }
 
-        if ($self !== null
+        $codebase = $statements_analyzer->getCodebase();
+        $self = $context->self;
+
+        // the code of a class reads its own private property on the objects of its children too
+        if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
+            && $self !== null
             && $self !== $class_storage->name
             && InheritedMethodTaints::isPrivateIn($codebase, $self, $prop_name)
             && $codebase->classlikes->classExtends($class_storage->name, $self)
@@ -1259,10 +1252,9 @@ final class AtomicPropertyFetchAnalyzer
             return $type;
         }
 
-        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
-        if ($graph === null) {
-            return $type;
-        }
+        $removed_taints ??= $codebase->config->eventDispatcher->dispatchRemoveTaints(
+            new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase),
+        );
 
         $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
         $property = $declaring_class !== null

@@ -2700,9 +2700,100 @@ final class TaintTest extends TestCase
 
         // one flow, from the read in visit()
         self::assertSame(
-            ['TaintedCustom'],
+            [['TaintedCustom', 12]],
             array_map(
-                static fn(IssueData $issue): string => $issue->type,
+                static fn(IssueData $issue): array => [
+                    $issue->type,
+                    ($source = $issue->taint_trace[0] ?? null) instanceof DataFlowNodeData ? $source->line_from : null,
+                ],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
+    public function testAPrivatePropertyReadOnAChildIsThePropertyOfTheClassReadingIt(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-sink tracking_id $id */
+            function track(string $id): void {}
+
+            class Visitor {
+                /** @psalm-taint-source html */
+                private string $id = "";
+
+                public static function showOf(Guest $guest): void {
+                    track($guest->id);
+                }
+            }
+
+            final class Guest extends Visitor {
+                /** @psalm-taint-source tracking_id */
+                private string $id = "";
+            }
+
+            Visitor::showOf(new Guest());
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // PHP reads the property of Visitor, which Psalm reports as InaccessibleProperty (a known false positive)
+        self::assertSame(
+            [],
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+            )),
+        );
+    }
+
+    public function testPluginsRemoveTaintsFromEachReadOfAPropertyWithATaintSource(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Page {
+                /** @psalm-taint-source html */
+                public string $title = "";
+            }
+
+            function show(Page $safe, Page $page, string $title): void {
+                echo "Title: " . $safe->title;
+                $safe->title = $title;
+                echo "Title: " . $safe->title;
+                echo "Title: " . $page->title;
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass((new class implements RemoveTaintsInterface {
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return $expr instanceof PropertyFetch && $expr->var instanceof Variable && $expr->var->name === 'safe'
+                    ? TaintKind::ALL_INPUT
+                    : 0;
+            }
+        })::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [[11, 'TaintedHtml']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
                 array_values(array_filter(
                     IssueBuffer::getIssuesDataForFile($file_path),
                     static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
@@ -35681,6 +35772,25 @@ final class TaintTest extends TestCase
                      * @param T $visitor
                      */
                     function visit(Visitor $visitor): void {
+                        $visitor->id = "anonymous";
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyOfAnIntersectionTypeReadAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    interface Guest {}
+
+                    class Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id = "";
+                    }
+
+                    /** @param Guest&Visitor $visitor */
+                    function visit(Guest $visitor): void {
                         $visitor->id = "anonymous";
                         track($visitor->id);
                     }',
