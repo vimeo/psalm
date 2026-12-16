@@ -1570,8 +1570,8 @@ final class FormulaGenerator
     /**
      * The formula of a call with `@psalm-assert-if-false` assertions or with targets that assert different things, or
      * with $negated of its negation: the assertions of that side hold, and those of the other side don't all hold,
-     * except on the variables the first ones, or those of a target, are about (`@psalm-assert-if-true string $s` with
-     * `@psalm-assert-if-false null $s`). Null for another expression.
+     * except on the variables the first ones, or those only some targets make on that side, are about
+     * (`@psalm-assert-if-true string $s` with `@psalm-assert-if-false null $s`). Null for another expression.
      *
      * @return list<Clause>|null
      */
