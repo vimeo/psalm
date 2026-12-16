@@ -896,7 +896,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 if ($suppressed) {
                     // the suppressions of every docblock of the statement are removed after it
                     $new_issues = ($new_issues ?? [])
-                        + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed);
+                        + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed, $stmt);
                 }
             }
 

@@ -755,8 +755,9 @@ checks and caveats.
 
 ### Suppressing
 
-Taint issues are reported at the **sink**, not at the call site that passes the tainted value, so suppressing a specific
-issue name (like `TaintedHeader`) on the caller has no effect. Instead:
+Taint issues are reported at the **sink**, not at the call site that passes the tainted value. `@psalm-suppress` with a
+specific issue name (like `TaintedHeader`) suppresses the issue where it is reported: on the statement, function or
+class that contains the sink. On a caller of a function with a sink of its own it has no effect. Instead:
 
 - put `@psalm-suppress TaintedInput` on the statement or function to stop taint tracking there; or
 - suppress an issue type project-wide with `<issueHandlers>` in `psalm.xml`.
@@ -768,13 +769,23 @@ issue name (like `TaintedHeader`) on the caller has no effect. Instead:
 function sendHeader(string $value): void {} // TaintedHeader (from a() below)
 
 function a(): void {
-    /** @psalm-suppress TaintedHeader */
+    /** @psalm-suppress TaintedHeader */ // UnusedPsalmSuppress
     sendHeader($_GET['h']); // NOT suppressed — issue is reported at sendHeader()
 }
 
 function b(): void {
     /** @psalm-suppress TaintedInput */
     sendHeader($_GET['h']); // no issue
+}
+
+function c(): void {
+    /** @psalm-suppress TaintedHeader */
+    header($_GET['h']); // no issue: header() is the sink
+}
+
+function d(): void {
+    /** @psalm-suppress TaintedHeader */ // UnusedPsalmSuppress
+    echo $_GET['h']; // TaintedHtml, TaintedTextWithQuotes: only the issue it names
 }
 ```
 
