@@ -15,6 +15,7 @@ use Psalm\Internal\TypeVisitor\ClasslikeReplacer;
 use Psalm\Internal\TypeVisitor\ContainsClassLikeVisitor;
 use Psalm\Internal\TypeVisitor\ContainsFromTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\ContainsLiteralVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Internal\TypeVisitor\TemplateTypeCollector;
 use Psalm\Internal\TypeVisitor\TypeChecker;
 use Psalm\Internal\TypeVisitor\TypeScanner;
@@ -64,6 +65,7 @@ use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Atomic\TVoid;
 
+use function array_all;
 use function array_any;
 use function array_diff;
 use function array_filter;
@@ -177,6 +179,10 @@ trait UnionTrait
 
         if ($this->possibly_filled_by_include) {
             $properties['possibly_filled_by_include'] = true;
+        }
+
+        if ($this->possibly_missing_offset) {
+            $properties['possibly_missing_offset'] = true;
         }
 
         if (!$this->initialized) {
@@ -356,12 +362,20 @@ trait UnionTrait
             $id = implode('|', $types);
         }
 
+        // a type variable is printed through the bounds it has so far, and later uses add to them
         if ($exact) {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->exact_id = $id;
+            if (!str_contains($id, '`_')) {
+                /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+                $this->exact_id = $id;
+            }
         } else {
-            /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
-            $this->id = $id;
+            $type_variable_visitor = new ContainsTypeVariableVisitor();
+            $type_variable_visitor->traverseArray($this->types);
+
+            if (!$type_variable_visitor->matches()) {
+                /** @psalm-suppress ImpurePropertyAssignment, InaccessibleProperty Cache */
+                $this->id = $id;
+            }
         }
 
         return $id;
@@ -929,14 +943,13 @@ trait UnionTrait
      */
     public function hasString(): bool
     {
-        return isset($this->types['string'])
-            || isset($this->types['class-string'])
-            || isset($this->types['trait-string'])
-            || isset($this->types['numeric-string'])
-            || isset($this->types['callable-string'])
-            || isset($this->types['array-key'])
-            || $this->literal_string_types
-            || $this->typed_class_strings;
+        foreach ($this->types as $type) {
+            if ($type instanceof TString || $type instanceof TArrayKey) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -1053,6 +1066,30 @@ trait UnionTrait
                 return true;
             }
         }
+        return false;
+    }
+
+    /**
+     * Whether a template of the type is bounded by `mixed`, directly or through another template, and so takes null.
+     * isNullable() tells about a template whose bound has null.
+     *
+     * @psalm-mutation-free
+     */
+    public function hasUnconstrainedMixedTemplate(): bool
+    {
+        foreach ($this->types as $type) {
+            // a template intersected with a class is an object
+            if ($type instanceof TTemplateParam
+                && array_all(
+                    [$type, ...$type->extra_types],
+                    static fn(Atomic $part): bool => $part instanceof TTemplateParam
+                        && ($part->as->hasUnconstrainedMixed() || $part->as->hasUnconstrainedMixedTemplate()),
+                )
+            ) {
+                return true;
+            }
+        }
+
         return false;
     }
 

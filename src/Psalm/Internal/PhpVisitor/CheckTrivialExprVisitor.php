@@ -7,6 +7,7 @@ namespace Psalm\Internal\PhpVisitor;
 use Closure;
 use Override;
 use PhpParser;
+use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 
 use function is_string;
 
@@ -28,14 +29,7 @@ final class CheckTrivialExprVisitor extends PhpParser\NodeVisitorAbstract
 
     private function checkNonTrivialExpr(PhpParser\Node\Expr $node): bool
     {
-        if ($node instanceof PhpParser\Node\Expr\Assign
-            || $node instanceof PhpParser\Node\Expr\AssignOp
-            || $node instanceof PhpParser\Node\Expr\AssignRef
-            || $node instanceof PhpParser\Node\Expr\PreInc
-            || $node instanceof PhpParser\Node\Expr\PreDec
-            || $node instanceof PhpParser\Node\Expr\PostInc
-            || $node instanceof PhpParser\Node\Expr\PostDec
-        ) {
+        if (ExpressionIdentifier::isVarWrite($node)) {
             // a write to a local variable matters only if what it writes is read later
             return $node instanceof PhpParser\Node\Expr\AssignRef
                 || !$node->var instanceof PhpParser\Node\Expr\Variable

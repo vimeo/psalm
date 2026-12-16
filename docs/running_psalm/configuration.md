@@ -407,8 +407,6 @@ When `false`, Psalm will disable usage of the array cache.
 
 The array cache is used together with the file cache to avoid re-loading cache entries when re-scanning the same file, which offers a nice performance improvement.
 
-A cache created by [`--consolidate-cache`](./command_line_usage.md#consolidating-the-cache) is only read when the array cache is enabled.
-
 Defaults to `true`.
 
 #### disallowLiteralKeysOnUnshapedArrays
@@ -673,7 +671,9 @@ Whether or not to report issues only for files that were passed explicitly as ar
   cacheDirectory="[string]"
 >
 ```
-The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache.
+The directory used to store Psalm's cache data. Psalm creates it recursively when initializing the cache. When it is inside the `<projectFiles>` or `<extraFiles>` directories, Psalm doesn't look for files in it.
+
+Except on Windows, the PHP process Psalm restarts in keeps the compiled code of Psalm in its `opcache` subdirectory (`opcache.file_cache`), unless the cache is off (`--no-cache`, `noCache`).
 
 Defaults to `$XDG_CACHE_HOME/psalm`. If `$XDG_CACHE_HOME` is either not set or empty, `$HOME/.cache/psalm` is used (on Windows, `%HOMEDRIVE%%HOMEPATH%` is used when `$HOME` is not set). If no home directory is set, or it is not writable (for example `$HOME` is `/` or does not exist), `sys_get_temp_dir() . '/psalm'` is used.
 
@@ -751,6 +751,7 @@ Allows you to hard-code the number of threads Psalm will use during the scan pha
 ```
 This setting controls the maximum length of literal strings that will be transformed into a literal string type during Psalm analysis.
 Strings longer than this value (by default 1000 bytes) will be transformed in a generic `non-empty-string` type, instead.
+The type of `Foo::class` keeps the name of the class, whatever its length.
 
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
 
@@ -762,6 +763,15 @@ Please note that changing this setting might introduce unwanted side effects and
 ```
 This setting controls the maximum size of shaped arrays that will be transformed into a shaped `array{key1: "value", key2: T}` type during Psalm analysis.
 Arrays bigger than this value (100 by default) will be transformed in a generic `non-empty-array` type, instead.
+
+`cases()` of an enum with more cases than this is a `non-empty-list` of the enum, not a shape of its cases:
+```php
+enum Small { case A; case B; }
+enum Big { /* 101 cases */ }
+
+$small = Small::cases(); // list{enum(Small::A), enum(Small::B)}
+$big = Big::cases(); // non-empty-list<Big>
+```
 
 A `count()` check on a list adds at most this many keys to its shape:
 ```php
@@ -775,7 +785,26 @@ $d = getList();
 assert(count($d) < 500); // $d: list<int>
 ```
 
+`array_merge()` and `array_replace()` also return a shape of up to this many keys when they add no item under a new int key.
+
 Please note that changing this setting might introduce unwanted side effects and those side effects won't be considered as bugs.
+
+#### maxDisjointShapes
+```xml
+<psalm
+  maxDisjointShapes="8"
+>
+```
+This setting controls how many array shapes a union keeps apart, so that a check of one of their keys narrows it to the shapes it holds for:
+```php
+/** @param array{type: 'a', a: int}|array{type: 'b', b: string} $item */
+function f(array $item): void {
+    if ($item['type'] === 'a') {
+        echo $item['a']; // $item: array{type: 'a', a: int}
+    }
+}
+```
+A union with more shapes than this (8 by default) combines them into one shape, whose keys hold the types of all of them. A higher value lets bigger tagged unions narrow, at the cost of analysis time.
 
 #### longScanWarning
 ```xml
@@ -858,6 +887,18 @@ class PremiumCar extends StandardCar {
 Emits [UnusedBaselineEntry](issues/UnusedBaselineEntry.md) when a baseline entry
 is not being used to suppress an issue. Defaults to `true`.
 
+#### allowAddBaselineEntries
+```xml
+<psalm
+  allowAddBaselineEntries="false"
+>
+```
+With `false`, the baseline can only shrink, so new issues have to be fixed. Defaults to `true`.
+```
+vendor/bin/psalm --set-baseline     # error, the baseline stays as it is
+vendor/bin/psalm --update-baseline  # removes the fixed issues from the baseline
+```
+
 #### findUnusedIssueHandlerSuppression
 
 Emits [UnusedIssueHandlerSuppression](issues/UnusedIssueHandlerSuppression.md) when a suppressed issue handler
@@ -926,6 +967,8 @@ Optional. A list of issues that can't be suppressed: Psalm reports them as error
   <issue name="PossiblyNullReference" />
   <!-- an issue of a plugin -->
   <issue name="Vendor\Plugin\Issue\SomeIssue" />
+  <!-- no security issue can be suppressed, but the baseline can still hold them -->
+  <issue name="SecurityIssue" allowBaseline="true" />
 </unsuppressibleIssues>
 ```
 
@@ -934,6 +977,13 @@ An entry names an issue, or a class or interface several issues extend, which ma
 Taint issues can only be suppressed in docblocks all at once, with `@psalm-suppress TaintedInput`, which stops tracking taints in the function or the statement it annotates: if any taint issue is unsuppressible, it doesn't, and every taint issue found there is reported.
 
 The issues are still only reported in the files of `<projectFiles>` that aren't ignored. A `@psalm-suppress` of an unsuppressible issue is never used, so [findUnusedPsalmSuppress](#findunusedpsalmsuppress) reports it, and a baseline entry for one is never used either: `--set-baseline` and `--update-baseline` leave them out, and [findUnusedBaselineEntry](#findunusedbaselineentry) reports those of an existing baseline.
+
+An entry can keep one of the two ways open:
+
+- `allowBaseline="true"`: `@psalm-suppress`, `<issueHandlers>`, the error level and `reportMixedIssues` don't hide the issues, but the baseline still holds them. Together with [`allowAddBaselineEntries="false"`](#allowaddbaselineentries), the issues already in the baseline stay there until they are fixed, and new ones are reported.
+- `allowSuppressions="true"`: the baseline doesn't hold the issues, but `@psalm-suppress`, `<issueHandlers>`, the error level and `reportMixedIssues` still hide them.
+
+An entry can't allow both.
 
 #### &lt;mockClasses&gt;
 Optional. Do you use mock classes in your tests? If you want Psalm to ignore them when checking files, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`
@@ -966,6 +1016,19 @@ the same `preloadClasses` attribute:
   <directory name="path/to/stubs" />
   <directory name="path/to/base-classes" preloadClasses="true" />
 </stubs>
+```
+
+In a stub, a `@var` on a class constant is the type of the constant, as for a global constant, because the value in a stub is the one of the build it was written for:
+
+```php
+class Names {
+    /** @var list<string> */
+    const NAMES = ['a', 'b'];   // list<string>
+    const FIXED = ['a', 'b'];   // list{'a', 'b'}
+    /** @var int */
+    const LIMIT = 10;           // int
+    const OTHER = 10;           // 10
+}
 ```
 
 Stubs aren't analyzed, but the issues of their docblocks (e.g. `InvalidDocblock`) are reported, also for the stubs

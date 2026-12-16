@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ReturnTypeProvider;
 
 use Override;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\Base64Characters;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
@@ -48,7 +49,6 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
             $code_location = $event->getCodeLocation();
 
             $function_return_sink = DataFlowNode::getForCallableReturn(
-                'builtin',
                 $function_id,
                 $code_location,
             );
@@ -66,6 +66,12 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
 
             $path_type = DecodingCalls::getTranslationPathType($types['from'] ?? null, $types['to'] ?? null) ?? 'arg';
 
+            [$removed_taints, $added_taints] = Base64Characters::getRemovedAndAddedTaints(
+                $statements_source,
+                $function_id,
+                $call_args,
+            );
+
             foreach ($call_args as $i => $_) {
                 $function_param_sink = DataFlowNode::getForCallableArg(
                     'builtin',
@@ -81,9 +87,9 @@ final class StrTrReturnTypeProvider implements FunctionReturnTypeProviderInterfa
                     $function_param_sink,
                     $function_return_sink,
                     $path_type,
+                    $added_taints,
                     0,
-                    0,
-                    0,
+                    $removed_taints,
                     TaintShadows::ALL,
                 );
             }

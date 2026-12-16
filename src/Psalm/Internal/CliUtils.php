@@ -34,8 +34,11 @@ use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
 use function array_slice;
 use function assert;
+use function basename;
+use function class_exists;
 use function count;
 use function ctype_digit;
 use function define;
@@ -46,10 +49,12 @@ use function file_exists;
 use function file_get_contents;
 use function file_put_contents;
 use function fwrite;
+use function get_include_path;
 use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
+use function ini_get_all;
 use function ini_set;
 use function is_array;
 use function is_dir;
@@ -61,6 +66,9 @@ use function preg_match;
 use function preg_replace;
 use function preg_split;
 use function realpath;
+use function restore_error_handler;
+use function set_error_handler;
+use function set_include_path;
 use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
@@ -77,6 +85,7 @@ use function trim;
 
 use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
+use const PATH_SEPARATOR;
 use const PHP_EOL;
 use const PHP_VERSION;
 use const PHP_VERSION_ID;
@@ -90,6 +99,13 @@ use const STDOUT;
 final class CliUtils
 {
     private static ?string $stdin_contents = null;
+
+    /**
+     * The values of the ini settings the autoloaders changed, from before they ran
+     *
+     * @var array<string, ?string>
+     */
+    private static array $ini_settings_before_autoloaders = [];
 
     /** @return list<ClassLoader> */
     public static function requireAutoloaders(
@@ -164,14 +180,9 @@ final class CliUtils
 
         $autoloaders = [];
         foreach ($autoload_files as $file) {
-            /**
-             * @psalm-suppress UnresolvableInclude
-             * @var mixed
-             */
-            $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
+            $autoloader = self::requireComposerAutoloader($file);
 
-            if ($autoloader instanceof ClassLoader
-            ) {
+            if ($autoloader !== null) {
                 $autoloaders []= $autoloader;
             }
         }
@@ -197,6 +208,100 @@ final class CliUtils
         define('PHP_PARSER_VERSION', VersionUtils::getPhpParserVersion());
 
         return $autoloaders;
+    }
+
+    /**
+     * Requires an autoloader without the platform check of Composer: Psalm analyses the project, it doesn't run it,
+     * so the PHP it runs on doesn't have to satisfy the requirements of the project
+     *
+     * @psalm-suppress UnresolvableInclude
+     */
+    private static function requireComposerAutoloader(string $file): ?ClassLoader
+    {
+        $is_platform_check = static fn(string $path): bool => basename($path) === 'platform_check.php'
+            && basename(dirname($path)) === 'composer';
+
+        // before Composer 2.8, the check triggers an error, and the autoloader is set up once it's handled; PHP
+        // handles other errors, as it does while exceptions are suppressed
+        set_error_handler(static fn(int $code, string $message, string $path = ''): bool => $is_platform_check($path));
+
+        try {
+            /** @var mixed */
+            $autoloader = ErrorHandler::runWithExceptionsSuppressed(static fn(): mixed => require_once $file);
+
+            return $autoloader instanceof ClassLoader ? $autoloader : null;
+        } catch (RuntimeException $e) {
+            if (!$is_platform_check($e->getFile())) {
+                throw $e;
+            }
+
+            // since Composer 2.8, the check throws before the autoloader is set up
+            return ErrorHandler::runWithExceptionsSuppressed(
+                static fn(): ClassLoader => self::loadComposerAutoloaderMaps(dirname($file)),
+            );
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Sets up the autoloader of a vendor directory from the maps Composer generated, as Composer does
+     *
+     * @psalm-suppress UnresolvableInclude
+     */
+    private static function loadComposerAutoloaderMaps(string $vendor_dir): ClassLoader
+    {
+        $composer_dir = $vendor_dir . DIRECTORY_SEPARATOR . 'composer' . DIRECTORY_SEPARATOR;
+
+        if (!class_exists(ClassLoader::class, false)) {
+            require_once $composer_dir . 'ClassLoader.php';
+        }
+
+        $loader = new ClassLoader($vendor_dir);
+
+        // the paths of the `include-path` config, which Composer puts before the current include path
+        if (file_exists($composer_dir . 'include_paths.php')) {
+            /** @var list<string> */
+            $include_paths = require $composer_dir . 'include_paths.php';
+            $include_paths[] = get_include_path();
+            set_include_path(implode(PATH_SEPARATOR, $include_paths));
+        }
+
+        /** @var array<string, list<string>|string> */
+        $namespaces = require $composer_dir . 'autoload_namespaces.php';
+        foreach ($namespaces as $prefix => $paths) {
+            $loader->set($prefix, $paths);
+        }
+
+        /** @var array<string, list<string>|string> */
+        $psr4 = require $composer_dir . 'autoload_psr4.php';
+        foreach ($psr4 as $prefix => $paths) {
+            $loader->setPsr4($prefix, $paths);
+        }
+
+        /** @var array<string, string> */
+        $class_map = require $composer_dir . 'autoload_classmap.php';
+        $loader->addClassMap($class_map);
+
+        $loader->register(true);
+
+        if (file_exists($composer_dir . 'autoload_files.php')) {
+            /** @var array<string, string> */
+            $files = require $composer_dir . 'autoload_files.php';
+            foreach ($files as $file_identifier => $file) {
+                // the identifier is the same in every vendor directory, so a file another autoloader required is
+                // not required again
+                /** @var array<string, bool> */
+                $required_files = $GLOBALS['__composer_autoload_files'] ?? [];
+                if (empty($required_files[$file_identifier])) {
+                    $required_files[$file_identifier] = true;
+                    $GLOBALS['__composer_autoload_files'] = $required_files;
+                    require $file;
+                }
+            }
+        }
+
+        return $loader;
     }
 
     /**
@@ -272,7 +377,9 @@ final class CliUtils
         string $vendor_dir,
         bool $project_autoloader_required = true,
     ): array {
-        return $include_collector->runAndCollect(
+        $ini_settings_before = ini_get_all(null, false);
+
+        $autoloaders = $include_collector->runAndCollect(
             /** @return list<ClassLoader> */
             static fn(): array => self::requireAutoloaders(
                 $current_dir,
@@ -281,6 +388,24 @@ final class CliUtils
                 $project_autoloader_required,
             ),
         );
+
+        $ini_settings_after = ini_get_all(null, false);
+
+        if ($ini_settings_before !== false && $ini_settings_after !== false) {
+            // swoole/library, for example, enables the library of ext-swoole, which then declares its functions too
+            foreach (array_keys($ini_settings_after) as $name) {
+                if (array_key_exists($name, $ini_settings_before)
+                    && $ini_settings_after[$name] !== $ini_settings_before[$name]
+                    && !array_key_exists($name, self::$ini_settings_before_autoloaders)
+                ) {
+                    self::$ini_settings_before_autoloaders[(string) $name] = is_string($ini_settings_before[$name])
+                        ? $ini_settings_before[$name]
+                        : null;
+                }
+            }
+        }
+
+        return $autoloaders;
     }
 
     /**
@@ -289,6 +414,7 @@ final class CliUtils
     public static function createRestarter(string $prefix, bool $disable_grpc = true): PsalmRestarter
     {
         $ini_handler = new PsalmRestarter($prefix);
+        $ini_handler->restoreIniSettings(self::$ini_settings_before_autoloaders);
         if ($disable_grpc) {
             $ini_handler->disableExtension('grpc');
         }
@@ -890,6 +1016,14 @@ final class CliUtils
         file_put_contents($config_file, $amended_config_file_contents);
     }
 
+    public static function rejectSeveralConfigs(array $options): void
+    {
+        if (isset($options['c']) && is_array($options['c'])) {
+            fwrite(STDERR, 'Too many config files provided' . PHP_EOL);
+            exit(1);
+        }
+    }
+
     public static function getPathToConfig(array $options): ?string
     {
         $path_to_config = isset($options['c']) && is_string($options['c']) ? realpath($options['c']) : null;
@@ -1018,8 +1152,6 @@ final class CliUtils
 
         $threads = Psalm::getThreads($options, $config, false);
         $scan_threads = Psalm::getThreads($options, $config, true);
-
-        Preloader::preload($threads, $scan_threads);
 
         $project_analyzer = new ProjectAnalyzer(
             $config,
