@@ -2079,7 +2079,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($existing_var_type->hasMixed() || $existing_var_type->hasTemplate()) {
             return new Union([
                 Type::getArrayAtomic(),
-                new TNamedObject('Countable'),
+                (new TNamedObject('Countable'))->setFromMixed(true),
             ]);
         }
 
@@ -2090,7 +2090,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if ($type->isCountable($codebase)) {
                 $iterable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $iterable_types[] = new TNamedObject('Countable');
+                $iterable_types[] = (new TNamedObject('Countable'))->setFromMixed(true);
                 $redundant = false;
             } elseif ($type instanceof TNamedObject) {
                 $countable = new TNamedObject('Countable');
@@ -2171,7 +2171,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if ($type->isIterable($codebase)) {
                 $iterable_types[] = $type;
             } elseif ($type instanceof TObject) {
-                $iterable_types[] = new TNamedObject('Traversable');
+                $iterable_types[] = (new TNamedObject('Traversable'))->setFromMixed(true);
                 $redundant = false;
             } elseif ($type instanceof TNamedObject
                 && $codebase->classlike_storage_provider->has($type->value)
@@ -2417,7 +2417,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 $traversable_types[] = AtomicParts::getTraversable($type, $type->type_params);
                 $redundant = false;
             } elseif ($type instanceof TObject) {
-                $traversable_types[] = new TNamedObject('Traversable');
+                $traversable_types[] = (new TNamedObject('Traversable'))->setFromMixed(true);
                 $redundant = false;
             } elseif ($type instanceof TNamedObject) {
                 $traversable = new TNamedObject('Traversable');
