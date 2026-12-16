@@ -5,7 +5,7 @@ You can define your own taint sources with an annotation or a plugin.
 ## Taint source annotation
 
 You can use the annotation `@psalm-taint-source <taint-type>` to indicate a function or method that provides user input.
-It also works on [properties](#properties) and [parameters](#parameters).
+It also works on [properties](#properties), [magic properties](#magic-properties) and [parameters](#parameters).
 
 In the below example the `input` taint type is specified as a standin for input taints as defined in [Psalm\Type\TaintKind](https://github.com/vimeo/psalm/blob/master/src/Psalm/Type/TaintKind.php).
 
@@ -164,6 +164,56 @@ function show(Reply $reply, Note $note, Draft $draft): void {
     echo $reply->body; // TaintedHtml
     echo $note->body;  // no issue
     echo $draft->body; // no issue: __get() returns 'draft'
+}
+```
+
+### Magic properties
+
+In the docblock of a class, `@psalm-taint-source <taint-type> $<property-name>` makes each read of the
+`@property`, `@property-read`, `@psalm-property` or `@psalm-property-read` `$<property-name>` a source. The `@property`
+can be the class's own or one it inherits. A child class gets the sources of its parent like it gets its `@property`
+tags, a class gets those of its traits, and `@psalm-taint-source none $<property-name>` opts out. Psalm reports an
+`InvalidDocblock` if no `@property` of that name can be read, or if a public property of that name hides it. Psalm
+doesn't give the `@property` tags of an interface to the classes implementing it, so the tag of an interface applies to
+the reads through the interface type, and to the classes that declare that `@property` too.
+
+A common use is a private or protected property that `__get()` exposes: the reads from outside the class, which PHP
+sends to `__get()`, are sources, and the reads of the property inside the class aren't. Such a read also gives what
+`__get()` returns, as it does for a property without a `@property` tag:
+
+```php
+<?php // --taint-analysis
+
+/**
+ * @property-read string $email
+ * @property-read string $name
+ * @psalm-taint-source input $email
+ */
+class Signup {
+    private string $email = '';
+    private string $name = '';
+
+    public function __get(string $name): string { return $name === 'email' ? $this->email : $this->name; }
+
+    public function confirm(): void {
+        echo $this->email; // no issue
+    }
+}
+
+/** @psalm-taint-source none $email */
+final class Invitation extends Signup {}
+
+/** @property string $query */
+final class Request {
+    /** @psalm-taint-source input */
+    public function __get(string $name): string { return ''; }
+}
+
+function show(Signup $signup, Invitation $invitation, Request $request): void {
+    echo $signup->email;     // TaintedHtml
+    echo $signup->name;      // no issue
+    echo $invitation->email; // no issue
+    echo $request->query;    // TaintedHtml: __get() is a source
 }
 ```
 

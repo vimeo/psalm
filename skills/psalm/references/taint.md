@@ -105,6 +105,12 @@ function email(): string {}
 
 /** @psalm-taint-sink log $message */
 function audit(string $message): void {}
+
+/**
+ * @property string $token
+ * @psalm-taint-source input $token
+ */
+final class Session { public function __get(string $name): string {} } // each read of $token is a source
 ```
 
 No built-in source gives personal data (`pii`), and a complement like `~header` leaves it out: mark its

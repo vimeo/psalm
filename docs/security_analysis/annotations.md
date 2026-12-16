@@ -26,12 +26,36 @@ function search(string $query): void {
 }
 ```
 
+## `@psalm-taint-source <taint-type> $<property-name>`
+
+In the docblock of a class, interface or trait: each read of its `@property` `$<property-name>` is a source, not the
+reads of a private or protected property of that name. See [Magic properties](custom_taint_sources.md#magic-properties).
+
+```php
+<?php // --taint-analysis
+
+/**
+ * @property-read string $email
+ * @psalm-taint-source input $email
+ */
+final class Signup {
+    private string $email = '';
+
+    public function __get(string $name): string { return $this->email; }
+}
+
+function show(Signup $signup): void {
+    echo $signup->email; // TaintedHtml
+}
+```
+
 ## `@psalm-taint-source none`
 
 An override that isn't a source of what the method it overrides is a source of. See
 [Custom taint sources](custom_taint_sources.md#taint-source-annotation). On a property, a redeclaration that isn't a
 source of what the property it redeclares or implements is a source of. See
-[Properties](custom_taint_sources.md#properties).
+[Properties](custom_taint_sources.md#properties). In the docblock of a class, `@psalm-taint-source none $<property-name>`
+makes the reads of a `@property` it inherits no source. See [Magic properties](custom_taint_sources.md#magic-properties).
 
 ## `@psalm-taint-sink <taint-type #conditional> <param-name>`
 
