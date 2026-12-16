@@ -16,6 +16,7 @@ use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\ImpureByReferenceAssignment;
 use Psalm\Issue\PossiblyUndefinedVariable;
@@ -753,6 +754,27 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
         $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_self);
 
+        // Apart from what it captures, a closure sees the properties as they are declared, not as the constructor
+        // leaves them: the pass that collects initialisations would analyse it as the regular analysis of the method
+        // did. The type of an argument depends on the call, which gives its parameters their types.
+        $analysed_closures = $stmt instanceof PhpParser\Node\Expr\Closure
+            && $stmt->uses === []
+            && $bound_atomic === null
+            && !$context->inside_call
+                ? $context->analysed_closures
+                : null;
+
+        if ($context->collect_initializations
+            && isset($analysed_closures->types[$closure_analyzer->getClosureId()])
+        ) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $analysed_closures->types[$closure_analyzer->getClosureId()],
+            );
+
+            return true;
+        }
+
         $use_context = new Context($bound_self ?? $context->self);
 
         if ($bound_atomic !== null) {
@@ -1015,6 +1037,17 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         );
 
         $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
+
+        if ($analysed_closures !== null && !$context->collect_initializations) {
+            $type_variable_visitor = new ContainsTypeVariableVisitor();
+            $type_variable_visitor->traverse($closure_type);
+
+            // the names of type variables only mean something in the analysis that made them
+            if (!$type_variable_visitor->matches()) {
+                $analysed_closures->types[$closure_analyzer->getClosureId()] = $closure_type;
+            }
+        }
+
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
         if ($graph !== null) {

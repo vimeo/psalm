@@ -634,6 +634,7 @@ final class PreloaderList {
         \Psalm\Internal\Algebra::class,
         \Psalm\Internal\Algebra\FormulaGenerator::class,
         \Psalm\Internal\Analyzer\AlgebraAnalyzer::class,
+        \Psalm\Internal\Analyzer\AnalysedClosures::class,
         \Psalm\Internal\Analyzer\AttributesAnalyzer::class,
         \Psalm\Internal\Analyzer\CanAlias::class,
         \Psalm\Internal\Analyzer\ClassAnalyzer::class,

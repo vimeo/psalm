@@ -620,6 +620,43 @@ final class ErrorFixTest extends TestCase
                 ],
                 'error_counts' => [2, 2],
             ],
+            'errorInAClosureThatAnUnchangedMethodTheConstructorCallsStores' => [
+                'files' => [
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private Closure $callback;
+
+                                public function __construct() {
+                                    $this->init();
+                                }
+
+                                private function init(): void {
+                                    $this->callback = function (): int { return strlen(5); };
+                                }
+                            }',
+                    ],
+                    [
+                        (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php' => '<?php
+                            final class A {
+                                private Closure $callback;
+
+                                public function __construct() {
+                                    $this->init();
+                                }
+
+                                private function init(): void {
+                                    $this->callback = function (): int { return strlen(5); };
+                                }
+
+                                public function getCallback(): Closure {
+                                    return $this->callback;
+                                }
+                            }',
+                    ],
+                ],
+                'error_counts' => [1, 1],
+            ],
             'missingConstructorForInheritedProperties' => [
                 'files' => [
                     [
