@@ -970,19 +970,36 @@ final class InstancePropertyFetchAnalyzer
         $lhs_type_parts = [];
 
         foreach ($stmt_var_type->getAtomicTypes() as $atomic) {
-            // the object of a template type is one of its bound, and an object of an intersection type an instance of
-            // each type in it
+            // the object of a template type is one of its bound
             foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $object_type) {
-                if ($object_type instanceof TNamedObject) {
-                    $lhs_type_parts = [...$lhs_type_parts, $object_type, ...$object_type->getIntersectionTypes()];
+                if (!$object_type instanceof TNamedObject) {
+                    continue;
                 }
+
+                // of an intersection, the read is of the class declaring the property, as in
+                // AtomicPropertyFetchAnalyzer::analyze(), or else of the first type declaring it
+                $members = [$object_type, ...$object_type->getIntersectionTypes()];
+                $lhs_type_part = AtomicPropertyFetchAnalyzer::findClassWithProperty($codebase, $members, $prop_name);
+
+                foreach ($lhs_type_part === null ? $members : [] as $member) {
+                    if (!$member instanceof TNamedObject) {
+                        continue;
+                    }
+
+                    $member_storage = $codebase->classlikes->getStorageFor($member->value);
+
+                    if (isset($member_storage->declaring_property_ids[$prop_name])) {
+                        $lhs_type_part = $member;
+                        break;
+                    }
+                }
+
+                $lhs_type_parts[] = $lhs_type_part ?? $object_type;
             }
         }
 
         foreach ($lhs_type_parts as $lhs_type_part) {
-            if (!$lhs_type_part instanceof TNamedObject
-                || !($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))
-            ) {
+            if (!($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))) {
                 continue;
             }
 

@@ -1641,19 +1641,15 @@ final class AtomicPropertyFetchAnalyzer
             // then an interface with a matching hook, then any other class
             $property_name = $stmt->name instanceof PhpParser\Node\Identifier ? $stmt->name->name : null;
 
-            if ($property_name !== null) {
-                foreach ($intersection_types as $intersection_type) {
-                    if ($intersection_type instanceof TNamedObject
-                        && $codebase->classExists($intersection_type->value)
-                        && isset($codebase->classlike_storage_provider->get($intersection_type->value)
-                            ->declaring_property_ids[$property_name])
-                    ) {
-                        $lhs_type_part = $intersection_type;
-                        $fq_class_name = $intersection_type->value;
-                        $class_exists = true;
-                        return;
-                    }
-                }
+            $class_type = $property_name !== null
+                ? self::findClassWithProperty($codebase, $intersection_types, $property_name)
+                : null;
+
+            if ($class_type !== null) {
+                $lhs_type_part = $class_type;
+                $fq_class_name = $class_type->value;
+                $class_exists = true;
+                return;
             }
 
             $first_class_type = null;
@@ -1735,6 +1731,26 @@ final class AtomicPropertyFetchAnalyzer
         if (!$class_exists && !$interface_exists) {
             PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
         }
+    }
+
+    /**
+     * The first of the types that is a class declaring the property: of an interface intersected with classes, the
+     * property read is the one of the class
+     *
+     * @param array<Atomic> $types
+     */
+    public static function findClassWithProperty(Codebase $codebase, array $types, string $prop_name): ?TNamedObject
+    {
+        foreach ($types as $type) {
+            if ($type instanceof TNamedObject
+                && $codebase->classExists($type->value)
+                && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            ) {
+                return $type;
+            }
+        }
+
+        return null;
     }
 
     /**

@@ -7775,6 +7775,36 @@ final class TaintTest extends TestCase
                     }',
                 'php_version' => '8.4',
             ],
+            'propertyWithNoTaintSourceOfTheClassOfAnIntersectionReadAfterAWriteIsNoSource' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    interface Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id { get; set; }
+                    }
+
+                    final class Guest implements Visitor {
+                        /** @psalm-taint-source none */
+                        public string $id = "";
+                    }
+
+                    /** @param Guest&Visitor $guest */
+                    function visit(Guest $guest, string $id): void {
+                        track($guest->id);
+                        $guest->id = $id;
+                        track($guest->id);
+                    }
+
+                    /** @param Visitor&Guest $guest */
+                    function visitAsVisitor(Visitor $guest, string $id): void {
+                        track($guest->id);
+                        $guest->id = $id;
+                        track($guest->id);
+                    }',
+                'php_version' => '8.4',
+            ],
             'propertyOfATraitIsNoSourceOutsideOfTheImplementationOfAnInterface' => [
                 'code' => '<?php
                     interface Person {
@@ -35798,6 +35828,26 @@ final class TaintTest extends TestCase
                         track($visitor->id);
                     }',
                 'error_message' => 'TaintedCustom',
+            ],
+            'taintSourceOnAPropertyOfAnInterfaceOfAnIntersectionReadAfterAWrite' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    interface Guest {}
+
+                    interface Visitor {
+                        /** @psalm-taint-source tracking_id */
+                        public string $id { get; set; }
+                    }
+
+                    /** @param Guest&Visitor $visitor */
+                    function visit(Guest $visitor, string $id): void {
+                        $visitor->id = $id;
+                        track($visitor->id);
+                    }',
+                'error_message' => 'TaintedCustom',
+                'php_version' => '8.4',
             ],
             'taintSourceOnAPropertyReadThroughAReferenceAfterAWrite' => [
                 'code' => '<?php
