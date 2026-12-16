@@ -156,8 +156,8 @@ final class FileStorage
     public array $possible_class_aliases = [];
 
     /**
-     * Whether the file may call class_alias() with a name psalm doesn't know: an alias that isn't a literal, an
-     * unpacked argument, or class_alias as a callable
+     * Whether the file may call class_alias() with a name Psalm cannot resolve during scanning, including through
+     * an unpacked argument or class_alias as a callable
      */
     public bool $has_dynamic_class_alias = false;
 

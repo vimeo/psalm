@@ -246,24 +246,40 @@ class FileScanner implements FileSource
                 continue;
             }
 
-            if ($alias instanceof PhpParser\Node\Scalar\String_) {
-                $alias_name = $alias->value;
-            } elseif ($alias instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $alias->class instanceof PhpParser\Node\Name
-                && $alias->name instanceof PhpParser\Node\Identifier
-                && strtolower($alias->name->name) === 'class'
-            ) {
-                $alias_name = (string) $alias->class->getAttribute('resolvedName');
-            } else {
-                $alias_name = '';
-            }
-
-            if ($alias_name !== '') {
+            $alias_name = self::getStaticAliasName($alias);
+            if ($alias_name !== null && $alias_name !== '') {
                 $file_storage->possible_class_aliases[strtolower(ltrim($alias_name, '\\'))] = true;
             } else {
                 $file_storage->has_dynamic_class_alias = true;
             }
         }
+    }
+
+    private static function getStaticAliasName(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && !$expr->class->isSpecialClassName()
+            && $expr->name instanceof PhpParser\Node\Identifier
+            && strtolower($expr->name->name) === 'class'
+        ) {
+            $resolved_name = (string) $expr->class->getAttribute('resolvedName');
+
+            return $resolved_name === '' ? null : $resolved_name;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $left = self::getStaticAliasName($expr->left);
+            $right = self::getStaticAliasName($expr->right);
+
+            return $left !== null && $right !== null ? $left . $right : null;
+        }
+
+        return null;
     }
 
     /**
