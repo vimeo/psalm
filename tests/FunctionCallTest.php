@@ -1565,6 +1565,8 @@ final class FunctionCallTest extends TestCase
                         $literal = filter_var(1.5, FILTER_SANITIZE_SPECIAL_CHARS);
                         $literal_email = filter_var(1.5, FILTER_SANITIZE_EMAIL);
                         $infinite = filter_var(1e400, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number = filter_var(NAN, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number_email = filter_var(NAN, FILTER_SANITIZE_EMAIL);
                         $exponent = filter_var(1e25, FILTER_SANITIZE_ENCODED);
                         $exponent_special = filter_var(1e25, FILTER_SANITIZE_SPECIAL_CHARS);
 
@@ -1578,6 +1580,8 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $literal = numeric-string */
                         /** @psalm-check-type-exact $literal_email = numeric-string */
                         /** @psalm-check-type-exact $infinite = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number_email = non-empty-string */
                         /** @psalm-check-type-exact $exponent = non-empty-string */
                         /** @psalm-check-type-exact $exponent_special = numeric-string */
                     }
