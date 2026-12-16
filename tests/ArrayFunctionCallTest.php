@@ -2472,6 +2472,54 @@ final class ArrayFunctionCallTest extends TestCase
                     '$mixed===' => 'non-empty-array<\'a\'|\'b\'|\'c\'|\'d\'|\'e\'|\'f\'|\'g\'|\'h\'|\'i\'|\'j\'|\'k\'|\'l\'|\'m\'|\'n\'|\'o\'|\'p\'|0|1, int|string>',
                 ],
             ],
+            'arrayIntersectOfAVariableNullOnTheFirstIterationHasAStringReturnType' => [
+                'code' => '<?php
+                    /** @return list<string> */
+                    function ext(string $s): array {
+                        return [$s];
+                    }
+
+                    /**
+                     * @param array<string> $xs
+                     * @return array<string>
+                     */
+                    function intersection(array $xs): array {
+                        $r = null;
+                        foreach ($xs as $x) {
+                            $r = $r === null ? ext($x) : array_intersect($r, ext($x));
+                        }
+                        return $r ?? [];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'templateOfAnArrayParamGivenALoopVariableNullOnTheFirstIterationIsBoundByTheOtherArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param array<T> $a
+                     * @param array<T> $b
+                     * @return array<T>
+                     */
+                    function both(array $a, array $b): array {
+                        return $a + $b;
+                    }
+
+                    /** @param list<string> $xs */
+                    function run(array $xs): void {
+                        $r = null;
+                        foreach ($xs as $x) {
+                            $r = $r === null ? [$x] : both($r, [$x]);
+                        }
+                        if ($r !== null) {
+                            /** @psalm-check-type-exact $r = array<array-key, string> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arrayMergeAppendingItemsToAShapeInALoopDoesNotBoundItsSize' => [
                 'code' => '<?php
                     /** @var list<int> */
