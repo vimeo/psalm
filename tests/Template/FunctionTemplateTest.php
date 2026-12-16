@@ -197,6 +197,54 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureGivenToAConstructorAfterTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Events {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $listener
+                         */
+                        public function __construct(public mixed $value, Closure $listener) {
+                            $listener($value);
+                        }
+                    }
+
+                    new Events("a", function ($value): void {
+                        echo strlen($value);
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUnusedProperty'],
+                'php_version' => '8.1',
+            ],
+            'closureGivenToAConstructorAfterTwoArgumentsBindingTheirClassTemplates' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    final class Pair {
+                        /**
+                         * @param TKey $key
+                         * @param TValue $value
+                         * @param Closure(TKey, TValue): void $listener
+                         */
+                        public function __construct(
+                            public mixed $key,
+                            public mixed $value,
+                            Closure $listener,
+                        ) {
+                            $listener($key, $value);
+                        }
+                    }
+
+                    new Pair("a", 1, function ($key, $value): void {
+                        echo strlen($key) + $value;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyUnusedProperty'],
+                'php_version' => '8.1',
+            ],
             'closureBeforeTheArgumentBindingItsParamTemplate' => [
                 'code' => '<?php
                     /**
@@ -7905,6 +7953,26 @@ final class FunctionTemplateTest extends TestCase
                         echo $s[2];
                     }',
                 'error_message' => 'InvalidArrayOffset',
+            ],
+            'closureWithAnotherParamTypeGivenToAConstructorAfterTheArgumentBindingItsClassTemplate' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Events {
+                        /**
+                         * @param T $value
+                         * @param Closure(T): void $listener
+                         */
+                        public function __construct(public mixed $value, Closure $listener) {
+                            $listener($value);
+                        }
+                    }
+
+                    new Events("a", function (int $value): void {
+                        echo $value;
+                    });',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => ['PossiblyUnusedProperty'],
+                'php_version' => '8.1',
             ],
             'typeCheckOfATemplateBoundedByAUnionWithAnotherTemplateThatCannotHold' => [
                 'code' => '<?php

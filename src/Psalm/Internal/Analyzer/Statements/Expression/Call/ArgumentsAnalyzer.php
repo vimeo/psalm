@@ -1421,6 +1421,63 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * A closure given to a constructor takes its params from the class templates the arguments before it bound, as
+     * from the templates of a function: they are bound from the arguments only once the whole call is checked
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @param array<int, FunctionLikeParameter> $function_params
+     */
+    private static function withClassTemplatesOfAConstructor(
+        StatementsAnalyzer $statements_analyzer,
+        array $args,
+        array $function_params,
+        ?FunctionLikeParameter $last_param,
+        int $argument_offset,
+        Context $context,
+        TemplateResult $template_result,
+    ): TemplateResult {
+        if ($template_result->constructed_class === null || $template_result->template_types !== []) {
+            return $template_result;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $storage = $codebase->classlike_storage_provider->get($template_result->constructed_class);
+
+        if ($storage->template_types === null || $storage->template_types === []) {
+            return $template_result;
+        }
+
+        $result = clone $template_result;
+        $result->template_types = $storage->template_types;
+
+        foreach ($args as $offset => $arg) {
+            if ($offset >= $argument_offset) {
+                break;
+            }
+
+            $param = self::getParamOfArg($function_params, $last_param, $arg, $offset);
+            $input_type = $statements_analyzer->node_data->getType($arg->value);
+
+            if (!$param || !$param->type || !$input_type || $arg->unpack || !$param->type->hasTemplate()) {
+                continue;
+            }
+
+            TemplateStandinTypeReplacer::fillTemplateResult(
+                $param->type,
+                $result,
+                $codebase,
+                $statements_analyzer,
+                $input_type,
+                $offset,
+                $context->self,
+                $context->calling_method_id ?? $context->calling_function_id,
+            );
+        }
+
+        return $result;
+    }
+
+    /**
      * The templates of the arguments passed by reference get their bounds only once the call is checked, but a
      * closure given after them takes its parameter types from those templates (usort($array, fn($a, $b) => ...)).
      *
@@ -1436,6 +1493,15 @@ final class ArgumentsAnalyzer
         Context $context,
         TemplateResult $template_result,
     ): TemplateResult {
+        $template_result = self::withClassTemplatesOfAConstructor(
+            $statements_analyzer,
+            $args,
+            $function_params,
+            $last_param,
+            $argument_offset,
+            $context,
+            $template_result,
+        );
         $result = null;
 
         foreach ($args as $offset => $arg) {
