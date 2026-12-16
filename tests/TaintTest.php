@@ -6681,30 +6681,6 @@ final class TaintTest extends TestCase
                     $buffer["a"] = "safe";
                     echo $buffer["a"];',
             ],
-            'valueWrittenIntoADeclaredArrayAccessGoesIntoNoImplementation' => [
-                'code' => '<?php
-                    /** @implements ArrayAccess<string, string> */
-                    final class EchoStore implements ArrayAccess {
-                        public function offsetExists(mixed $offset): bool {
-                            return false;
-                        }
-
-                        public function offsetGet(mixed $offset): string {
-                            return "";
-                        }
-
-                        public function offsetSet(mixed $offset, mixed $value): void {
-                            echo (string) $value;
-                        }
-
-                        public function offsetUnset(mixed $offset): void {}
-                    }
-
-                    /** @param ArrayAccess<string, string> $a */
-                    function writeSugar(ArrayAccess $a): void {
-                        $a["k"] = $_GET["w1"];
-                    }',
-            ],
             'offsetOfAnObjectOnlyKnownToBeArrayAccessDoesNotGoIntoAnArrayAccessClass' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -6740,6 +6716,31 @@ final class TaintTest extends TestCase
                     $buffer = new Buffer();
                     $buffer["a"] = "safe";
                     echo $buffer["a"];',
+            ],
+            'valueWrittenIntoAnObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if ($o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
             ],
             'itemOfAnArrayAccessObjectIsNotTaintedWhenOffsetGetReturnsAConstant' => [
                 'code' => '<?php
@@ -20112,6 +20113,104 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'itemOfAMixedValueNarrowedToAnArrayAccessClassIsWhatItsOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function read(mixed $m): void {
+                        if ($m instanceof RequestStore) {
+                            echo $m["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnObjectNarrowedToAnArrayAccessClassIsWhatItsOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function read(object $o): void {
+                        if ($o instanceof RequestStore) {
+                            echo $o["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAMixedValueNarrowedToAnInterfaceExtendingArrayAccessIsWhatItsImplementationsReturn' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class RequestStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function read(mixed $m): void {
+                        if ($m instanceof Store) {
+                            echo $m["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoAMixedValueNarrowedToAnInterfaceExtendingArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class EchoStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function write(mixed $m): void {
+                        if ($m instanceof Store) {
+                            $m["k"] = $_GET["w1"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'itemReadFromAnArrayAccessObjectIsWhatOffsetGetReturns' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
@@ -20155,6 +20254,80 @@ final class TaintTest extends TestCase
                     /** @param ArrayAccess<string, string> $a */
                     function writeCall(ArrayAccess $a): void {
                         $a->offsetSet("k", $_GET["w1"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoADeclaredArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function writeSugar(ArrayAccess $a): void {
+                        $a["k"] = $_GET["w1"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoADeclaredObjectNarrowedToArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(Countable $c): void {
+                        if ($c instanceof ArrayAccess) {
+                            $c["k"] = $_GET["w1"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfADeclaredArrayAccessIsWhatItsImplementationsReturn' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function readSugar(ArrayAccess $a): void {
+                        echo $a["k"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
