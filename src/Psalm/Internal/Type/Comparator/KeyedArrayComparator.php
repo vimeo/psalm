@@ -251,6 +251,7 @@ final class KeyedArrayComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $fallback_comparison,
+                $allow_float_int_equality,
             )) {
                 $all_types_contain = false;
                 $atomic_comparison_result?->mergeFailedPart($fallback_comparison);
