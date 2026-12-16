@@ -5420,6 +5420,19 @@ final class ArrayAssignmentTest extends TestCase
                         return $rows;
                     }',
             ],
+            'writeUnderAVariableKeyAfterIssetOnAMixedItemKeepsTheItemsMixed' => [
+                'code' => '<?php
+                    /** @param array<string, mixed> $t */
+                    function write(array $t, string $n, string $other): int {
+                        if (isset($t[$n]["start"])) {
+                            $t[$n]["stop"] = 1;
+                        }
+                        /** @psalm-check-type-exact $t = array<string, mixed> */;
+
+                        return count($t[$other]);
+                    }',
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'writeUnderTheForeachKeysOfANestedListShapeKeepsIt' => [
                 'code' => '<?php
                     /**

@@ -2459,6 +2459,16 @@ final class ArrayAssignmentAnalyzer
             $array_atomic_type_list = $value_type;
         }
 
+        // a nested write into an array whose items are mixed leaves them mixed: the item it writes was narrowed from
+        // an item the array holds, and the mixed items cover it
+        if ($array_atomic_type_array !== null
+            && $is_nested_write
+            && ($root_array_type = $root_type->getAtomicTypes()['array'] ?? null) instanceof TArray
+            && $root_array_type->type_params[1]->isMixed()
+        ) {
+            $array_atomic_type_array[1] = Type::getMixed();
+        }
+
         $from_countable_object_like = false;
 
         $array_atomic_type = self::writeUnknownKeyOfTheRootShape(
