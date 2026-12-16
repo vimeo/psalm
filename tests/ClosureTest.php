@@ -951,12 +951,18 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureGivenToAUnionOfCallableObjectsIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param (callable-object(callable(?int): int): int)|(callable-object(callable(int): int): int) $f */
+                    function f(object $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAClosureOrAnInvokableObjectIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
-                    final class A {
-                        /** @param callable(int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(1); }
-                    }
                     final class B {
                         /** @param callable(?int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(null); }
@@ -972,10 +978,6 @@ final class ClosureTest extends TestCase
             ],
             'closureGivenToAFunctionOrAnInvokableObjectIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
-                    final class A {
-                        /** @param callable(int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(1); }
-                    }
                     final class B {
                         /** @param callable(?int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(null); }
@@ -986,6 +988,36 @@ final class ClosureTest extends TestCase
 
                     /** @param "g"|B $f */
                     function f(string|B $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAFunctionOrAClosureIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|(Closure(callable(?int): int): int) $f */
+                    function f(string|Closure $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToOneOfThreeFunctionsIsRedundantOnlyIfItIsForEachOfThemWhenTheFirstReturnsMixed' => [
+                'code' => '<?php
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): mixed { return $cb(1); }
+                    /** @param callable(?int): int $cb */
+                    function h(callable $cb): int { return $cb(null); }
+                    /** @param callable(int): int $cb */
+                    function i(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h"|"i" $f */
+                    function f(string $f): mixed {
                         return $f(fn(?int $i): int => $i ?? 0);
                     }',
                 'assertions' => [],
@@ -1013,6 +1045,7 @@ final class ClosureTest extends TestCase
                         /** @param callable(int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(1); }
                     }
+
                     /** @param callable(?int): int $cb */
                     function g(callable $cb): int { return $cb(null); }
                     /** @param callable(int): int $cb */
@@ -1026,21 +1059,68 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'closureGivenToOneOfThreeFunctionsIsNotRedundantWhenTheFirstReturnsMixed' => [
+            'closureGivenToAnInvokableObjectOrACallableArrayIsRedundantOnlyIfItIsForEachOfThem' => [
                 'code' => '<?php
-                    /**
-                     * @param callable(int): int $_cb
-                     * @psalm-suppress MissingReturnType
-                     */
-                    function g(callable $_cb) { return $GLOBALS["x"]; }
-                    /** @param callable(int): int $cb */
-                    function h(callable $cb): int { return $cb(1); }
-                    /** @param callable(int): int $cb */
-                    function i(callable $cb): int { return $cb(1); }
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(null); }
+                    }
 
-                    /** @param "g"|"h"|"i" $f */
-                    function f(string $f): mixed {
+                    /** @param A|array{B, "__invoke"} $f */
+                    function f(A|array $f): int {
                         return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrAStaticMethodNameIsRedundantOnlyIfItIsForEachOfThem' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    final class C {
+                        /** @param callable(?int): int $cb */
+                        public static function run(callable $cb): int { return $cb(null); }
+                    }
+
+                    /** @param A|"C::run" $f */
+                    function f(A|string $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    function f(A|callable $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrAClosureOfUnknownParamsIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    function f(A|Closure $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1051,10 +1131,6 @@ final class ClosureTest extends TestCase
                     final class A {
                         /** @param callable(int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(1); }
-                    }
-                    final class B {
-                        /** @param callable(?int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(null); }
                     }
 
                     /** @param A|callable-string $f */
@@ -1071,13 +1147,24 @@ final class ClosureTest extends TestCase
                         /** @param callable(int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(1); }
                     }
-                    final class B {
-                        /** @param callable(?int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(null); }
-                    }
 
                     /** @param A|callable-object $f */
                     function f(object $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAnInvokableObjectOrACallableArrayOfUnknownMethodIsNotRedundant' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param A|array{object, string} $f */
+                    function f(A|array $f): void {
                         $f(fn(?int $i): int => $i ?? 0);
                     }',
                 'assertions' => [],
@@ -1102,34 +1189,11 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
-            'closureGivenToAnInvokableObjectOrACallableArrayIsNotRedundant' => [
-                'code' => '<?php
-                    final class A {
-                        /** @param callable(int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(1); }
-                    }
-                    final class B {
-                        /** @param callable(?int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(null); }
-                    }
-
-                    /** @param A|array{B, "__invoke"} $f */
-                    function f(A|array $f): void {
-                        $f(fn(?int $i): int => $i ?? 0);
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
             'closureGivenToAnInvokableObjectOrAnUnboundedTemplateIsNotRedundant' => [
                 'code' => '<?php
                     final class A {
                         /** @param callable(int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(1); }
-                    }
-                    final class B {
-                        /** @param callable(?int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(null); }
                     }
 
                     /**
@@ -1161,6 +1225,72 @@ final class ClosureTest extends TestCase
                     $i = 1;
                     $f(fn(?int $j): int => $j ?? 0, $i++);',
                 'assertions' => ['$i===' => '2'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentNextToAClosureGivenToAUnionOfInvokableObjectsIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb, int $_i): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb, int $_i): int { return $cb(null); }
+                    }
+
+                    $f = rand(0, 1) ? new A() : new B();
+                    $i = 1;
+                    $f(fn(?int $j): int => $j ?? 0, $i++);',
+                'assertions' => ['$i===' => '2'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentNextToAClosureGivenToAClosureOrAnInvokableObjectIsEvaluatedOnce' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(?int): int $cb */
+                        public function __invoke(callable $cb, int $_i): int { return $cb(null); }
+                    }
+
+                    /** @var (Closure(callable(int): int, int): int)|B $f */
+                    $f = new B();
+                    $i = 1;
+                    $f(fn(?int $j): int => $j ?? 0, $i++);',
+                'assertions' => ['$i===' => '2'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variablePassedByReferenceToAUnionOfInvokableObjectsHoldsWhatAnyOfThemLeaves' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param-out int $x */
+                        public function __invoke(mixed &$x): void { $x = 1; }
+                    }
+                    final class B {
+                        /** @param-out string $x */
+                        public function __invoke(mixed &$x): void { $x = "a"; }
+                    }
+
+                    $f = rand(0, 1) ? new A() : new B();
+                    $x = null;
+                    $f($x);',
+                'assertions' => ['$x===' => 'int|string'],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'variableGivenToAClosureOrPassedByReferenceToAnInvokableObjectHoldsWhatAnyOfThemLeaves' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param-out string $x */
+                        public function __invoke(mixed &$x): void { $x = "a"; }
+                    }
+
+                    /** @var (Closure(int): void)|B $f */
+                    $f = new B();
+                    $x = 2;
+                    $f($x);',
+                'assertions' => ['$x===' => '2|string'],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -5557,7 +5687,7 @@ final class ClosureTest extends TestCase
                     }
                     final class B {
                         /** @param callable(int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(null); }
+                        public function __invoke(callable $cb): int { return $cb(1); }
                     }
 
                     function f(A|B $f): int {
@@ -5567,22 +5697,28 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'conditionInAClosureRedundantForEachOfAUnionOfCallableObjects' => [
+                'code' => '<?php
+                    /** @param (callable-object(callable(int): int): int)|(callable-object(callable(int): int): string) $f */
+                    function f(object $f): int|string {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'conditionInAClosureRedundantForAClosureAndAnInvokableObject' => [
                 'code' => '<?php
-                    final class A {
-                        /** @param callable(int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(1); }
-                    }
                     final class B {
                         /** @param callable(int): int $cb */
-                        public function __invoke(callable $cb): int { return $cb(null); }
+                        public function __invoke(callable $cb): int { return $cb(1); }
                     }
 
                     /** @param (Closure(callable(int): int): int)|B $f */
                     function f(Closure|B $f): int {
                         return $f(fn(?int $i): int => $i ?? 0);
                     }',
-                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:55',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:55',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -5592,6 +5728,7 @@ final class ClosureTest extends TestCase
                         /** @param callable(int): int $cb */
                         public function __invoke(callable $cb): int { return $cb(1); }
                     }
+
                     /** @param callable(int): int $cb */
                     function g(callable $cb): int { return $cb(1); }
 
@@ -5599,7 +5736,91 @@ final class ClosureTest extends TestCase
                     function f(string|A $f): int {
                         return $f(fn(?int $i): int => $i ?? 0);
                     }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForEachOfThreeFunctionsWhenTheFirstReturnsMixed' => [
+                'code' => '<?php
+                    /** @param callable(int): int $cb */
+                    function g(callable $cb): mixed { return $cb(1); }
+                    /** @param callable(int): int $cb */
+                    function h(callable $cb): int { return $cb(1); }
+                    /** @param callable(int): int $cb */
+                    function i(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h"|"i" $f */
+                    function f(string $f): mixed {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
                 'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionInAClosureRedundantForAnInvokableObjectAndACallableArray' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+                    final class B {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param A|array{B, "__invoke"} $f */
+                    function f(A|array $f): int {
+                        return $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:55',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castOfALiteralInAClosureGivenToAnInvokableObjectOrACallableString' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(); }
+                    }
+
+                    /** @param A|callable-string $f */
+                    function f(A|string $f): void {
+                        $f(fn(): int => (int) 1);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castOfALiteralInAClosureGivenToAnInvokableObjectOrACallable' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(); }
+                    }
+
+                    function f(A|callable $f): void {
+                        $f(fn(): int => (int) 1);
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:41',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'castInAClosureOfAVariableAssignedByTheNextArgumentOfAUnionOfInvokableObjects' => [
+                'code' => '<?php
+                    final class A {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb, string $_s): int { return $cb(); }
+                    }
+                    final class B {
+                        /** @param callable(): int $cb */
+                        public function __invoke(callable $cb, string $_s): int { return $cb(); }
+                    }
+
+                    function f(A|B $f): void {
+                        $i = 1;
+                        $f(fn(): int => (int) $i, $i = "2");
+                    }',
+                'error_message' => 'RedundantCast - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:41',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -5628,6 +5849,21 @@ final class ClosureTest extends TestCase
                         return $f(fn(?int $i): int => abs($i));
                     }',
                 'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:59',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'argumentErrorInAClosureForOneOfTwoFunctions' => [
+                'code' => '<?php
+                    /** @param callable(?int): int $cb */
+                    function g(callable $cb): int { return $cb(null); }
+                    /** @param callable(int): int $cb */
+                    function h(callable $cb): int { return $cb(1); }
+
+                    /** @param "g"|"h" $f */
+                    function f(string $f): int {
+                        return $f(fn(?int $i): int => abs($i));
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:59',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
