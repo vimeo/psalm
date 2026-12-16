@@ -359,6 +359,10 @@ final class SwitchAnalyzer
         Union $case_type,
         Union $type,
     ): Union {
+        if ($case_type === $type) {
+            return $type;
+        }
+
         // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
         // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`
         if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)

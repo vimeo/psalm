@@ -967,6 +967,8 @@ Optional. A list of issues that can't be suppressed: Psalm reports them as error
   <issue name="PossiblyNullReference" />
   <!-- an issue of a plugin -->
   <issue name="Vendor\Plugin\Issue\SomeIssue" />
+  <!-- no security issue can be suppressed, but the baseline can still hold them -->
+  <issue name="SecurityIssue" allowBaseline="true" />
 </unsuppressibleIssues>
 ```
 
@@ -975,6 +977,13 @@ An entry names an issue, or a class or interface several issues extend, which ma
 Taint issues can only be suppressed in docblocks all at once, with `@psalm-suppress TaintedInput`, which stops tracking taints in the function or the statement it annotates: if any taint issue is unsuppressible, it doesn't, and every taint issue found there is reported.
 
 The issues are still only reported in the files of `<projectFiles>` that aren't ignored. A `@psalm-suppress` of an unsuppressible issue is never used, so [findUnusedPsalmSuppress](#findunusedpsalmsuppress) reports it, and a baseline entry for one is never used either: `--set-baseline` and `--update-baseline` leave them out, and [findUnusedBaselineEntry](#findunusedbaselineentry) reports those of an existing baseline.
+
+An entry can keep one of the two ways open:
+
+- `allowBaseline="true"`: `@psalm-suppress`, `<issueHandlers>`, the error level and `reportMixedIssues` don't hide the issues, but the baseline still holds them. Together with [`allowAddBaselineEntries="false"`](#allowaddbaselineentries), the issues already in the baseline stay there until they are fixed, and new ones are reported.
+- `allowSuppressions="true"`: the baseline doesn't hold the issues, but `@psalm-suppress`, `<issueHandlers>`, the error level and `reportMixedIssues` still hide them.
+
+An entry can't allow both.
 
 #### &lt;mockClasses&gt;
 Optional. Do you use mock classes in your tests? If you want Psalm to ignore them when checking files, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`
@@ -1007,6 +1016,19 @@ the same `preloadClasses` attribute:
   <directory name="path/to/stubs" />
   <directory name="path/to/base-classes" preloadClasses="true" />
 </stubs>
+```
+
+In a stub, a `@var` on a class constant is the type of the constant, as for a global constant, because the value in a stub is the one of the build it was written for:
+
+```php
+class Names {
+    /** @var list<string> */
+    const NAMES = ['a', 'b'];   // list<string>
+    const FIXED = ['a', 'b'];   // list{'a', 'b'}
+    /** @var int */
+    const LIMIT = 10;           // int
+    const OTHER = 10;           // 10
+}
 ```
 
 Stubs aren't analyzed, but the issues of their docblocks (e.g. `InvalidDocblock`) are reported, also for the stubs

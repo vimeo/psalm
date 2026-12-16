@@ -34861,7 +34861,7 @@ return array (
         '&w state' => 'string',
         'string' => 'string',
         'string_3=' => 'string',
-        'long=' => 'string',
+        'long=' => 'int',
       ),
       'new' => 
       array (
