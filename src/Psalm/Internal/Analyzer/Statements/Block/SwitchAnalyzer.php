@@ -358,6 +358,10 @@ final class SwitchAnalyzer
         Union $case_type,
         Union $type,
     ): Union {
+        if ($case_type === $type) {
+            return $type;
+        }
+
         if (IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
             && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer)
         ) {
