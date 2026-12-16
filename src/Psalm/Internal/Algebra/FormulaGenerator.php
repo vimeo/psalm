@@ -318,6 +318,43 @@ final class FormulaGenerator
                 }
             }
 
+            // `($a?->p !== null) === true`, and the `true === ($a?->p !== null)` of an arm of `match (true)`, assert
+            // what `$a?->p !== null` does
+            if ($compared_bool !== null
+                && ($compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\Instanceof_
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\Empty_
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\Cast\Bool_
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\FuncCall)
+            ) {
+                // reports a comparison with the bool that is redundant or never holds
+                AssertionFinder::scrapeAssertions(
+                    $conditional,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                );
+
+                return self::getFormula(
+                    $conditional_object_id,
+                    spl_object_id($compared_bool[0]),
+                    $compared_bool[1]
+                        ? new VirtualBooleanNot($compared_bool[0], $conditional->getAttributes())
+                        : $compared_bool[0],
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                );
+            }
+
             $bool_comparison_clauses = self::getNullsafeMethodCallBoolComparisonClauses(
                 $conditional,
                 $conditional_object_id,
