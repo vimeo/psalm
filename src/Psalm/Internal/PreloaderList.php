@@ -1578,6 +1578,7 @@ final class PreloaderList {
         \Psalm\Issue\TaintedLdap::class,
         \Psalm\Issue\TaintedLlmPrompt::class,
         \Psalm\Issue\TaintedNosql::class,
+        \Psalm\Issue\TaintedPii::class,
         \Psalm\Issue\TaintedRedirect::class,
         \Psalm\Issue\TaintedSSRF::class,
         \Psalm\Issue\TaintedShell::class,

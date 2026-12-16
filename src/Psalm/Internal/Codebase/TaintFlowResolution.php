@@ -5252,9 +5252,11 @@ final class TaintFlowResolution
         }
 
         // a flow into a parameter stack traces print is reported once whatever secrets it carries, as the first of
-        // user secret, system secret and secret key (see TaintFlowGraph::reportTaintedFlow())
+        // user secret, system secret and secret key, and once more if it carries personal data (see
+        // TaintFlowGraph::reportTaintedFlow())
         if (DataFlowNode::isStackTrace($sink_id)) {
-            $taints &= -$taints;
+            $secrets = $taints & TaintFlowGraph::STACK_TRACE_SECRETS;
+            $taints = ($secrets & -$secrets) | ($taints & ~TaintFlowGraph::STACK_TRACE_SECRETS);
         }
 
         $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);

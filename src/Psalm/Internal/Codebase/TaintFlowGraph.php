@@ -28,6 +28,7 @@ use Psalm\Issue\TaintedInclude;
 use Psalm\Issue\TaintedLdap;
 use Psalm\Issue\TaintedLlmPrompt;
 use Psalm\Issue\TaintedNosql;
+use Psalm\Issue\TaintedPii;
 use Psalm\Issue\TaintedRedirect;
 use Psalm\Issue\TaintedSSRF;
 use Psalm\Issue\TaintedShell;
@@ -138,8 +139,11 @@ final class TaintFlowGraph extends DataFlowGraph
     /** The secrets that must not be compared in a time that depends on them */
     public const COMPARED_SECRETS = TaintKind::SECRET_KEY | TaintKind::SYSTEM_SECRET;
 
-    /** The secrets that must not reach a parameter stack traces print (see DataFlowNode::getForStackTrace()) */
+    /** The secrets that must not reach a parameter stack traces print, reported as TaintedStackTrace */
     public const STACK_TRACE_SECRETS = TaintKind::USER_SECRET | TaintKind::SYSTEM_SECRET | TaintKind::SECRET_KEY;
+
+    /** What must not reach a parameter stack traces print (see DataFlowNode::getForStackTrace()) */
+    public const STACK_TRACE_TAINTS = self::STACK_TRACE_SECRETS | TaintKind::PII;
 
     /**
      * The separator DataFlowNode uses to build a specialized node id from its
@@ -180,7 +184,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The sinks of the parameters stack traces print (see addStackTraceSink()), kept out of the graph until there is
-     * a source of the secrets they take
+     * a source of the secrets or the personal data they take
      *
      * @var array<string, string|DataFlowNode>
      */
@@ -1017,8 +1021,9 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Adds the sink of a parameter stack traces print, which takes only secrets, from the nodes of its arguments. It
-     * goes in the graph only if a secret has a source (see addStackTraceSinks()): there is one on every parameter.
+     * Adds the sink of a parameter stack traces print, which takes only secrets and personal data, from the nodes of
+     * its arguments. It goes in the graph only if one of those has a source (see addStackTraceSinks()): there is one
+     * on every parameter.
      *
      * @param list<DataFlowNode> $arguments
      * @psalm-capabilities read-props|write-this-props|write-props
@@ -1337,7 +1342,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * Puts the sinks of the parameters stack traces print in the graph, with the paths from their arguments that only
-     * secrets take
+     * secrets and personal data take
      *
      * @psalm-capabilities read-props|write-this-props
      */
@@ -1348,7 +1353,7 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->nodes[$id] = $row;
         }
 
-        $removed_taints = ~self::STACK_TRACE_SECRETS | TaintShadows::of(~self::STACK_TRACE_SECRETS);
+        $removed_taints = ~self::STACK_TRACE_TAINTS | TaintShadows::of(~self::STACK_TRACE_TAINTS);
 
         foreach ($this->stack_trace_arguments as $from_id => $sink_ids) {
             foreach ($sink_ids as $sink_id => $length) {
@@ -2458,13 +2463,13 @@ final class TaintFlowGraph extends DataFlowGraph
         $progress->startPhase(Phase::TAINT_GRAPH_RESOLUTION);
 
         // The sinks of the parameters stack traces print (see addStackTraceSink()) are on every parameter and take only
-        // secrets: resolved with the others, the walk would record them in every function-like any flow enters, and
-        // replay them through each of its calls. They go in the graph only if a secret has a source, before the graph
-        // is prepared, and are resolved first, by themselves, from the sources of secrets: only what a secret enters
-        // is walked. The edges adding taints are all there already: the preparation adds none adding a secret.
-        $secret_sources = $this->stack_trace_sinks === [] ? [] : $this->getSourcesOf(self::STACK_TRACE_SECRETS);
+        // secrets and personal data: resolved with the others, the walk would record them in every function-like any
+        // flow enters, and replay them through each of its calls. They go in the graph only if one of those has a
+        // source, before the graph is prepared, and are resolved first, by themselves, from those sources: only what
+        // they enter is walked. The edges adding taints are all there already: the preparation adds none adding them.
+        $stack_trace_sources = $this->stack_trace_sinks === [] ? [] : $this->getSourcesOf(self::STACK_TRACE_TAINTS);
 
-        if ($secret_sources !== []) {
+        if ($stack_trace_sources !== []) {
             $this->addStackTraceSinks();
         }
 
@@ -2529,12 +2534,12 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
-        if ($secret_sources !== []) {
+        if ($stack_trace_sources !== []) {
             (new TaintFlowResolution(
                 $this,
                 $this->forward_edges,
                 $this->nodes,
-                $secret_sources,
+                $stack_trace_sources,
                 array_intersect_key($this->sinks, $this->stack_trace_sinks),
                 $this->specializations,
                 $this->specialized_calls,
@@ -2552,7 +2557,7 @@ final class TaintFlowGraph extends DataFlowGraph
             gc_mem_caches();
         }
 
-        unset($secret_sources);
+        unset($stack_trace_sources);
         $this->stack_trace_sinks = [];
 
         $resolution = new TaintFlowResolution(
@@ -3911,7 +3916,19 @@ final class TaintFlowGraph extends DataFlowGraph
             . ' -> ' . $this->getSuccessorPath($sink);
 
         if (DataFlowNode::isStackTrace($sink->id)) {
-            self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
+            if (($taints & TaintKind::PII) !== 0) {
+                IssueBuffer::maybeAdd(new TaintedPii(
+                    'Detected personal data passed to a parameter that stack traces print: mark it'
+                        . ' #[\\SensitiveParameter]',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ));
+            }
+
+            if (($taints & self::STACK_TRACE_SECRETS) !== 0) {
+                self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
+            }
 
             return;
         }
@@ -4011,6 +4028,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
                     'Detected a secret compared in a time that depends on how much of it the other value matches:'
                         . ' use hash_equals()',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::PII => new TaintedPii(
+                    'Detected personal data written to a log, a debug output or another sink of personal data',
                     $issue_location,
                     $issue_trace,
                     $path,
