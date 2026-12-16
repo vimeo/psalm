@@ -6767,6 +6767,106 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'valueWrittenIntoACountableMixedValueNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(mixed $m): void {
+                        if (is_countable($m) && $m instanceof ArrayAccess) {
+                            $m["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoACountableObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if (is_countable($o) && $o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoATraversableObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if ($o instanceof Traversable && $o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoAnIterableObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if (is_iterable($o) && $o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
             'itemOfAnArrayAccessObjectIsNotTaintedWhenOffsetGetReturnsAConstant' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */
