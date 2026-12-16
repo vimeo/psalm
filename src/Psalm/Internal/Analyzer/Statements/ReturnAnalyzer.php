@@ -1078,6 +1078,22 @@ final class ReturnAnalyzer
         );
     }
 
+    /** @psalm-pure */
+    public static function hasThisBranch(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                ? self::hasThisBranch($atomic->if_type) || self::hasThisBranch($atomic->else_type)
+                : $atomic instanceof TTemplateParam
+                    && $atomic->param_name === MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * @return list<Atomic>
      * @psalm-pure

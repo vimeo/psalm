@@ -4294,6 +4294,72 @@ final class CapabilitiesTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodWithAConditionalReturnUsingThisOnlyAsATypeArgumentNeedNotReturnThis' => [
+                'code' => '<?php
+                    /** @template TParent */
+                    class Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ArrayDef extends Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ScalarDef extends Def {}
+
+                    class Builder {
+                        /**
+                         * @template T of \'array\'|\'scalar\'
+                         * @param T $type
+                         * @return (T is \'array\' ? ArrayDef<$this> : ScalarDef<$this>)
+                         */
+                        public function exact(string $type): Def {
+                            /** @var ArrayDef<$this> */
+                            $a = new ArrayDef();
+                            return $a;
+                        }
+                    }',
+            ],
+            'methodWithNestedConditionalReturnsUsingThisOnlyAsATypeArgumentNeedNotReturnThis' => [
+                'code' => '<?php
+                    /** @template TParent */
+                    class Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ArrayDef extends Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class VariableDef extends Def {}
+
+                    /**
+                     * @template TParent
+                     * @extends Def<TParent>
+                     */
+                    final class ScalarDef extends Def {}
+
+                    class Builder {
+                        /**
+                         * @template T of \'array\'|\'variable\'|\'scalar\'
+                         * @param T $type
+                         * @return (T is \'array\' ? ArrayDef<$this> : (T is \'variable\' ? VariableDef<$this> : ScalarDef<$this>))
+                         */
+                        public function node(string $type): Def {
+                            /** @var ScalarDef<$this> */
+                            $a = new ScalarDef();
+                            return $a;
+                        }
+                    }',
+            ],
             'assigningToAPropertyOfACallSelectingItsThisBranchOnlyMutatesThis' => [
                 'code' => '<?php
                     final class Counter {
@@ -11432,6 +11498,29 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:36 - The declared return type \'($seconds is null ? int : $this)\' for Route::lock requires returning $this, but this may return another object',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'methodWithANestedConditionalReturnReturningAnotherObjectForItsThisBranchIsNotThis' => [
+                'code' => '<?php
+                    /** @template TParent */
+                    final class ArrayDef {}
+
+                    final class Builder {
+                        /**
+                         * @template T of \'array\'|\'self\'|\'int\'
+                         * @param T $type
+                         * @return (T is \'array\' ? ArrayDef<$this> : (T is \'self\' ? $this : int))
+                         */
+                        public function node(string $type): ArrayDef|int|static {
+                            return match ($type) {
+                                \'array\' => new ArrayDef(),
+                                \'self\' => clone $this,
+                                default => 0,
+                            };
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:36 - The declared return type \'(T is \'array\' ? ArrayDef<$this> : (T is \'self\' ? $this : int))\' for Builder::node requires returning $this, but this may return another object',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
