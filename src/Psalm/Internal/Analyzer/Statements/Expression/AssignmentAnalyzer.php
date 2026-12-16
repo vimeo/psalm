@@ -4514,7 +4514,8 @@ final class AssignmentAnalyzer
 
     /**
      * The clauses without those on an offset or a property of a mixed variable, which say nothing (see
-     * Clause::forgetItemsOfMixedVars()), unless a clause is about the variable itself, as in an if condition
+     * Clause::forgetItemsOfMixedVars()), unless a clause is about the variable itself or the condition checks the item
+     * where it is set, as in an if condition
      *
      * @param list<Clause> $clauses
      * @param array<string, bool> $mixed_vars whether each mixed variable may be unset
@@ -4527,10 +4528,11 @@ final class AssignmentAnalyzer
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
         }
 
+        $checked_set_items = FormulaGenerator::getItemsCheckedWhereSet($clauses);
         $known_clauses = [];
 
         foreach ($clauses as $clause) {
-            $clause = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, []);
+            $clause = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, $checked_set_items);
 
             if (!$clause->wedge) {
                 $known_clauses[] = $clause;

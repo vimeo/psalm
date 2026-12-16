@@ -489,6 +489,71 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * The main process reports the taint issues, so it needs the code each worker saw them suppressed in.
+     */
+    public function testSuppressionsOfEveryWorkerAreKept(): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\n" . str_repeat("echo \$x;\n", 4);
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $source = DataFlowNode::getForTaint(
+            'source',
+            new Raw($file_contents, $file_path, 'somefile.php', 0, 4),
+            TaintKind::INPUT_HTML,
+        );
+
+        $graph = new TaintFlowGraph();
+
+        // each worker has a sink on the line $index + 2 of the file, and the first two suppress its issue
+        foreach (range(0, 3) as $index) {
+            $start = 6 + $index * 9;
+            $sink = DataFlowNode::getForTaint(
+                "sink $index",
+                new Raw($file_contents, $file_path, 'somefile.php', $start, $start + 4),
+                TaintKind::INPUT_HTML,
+            );
+
+            $worker = new TaintFlowGraph();
+            $worker->addSource($source);
+            $worker->addSink($sink);
+            $worker->addPath($source, $sink, '=');
+
+            if ($index < 3) {
+                $worker->addSuppressions(
+                    [$index => $index < 2 ? 'TaintedHtml' : 'TaintedSql'],
+                    $file_path,
+                    $start,
+                    $start + 7,
+                );
+            }
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $lines = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $lines[] = $issue->type . ':' . $issue->line_from;
+        }
+
+        $this->assertSame(['TaintedHtml:4', 'TaintedHtml:5'], $lines);
+    }
+
+    /**
      * A forked worker's graph reaches the main process serialized: hundreds of thousands of nodes on a large code
      * base. Each id must be written once, however many nodes, sources and paths refer to it, and the locations of
      * the nodes as their fields, not as CodeLocation objects (see TaintFlowGraph::__serialize()).

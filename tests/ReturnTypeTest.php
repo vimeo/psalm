@@ -3909,11 +3909,11 @@ final class ReturnTypeTest extends TestCase
             ],
             'unrepresentableScalarIntersection' => [
                 'code' => '<?php
-                    /** @return literal-string&non-falsy-string */
+                    /** @return literal-string&lowercase-string */
                     function f(): string {
                         return "1";
                     }',
-                'error_message' => 'Psalm has no type for the intersection of literal-string and non-falsy-string',
+                'error_message' => 'Psalm has no type for the intersection of literal-string and lowercase-string',
             ],
             'nonFalsyNumericStringRejectsZero' => [
                 'code' => '<?php

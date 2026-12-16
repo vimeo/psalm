@@ -881,12 +881,14 @@ final class DataFlowNode implements Stringable
     }
 
     /**
+     * @param ?string $label what the traces call the node, when that is not $var_id
      * @psalm-pure
      */
     public static function getForAssignment(
         string $var_id,
         CodeLocation $assignment_location,
         ?string $specialization_key = null,
+        ?string $label = null,
     ): self {
         // The assignment location is folded into the id, so id -> location is a pure function (see
         // the class invariant): two assignments at the same location get the same id, and nodes at
@@ -896,7 +898,7 @@ final class DataFlowNode implements Stringable
             . ':' . $assignment_location->raw_file_start . '-' . $assignment_location->raw_file_end
             . self::getAssignmentSuffix($var_id);
 
-        return self::make($id, $var_id, $assignment_location, $specialization_key);
+        return self::make($id, $label ?? $var_id, $assignment_location, $specialization_key);
     }
 
     /**

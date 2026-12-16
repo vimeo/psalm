@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Type;
 
+use Psalm\Codebase;
 use Psalm\Type;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
+use function str_starts_with;
 
 /**
  * This class captures the result of running Psalm's argument analysis with
@@ -56,12 +58,11 @@ final class TemplateResult
     public bool $of_receiver = false;
 
     /**
-     * The templates whose `as` type in $template_types has the receiver's bindings already: the class templates it
-     * names are the caller's
+     * In the caller's terms: a bound with these class templates replaced names the caller's ones
      *
-     * @var array<string, array<string, true>>
+     * @var array<string, array<string, Union>>
      */
-    public array $receiver_bound_template_types = [];
+    public array $receiver_bindings = [];
 
     /**
      * The class a `new` expression constructs, or a static call names: its templates stand for the type arguments
@@ -147,6 +148,38 @@ final class TemplateResult
     public function isForAnotherObject(string $class): bool
     {
         return $this->of_receiver || $this->constructed_class === $class;
+    }
+
+    /**
+     * @param array<string, array<string, Union>> $method_template_types
+     * @return array<string, array<string, Union>>
+     */
+    public function bindReceiverTemplatesInBounds(array $method_template_types, Codebase $codebase): array
+    {
+        foreach ($method_template_types as $template_name => $type_map) {
+            foreach ($type_map as $defining_id => $bound) {
+                $method_template_types[$template_name][$defining_id] = $this->bindReceiverTemplates($bound, $codebase);
+            }
+        }
+
+        return $method_template_types;
+    }
+
+    public function bindReceiverTemplates(Union $bound, Codebase $codebase): Union
+    {
+        if ($this->receiver_bindings === []) {
+            return $bound;
+        }
+
+        return TemplateInferredTypeReplacer::replace($bound, new self([], $this->receiver_bindings), $codebase);
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    public function boundHasReceiverBindings(TTemplateParam $template): bool
+    {
+        return $this->receiver_bindings !== [] && str_starts_with($template->defining_class, 'fn-');
     }
 
     /**
