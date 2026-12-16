@@ -508,7 +508,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // arguments are evaluated once, with those of the last callee
                 foreach ($other_callees_params as $callee_params) {
                     $callee_context = clone $context;
-                    $union_receiver_assertions->startCallee($callee_context);
+                    $union_receiver_assertions->startCallee($callee_context, $callee_params === null);
 
                     ArgumentsAnalyzer::analyze(
                         $statements_analyzer,
@@ -524,7 +524,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             }
 
             if ($analyzes_arguments) {
-                UnionReceiverAssertions::forCall($stmt, $context)?->startLastCallee($context);
+                UnionReceiverAssertions::forCall($stmt, $context)?->startLastCallee(
+                    $context,
+                    $function_call_info->function_params === null,
+                );
 
                 ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
@@ -3124,7 +3127,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
-        $union_receiver_assertions?->startCallee($context);
+        $union_receiver_assertions?->startCallee(
+            $context,
+            $atomic_type instanceof TCallableObject && $atomic_type->callable === null,
+        );
 
         $fake_method_call = new VirtualMethodCall(
             $function_name,

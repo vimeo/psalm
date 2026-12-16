@@ -92,6 +92,9 @@ final class UnionReceiverAssertions
 
     private bool $has_last_callee = false;
 
+    /** Whether the params of the callee the arguments are analysed for are unknown */
+    private bool $has_unknown_params = false;
+
     private bool $is_trial = false;
 
     /**
@@ -209,10 +212,11 @@ final class UnionReceiverAssertions
      * Starts the analysis of the arguments for one of the callables a call may run, from the variables the call starts
      * with: the arguments are evaluated once
      */
-    public function startCallee(Context $context): void
+    public function startCallee(Context $context, bool $has_unknown_params = false): void
     {
         $this->startReceiver();
         $this->callees_vars?->startTarget($context);
+        $this->has_unknown_params = $has_unknown_params;
     }
 
     public function endCallee(Context $context): void
@@ -223,9 +227,9 @@ final class UnionReceiverAssertions
     /**
      * Starts the callee that the rest of the analysis of the call is for
      */
-    public function startLastCallee(Context $context): void
+    public function startLastCallee(Context $context, bool $has_unknown_params): void
     {
-        $this->startCallee($context);
+        $this->startCallee($context, $has_unknown_params);
         $this->has_last_callee = true;
     }
 
@@ -256,7 +260,10 @@ final class UnionReceiverAssertions
             $traverser = new PhpParser\NodeTraverser;
             $traverser->addVisitor(new NodeCleanerVisitor($statements_analyzer->node_data));
             $traverser->traverse($this->closures);
+        }
 
+        if ($this->has_unknown_params) {
+            $this->has_unknown_params = false;
             $this->forgetInferredParamTypes($statements_analyzer);
         }
 
@@ -264,7 +271,8 @@ final class UnionReceiverAssertions
     }
 
     /**
-     * A receiver type that gives a closure no parameter types leaves it the types it declares
+     * A callee whose params are unknown gives a closure no parameter types: it leaves it the types it declares, not
+     * those another callee gave it
      */
     private function forgetInferredParamTypes(StatementsAnalyzer $statements_analyzer): void
     {

@@ -1171,6 +1171,21 @@ final class ClosureTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'closureGivenToACallableArrayOrACallableIsNotRedundant' => [
+                'code' => '<?php
+                    final class B {
+                        /** @param callable(int): int $cb */
+                        public function __invoke(callable $cb): int { return $cb(1); }
+                    }
+
+                    /** @param array{B, "__invoke"}|callable $f */
+                    function f(array|callable $f): void {
+                        $f(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureGivenToAnInvokableObjectOrATemplateBoundedByACallableObjectIsNotRedundant' => [
                 'code' => '<?php
                     final class A {
