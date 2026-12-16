@@ -1098,6 +1098,26 @@ final class ConditionalReturnTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'intsInAMapAreOutsideAShapeOfFloatsCondition' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<"a", int|float>
+                     * @param T $a
+                     * @return (T is array{a?: float} ? float : int)
+                     */
+                    function fromMap(array $a): int|float {
+                        return 1;
+                    }
+
+                    /** @var array<"a", int> $map */
+                    $map = [];
+                    $total = fromMap($map);',
+                'assertions' => [
+                    '$total===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'floatsInAListAreInsideAnArrayOfFloatsCondition' => [
                 'code' => '<?php
                     /**

@@ -94,6 +94,7 @@ final class ArrayTypeComparator
                 $container_type_part,
                 $allow_interface_equality,
                 $atomic_comparison_result,
+                $allow_float_int_equality,
             );
         }
 
@@ -142,6 +143,7 @@ final class ArrayTypeComparator
                     $container_type_part,
                     $allow_interface_equality,
                     $atomic_comparison_result,
+                    $allow_float_int_equality,
                 );
             }
         }
@@ -288,6 +290,7 @@ final class ArrayTypeComparator
         TClassStringMap $container,
         bool $allow_interface_equality,
         ?TypeComparisonResult $atomic_comparison_result,
+        bool $allow_float_int_equality = true,
     ): bool {
         // a name no map inside these can declare: it would otherwise hide the template, or be taken for it
         $shared_name = $input->param_name . '=' . $container->param_name;
@@ -298,6 +301,7 @@ final class ArrayTypeComparator
             ClassStringMapTemplateRenamer::rename($container, $shared_name),
             $allow_interface_equality,
             $atomic_comparison_result,
+            $allow_float_int_equality,
         );
 
         // the bounds outlive the comparison, and issues print them
