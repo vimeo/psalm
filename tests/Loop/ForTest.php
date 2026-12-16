@@ -135,6 +135,54 @@ final class ForTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'varAssignedInTheElseOfAnIfWhoseBranchLeavesThroughASwitchIsDefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k, bool $c): void {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($c) {
+                                switch ($k) {
+                                    case 1:
+                                        continue 2;
+                                    default:
+                                        return;
+                                }
+                            } else {
+                                $s = "b";
+                            }
+
+                            echo $s;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'switchVarIsNarrowedAfterASwitchWhoseCasesContinueTheLoopOrThrow' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param 1|2|3 $k
+                     * @return 3
+                     */
+                    function f(int $k): int {
+                        while (true) {
+                            switch ($k) {
+                                case 1:
+                                    continue 2;
+                                case 2:
+                                    throw new Exception();
+                            }
+
+                            return $k;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'varUnsetBeforeContinueAndAssignedByThePostExpressionStaysDefined' => [
                 'code' => '<?php
                     function f(): int {
