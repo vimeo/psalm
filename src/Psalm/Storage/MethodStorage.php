@@ -99,7 +99,7 @@ final class MethodStorage extends FunctionLikeStorage
 
     /**
      * The static properties the body assigns directly: `self::$name`, `static::$name` and `parent::$name` as written,
-     * `lowercased class::$name` for a named class
+     * `lowercased class::$name` for a named class, and whether the property itself is assigned, not only items of it
      *
      * @var ?array<string, bool>
      */
