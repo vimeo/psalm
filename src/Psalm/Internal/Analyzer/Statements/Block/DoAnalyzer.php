@@ -234,14 +234,15 @@ final class DoAnalyzer
             $is_only_left_by_break,
         );
 
-        // the body runs once, so it is not gone past when it always returns or throws, nor when the condition is
-        // always true and nothing leaves the loop
-        if (ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
-                ScopeAnalyzer::ACTION_END,
-            ]
-            || ($is_only_left_by_break
-                && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
-                && !self::hasExitToTheLoop($stmt->stmts, 0))
+        // nothing after the loop runs if its body, which runs at least once, always returns or throws, or if its
+        // condition is always true and nothing leaves it; a goto may leave it either way
+        if ((ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                    ScopeAnalyzer::ACTION_END,
+                ]
+                || ($is_only_left_by_break
+                    && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
+                    && !self::hasExitToTheLoop($stmt->stmts, 0)))
+            && !ScopeAnalyzer::containsGoto($stmt->stmts)
         ) {
             $context->has_returned = true;
         }
