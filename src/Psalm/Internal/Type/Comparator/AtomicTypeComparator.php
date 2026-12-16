@@ -1467,7 +1467,7 @@ final class AtomicTypeComparator
 
     /**
      * Objects of one generic class can be the same object when every pair of their type arguments can stand for the
-     * same type, as Box<TFirst> and Box<TSecond>
+     * same type, as Box<TFirst> and Box<TSecond>, and a template is among them
      */
     private static function canTypeArgumentsBeIdentical(
         Codebase $codebase,
@@ -1482,13 +1482,21 @@ final class AtomicTypeComparator
             return false;
         }
 
+        $has_template = false;
+
         foreach ($type1_part->type_params as $i => $param) {
-            if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $param, $type2_part->type_params[$i])) {
+            $other_param = $type2_part->type_params[$i];
+            $has_template = $has_template
+                || $param->getTemplateTypes() !== []
+                || $other_param->getTemplateTypes() !== [];
+
+            if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $param, $other_param)) {
                 return false;
             }
         }
 
-        return true;
+        // arguments without templates are narrowed by an assertion, not taken for the same type
+        return $has_template;
     }
 
     /**
