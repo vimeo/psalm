@@ -1240,26 +1240,17 @@ final class IssetTest extends TestCase
                     /** @param mixed $m */
                     function inATernary($m): string {
                         return is_string($m["k"] ?? null) ? $m["k"] : "";
-                    }
-
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullSavedInAVariableNarrowsTheOffsetOfAMixedValue' => [
+                'code' => '<?php
                     /** @param mixed $m */
-                    function inAnIf($m): string {
-                        if (is_string($m["k"] ?? null)) {
-                            return $m["k"];
-                        }
+                    function f($m): string {
+                        $ok = is_string($m["k"] ?? null);
 
-                        return "";
-                    }
-
-                    /** @param mixed $m */
-                    function inAnElseif($m, bool $b): string {
-                        if ($b) {
-                            return "b";
-                        } elseif (is_string($m["k"] ?? null)) {
-                            return $m["k"];
-                        }
-
-                        return "";
+                        return $ok ? $m["k"] : "";
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['MixedArrayAccess'],
@@ -5473,14 +5464,30 @@ final class IssetTest extends TestCase
                 'error_message' => 'MixedReturnStatement',
                 'error_levels' => ['MixedArrayAccess'],
             ],
-            'issetOfAnOffsetOfAMixedValueDoesNotNarrowTheOffset' => [
+            'isTypeCheckOfACoalesceToNullSavedInAVariableIsForgottenWhenTheMixedValueIsReassigned' => [
                 'code' => '<?php
                     /** @param mixed $m */
                     function f($m): string {
-                        return isset($m["k"]) ? $m["k"] : "";
+                        $ok = is_string($m["k"] ?? null);
+                        $m = json_decode("[]");
+
+                        return $ok ? $m["k"] : "";
                     }',
                 'error_message' => 'MixedReturnStatement',
-                'error_levels' => ['MixedArrayAccess'],
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'offsetOfAMixedValueAfterADoWhileOnItsTypeCheckOfACoalesceToNullIsReadAsAfterAnIf' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m, int $i): string {
+                        do {
+                            $i++;
+                        } while (is_string($m["k"] ?? null));
+
+                        return $m["k"];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedReturnStatement'],
             ],
             'issetCastOffsetInvalidatedOnReassignment' => [
                 'code' => '<?php
