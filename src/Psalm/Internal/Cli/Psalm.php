@@ -860,7 +860,7 @@ final class Psalm
     }
 
     /**
-     * The issues a baseline can hold: not those the configuration makes unsuppressible
+     * The issues a baseline can hold: not those the configuration keeps out of it (see Config::isBaselinable())
      *
      * @return array<string, list<IssueData>>
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -872,7 +872,7 @@ final class Psalm
         foreach (IssueBuffer::getIssuesData() as $file_path => $file_issues) {
             $issues[$file_path] = array_values(array_filter(
                 $file_issues,
-                static fn(IssueData $issue): bool => $config->isSuppressible($issue->type),
+                static fn(IssueData $issue): bool => $config->isBaselinable($issue->type),
             ));
         }
 

@@ -131,6 +131,62 @@ final class TypeCoverageTest extends TestCase
                     final class B { use T; }
                     echo strlen("a");',
             ],
+            'closureInTraitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        /** @return Closure(string): int */
+                        public function f(): Closure {
+                            return function (string $s): int { return strlen($s); };
+                        }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
+            'arrowFunctionInTraitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        /** @return Closure(string): int */
+                        public function f(): Closure {
+                            return fn(string $s): int => strlen($s);
+                        }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
+            'closureInAClosureInTraitMethodAsNone' => [
+                '<?php
+                    trait T {
+                        /** @return Closure(): Closure(string): int */
+                        public function f(): Closure {
+                            return function (): Closure {
+                                return function (string $s): int { return strlen($s); };
+                            };
+                        }
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+                '<?php
+                    trait T {
+                    }
+                    final class A { use T; }
+                    final class B { use T; }
+                    echo strlen("a");',
+            ],
             'methodInitializingPropertiesAsMethodAnalysedOnce' => [
                 '<?php
                     final class A {

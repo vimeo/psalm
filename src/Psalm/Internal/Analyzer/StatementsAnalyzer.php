@@ -266,8 +266,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ? $source->getSource()
             : null;
 
+        // a closure counts like the method around it
         $this->counts_mixed = $this->file_path === $source->getRootFilePath()
-            && !$function_source instanceof TraitAnalyzer;
+            && ($function_source instanceof self
+                ? $function_source->counts_mixed
+                : !$function_source instanceof TraitAnalyzer);
 
         if ($function_source instanceof self) {
             $this->type_variable_tracker = $function_source->type_variable_tracker;
@@ -952,16 +955,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $var_comment,
                         $context,
                     );
-
-                    $this_type = $var_comment->var_id === '$this' && $var_comment->type?->isSingleAtomic()
-                        ? $var_comment->type->getSingleAtomic()
-                        : null;
-
-                    if ($this_type instanceof TNamedObject
-                        && $codebase->classExists($this_type->value, null, $context)
-                    ) {
-                        $statements_analyzer->setFQCLN($this_type->value);
-                    }
                 }
             }
         }
@@ -1611,6 +1604,25 @@ final class StatementsAnalyzer extends SourceAnalyzer
         return $assignment_after_branches === $context->assigned_var_ids[$var_id]
             ? $offsets
             : [$context->assigned_var_ids[$var_id]];
+    }
+
+    /**
+     * The offsets of the assignments whose value each mixed variable assigned in the function may hold
+     *
+     * @return array<string, list<int>>
+     * @psalm-mutation-free
+     */
+    public static function getMixedAssignmentOffsets(Context $context): array
+    {
+        $offsets = [];
+
+        foreach ($context->assigned_var_ids as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id]) && $context->vars_in_scope[$var_id]->hasMixed()) {
+                $offsets[$var_id] = self::getAssignmentOffsets($context, $var_id);
+            }
+        }
+
+        return $offsets;
     }
 
     /**

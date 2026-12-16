@@ -911,6 +911,79 @@ final class ConditionalTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['RiskyTruthyFalsyComparison'],
             ],
+            'countComparedToAPositiveIntIsNotZero' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param positive-int $p
+                     * @param int<0, max> $z
+                     * @param int<2, 5> $r
+                     */
+                    function f(array $l, int $p, int $z, int $r): void {
+                        if (count($l) === $p) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if ($p === count($l)) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if (count($l) == $r) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if (count($l) >= $p) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if ($p <= count($l)) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if (count($l) > $z) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+
+                        if ($z < count($l)) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        }
+                    }',
+            ],
+            'countComparedToAnIntThatMayBeZeroDoesNotNarrowTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $l
+                     * @param positive-int $p
+                     * @param int<0, max> $z
+                     */
+                    function f(array $l, int $p, int $z, int $any): void {
+                        if (count($l) === $z) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) >= $z) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) > $any) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) === $p) {
+                            /** @psalm-check-type-exact $l = non-empty-list<int> */;
+                        } else {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) !== $p) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+
+                        if (count($l) < $p) {
+                            /** @psalm-check-type-exact $l = list<int> */;
+                        }
+                    }',
+            ],
             'countComparedToAClassConstantNarrowsTheArray' => [
                 'code' => '<?php
                     final class Terms {
@@ -2918,7 +2991,7 @@ final class ConditionalTest extends TestCase
                         if ($id === null || !str_contains($id, "::")) {
                             return "";
                         }
-                        /** @psalm-check-type-exact $id = non-empty-string */;
+                        /** @psalm-check-type-exact $id = non-falsy-string */;
 
                         if ($name === null || !isFilled($name)) {
                             return "";

@@ -441,6 +441,20 @@ final class Config
      */
     private array $unsuppressible_issue_types = [];
 
+    /**
+     * The classes of the issues a baseline can't hold (see isBaselinable())
+     *
+     * @var list<string>
+     */
+    public array $unbaselinable_issues = [];
+
+    /**
+     * The names of the issues a baseline can't hold, and of the classes of issues it can't hold all of
+     *
+     * @var array<string, true>
+     */
+    private array $unbaselinable_issue_types = [];
+
 
     public bool $use_phpdoc_method_without_magic_or_parent = false;
 
@@ -1501,10 +1515,7 @@ final class Config
         foreach ($booleanAttributes as $xmlName => $internalName) {
             if (isset($config_xml[$xmlName])) {
                 $attribute_text = (string) $config_xml[$xmlName];
-                $config->setBooleanAttribute(
-                    $internalName,
-                    $attribute_text === 'true' || $attribute_text === '1',
-                );
+                $config->$internalName = $attribute_text === 'true' || $attribute_text === '1';
             }
         }
 
@@ -1894,7 +1905,13 @@ final class Config
 
         if (isset($config_xml->unsuppressibleIssues) && isset($config_xml->unsuppressibleIssues->issue)) {
             foreach ($config_xml->unsuppressibleIssues->issue as $unsuppressible_issue) {
-                $config->addUnsuppressibleIssue((string) $unsuppressible_issue['name']);
+                $allow_suppressions = (string) $unsuppressible_issue['allowSuppressions'];
+                $allow_baseline = (string) $unsuppressible_issue['allowBaseline'];
+                $config->addUnsuppressibleIssue(
+                    (string) $unsuppressible_issue['name'],
+                    $allow_suppressions === 'true' || $allow_suppressions === '1',
+                    $allow_baseline === 'true' || $allow_baseline === '1',
+                );
             }
         }
 
@@ -2774,21 +2791,33 @@ final class Config
     }
 
     /**
-     * Makes the issues of $name, and those of its subclasses, unsuppressible (see isSuppressible()). $name is the
-     * name of an issue (TaintedHtml), of a class or interface issues extend (TaintedInput, MixedIssue, ...), or the
-     * fully qualified name of the class of a plugin issue.
+     * Makes the issues of $name, and those of its subclasses, unsuppressible (see isSuppressible()), unless
+     * $allow_suppressions, and keeps them out of the baseline (see isBaselinable()), unless $allow_baseline. $name is
+     * the name of an issue (TaintedHtml), of a class or interface issues extend (TaintedInput, MixedIssue, ...), or
+     * the fully qualified name of the class of a plugin issue.
      *
-     * @throws ConfigException if $name names no issue
+     * @throws ConfigException if $name names no issue, or if the entry allows both
      */
-    public function addUnsuppressibleIssue(string $name): void
-    {
+    public function addUnsuppressibleIssue(
+        string $name,
+        bool $allow_suppressions = false,
+        bool $allow_baseline = false,
+    ): void {
+        if ($allow_suppressions && $allow_baseline) {
+            throw new ConfigException(
+                'The entry of ' . $name . ' in <unsuppressibleIssues> allows both suppressions and the baseline',
+            );
+        }
+
+        $issue_types = [];
+
         $issue_class = str_contains($name, '\\') ? ltrim($name, '\\') : 'Psalm\\Issue\\' . $name;
 
         if (class_exists($issue_class) || interface_exists($issue_class)) {
             // the issues of Psalm it is a class of, and the classes they and it extend, which can't all be suppressed
             foreach (IssueHandler::getAllIssueTypes() as $issue_type) {
                 if (is_a('Psalm\\Issue\\' . $issue_type, $issue_class, true)) {
-                    $this->unsuppressible_issue_types[$issue_type] = true;
+                    $issue_types[$issue_type] = true;
                 }
             }
 
@@ -2801,23 +2830,31 @@ final class Config
             ];
 
             foreach ($classes as $class) {
-                $this->unsuppressible_issue_types[self::getShortName($class)] = true;
+                $issue_types[self::getShortName($class)] = true;
             }
         } elseif (str_contains($name, '\\')) {
             // the class of a plugin issue may only be loaded with the plugin
-            $this->unsuppressible_issue_types[self::getShortName($issue_class)] = true;
+            $issue_types[self::getShortName($issue_class)] = true;
         } else {
             throw new ConfigException('Unknown issue type ' . $name . ' in <unsuppressibleIssues>');
         }
 
-        $this->unsuppressible_issues[] = $issue_class;
+        if (!$allow_suppressions) {
+            $this->unsuppressible_issues[] = $issue_class;
+            $this->unsuppressible_issue_types += $issue_types;
+        }
+
+        if (!$allow_baseline) {
+            $this->unbaselinable_issues[] = $issue_class;
+            $this->unbaselinable_issue_types += $issue_types;
+        }
     }
 
     /**
      * Whether $issue, or the issues of the type $issue names, can be suppressed, by `@psalm-suppress`,
-     * <issueHandlers>, the error level or the baseline: they can't if <unsuppressibleIssues> names their class or
-     * one it extends. $issue can also name a class issues extend (TaintedInput, ...): its issues can't all be
-     * suppressed if <unsuppressibleIssues> names one of them.
+     * <issueHandlers> or the error level: they can't if <unsuppressibleIssues> names their class or one it extends,
+     * unless the entry allows suppressions. $issue can also name a class issues extend (TaintedInput, ...): its
+     * issues can't all be suppressed if <unsuppressibleIssues> names one of them.
      *
      * Only the suppressions of the user are concerned: those Psalm adds around the code it analyses itself, which
      * the user didn't write (see StatementsSource::addSuppressedIssues()), still apply.
@@ -2826,22 +2863,45 @@ final class Config
      */
     public function isSuppressible(CodeIssue|string $issue): bool
     {
-        if ($this->unsuppressible_issues === []) {
-            return true;
+        return !self::isIssueOf($issue, $this->unsuppressible_issues, $this->unsuppressible_issue_types);
+    }
+
+    /**
+     * Whether the baseline can hold $issue, or the issues of the type $issue names: it can't if
+     * <unsuppressibleIssues> names their class or one it extends, unless the entry allows the baseline
+     *
+     * @psalm-mutation-free
+     */
+    public function isBaselinable(CodeIssue|string $issue): bool
+    {
+        return !self::isIssueOf($issue, $this->unbaselinable_issues, $this->unbaselinable_issue_types);
+    }
+
+    /**
+     * Whether $issue is of one of $classes, or names one of $issue_types
+     *
+     * @param list<string> $classes
+     * @param array<string, true> $issue_types
+     * @psalm-pure
+     */
+    private static function isIssueOf(CodeIssue|string $issue, array $classes, array $issue_types): bool
+    {
+        if ($classes === []) {
+            return false;
         }
 
         if ($issue instanceof CodeIssue) {
             // the issue of a plugin can extend a class of issues <unsuppressibleIssues> names
-            foreach ($this->unsuppressible_issues as $unsuppressible_class) {
-                if ($issue instanceof $unsuppressible_class) {
-                    return false;
+            foreach ($classes as $class) {
+                if ($issue instanceof $class) {
+                    return true;
                 }
             }
 
             $issue = $issue::class;
         }
 
-        return !isset($this->unsuppressible_issue_types[self::getShortName($issue)]);
+        return isset($issue_types[self::getShortName($issue)]);
     }
 
     /**
@@ -4463,14 +4523,6 @@ final class Config
     public function getPhpVersionFromConfig(): ?string
     {
         return $this->configured_php_version;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    private function setBooleanAttribute(string $name, bool $value): void
-    {
-        $this->$name = $value;
     }
 
     /**

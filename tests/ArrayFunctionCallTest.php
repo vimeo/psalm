@@ -5344,6 +5344,68 @@ final class ArrayFunctionCallTest extends TestCase
                     '$seen' => 'non-empty-list<string>',
                 ],
             ],
+            'arrayReverseAndSpliceInConditionImpossibleInTheFirstPassOfALoop' => [
+                'code' => '<?php
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function reversed(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_reverse($k);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function spliced(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                $k = array_splice($k, 0, 2);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function splicedInPlace(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                array_splice($k, 0, 2);
+                            }
+                        }
+                        return $k;
+                    }
+
+                    /**
+                     * @param list<int> $ns
+                     * @return list<int>
+                     */
+                    function splicedWithReplacement(array $ns): array {
+                        $k = [];
+                        foreach ($ns as $n) {
+                            $k = array_merge($k, [$n]);
+                            if (count($k) > 2) {
+                                array_splice($k, 0, 2, [$n]);
+                            }
+                        }
+                        return $k;
+                    }',
+            ],
             'arraySliceInConditionImpossibleInTheFirstPassOfALoop' => [
                 'code' => '<?php
                     /**
@@ -6500,6 +6562,20 @@ final class ArrayFunctionCallTest extends TestCase
                         array_push($groups[0], 1);
                     }
                     array_push($_SESSION, 1);',
+            ],
+            'arrayPushOnItemOfAnArrayChecksTheItemFirst' => [
+                'code' => '<?php
+                    /** @param array{k?: list<int>} $a */
+                    function f(array $a, ?array $b): void {
+                        if (isset($a["k"])) {
+                            array_push($a["k"], 1);
+                        }
+                        if ($b !== null) {
+                            array_push($b, 1);
+                        }
+                        $c = $a["k"] ?? [];
+                        array_push($c, 2);
+                    }',
             ],
             'arrayUnshiftOfMixedOnAListKeepsAList' => [
                 'code' => '<?php
@@ -8683,6 +8759,39 @@ final class ArrayFunctionCallTest extends TestCase
                     }',
                 'error_message' => 'UndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Cannot find'
                     . ' referenced variable $arr',
+            ],
+            'arrayPushOnNull' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = null;
+                        array_push($a, 1);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Argument 1 of'
+                    . ' array_push cannot be null',
+            ],
+            'arrayPushOnPossiblyNullArray' => [
+                'code' => '<?php
+                    function f(?array $a): void {
+                        array_push($a, 1);
+                    }',
+                'error_message' => 'PossiblyNullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - Argument 1 of'
+                    . ' array_push cannot be null',
+            ],
+            'arrayPushOnItemOfAnEmptyArray' => [
+                'code' => '<?php
+                    function f(): void {
+                        $a = [];
+                        array_push($a["k"], 1);
+                    }',
+                'error_message' => 'EmptyArrayAccess - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
+            ],
+            'arrayPushOnMaybeMissingItem' => [
+                'code' => '<?php
+                    /** @param array{k?: list<int>} $a */
+                    function f(array $a): void {
+                        array_push($a["k"], 1);
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36',
             ],
             'arrayFilterTKeyedArray' => [
                 'code' => '<?php
