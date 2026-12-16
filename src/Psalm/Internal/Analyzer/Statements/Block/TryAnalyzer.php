@@ -168,7 +168,7 @@ final class TryAnalyzer
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
-                $is_check = str_starts_with((string) $var_id, '#');
+                $is_check = $var_id[0] === '#';
 
                 if ($is_check && !$type->possibly_undefined) {
                     $checks_of_try[$var_id] = true;
