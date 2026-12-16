@@ -3512,6 +3512,117 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyPassedByReferenceToAMethodOfAnotherObjectIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    interface Clearer {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void;
+                    }
+
+                    final class Helper implements Clearer {
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByReferenceToAMethodOfANewObjectIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    interface Clearer {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void;
+                    }
+
+                    final class Helper implements Clearer {
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaNew(): void {
+                            (new Helper())->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaNew();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyPassedByReferenceToAMethodOfAnInheritedNullablePropertyIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    interface Clearer {
+                        /** @param list<string> $items */
+                        public function clear(array &$items): void;
+                    }
+
+                    final class Helper implements Clearer {
+                        public function clear(array &$items): void {
+                            $items = [];
+                        }
+                    }
+
+                    abstract class Base {
+                        protected ?Clearer $h = null;
+                    }
+
+                    final class Queue extends Base {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        private function viaProperty(): void {
+                            $this->h?->clear($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticPropertyAssignedByAnInstanceMethodIsForgottenInALoop' => [
                 'code' => '<?php
                     final class Widget {
@@ -10276,6 +10387,40 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'propertyPassedByValueToAMethodOfAnotherObjectIsKeptAfterTheCall' => [
+                'code' => '<?php
+                    final class Helper {
+                        /** @param list<string> $items */
+                        public function count(array $items): int {
+                            return count($items);
+                        }
+                    }
+
+                    final class Queue {
+                        /** @var list<string> */
+                        public array $q = [];
+
+                        public function __construct(private Helper $h) {}
+
+                        private function viaProperty(): void {
+                            $this->h->count($this->q);
+                            (new Helper())->count($this->q);
+                        }
+
+                        public function run(): void {
+                            if ($this->q !== []) {
+                                $this->viaProperty();
+
+                                if (!$this->q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:24:37 - Operand of type false is always falsy',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'staticPropertyIsKeptAfterACallThatDoesNotAssignIt' => [
                 'code' => '<?php

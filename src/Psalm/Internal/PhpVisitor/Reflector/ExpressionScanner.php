@@ -345,7 +345,8 @@ final class ExpressionScanner
 
             $callee_ids = [strtolower('$' . $node->class->name . '::' . $node->name->name)];
         } else {
-            $callee_ids = self::getCalleeIds($codebase, $node, $aliases, $storage);
+            $callee_ids = self::getReceiverCalleeIds($node, $aliases, $storage)
+                ?? self::getCalleeIds($codebase, $node, $aliases, $storage);
 
             if ($callee_ids === []) {
                 return;
@@ -413,6 +414,47 @@ final class ExpressionScanner
                 $storage->param_calls[] = [$var->name, $callee_id, $arg->name->name ?? $offset, $property];
             }
         }
+    }
+
+    /**
+     * The ids of the methods a call on a property of `$this` (`$this->property::method`, the property resolved where
+     * the call is analysed) or on a new object names, null for any other call
+     *
+     * @return ?list<lowercase-string>
+     */
+    private static function getReceiverCalleeIds(
+        PhpParser\Node\Expr $node,
+        Aliases $aliases,
+        FunctionLikeStorage $storage,
+    ): ?array {
+        if (!($node instanceof PhpParser\Node\Expr\MethodCall
+                || $node instanceof PhpParser\Node\Expr\NullsafeMethodCall)
+            || !$node->name instanceof PhpParser\Node\Identifier
+        ) {
+            return null;
+        }
+
+        $receiver = $node->var;
+
+        if ($receiver instanceof PhpParser\Node\Expr\PropertyFetch
+            && $receiver->var instanceof PhpParser\Node\Expr\Variable
+            && $receiver->var->name === 'this'
+            && $receiver->name instanceof PhpParser\Node\Identifier
+            && $storage instanceof MethodStorage
+        ) {
+            return [strtolower('$this->' . $receiver->name->name . '::' . $node->name->name)];
+        }
+
+        if ($receiver instanceof PhpParser\Node\Expr\New_
+            && $receiver->class instanceof PhpParser\Node\Name
+            && !in_array(strtolower($receiver->class->getFirst()), ['self', 'static', 'parent'], true)
+        ) {
+            return [strtolower(
+                ClassLikeAnalyzer::getFQCLNFromNameObject($receiver->class, $aliases) . '::' . $node->name->name,
+            )];
+        }
+
+        return null;
     }
 
     /**

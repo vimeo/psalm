@@ -424,6 +424,17 @@ final class ParamPropertyMutationResolver
         [$param_name, $method_name] = $parts;
         $param_type = null;
 
+        // a method of a property of `$this`: the class of its declared type
+        if (str_starts_with($param_name, 'this->')) {
+            return self::getMethodStorages(
+                $codebase,
+                $storage instanceof MethodStorage
+                    ? self::getPropertyType($codebase, $storage, substr($param_name, 6))
+                    : null,
+                $method_name,
+            );
+        }
+
         foreach ($storage->params as $param) {
             if (strtolower($param->name) === $param_name) {
                 $param_type = $param->type;
@@ -432,6 +443,32 @@ final class ParamPropertyMutationResolver
         }
 
         return self::getMethodStorages($codebase, $param_type, $method_name);
+    }
+
+    /**
+     * The declared type of a property of the class of a method, by its name in any case
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getPropertyType(Codebase $codebase, MethodStorage $storage, string $property_name): ?Union
+    {
+        if ($storage->defining_fqcln === null
+            || !$codebase->classlike_storage_provider->has($storage->defining_fqcln)
+        ) {
+            return null;
+        }
+
+        $class_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        foreach ($class_storage->declaring_property_ids as $name => $declaring_class) {
+            if (strtolower($name) !== $property_name || !$codebase->classlike_storage_provider->has($declaring_class)) {
+                continue;
+            }
+
+            return $codebase->classlike_storage_provider->get($declaring_class)->properties[$name]->type ?? null;
+        }
+
+        return null;
     }
 
     /**
