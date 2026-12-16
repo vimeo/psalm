@@ -5918,6 +5918,23 @@ final class TaintTest extends TestCase
                 both(password() . apiKey());
                 plain((string) $_GET["a"]);
                 plain("a");',
+            // personal data is reported as TaintedPii, and with a secret, which is reported as before, once each
+            'personalData' => '
+                /**
+                 * @psalm-taint-source user_secret
+                 * @psalm-taint-source pii
+                 */
+                function credentials(): string { return ""; }
+                function send(string $to): void {} // TaintedPii
+                function sendSafely(#[\SensitiveParameter] string $to): void {}
+                function both(string $value): void {} // TaintedPii, TaintedStackTrace
+                function joined(string $value): void {} // TaintedPii, TaintedStackTrace
+                function hashed(string $value): void {}
+                send(email());
+                sendSafely(email());
+                both(credentials());
+                joined(password() . email());
+                hashed(hash("sha256", email()));',
             'marked' => '
                 use SensitiveParameter as Hidden;
                 function login(#[\SensitiveParameter] string $password): void {}
@@ -6056,15 +6073,18 @@ final class TaintTest extends TestCase
         foreach ($cases as $name => $code) {
             $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }'
                 . ' /** @psalm-taint-source system_secret */ function apiKey(): string { return ""; }'
-                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }' . $code;
+                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }'
+                . ' /** @psalm-taint-source pii */ function email(): string { return ""; }' . $code;
             $data[$name] = [$code, false, '8.2'];
             $data[$name . ' tracking unused variables'] = [$code, true, '8.2'];
         }
 
         // the attribute does nothing before PHP 8.2
         $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }
+            /** @psalm-taint-source pii */ function email(): string { return ""; }
             function login(string $password): void {}
-            login(password());';
+            login(password());
+            login(email());';
         $data['beforePhp82'] = [$code, false, '8.1'];
 
         return $data;

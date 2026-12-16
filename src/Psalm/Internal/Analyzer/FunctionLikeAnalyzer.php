@@ -2629,8 +2629,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Stack traces print the arguments of a parameter unless its declaration is marked `#[\SensitiveParameter]`
-     * (PHP 8.2 and later), so a secret mustn't reach one. They don't print default values: the sink only takes the
-     * arguments.
+     * (PHP 8.2 and later), so a secret or personal data mustn't reach one. They don't print default values: the sink
+     * only takes the arguments.
      *
      * @param non-empty-list<DataFlowNode> $arguments the nodes of what the calls give the parameter
      */
@@ -2659,7 +2659,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_id,
             $offset,
             $param->location,
-            TaintFlowGraph::STACK_TRACE_SECRETS,
+            TaintFlowGraph::STACK_TRACE_TAINTS,
         );
         $graph->addStackTraceSink($sink, $arguments);
     }

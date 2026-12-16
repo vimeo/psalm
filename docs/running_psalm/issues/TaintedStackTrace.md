@@ -19,6 +19,8 @@ login('alice', password());
 loginSafely('alice', password());
 ```
 
+Personal data (`pii`) passed to such a parameter is reported as [TaintedPii](TaintedPii.md).
+
 Psalm reports the parameters of the functions, methods and closures of your code. It doesn't report the parameters of
 builtin functions, or a default value that a call doesn't pass:
 

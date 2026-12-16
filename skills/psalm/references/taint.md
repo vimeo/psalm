@@ -42,7 +42,7 @@ Fix the flow at the sink, for the kind of sink:
 | `TaintedTimingComparison` | compare with `hash_equals($secret, $input)` instead of `===` or `strcmp()` |
 | `TaintedHardcodedSecret` | load keys from the configuration, the environment or a secret store, and private keys from files (`file://` and a path); generate IVs, nonces and salts with `random_bytes()` for each message or password; sign with `hash_hmac()` and such a key, not a plain hash of a string written in the code and the data |
 | `TaintedStackTrace` | mark the parameter that takes the secret `#[\SensitiveParameter]` |
-| `TaintedPii` | log an id or a hash of the value (`hash('sha256', $email)`) instead of the value, or mask it in a function marked `@psalm-taint-escape pii` |
+| `TaintedPii` | log an id or a hash of the value (`hash('sha256', $email)`) instead of the value, mask it in a function marked `@psalm-taint-escape pii`, or mark the parameter that takes it `#[\SensitiveParameter]` |
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']` carries no SQL or HTML, and after
 `in_array($sort, ['name', 'date'], true)` the value is one of the literals and carries nothing. A pattern
