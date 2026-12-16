@@ -100,6 +100,7 @@ use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
 use function array_all;
+use function array_any;
 use function array_diff_key;
 use function array_filter;
 use function array_intersect_key;
@@ -703,6 +704,10 @@ final class AssertionReconciler extends Reconciler
                 return $existing_var_type;
             }
 
+            if ($new_type_part instanceof TNamedObject) {
+                $new_type_part = $new_type_part->setFromMixed(true);
+            }
+
             return new Union([$new_type_part]);
         }
 
@@ -717,6 +722,20 @@ final class AssertionReconciler extends Reconciler
             $suppressed_issues,
             $failed_reconciliation,
         );
+
+        // an object of a value known only as `object` may be of any class too
+        if ($new_type_part instanceof TNamedObject
+            && !array_any(
+                $existing_var_type->getAtomicTypes(),
+                static fn(Atomic $part): bool => $part instanceof TNamedObject || $part instanceof TTemplateParam,
+            )
+        ) {
+            $refined_parts = [];
+            foreach ($refined_type->getAtomicTypes() as $part) {
+                $refined_parts[] = $part instanceof TNamedObject ? $part->setFromMixed(true) : $part;
+            }
+            $refined_type = $refined_type->getBuilder()->setTypes($refined_parts)->freeze();
+        }
 
         return TypeExpander::expandUnion(
             $codebase,
@@ -4151,6 +4170,7 @@ final class AssertionReconciler extends Reconciler
                 return [$assertion_type];
             }
 
+            $assertion_type = $assertion_type->setFromMixed(true);
             $types = [$assertion_type];
 
             if ($allow_string_comparison) {
