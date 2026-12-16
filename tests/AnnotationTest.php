@@ -3606,7 +3606,7 @@ final class AnnotationTest extends TestCase
                     /** @method void edge1((array<) $x) */
                     final class E1 {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
-                    . 'somefile.php:3:33 - Badly-formatted @method string edge1((array<) $x) - No generic params provided for type in docblock for E1',
+                    . 'somefile.php:3:33 - edge1((array<) $x) is not a valid method: Unterminated bracket in docblock for E1',
             ],
             'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
