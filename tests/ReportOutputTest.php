@@ -15,9 +15,11 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Issue\PluginIssue;
 use Psalm\IssueBuffer;
 use Psalm\Report;
+use Psalm\Report\CheckstyleReport;
 use Psalm\Report\ConsoleReport;
 use Psalm\Report\JsonReport;
 use Psalm\Report\ReportOptions;
+use Psalm\Report\SarifReport;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use UnexpectedValueException;
 
@@ -469,7 +471,10 @@ final class ReportOutputTest extends TestCase
         );
     }
 
-    /** The console report comes in one part per issue, the others in one part: together they make create() */
+    /**
+     * The console and JSON reports come one issue at a time, the others in one part: together they make
+     * create()
+     */
     public function testReportPartsMakeUpWhatItCreates(): void
     {
         $this->analyzeFileForReport();
@@ -477,10 +482,16 @@ final class ReportOutputTest extends TestCase
         $issues_data = array_merge(...array_values(IssueBuffer::getIssuesData()));
         $report_options = new ReportOptions();
         $report_options->use_color = false;
+        $pretty_options = clone $report_options;
+        $pretty_options->pretty = true;
 
         foreach ([
             [new ConsoleReport($issues_data, [], $report_options), count($issues_data)],
-            [new JsonReport($issues_data, [], $report_options), 1],
+            // the opening bracket goes with the first issue, the closing one with the line break
+            [new JsonReport($issues_data, [], $report_options), count($issues_data) + 1],
+            [new JsonReport($issues_data, [], $pretty_options), count($issues_data) + 1],
+            [new SarifReport($issues_data, [], $pretty_options), 1],
+            [new CheckstyleReport($issues_data, [], $report_options), 1],
         ] as [$report, $part_count]) {
             $parts = iterator_to_array($report->createParts(), false);
 
@@ -1384,6 +1395,26 @@ final class ReportOutputTest extends TestCase
         ::error file=somefile.php,line=4,col=10,title=MixedReturnStatement::somefile.php:4:10: MixedReturnStatement: Could not infer a return type (see https://psalm.dev/138)
         ::error file=somefile.php,line=9,col=6,title=UndefinedConstant::somefile.php:9:6: UndefinedConstant: Const CHANGE_ME is not defined, consider enabling the allConstantsGlobal config option if scanning legacy codebases (see https://psalm.dev/020)
         ::warning file=somefile.php,line=18,col=6,title=PossiblyUndefinedGlobalVariable::somefile.php:18:6: PossiblyUndefinedGlobalVariable: Possibly undefined global variable $a, first seen on line 12 (see https://psalm.dev/126)
+
+        EOF;
+        $this->assertSame(
+            $expected_output,
+            IssueBuffer::getOutput(IssueBuffer::getIssuesData(), $github_report_options),
+        );
+    }
+
+    public function testGithubActionsOutputWithTaintTrace(): void
+    {
+        $this->analyzeTaintFlowFilesForReport();
+
+        $github_report_options = new ReportOptions();
+        $github_report_options->format = Report::TYPE_GITHUB_ACTIONS;
+        $expected_output = <<<'EOF'
+        ::error file=taintflow-test/vulnerable.php,line=10,col=56,title=PossiblyInvalidCast::taintflow-test/vulnerable.php:10:56: PossiblyInvalidCast: non-empty-array<int|non-empty-string, array<int|non-empty-string, mixed>|string> cannot be cast to string (see https://psalm.dev/190)
+        ::error file=taintflow-test/vulnerable.php,line=12,col=1,title=ForbiddenCode::taintflow-test/vulnerable.php:12:1: ForbiddenCode: Unsafe shell_exec (see https://psalm.dev/002)
+        ::error file=taintflow-test/vulnerable.php,line=14,col=1,title=TaintedHtml::taintflow-test/vulnerable.php:14:1: TaintedHtml: Detected tainted HTML (CWE-79) (see https://psalm.dev/245)%0A  $_POST - taintflow-test/vulnerable.php:10:56%0A  $_POST['cmd'] - taintflow-test/vulnerable.php:10:56%0A  coalesce - taintflow-test/vulnerable.php:10:56%0A  string-cast - taintflow-test/vulnerable.php:10:56%0A  call to addPrefixToInput - taintflow-test/vulnerable.php:10:46%0A  addPrefixToInput#2 - taintflow-test/vulnerable.php:6:43%0A  $input - taintflow-test/vulnerable.php:6:50%0A  concat - taintflow-test/vulnerable.php:7:12%0A  addPrefixToInput - taintflow-test/vulnerable.php:6:59%0A  $prefixedData - taintflow-test/vulnerable.php:10:1%0A  concat - taintflow-test/vulnerable.php:14:6%0A  call to echo - taintflow-test/vulnerable.php:14:6
+        ::error file=taintflow-test/vulnerable.php,line=14,col=1,title=TaintedTextWithQuotes::taintflow-test/vulnerable.php:14:1: TaintedTextWithQuotes: Detected tainted text with possible quotes (CWE-79) (see https://psalm.dev/274)%0A  $_POST - taintflow-test/vulnerable.php:10:56%0A  $_POST['cmd'] - taintflow-test/vulnerable.php:10:56%0A  coalesce - taintflow-test/vulnerable.php:10:56%0A  string-cast - taintflow-test/vulnerable.php:10:56%0A  call to addPrefixToInput - taintflow-test/vulnerable.php:10:46%0A  addPrefixToInput#2 - taintflow-test/vulnerable.php:6:43%0A  $input - taintflow-test/vulnerable.php:6:50%0A  concat - taintflow-test/vulnerable.php:7:12%0A  addPrefixToInput - taintflow-test/vulnerable.php:6:59%0A  $prefixedData - taintflow-test/vulnerable.php:10:1%0A  concat - taintflow-test/vulnerable.php:14:6%0A  call to echo - taintflow-test/vulnerable.php:14:6
+        ::error file=taintflow-test/vulnerable.php,line=12,col=1,title=TaintedShell::taintflow-test/vulnerable.php:12:1: TaintedShell: Detected tainted shell code (CWE-78) (see https://psalm.dev/246)%0A  $_POST - taintflow-test/vulnerable.php:10:56%0A  $_POST['cmd'] - taintflow-test/vulnerable.php:10:56%0A  coalesce - taintflow-test/vulnerable.php:10:56%0A  string-cast - taintflow-test/vulnerable.php:10:56%0A  call to addPrefixToInput - taintflow-test/vulnerable.php:10:46%0A  addPrefixToInput#2 - taintflow-test/vulnerable.php:6:43%0A  $input - taintflow-test/vulnerable.php:6:50%0A  concat - taintflow-test/vulnerable.php:7:12%0A  addPrefixToInput - taintflow-test/vulnerable.php:6:59%0A  $prefixedData - taintflow-test/vulnerable.php:10:1%0A  call to shell_exec - taintflow-test/vulnerable.php:12:12
 
         EOF;
         $this->assertSame(
