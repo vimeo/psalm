@@ -38,6 +38,7 @@ use function array_merge_recursive;
 use function array_slice;
 use function array_unique;
 use function array_values;
+use function count;
 use function in_array;
 use function is_string;
 use function preg_match;
@@ -1067,7 +1068,8 @@ final class TryAnalyzer
     }
 
     /**
-     * The variables and `$this` properties the body assigns before any statement that may throw and does not unset
+     * The variables and `$this` properties the body assigns before any statement that may throw
+     * and does not unset before a later statement that may throw
      *
      * @param array<PhpParser\Node\Stmt> $stmts
      * @return array<string, true>
@@ -1129,16 +1131,62 @@ final class TryAnalyzer
             return $assigned_var_ids;
         }
 
-        $later_unsets = (new PhpParser\NodeFinder())->findInstanceOf(
-            array_slice($stmts, $first_may_throw),
-            PhpParser\Node\Stmt\Unset_::class,
-        );
+        $remaining_stmts = array_slice($stmts, $first_may_throw);
+        $node_finder = new PhpParser\NodeFinder();
 
-        if ($later_unsets !== []) {
-            return [];
+        foreach ($remaining_stmts as $index => $remaining_stmt) {
+            if ($remaining_stmt instanceof PhpParser\Node\Stmt\Unset_) {
+                if (!self::mayThrowAfter($remaining_stmts, $index)) {
+                    continue;
+                }
+
+                $unsets = [$remaining_stmt];
+            } else {
+                $unsets = $node_finder->findInstanceOf($remaining_stmt, PhpParser\Node\Stmt\Unset_::class);
+            }
+
+            foreach ($unsets as $unset) {
+                foreach ($unset->vars as $unset_var) {
+                    if ($unset_var instanceof PhpParser\Node\Expr\Variable && is_string($unset_var->name)) {
+                        unset($assigned_var_ids['$' . $unset_var->name]);
+                    } elseif ($unset_var instanceof PhpParser\Node\Expr\PropertyFetch
+                        && $unset_var->var instanceof PhpParser\Node\Expr\Variable
+                        && $unset_var->var->name === 'this'
+                        && $unset_var->name instanceof PhpParser\Node\Identifier
+                    ) {
+                        unset($assigned_var_ids['$this->' . $unset_var->name->toString()]);
+                    }
+                }
+            }
         }
 
         return $assigned_var_ids;
+    }
+
+    /**
+     * @param list<PhpParser\Node\Stmt> $stmts
+     */
+    private static function mayThrowAfter(array $stmts, int $index): bool
+    {
+        for ($i = $index + 1, $count = count($stmts); $i < $count; $i++) {
+            $stmt = $stmts[$i];
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Unset_ || $stmt instanceof PhpParser\Node\Stmt\Nop) {
+                continue;
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Expression && self::cannotThrow($stmt->expr)) {
+                continue;
+            }
+
+            if ($stmt instanceof PhpParser\Node\Stmt\Return_ && self::cannotThrow($stmt->expr)) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
     }
 
     /**
