@@ -209,7 +209,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     /**
      * The values under a key several arrays have, merged as array_merge_recursive() merges them: one that isn't an
      * array is put into a list first. The int keys of the first value are kept and the others appended after them,
-     * which equals merging only if they are surely 0, 1, 2...
+     * which equals merging only if they are surely 0, 1, 2..., as in a list
      *
      * @param non-empty-list<Union> $values
      * @psalm-capabilities read-props|write-this-props|write-refs
@@ -232,11 +232,23 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             }
 
             if ($array instanceof TKeyedArray) {
-                $next_int_key = 0;
-
-                foreach ($array->properties as $key => $item) {
-                    if ($i === 0 && is_int($key) && ($key !== $next_int_key++ || $item->possibly_undefined)) {
+                if ($i === 0 && !$array->is_list) {
+                    if ($array->fallback_params !== null) {
                         return null;
+                    }
+
+                    $next_int_key = 0;
+
+                    foreach ($array->properties as $key => $item) {
+                        if (!is_int($key)) {
+                            continue;
+                        }
+
+                        if ($key !== $next_int_key || $item->possibly_undefined) {
+                            return null;
+                        }
+
+                        $next_int_key++;
                     }
                 }
 
@@ -260,8 +272,8 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     /**
      * array_merge_recursive() merges the values of a string key that several arrays have, where the first of them has
      * the key: a value that isn't an array goes into a list. Merging then equals merging the arrays with that merged
-     * value instead. Null when an array has keys not known, or when a value under a shared key may be missing, an
-     * object or an array of unknown keys, or holds an array or not.
+     * value instead. Null when an array may have string keys not known, or when a value under a shared key may be
+     * missing, an object or an array of unknown keys, or holds an array or not. The int keys not known are appended.
      *
      * @param list<array{Union, bool}> $args
      * @return list<array{Union, bool}>|null
@@ -281,7 +293,9 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                 continue;
             }
 
-            if (!$keyed_array instanceof TKeyedArray || $keyed_array->fallback_params !== null) {
+            if (!$keyed_array instanceof TKeyedArray
+                || ($keyed_array->fallback_params !== null && !$keyed_array->fallback_params[0]->isInt())
+            ) {
                 return null;
             }
 
@@ -327,10 +341,13 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                 $merged_keys[$key] = true;
             }
 
-            $merged_args[] = [
-                $properties ? new Union([$keyed_array->setProperties($properties)]) : Type::getEmptyArray(),
-                false,
-            ];
+            if ($properties) {
+                $merged_args[] = [new Union([$keyed_array->setProperties($properties)]), false];
+            } elseif ($keyed_array->fallback_params !== null) {
+                $merged_args[] = [new Union([new TArray($keyed_array->fallback_params)]), false];
+            } else {
+                $merged_args[] = [Type::getEmptyArray(), false];
+            }
         }
 
         return $merged_args;
