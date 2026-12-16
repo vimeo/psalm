@@ -987,6 +987,50 @@ final class ArrayAssignmentTest extends TestCase
                     '$b===' => 'array{x: array{y: 2, ...<string, int>}, ...<string, array<string, int>>}',
                 ],
             ],
+            'nestedWriteUnderAnItemThatMayAlsoBeAnObjectKeepsTheWrite' => [
+                'code' => '<?php
+                    final class M {}
+
+                    /** @var array<string, M|array{"#items": array<never, never>}> $u */
+                    $u = [];
+                    $t = (string) rand();
+                    $u[$t]["#items"][1] = "a";',
+                'assertions' => [
+                    '$u===' => 'non-empty-array<int|string, M|array{\'#items\': array{1: \'a\'}}>',
+                ],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
+            ],
+            'nestedWriteInALoopUnderAnItemThatMayAlsoBeAnObjectIsNotForgotten' => [
+                'code' => '<?php
+                    final class M {}
+
+                    /** @param list<string> $keys */
+                    function f(array $keys, int $i): void {
+                        $form["u"] = ["#title" => new M];
+                        foreach ($keys as $t) {
+                            if (!isset($form["u"][$t])) {
+                                $form["u"][$t] = ["#items" => []];
+                            }
+                            $form["u"][$t]["#items"][$i] = "a";
+                        }
+                        foreach ($keys as $t) {
+                            ksort($form["u"][$t]["#items"]);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PossiblyInvalidArrayAssignment', 'PossiblyInvalidArrayAccess'],
+            ],
+            'nestedWriteUnderAnItemThatMayAlsoBeAnArrayAccessObjectLeavesTheObject' => [
+                'code' => '<?php
+                    /** @var array<string, ArrayObject<string, int>|array{n: int}> $u */
+                    $u = [];
+                    $t = (string) rand();
+                    $u[$t]["n"] = 2;
+                    $r = $u[$t];',
+                'assertions' => [
+                    '$r===' => 'ArrayObject<string, int>|array{n: 2}',
+                ],
+            ],
             'nestedWriteUnderAKeyTheListDoesNotHaveCreatesIt' => [
                 'code' => '<?php
                     $string_key = [1];
