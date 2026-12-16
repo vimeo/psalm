@@ -211,6 +211,21 @@ final class ConstantTest extends TestCase
         }
     }
 
+    public function testDefineWithAnEmptyNameInATry(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(): void {
+                    try {
+                        define("", 1);
+                    } catch (Exception $e) {}
+                }',
+        );
+
+        $this->withErrorsThrown(fn() => $this->analyzeFile('somefile.php', new Context()));
+    }
+
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
     {
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
@@ -2085,6 +2100,36 @@ final class ConstantTest extends TestCase
                     defineConstant();
 
                     echo CONSTANT;',
+            ],
+            'defineWithANumericNameInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            define("0", 1);
+                            $x = 1;
+                        } catch (Exception $e) {}
+                    }',
+            ],
+            'defineWithANumericNameInTopLevelCode' => [
+                'code' => '<?php
+                    if (!defined("0")) {
+                        define("0", 1);
+                    }
+
+                    $value = constant("0");',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'defineWithANameThatIsNotAnIdentifierInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            define("a->b", 1);
+                            define("#c", 2);
+                        } catch (Exception $e) {}
+                    }',
             ],
             'magicConstant' => [
                 'code' => '<?php
