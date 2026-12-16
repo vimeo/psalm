@@ -12,6 +12,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Issue\RedundantNullsafeOperator;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\BinaryOp\VirtualIdentical;
+use Psalm\Node\Expr\PartialApplication;
 use Psalm\Node\Expr\VirtualBooleanNot;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualIsset;
@@ -43,19 +44,18 @@ final class NullsafeAnalyzer
     private const TEMPORARY_VAR_PREFIX = '$__tmp_nullsafe__';
 
     /**
-     * The code of the receivers that are evaluated into a temporary variable, by file and offset: the variable is
-     * `$__tmp_nullsafe__` followed by the offset, issue messages show the code instead
+     * The receivers that are evaluated into a temporary variable, by file and offset: the variable is
+     * `$__tmp_nullsafe__` followed by the offset, issue messages show the code of the receiver instead
      *
-     * @var array<string, array<int, string>>
+     * @var array<string, array<int, PhpParser\Node\Expr>>
      */
-    private static array $receiver_names = [];
+    private static array $receivers = [];
 
     /**
      * The id of a variable as issue messages show it: the temporary variable of a receiver is shown as the code of
      * the receiver
      *
      * @return ($var_id is null ? null : string)
-     * @psalm-capabilities read-globals
      */
     public static function getDisplayName(?string $var_id, string $file_path): ?string
     {
@@ -64,14 +64,40 @@ final class NullsafeAnalyzer
         }
 
         $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
-        $receiver_name = self::$receiver_names[$file_path][$offset] ?? null;
+        $receiver = self::$receivers[$file_path][$offset] ?? null;
+        // a property or an item of the receiver
+        $suffix = substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX . $offset));
 
-        if ($receiver_name === null) {
+        if ($receiver === null || ($suffix !== '' && $suffix[0] !== '-' && $suffix[0] !== '[')) {
             return $var_id;
         }
 
-        // what follows the offset is a property or an item of the receiver
-        return $receiver_name . substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX . $offset));
+        $receiver_name = ExpressionIdentifier::getNameForMessage(null, $receiver);
+
+        // what follows the receiver must not bind to its last operand only
+        if ($receiver instanceof PhpParser\Node\Expr\New_
+            || (!$receiver instanceof PhpParser\Node\Expr\Variable
+                && !$receiver instanceof PhpParser\Node\Expr\CallLike
+                && !$receiver instanceof PartialApplication
+                && !$receiver instanceof PhpParser\Node\Expr\PropertyFetch
+                && !$receiver instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                && !$receiver instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                && !$receiver instanceof PhpParser\Node\Expr\ArrayDimFetch
+                && !$receiver instanceof PhpParser\Node\Expr\ConstFetch
+                && !$receiver instanceof PhpParser\Node\Expr\ClassConstFetch)
+        ) {
+            $receiver_name = '(' . $receiver_name . ')';
+        }
+
+        return $receiver_name . $suffix;
+    }
+
+    /**
+     * Forgets the receivers of the files analysed so far, whose statements are not kept
+     */
+    public static function clearReceivers(): void
+    {
+        self::$receivers = [];
     }
 
     /**
@@ -402,8 +428,7 @@ final class NullsafeAnalyzer
                 // ({@see self::getDisplayName()})
                 $receiver_offset = (int) $stmt->var->getAttribute('startFilePos');
                 $tmp_var_id = self::TEMPORARY_VAR_PREFIX . $receiver_offset;
-                self::$receiver_names[$statements_analyzer->getFilePath()][$receiver_offset]
-                    = ExpressionIdentifier::getNameForMessage(null, $stmt->var);
+                self::$receivers[$statements_analyzer->getFilePath()][$receiver_offset] = $stmt->var;
 
                 $context->vars_in_scope[$tmp_var_id] = $var_type;
 
