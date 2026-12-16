@@ -524,10 +524,9 @@ final class IfConditionalAnalyzer
             $cond_clauses = [];
         }
 
-        $tracked_var_ids = [
-            ...$pre_condition_vars_in_scope,
-            ...FormulaGenerator::getItemsCheckedWhereSet($cond_clauses),
-        ];
+        $tracked_var_ids = $mixed_vars === []
+            ? $pre_condition_vars_in_scope
+            : FormulaGenerator::getItemsCheckedWhereSet($cond_clauses) + $pre_condition_vars_in_scope;
 
         $if_clauses = [];
         foreach ($cond_clauses as $clause) {
