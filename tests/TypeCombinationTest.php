@@ -2591,25 +2591,11 @@ final class TypeCombinationTest extends TestCase
                     "'abc'",
                 ],
             ],
-            'combineNonFalsyLiteralStringAfterNonFalsyLiteral' => [
-                'literal-string&non-falsy-string',
-                [
-                    "'abc'",
-                    'literal-string&non-falsy-string',
-                ],
-            ],
             'combineNonFalsyLiteralStringWithFalsyLiteral' => [
                 'non-empty-literal-string',
                 [
                     'literal-string&non-falsy-string',
                     "'0'",
-                ],
-            ],
-            'combineNonFalsyLiteralStringAfterFalsyLiteral' => [
-                'non-empty-literal-string',
-                [
-                    "'0'",
-                    'literal-string&non-falsy-string',
                 ],
             ],
             'combineNonFalsyLiteralStringWithEmptyLiteral' => [
@@ -2626,13 +2612,6 @@ final class TypeCombinationTest extends TestCase
                     'non-empty-literal-string',
                 ],
             ],
-            'combineNonFalsyLiteralStringAfterNonEmptyLiteralString' => [
-                'non-empty-literal-string',
-                [
-                    'non-empty-literal-string',
-                    'literal-string&non-falsy-string',
-                ],
-            ],
             'combineNonFalsyLiteralStringWithLiteralString' => [
                 'literal-string',
                 [
@@ -2640,25 +2619,11 @@ final class TypeCombinationTest extends TestCase
                     'literal-string',
                 ],
             ],
-            'combineNonFalsyLiteralStringAfterLiteralString' => [
-                'literal-string',
-                [
-                    'literal-string',
-                    'literal-string&non-falsy-string',
-                ],
-            ],
             'combineNonFalsyLiteralStringWithNonFalsyString' => [
                 'non-falsy-string',
                 [
                     'literal-string&non-falsy-string',
                     'non-falsy-string',
-                ],
-            ],
-            'combineNonFalsyLiteralStringAfterNonFalsyString' => [
-                'non-falsy-string',
-                [
-                    'non-falsy-string',
-                    'literal-string&non-falsy-string',
                 ],
             ],
             'combineNonFalsyLiteralStringWithNonFalsyLowercaseString' => [

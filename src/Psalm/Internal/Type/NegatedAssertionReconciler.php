@@ -40,8 +40,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
-use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -704,12 +702,23 @@ final class NegatedAssertionReconciler extends Reconciler
                 } elseif ($assertion_type->value === "0") {
                     // a non-empty string that is not "0" is not falsy
                     foreach ($existing_var_type->getAtomicTypes() as $existing_key => $existing_atomic) {
-                        if ($existing_atomic::class === TNonEmptyString::class) {
+                        $refinements = $existing_atomic instanceof TString
+                            && !$existing_atomic instanceof TLiteralString
+                                ? StringRefinement::get($existing_atomic)
+                                : null;
+
+                        if ($refinements === null
+                            || ($refinements & StringRefinement::NON_EMPTY) === 0
+                            || ($refinements & StringRefinement::NON_FALSY) !== 0
+                        ) {
+                            continue;
+                        }
+
+                        $non_falsy = StringRefinement::getType($refinements | StringRefinement::NON_FALSY);
+
+                        if ($non_falsy !== null) {
                             $existing_var_type->removeType($existing_key);
-                            $existing_var_type->addType(new TNonFalsyString());
-                        } elseif ($existing_atomic::class === TNonEmptyNonspecificLiteralString::class) {
-                            $existing_var_type->removeType($existing_key);
-                            $existing_var_type->addType(new TNonFalsyNonspecificLiteralString());
+                            $existing_var_type->addType($non_falsy);
                         }
                     }
                 }
