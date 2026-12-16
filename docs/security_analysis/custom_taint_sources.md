@@ -99,8 +99,9 @@ function check(string $key): void {
 ### Properties
 
 On a property, the annotation makes each read of the property a source, wherever the value was written. It works on
-static properties and on promoted constructor properties too. A promoted property is also a source as a parameter in the
-body of the constructor:
+static properties and on promoted constructor properties too. With the annotation in the docblock of a promoted
+parameter, the parameter is a source in the body of the constructor too. Like any source, a read only has the taints the
+native type of the property can hold: an `int` property is no source of HTML.
 
 ```php
 <?php // --taint-analysis
@@ -109,6 +110,9 @@ final class Comment {
     /** @psalm-taint-source input */
     public string $body = '';
 
+    /** @psalm-taint-source input */
+    public int $votes = 0;
+
     public function __construct(
         /** @psalm-taint-source input */
         public string $author = '',
@@ -116,15 +120,18 @@ final class Comment {
 }
 
 function show(Comment $comment): void {
-    echo $comment->body;   // TaintedHtml
-    echo $comment->author; // TaintedHtml
+    echo $comment->body;                // TaintedHtml
+    echo $comment->author;              // TaintedHtml
+    echo 'votes: ' . $comment->votes;   // no issue
 }
 ```
 
 A property that redeclares a source of a parent class is a source of what the nearest one it redeclares is a source of,
 unless it has a `@psalm-taint-source` of its own. So is the property of a class implementing a property of an interface,
-also when the class gets it from a trait or a parent class. `@psalm-taint-source none` on a redeclared property, or on
-the parameter of a promoted one, opts out.
+also when the class gets it from a trait or a parent class. A property gets the taints of the parent's property and of
+the interfaces' properties together. `@psalm-taint-source none` on the property, on the parameter of a promoted one, on
+the property of a trait, or on the property of a parent class opts out of all of them. A source the property gets this
+way doesn't make the parameter of a promoted property a source.
 A read that PHP sends to `__get()` because the property isn't visible there is no source: it gives what `__get()`
 returns.
 

@@ -3,9 +3,13 @@
 ## `@psalm-taint-source <taint-type #conditional> [return['key']]`
 
 See [Custom taint sources](custom_taint_sources.md#taint-source-annotation),
-[Conditional sources](custom_taint_sources.md#conditional-sources),
-[Properties](custom_taint_sources.md#properties) and
+[Conditional sources](custom_taint_sources.md#conditional-sources) and
 [Class constants](custom_taint_sources.md#class-constants).
+
+## `@psalm-taint-source <taint-type>` on a property
+
+Each read of the property is a source. A property takes neither a conditional taint type nor `return['key']`. See
+[Properties](custom_taint_sources.md#properties).
 
 ## `@psalm-taint-source <taint-type> $<param-name>`
 
