@@ -1235,6 +1235,134 @@ final class IssetTest extends TestCase
                         return $a["k"];
                     }',
             ],
+            'isTypeCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValue' => [ // #15749
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function inATernary($m): string {
+                        return is_string($m["k"] ?? null) ? $m["k"] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function inAnIf($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }
+
+                    /** @param mixed $m */
+                    function inAnElseif($m, bool $b): string {
+                        if ($b) {
+                            return "b";
+                        } elseif (is_string($m["k"] ?? null)) {
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValueInAWhileAndAnAssert' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function inAWhile($m): string {
+                        while (is_string($m["k"] ?? null)) {
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }
+
+                    /** @param mixed $m */
+                    function inAnAssert($m): string {
+                        assert(is_string($m["k"] ?? null));
+
+                        return $m["k"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsANestedOrDynamicOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function nested($m): int {
+                        return is_int($m["a"]["b"] ?? null) ? $m["a"]["b"] : 0;
+                    }
+
+                    /** @param mixed $m */
+                    function dynamic($m, string $k): string {
+                        return is_string($m[$k] ?? null) ? $m[$k] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function twoOffsets($m): string {
+                        return is_string($m["k"] ?? null) && is_string($m["j"] ?? null) ? $m["k"] . $m["j"] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function offsetOfAnOffset($m): int {
+                        return is_array($m["k"] ?? null) && is_int($m["k"]["n"] ?? null) ? $m["k"]["n"] : 0;
+                    }
+
+                    final class A {
+                        /** @var mixed */
+                        public $p;
+
+                        public function offsetOfAProperty(): string {
+                            return is_string($this->p["k"] ?? null) ? $this->p["k"] : "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'instanceofCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return ($m["e"] ?? null) instanceof Exception ? $m["e"]->getMessage() : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsThePropertyOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return is_string($m->k ?? null) ? $m->k : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsTheOffsetOfAnArrayAccess' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, mixed> $o */
+                    function f(ArrayAccess $o): string {
+                        return is_string($o["k"] ?? null) ? $o["k"] : "";
+                    }',
+            ],
+            'typeCheckOfAnOffsetOfAMixedValueCheckedSetNarrowsTheOffsetForTheNextOperand' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function coalesced($m): bool {
+                        return is_string($m["k"] ?? null) && strlen($m["k"]) > 2;
+                    }
+
+                    /** @param mixed $m */
+                    function isset_($m): bool {
+                        return isset($m["k"]) && is_string($m["k"]) && strlen($m["k"]) > 2;
+                    }
+
+                    /** @param mixed $m */
+                    function asserted($m): int {
+                        assert(isset($m["k"]) && is_string($m["k"]));
+
+                        return strlen($m["k"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
             'isTypeCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
                     /** @return list<string|true> */
@@ -5307,6 +5435,52 @@ final class IssetTest extends TestCase
                         return "none";
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'isTypeCheckOfACoalesceToNullOfAnOffsetOfAMixedValueIsForgottenWhenTheValueIsReassigned' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            $m = json_decode("[]");
+
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'negatedIsTypeCheckOfACoalesceToNullDoesNotNarrowTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            return "";
+                        }
+
+                        return $m["k"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullAsOneAlternativeDoesNotNarrowTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return is_string($m["k"] ?? null) || is_string($m["j"] ?? null) ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'issetOfAnOffsetOfAMixedValueDoesNotNarrowTheOffset' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return isset($m["k"]) ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
             ],
             'issetCastOffsetInvalidatedOnReassignment' => [
                 'code' => '<?php

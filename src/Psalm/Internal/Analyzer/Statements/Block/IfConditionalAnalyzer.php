@@ -524,15 +524,16 @@ final class IfConditionalAnalyzer
             $cond_clauses = [];
         }
 
+        $tracked_var_ids = [
+            ...$pre_condition_vars_in_scope,
+            ...FormulaGenerator::getItemsCheckedWhereSet($cond_clauses),
+        ];
+
         $if_clauses = [];
         foreach ($cond_clauses as $clause) {
             $mixed_vars = array_diff_key($mixed_vars, $clause->possibilities);
 
-            $if_clauses[] = $clause->forgetItemsOfMixedVars(
-                $mixed_vars,
-                $cond_object_id,
-                $pre_condition_vars_in_scope,
-            );
+            $if_clauses[] = $clause->forgetItemsOfMixedVars($mixed_vars, $cond_object_id, $tracked_var_ids);
         }
 
         $get_negated_clauses = static fn(): array => [

@@ -40,6 +40,7 @@ use Psalm\Storage\Assertion;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsIsset;
 use Psalm\Storage\Assertion\IsNotIdentical;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -65,10 +66,13 @@ use function count;
 use function in_array;
 use function is_array;
 use function is_string;
+use function reset;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
 use function substr;
+
+use const ARRAY_FILTER_USE_KEY;
 
 /**
  * @internal
@@ -1322,10 +1326,45 @@ final class FormulaGenerator
             return $clauses;
         }
 
+        $checked_set_items = self::getItemsCheckedWhereSet($clauses);
+
         return array_map(
             static fn(Clause $clause): Clause
-                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, []),
+                => $clause->forgetItemsOfMixedVars($mixed_vars, $conditional_object_id, $checked_set_items),
             $clauses,
+        );
+    }
+
+    /**
+     * The offsets and properties that a condition checks where it also says they are set
+     * (`is_string($a["k"] ?? null)`): their clauses are kept, as those of `isset($a["k"]) && is_string($a["k"])` are
+     *
+     * @param list<Clause> $clauses
+     * @return array<string, true>
+     * @psalm-pure
+     */
+    public static function getItemsCheckedWhereSet(array $clauses): array
+    {
+        $set_items = [];
+        $clause_counts = [];
+
+        foreach ($clauses as $clause) {
+            foreach ($clause->possibilities as $var_id => $assertions) {
+                $clause_counts[$var_id] = ($clause_counts[$var_id] ?? 0) + 1;
+
+                if (count($clause->possibilities) === 1
+                    && count($assertions) === 1
+                    && reset($assertions) instanceof IsIsset
+                ) {
+                    $set_items[$var_id] = true;
+                }
+            }
+        }
+
+        return array_filter(
+            $set_items,
+            static fn(string $var_id): bool => $clause_counts[$var_id] > 1,
+            ARRAY_FILTER_USE_KEY,
         );
     }
 
