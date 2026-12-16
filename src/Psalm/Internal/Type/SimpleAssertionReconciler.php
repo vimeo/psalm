@@ -2404,7 +2404,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_atomic_types = $existing_var_type->getAtomicTypes();
 
         if ($existing_var_type->hasMixed() || $existing_var_type->hasTemplate()) {
-            return new Union([new TNamedObject('Traversable')]);
+            return new Union([(new TNamedObject('Traversable'))->setFromMixed(true)]);
         }
 
         $traversable_types = [];
@@ -2834,7 +2834,7 @@ final class SimpleAssertionReconciler extends Reconciler
         if ($is_any_type) {
             return new Union([
                 new TNonEmptyArray([Type::getArrayKey(), Type::getMixed()]),
-                new TNamedObject('ArrayAccess'),
+                (new TNamedObject('ArrayAccess'))->setFromMixed(true),
             ]);
         }
 
