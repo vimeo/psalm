@@ -42,6 +42,7 @@ Fix the flow at the sink, for the kind of sink:
 | `TaintedTimingComparison` | compare with `hash_equals($secret, $input)` instead of `===` or `strcmp()` |
 | `TaintedHardcodedSecret` | load keys from the configuration, the environment or a secret store, and private keys from files (`file://` and a path); generate IVs, nonces and salts with `random_bytes()` for each message or password; sign with `hash_hmac()` and such a key, not a plain hash of a string written in the code and the data |
 | `TaintedStackTrace` | mark the parameter that takes the secret `#[\SensitiveParameter]` |
+| `TaintedPii` | log an id or a hash of the value (`hash('sha256', $email)`) instead of the value, mask it in a function marked `@psalm-taint-escape pii`, or mark the parameter that takes it `#[\SensitiveParameter]` |
 
 A value can only carry the taints its type can hold: `(int) $_GET['id']` carries no SQL or HTML, and after
 `in_array($sort, ['name', 'date'], true)` the value is one of the literals and carries nothing. A pattern
@@ -90,7 +91,16 @@ run(['label' => $_GET['l']]);   // safe: only the value under 'command' is a sin
 
 /** @psalm-taint-source input */
 function requestParam(string $name): string {}
+
+/** @psalm-taint-source pii */
+function email(): string {}
+
+/** @psalm-taint-sink log $message */
+function audit(string $message): void {}
 ```
+
+No built-in source gives personal data (`pii`), and a complement like `~header` leaves it out: mark its
+sources. `log` names what logs must not get: use `pii` for sources and `log` for sinks.
 
 `@psalm-taint-escape` on a statement removes the taint from what it assigns. Use it only where the code
 really escapes for that sink. `TaintedTextWithQuotes` is the separate `has_quotes` taint: a sanitiser for

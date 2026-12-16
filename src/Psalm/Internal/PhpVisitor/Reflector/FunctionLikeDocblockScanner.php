@@ -525,6 +525,7 @@ final class FunctionLikeDocblockScanner
                 $removed_taint,
                 $location,
                 $file_storage->scan_issues,
+                true,
             );
             if ($t !== null) {
                 $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);

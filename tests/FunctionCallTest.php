@@ -263,6 +263,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
+                'code' => '<?php
+                    function f(string $state): string {
+                        return sodium_crypto_secretstream_xchacha20poly1305_push(
+                            $state,
+                            "m",
+                            "",
+                            3,
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
                 'code' => '<?php
                     $file = fopen("php://memory", "r+");
@@ -8356,6 +8370,15 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'pgFieldPrtlenRejectsANullRowBeforePhp83' => [
+                'code' => '<?php
+                    function f(PgSql\Result $result, int $i): int|false {
+                        return pg_field_prtlen($result, null, $i);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:57',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
                 'code' => '<?php
                     function f(float $price): string { return (string) str_replace(".", ",", $price); }',
