@@ -5433,6 +5433,32 @@ final class ArrayAssignmentTest extends TestCase
                     }',
                 'ignored_issues' => ['MixedArgument'],
             ],
+            'writeUnderAVariableKeyOfANestedMixedItemKeepsTheItemsMixed' => [
+                'code' => '<?php
+                    /** @param array<string, array<string, mixed>> $t */
+                    function write(array $t, string $n, string $m, string $other): int {
+                        if (isset($t[$n][$m]["start"])) {
+                            $t[$n][$m]["stop"] = 1;
+                        }
+                        /** @psalm-check-type-exact $t = array<string, array<string, mixed>> */;
+
+                        return count($t[$n][$other]);
+                    }',
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'writeUnderAVariableKeyOfAListOfMixedKeepsTheItemsMixed' => [
+                'code' => '<?php
+                    /** @param list<mixed> $t */
+                    function write(array $t, int $n, int $other): int {
+                        if (isset($t[$n]["start"])) {
+                            $t[$n]["stop"] = 1;
+                        }
+                        /** @psalm-check-type-exact $t = list<mixed> */;
+
+                        return count($t[$other]);
+                    }',
+                'ignored_issues' => ['MixedArgument'],
+            ],
             'writeUnderTheForeachKeysOfANestedListShapeKeepsIt' => [
                 'code' => '<?php
                     /**

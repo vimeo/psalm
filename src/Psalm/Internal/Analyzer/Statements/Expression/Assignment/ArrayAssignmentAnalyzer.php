@@ -679,6 +679,15 @@ final class ArrayAssignmentAnalyzer
         return $items_type === null ? $item_type : self::keepPossiblyEmpty($items_type, $item_type, $codebase);
     }
 
+    private static function hasMixedItems(TArray|TKeyedArray $array): bool
+    {
+        if ($array instanceof TArray) {
+            return $array->type_params[1]->isMixed();
+        }
+
+        return $array->fallback_params !== null && $array->fallback_params[1]->isMixed();
+    }
+
     private static function keepPossiblyEmpty(Union $type, Union $written_type, Codebase $codebase): Union
     {
         $array = $type->getAtomicTypes()['array'] ?? null;
@@ -2461,12 +2470,15 @@ final class ArrayAssignmentAnalyzer
 
         // a nested write into an array whose items are mixed leaves them mixed: the item it writes was narrowed from
         // an item the array holds, and the mixed items cover it
-        if ($array_atomic_type_array !== null
-            && $is_nested_write
-            && ($root_array_type = $root_type->getAtomicTypes()['array'] ?? null) instanceof TArray
-            && $root_array_type->type_params[1]->isMixed()
-        ) {
+        $root_array_type = $root_type->getAtomicTypes()['array'] ?? null;
+        $root_has_mixed_items = $is_nested_write
+            && ($root_array_type instanceof TArray || $root_array_type instanceof TKeyedArray)
+            && self::hasMixedItems($root_array_type);
+        if ($array_atomic_type_array !== null && $root_has_mixed_items) {
             $array_atomic_type_array[1] = Type::getMixed();
+        }
+        if ($array_atomic_type_list !== null && $root_has_mixed_items) {
+            $array_atomic_type_list = Type::getMixed();
         }
 
         $from_countable_object_like = false;
@@ -2952,6 +2964,16 @@ final class ArrayAssignmentAnalyzer
                 $item_type = $fills_items
                     ? self::keepItemsPossiblyEmpty($array_type, $current_type, $codebase)
                     : $current_type;
+
+                // a nested write into an array whose items are mixed leaves them mixed: the item it writes was
+                // narrowed from an item the array holds, and the mixed items cover it
+                if ($fills_items
+                    && ($written_array_type = $array_type->getAtomicTypes()['array'] ?? null) !== null
+                    && ($written_array_type instanceof TArray || $written_array_type instanceof TKeyedArray)
+                    && self::hasMixedItems($written_array_type)
+                ) {
+                    $item_type = Type::getMixed();
+                }
 
                 $is_existing_offset_of_list = $current_dim && self::isExistingOffsetOfList(
                     $statements_analyzer,
