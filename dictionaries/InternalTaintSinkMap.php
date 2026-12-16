@@ -26,6 +26,8 @@ return [
 'rename' => [TaintKind::INPUT_FILE, TaintKind::INPUT_FILE],
 'rmdir' => [TaintKind::INPUT_FILE],
 'header' => [TaintKind::INPUT_HEADER],
+'error_log' => [TaintKind::TAINT_NAMES['log']],
+'syslog' => [0, TaintKind::TAINT_NAMES['log']],
 'symlink' => [TaintKind::INPUT_FILE],
 'tempnam' => [TaintKind::INPUT_FILE],
 'igbinary_unserialize' => [TaintKind::INPUT_UNSERIALIZE],

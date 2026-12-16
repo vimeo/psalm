@@ -220,4 +220,7 @@ class TaintBadDataPlugin implements AddTaintsInterface
 }
 ```
 
-The taints a handler adds make the expression a source of its own.
+The taints a handler adds make the expression a source of its own. A complement,
+`$codebase->getOrRegisterTaint('~header')`, leaves out `pii` as in annotations: add `TaintKind::PII` to give personal
+data. A handler removing taints with such a complement (RemoveTaintsInterface, RemoveCallTaintsInterface) keeps `pii`:
+add `TaintKind::PII` to remove it.

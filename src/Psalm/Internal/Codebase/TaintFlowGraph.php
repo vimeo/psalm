@@ -28,6 +28,7 @@ use Psalm\Issue\TaintedInclude;
 use Psalm\Issue\TaintedLdap;
 use Psalm\Issue\TaintedLlmPrompt;
 use Psalm\Issue\TaintedNosql;
+use Psalm\Issue\TaintedPii;
 use Psalm\Issue\TaintedRedirect;
 use Psalm\Issue\TaintedSSRF;
 use Psalm\Issue\TaintedShell;
@@ -4011,6 +4012,12 @@ final class TaintFlowGraph extends DataFlowGraph
                 TaintKind::SECRET_KEY => new TaintedTimingComparison(
                     'Detected a secret compared in a time that depends on how much of it the other value matches:'
                         . ' use hash_equals()',
+                    $issue_location,
+                    $issue_trace,
+                    $path,
+                ),
+                TaintKind::PII => new TaintedPii(
+                    'Detected personal data written to a log, a debug output or another sink of personal data',
                     $issue_location,
                     $issue_trace,
                     $path,
