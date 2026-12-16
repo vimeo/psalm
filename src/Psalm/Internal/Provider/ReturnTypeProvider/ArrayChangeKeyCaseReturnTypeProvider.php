@@ -180,8 +180,11 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
      * @param array<int|string, Union> $properties
      * @return array{Union, Union}|null
      */
-    private static function changeCaseOfFallbackKeys(array $fallback_params, array $properties, bool $lower_case): ?array
-    {
+    private static function changeCaseOfFallbackKeys(
+        array $fallback_params,
+        array $properties,
+        bool $lower_case,
+    ): ?array {
         $key_types = [];
         foreach (self::changeCaseOfKeyType($fallback_params[0], [$lower_case])->getAtomicTypes() as $atomic_type) {
             if (!$atomic_type instanceof TLiteralString || !isset($properties[$atomic_type->value])) {
