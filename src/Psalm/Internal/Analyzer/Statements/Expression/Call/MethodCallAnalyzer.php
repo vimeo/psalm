@@ -742,16 +742,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions?->endCall($context, $codebase);
 
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::setCommonAssertions(
+            $statements_analyzer->node_data,
+            $stmt,
+            $targets_if_true_assertions,
+            $targets_if_false_assertions,
+        );
 
         foreach ($missing_class_method_ids as [$receiver, $method_name_lc, $method_id]) {
             if (!isset($receivers_with_a_method[$receiver]) || !isset($names_of_a_method[$method_name_lc])) {
