@@ -1600,7 +1600,8 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TInt
-                        || ($atomic_type instanceof TLiteralFloat && is_numeric((string) $atomic_type->value))
+                        || ($atomic_type instanceof TLiteralFloat
+                            && is_numeric(LiteralCast::toString($atomic_type->value)))
                     ) {
                         $filter_types[] = new TNumericString();
                         continue;
@@ -1751,7 +1752,7 @@ final class FilterUtils
                     }
 
                     if ($atomic_type instanceof TLiteralFloat) {
-                        $float_string = (string) $atomic_type->value;
+                        $float_string = LiteralCast::toString($atomic_type->value);
                         $filter_types[] = is_numeric($float_string)
                             && ($filter_int_used !== FILTER_SANITIZE_ENCODED || !str_contains($float_string, '+'))
                             ? new TNumericString()
