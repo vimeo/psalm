@@ -25,6 +25,7 @@ use Psalm\Issue\TaintedHeader;
 use Psalm\Issue\TaintedHtml;
 use Psalm\Issue\TaintedHtmlAttribute;
 use Psalm\Issue\TaintedInclude;
+use Psalm\Issue\TaintedInput;
 use Psalm\Issue\TaintedLdap;
 use Psalm\Issue\TaintedLlmPrompt;
 use Psalm\Issue\TaintedNosql;
@@ -495,6 +496,14 @@ final class TaintFlowGraph extends DataFlowGraph
      * @var array<string, list<string>>
      */
     private array $memory_streams = [];
+
+    /**
+     * The code each `psalm-suppress` of a taint issue other than TaintedInput covers, where an issue of it is
+     * suppressed if reported: file path => (offset of the issue name => [issue name, start, end])
+     *
+     * @var array<string, array<int, array{string, int, int}>>
+     */
+    private array $suppressions = [];
 
     /**
      * Call sites specialized speculatively, before knowing whether the callee is pure:
@@ -1018,6 +1027,40 @@ final class TaintFlowGraph extends DataFlowGraph
         $this->sinks[$node->id] = $row;
         // in the rare case the sink is the _next_ node, this is necessary
         $this->nodes[$node->id] = $row;
+    }
+
+    /**
+     * Records the code, from $start to $end in the file, that the taint issues of $suppressed_issues are suppressed
+     * in: an issue is suppressed where it is reported, so a suppression on the call of a function with a sink of its
+     * own does nothing. Suppressing TaintedInput stops the tracking of taints instead.
+     *
+     * @param array<int, string> $suppressed_issues the issue names of `psalm-suppress` tags, by offset
+     * @psalm-external-mutation-free
+     */
+    public function addSuppressions(array $suppressed_issues, string $file_path, int $start, int $end): void
+    {
+        foreach ($suppressed_issues as $offset => $issue_type) {
+            if ($issue_type !== 'TaintedInput' && str_starts_with($issue_type, 'Tainted')) {
+                $this->suppressions[$file_path][$offset] = [$issue_type, $start, $end];
+            }
+        }
+    }
+
+    /**
+     * Adds a taint issue, unless suppressed where it is reported (see addSuppressions())
+     */
+    private function addIssue(TaintedInput $issue): void
+    {
+        $offset = $issue->code_location->raw_file_start;
+        $suppressed_issues = [];
+
+        foreach ($this->suppressions[$issue->code_location->file_path] ?? [] as $position => [$type, $start, $end]) {
+            if ($offset >= $start && $offset <= $end) {
+                $suppressed_issues[$position] = $type;
+            }
+        }
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues);
     }
 
     /**
@@ -2311,6 +2354,10 @@ final class TaintFlowGraph extends DataFlowGraph
         }
 
         $this->object_narrowings += $other->object_narrowings;
+
+        foreach ($other->suppressions as $file_path => $suppressions) {
+            $this->suppressions[$file_path] = ($this->suppressions[$file_path] ?? []) + $suppressions;
+        }
 
         $this->addTimingComparisonsOf($other, $strings, $files);
 
@@ -3868,13 +3915,13 @@ final class TaintFlowGraph extends DataFlowGraph
      *
      * @param list<array{location: ?CodeLocation, label: string, entry_path_type: string}> $issue_trace
      */
-    private static function reportStackTraceFlow(
+    private function reportStackTraceFlow(
         int $taints,
         CodeLocation $issue_location,
         array $issue_trace,
         string $path,
     ): void {
-        IssueBuffer::maybeAdd(new TaintedStackTrace(
+        $this->addIssue(new TaintedStackTrace(
             'Detected a ' . match (true) {
                 ($taints & TaintKind::USER_SECRET) !== 0 => 'user secret',
                 ($taints & TaintKind::SYSTEM_SECRET) !== 0 => 'system secret',
@@ -3917,7 +3964,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
         if (DataFlowNode::isStackTrace($sink->id)) {
             if (($taints & TaintKind::PII) !== 0) {
-                IssueBuffer::maybeAdd(new TaintedPii(
+                $this->addIssue(new TaintedPii(
                     'Detected personal data passed to a parameter that stack traces print: mark it'
                         . ' #[\\SensitiveParameter]',
                     $issue_location,
@@ -3927,7 +3974,7 @@ final class TaintFlowGraph extends DataFlowGraph
             }
 
             if (($taints & self::STACK_TRACE_SECRETS) !== 0) {
-                self::reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
+                $this->reportStackTraceFlow($taints, $issue_location, $issue_trace, $path);
             }
 
             return;
@@ -4124,7 +4171,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 ),
             };
 
-            IssueBuffer::maybeAdd($issue);
+            $this->addIssue($issue);
         }
     }
 
@@ -4158,7 +4205,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
             [$compared, $predecessor, $sink] = $found;
 
-            IssueBuffer::maybeAdd(new TaintedTimingComparison(
+            $this->addIssue(new TaintedTimingComparison(
                 'Detected ' . $compared . ' compared in a time that depends on how much of it the other value matches:'
                     . ' use hash_equals()',
                 $location,
@@ -4209,7 +4256,7 @@ final class TaintFlowGraph extends DataFlowGraph
 
                 $function = explode(' ', $part)[1] ?? '';
 
-                IssueBuffer::maybeAdd(new TaintedHardcodedSecret(
+                $this->addIssue(new TaintedHardcodedSecret(
                     'Detected user input compared with the result of ' . $function . '() of a value joined with one'
                         . ' written in the code: a MAC whose key anyone who has the code has',
                     $location,
