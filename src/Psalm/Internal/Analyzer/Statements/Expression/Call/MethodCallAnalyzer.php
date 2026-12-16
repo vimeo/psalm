@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -363,7 +364,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidMethodCall(
                         'Cannot call method on possible ' . $invalid_class_type . ' variable '
-                            . ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var),
+                            . ExpressionIdentifier::getNameForMessage(
+                                NullsafeAnalyzer::getDisplayName($lhs_var_id, $statements_analyzer->getFilePath()),
+                                $stmt->var,
+                            ),
                         new CodeLocation($source, $stmt->name),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -372,7 +376,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidMethodCall(
                         'Cannot call method on ' . $invalid_class_type . ' variable '
-                            . ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var),
+                            . ExpressionIdentifier::getNameForMessage(
+                                NullsafeAnalyzer::getDisplayName($lhs_var_id, $statements_analyzer->getFilePath()),
+                                $stmt->var,
+                            ),
                         new CodeLocation($source, $stmt->name),
                     ),
                     $statements_analyzer->getSuppressedIssues(),

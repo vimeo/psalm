@@ -29,6 +29,9 @@ use Psalm\Type\Atomic\TLiteralString;
 
 use function array_all;
 use function is_string;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * @internal
@@ -36,6 +39,40 @@ use function is_string;
 final class NullsafeAnalyzer
 {
     private const ISSET_CHAIN_ATTRIBUTE = 'issetChain';
+
+    private const TEMPORARY_VAR_PREFIX = '$__tmp_nullsafe__';
+
+    /**
+     * The code of the receivers that are evaluated into a temporary variable, by file and offset: the variable is
+     * `$__tmp_nullsafe__` followed by the offset, issue messages show the code instead
+     *
+     * @var array<string, array<int, string>>
+     */
+    private static array $receiver_names = [];
+
+    /**
+     * The id of a variable as issue messages show it: the temporary variable of a receiver is shown as the code of
+     * the receiver
+     *
+     * @return ($var_id is null ? null : string)
+     * @psalm-capabilities read-globals
+     */
+    public static function getDisplayName(?string $var_id, string $file_path): ?string
+    {
+        if ($var_id === null || !str_starts_with($var_id, self::TEMPORARY_VAR_PREFIX)) {
+            return $var_id;
+        }
+
+        $offset = (int) substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX));
+        $receiver_name = self::$receiver_names[$file_path][$offset] ?? null;
+
+        if ($receiver_name === null) {
+            return $var_id;
+        }
+
+        // what follows the offset is a property or an item of the receiver
+        return $receiver_name . substr($var_id, strlen(self::TEMPORARY_VAR_PREFIX . $offset));
+    }
 
     /**
      * Whether the receiver is a place that keeps its value: a property, a static property or an item of an array.
@@ -361,11 +398,16 @@ final class NullsafeAnalyzer
             if ($var_type
                 && !self::isStoredInPlace($statements_analyzer, $stmt->var)
             ) {
-                $tmp_name = '__tmp_nullsafe__' . (int) $stmt->var->getAttribute('startFilePos');
+                // the offset makes it unique; issue messages show the code of the receiver
+                // ({@see self::getDisplayName()})
+                $receiver_offset = (int) $stmt->var->getAttribute('startFilePos');
+                $tmp_var_id = self::TEMPORARY_VAR_PREFIX . $receiver_offset;
+                self::$receiver_names[$statements_analyzer->getFilePath()][$receiver_offset]
+                    = ExpressionIdentifier::getNameForMessage(null, $stmt->var);
 
-                $context->vars_in_scope['$' . $tmp_name] = $var_type;
+                $context->vars_in_scope[$tmp_var_id] = $var_type;
 
-                $tmp_var = new VirtualVariable($tmp_name, $stmt->var->getAttributes());
+                $tmp_var = new VirtualVariable(substr($tmp_var_id, 1), $stmt->var->getAttributes());
             } else {
                 $tmp_var = $stmt->var;
             }

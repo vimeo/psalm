@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
@@ -741,7 +742,10 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $property_node = DataFlowNode::getForAssignment(
-            ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? '$object->' . $prop_name,
+            NullsafeAnalyzer::getDisplayName(
+                ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer),
+                $statements_analyzer->getFilePath(),
+            ) ?? '$object->' . $prop_name,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
         $graph->addNode($property_node);
@@ -1127,16 +1131,22 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         // The assignment node is keyed by location, so a temporary receiver needs only a label.
-        $var_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt->var,
-            null,
-            $statements_analyzer,
+        $var_id = NullsafeAnalyzer::getDisplayName(
+            ExpressionIdentifier::getExtendedVarId(
+                $stmt->var,
+                null,
+                $statements_analyzer,
+            ),
+            $statements_analyzer->getFilePath(),
         ) ?? 'object';
 
-        $var_property_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt,
-            null,
-            $statements_analyzer,
+        $var_property_id = NullsafeAnalyzer::getDisplayName(
+            ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                null,
+                $statements_analyzer,
+            ),
+            $statements_analyzer->getFilePath(),
         );
 
         $var_type = $statements_analyzer->node_data->getType($stmt->var);
@@ -1211,10 +1221,13 @@ final class AtomicPropertyFetchAnalyzer
 
         $data_flow_graph = $statements_analyzer->data_flow_graph;
 
-        $var_property_id = ExpressionIdentifier::getExtendedVarId(
-            $stmt,
-            null,
-            $statements_analyzer,
+        $var_property_id = NullsafeAnalyzer::getDisplayName(
+            ExpressionIdentifier::getExtendedVarId(
+                $stmt,
+                null,
+                $statements_analyzer,
+            ),
+            $statements_analyzer->getFilePath(),
         );
 
         $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);

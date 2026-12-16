@@ -44,6 +44,7 @@ use function array_fill;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
@@ -518,6 +519,64 @@ final class TaintTest extends TestCase
         }
 
         self::assertEqualsCanonicalizing($expected_traces, $traces);
+    }
+
+    public function testTracesOfANullsafeFetchOnACallNameTheCodeOfTheReceiver(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {
+                    public string $s = "";
+                }
+
+                /** @psalm-taint-specialize */
+                final class Specialized {
+                    public string $s = "";
+                }
+
+                function getA(): ?A {
+                    $a = new A;
+                    $a->s = (string) $_GET["a"];
+                    return $a;
+                }
+
+                function getSpecialized(): ?Specialized {
+                    $specialized = new Specialized;
+                    $specialized->s = (string) $_GET["s"];
+                    return $specialized;
+                }
+
+                function getObject(): ?object {
+                    return json_decode((string) $_GET["o"]);
+                }
+
+                echo getA()?->s;
+                echo getSpecialized()?->s;
+                echo getObject()?->dynamic;',
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $labels = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            foreach ($issue->taint_trace ?? [] as $node) {
+                // the nodes of the three echo statements
+                if ($node instanceof DataFlowNodeData && $node->file_path === $file_path && $node->line_from >= 27) {
+                    $labels[$node->label] = true;
+                }
+            }
+        }
+
+        self::assertSame(
+            ['getA()->s', 'call to echo', 'getSpecialized()', 'getSpecialized()->s', 'getObject()->dynamic'],
+            array_keys($labels),
+        );
     }
 
     /**
