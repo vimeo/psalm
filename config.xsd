@@ -211,8 +211,15 @@
 
     <xs:complexType name="UnsuppressibleIssuesType">
         <xs:sequence>
-            <xs:element name="issue" maxOccurs="unbounded" type="NameAttributeType" />
+            <xs:element name="issue" maxOccurs="unbounded" type="UnsuppressibleIssueType" />
         </xs:sequence>
+        <xs:anyAttribute processContents="skip" />
+    </xs:complexType>
+
+    <xs:complexType name="UnsuppressibleIssueType">
+        <xs:attribute name="name" type="xs:string" use="required" />
+        <xs:attribute name="allowSuppressions" type="xs:boolean" default="false" />
+        <xs:attribute name="allowBaseline" type="xs:boolean" default="false" />
         <xs:anyAttribute processContents="skip" />
     </xs:complexType>
 
