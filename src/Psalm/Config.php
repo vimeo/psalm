@@ -2166,8 +2166,9 @@ final class Config
     }
 
     /**
-     * @throws ConfigException if a taint's name isn't one, is a built-in taint's or is declared twice, or if an alias
-     *  isn't one of those of the built-in taints
+     * @throws ConfigException if a taint's name isn't one, is a built-in taint's (but for a declaration of pii or log
+     *  alone, which only gives a warning) or is declared twice, or if an alias isn't one of those of the built-in
+     *  taints
      */
     private function loadCustomTaints(SimpleXMLElement $taints): void
     {
@@ -2187,6 +2188,14 @@ final class Config
             }
 
             if (isset(TaintKind::TAINT_NAMES[$name])) {
+                // a declaration from before these taints were built-in, which only named it
+                if (!isset($taint->alias) && ($name === 'pii' || $name === 'log')) {
+                    $this->config_warnings[] = 'The taint "' . $name . '" is built-in: remove its declaration from'
+                        . ' <taintAnalysis><taints> in the config';
+
+                    continue;
+                }
+
                 throw new ConfigException('The custom taint "' . $name . '" has the name of a built-in taint');
             }
 
