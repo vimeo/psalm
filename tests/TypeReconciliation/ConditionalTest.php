@@ -7768,6 +7768,33 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
+            'onlyTheMixedVarASwitchCaseAssignsIsUnioned' => [
+                'code' => '<?php
+                    /** @var mixed $assigned */
+                    $assigned = $_GET["a"];
+                    /** @var mixed $written */
+                    $written = $_GET["b"];
+                    /** @var mixed $untouched */
+                    $untouched = $_GET["c"];
+
+                    switch (rand(0, 2)) {
+                        case 0:
+                            $assigned = 5;
+                            break;
+                        case 1:
+                            if (!is_array($written)) {
+                                exit;
+                            }
+                            $written["a"] = 1;
+                            break;
+                    }',
+                'assertions' => [
+                    '$assigned===' => '5|mixed',
+                    '$written===' => 'mixed',
+                    '$untouched===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'mixedVarNarrowedOnTheRightOfAnOrStaysMixed' => [
                 'code' => '<?php
                     /** @var mixed $u */
