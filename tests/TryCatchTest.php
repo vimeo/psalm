@@ -406,6 +406,48 @@ final class TryCatchTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'propertyAssignedBeforeAThrowInTryIsInitializedInCatchAndConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class C {
+                        private int $y;
+                        public function __construct() {
+                            try {
+                                $this->y = 1;
+                                mt();
+                            } catch (Exception $_) {
+                                echo $this->y;
+                            }
+                        }
+                        public function g(): int { return $this->y; }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'variableAssignedBeforeAThrowInTryIsDefinedInCatch' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    function f(): int {
+                        try {
+                            $x = 1;
+                            mt();
+                        } catch (Exception $_) {
+                            return $x;
+                        }
+
+                        return $x;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'propertyFetchedInTryIsNotPossiblyUndefinedInArrayShape' => [
                 'code' => '<?php
                     /**
@@ -2945,6 +2987,43 @@ final class TryCatchTest extends TestCase
                         return "imported";
                     }',
                 'error_message' => 'PossiblyUndefinedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:36',
+            ],
+            'propertyAssignedAfterACallThatThrowsIsUninitializedInCatch' => [
+                'code' => '<?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class C {
+                        private int $y;
+                        public function __construct() {
+                            try {
+                                mt();
+                                $this->y = 1;
+                            } catch (Exception $_) {
+                                echo $this->y;
+                            }
+                        }
+                        public function g(): int { return $this->y; }
+                    }',
+                'error_message' => 'UninitializedProperty',
+            ],
+            'propertyUnsetAfterAssignmentBeforeAThrowIsUninitializedInCatch' => [
+                'code' => '<?php
+                    function mt(): void { if (rand(0, 1)) { throw new Exception(); } }
+
+                    final class C {
+                        private int $y;
+                        public function __construct() {
+                            try {
+                                $this->y = 1;
+                                unset($this->y);
+                                mt();
+                            } catch (Exception $_) {
+                                echo $this->y;
+                            }
+                        }
+                        public function g(): int { return $this->y; }
+                    }',
+                'error_message' => 'UninitializedProperty',
             ],
             'variableWithANonAsciiNameOnlyABranchThatThrowsAssignsIsPossiblyUndefinedInTheCatch' => [
                 'code' => '<?php
