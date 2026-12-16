@@ -489,6 +489,25 @@ final class TaintFlowGraph extends DataFlowGraph
     private array $call_specialized_dispatches = [];
 
     /**
+     * The sinks on the values and on the keys of the array taken by the parameter of an offset, in the methods that
+     * may run instead of the one a virtual call names, by the id of that method and the offset (see
+     * ArgumentAnalyzer::getOverrideArraySinks()). Found once, only used while analysing, so never serialized nor
+     * merged by addGraph().
+     *
+     * @var array<string, array<int, array{int, array<array-key, int>}>>
+     */
+    private array $override_array_sinks = [];
+
+    /**
+     * The storages of the methods calling func_get_args() or the like that may run instead of the one a virtual call
+     * names, by the id of that method and the id of their body (see FuncGetArgsTaints::getVariadicOverrides()). Found
+     * once, only used while analysing, so never serialized nor merged by addGraph().
+     *
+     * @var array<string, array<string, MethodStorage>>
+     */
+    private array $variadic_overrides = [];
+
+    /**
      * The ids of the nodes of the streams that hold what is written to them (see MemoryStreamTaints), by the path of
      * the file opening them. Only used while analysing, so never serialized nor merged by addGraph().
      *
@@ -1828,6 +1847,51 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Records the sinks of the overrides of the method (see $override_array_sinks)
+     *
+     * @param array{int, array<array-key, int>} $sinks
+     * @psalm-external-mutation-free
+     */
+    public function addOverrideArraySinks(string $method_id, int $offset, array $sinks): void
+    {
+        $this->override_array_sinks[$method_id][$offset] = $sinks;
+    }
+
+    /**
+     * The sinks of the overrides of the method, or null if they weren't looked for yet (see $override_array_sinks)
+     *
+     * @return array{int, array<array-key, int>}|null
+     * @psalm-mutation-free
+     */
+    public function getOverrideArraySinks(string $method_id, int $offset): ?array
+    {
+        return $this->override_array_sinks[$method_id][$offset] ?? null;
+    }
+
+    /**
+     * Records the overrides of the method calling func_get_args() or the like (see $variadic_overrides)
+     *
+     * @param array<string, MethodStorage> $overrides
+     * @psalm-external-mutation-free
+     */
+    public function addVariadicOverrides(string $method_id, array $overrides): void
+    {
+        $this->variadic_overrides[$method_id] = $overrides;
+    }
+
+    /**
+     * The overrides of the method calling func_get_args() or the like, or null if they weren't looked for yet (see
+     * $variadic_overrides)
+     *
+     * @return array<string, MethodStorage>|null
+     * @psalm-mutation-free
+     */
+    public function getVariadicOverrides(string $method_id): ?array
+    {
+        return $this->variadic_overrides[$method_id] ?? null;
+    }
+
+    /**
      * Records the node of a stream that holds what is written to it
      *
      * @psalm-external-mutation-free
@@ -2001,6 +2065,8 @@ final class TaintFlowGraph extends DataFlowGraph
             $data['sinks'],
             $data['forward_edges'],
             $data['call_specialized_dispatches'],
+            $data['override_array_sinks'],
+            $data['variadic_overrides'],
             $data['memory_streams'],
             $data['keep_edges'],
             $data['replaced_paths'],
