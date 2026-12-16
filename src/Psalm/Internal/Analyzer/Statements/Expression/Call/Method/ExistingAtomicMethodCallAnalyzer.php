@@ -408,6 +408,8 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         if ($is_first_class_callable) {
+            MethodCallPurityAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
+
             return $return_type_candidate;
         }
 
