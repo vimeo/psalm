@@ -6742,6 +6742,31 @@ final class TaintTest extends TestCase
                         }
                     }',
             ],
+            'valueWrittenIntoAMixedValueNarrowedByIsAToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(mixed $m): void {
+                        if (is_a($m, ArrayAccess::class)) {
+                            $m["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
             'itemOfAnArrayAccessObjectIsNotTaintedWhenOffsetGetReturnsAConstant' => [
                 'code' => '<?php
                     /** @implements ArrayAccess<string, string> */

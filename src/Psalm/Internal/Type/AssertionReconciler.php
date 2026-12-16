@@ -4170,6 +4170,7 @@ final class AssertionReconciler extends Reconciler
                 return [$assertion_type];
             }
 
+            $assertion_type = $assertion_type->setFromMixed(true);
             $types = [$assertion_type];
 
             if ($allow_string_comparison) {
