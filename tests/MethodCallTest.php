@@ -1131,6 +1131,40 @@ final class MethodCallTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'overloadReturningAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        final class Clock {
+                            /**
+                             * @psalm-overload (int $value): \DateTime
+                             * @psalm-overload (string $value): DateTime
+                             */
+                            public function at(int|string $value): \DateTime|DateTime {
+                                if (is_int($value)) {
+                                    return (new \DateTime())->setTimestamp($value);
+                                }
+
+                                return new DateTime();
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->at(1700000000);
+                        $imported = $clock->at("now");
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'argumentsOfACallWithSeveralTargetsAreEvaluatedOnce' => [
                 'code' => '<?php
                     final class A {
@@ -1162,6 +1196,41 @@ final class MethodCallTest extends TestCase
                 'assertions' => [
                     '$i===' => '1',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+
+            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
+                'code' => '<?php
+                    final class Foo {
+                        public ?Foo $next = null;
+                        public string $name = "n";
+
+                        public function start(): string {
+                            return "test";
+                        }
+
+                        public function maybe(): ?string {
+                            return null;
+                        }
+
+                        public function cancel(string $id): void {
+                            echo $id;
+                        }
+                    }
+
+                    function f(?Foo $foo): void {
+                        $id = $foo?->start();
+                        $foo?->cancel($id);
+
+                        $name = $foo?->name;
+                        $foo?->cancel($name);
+
+                        if ($foo !== null) {
+                            echo strlen($id);
+                        }
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1440,40 +1509,6 @@ final class MethodCallTest extends TestCase
                     function some(A|C $t, int|string $x): void {
                         if ($t->check($x)) {
                             /** @psalm-check-type-exact $x = int|string */;
-                        }
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'nullsafeResultIsNotNullWhereItsReceiverIsNot' => [
-                'code' => '<?php
-                    final class Foo {
-                        public ?Foo $next = null;
-                        public string $name = "n";
-
-                        public function start(): string {
-                            return "test";
-                        }
-
-                        public function maybe(): ?string {
-                            return null;
-                        }
-
-                        public function cancel(string $id): void {
-                            echo $id;
-                        }
-                    }
-
-                    function f(?Foo $foo): void {
-                        $id = $foo?->start();
-                        $foo?->cancel($id);
-
-                        $name = $foo?->name;
-                        $foo?->cancel($name);
-
-                        if ($foo !== null) {
-                            echo strlen($id);
                         }
                     }',
                 'assertions' => [],
@@ -2779,6 +2814,228 @@ final class MethodCallTest extends TestCase
                         if (null !== $b?->test()) {
                             $b->exec();
                         }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckInAnArmOfMatchTrueNarrowsReceiver' => [
+                'code' => '<?php
+                    class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $n = null;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    function identical(?A $a): int {
+                        return match (true) {
+                            $a?->i() === 3 => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function notNull(?A $a): int {
+                        return match (true) {
+                            $a?->s() !== null => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function isInstanceof(?A $a): int {
+                        return match (true) {
+                            $a?->n instanceof B => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function isString(?A $a): int {
+                        return match (true) {
+                            is_string($a?->s()) => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function twoHops(?A $a): int {
+                        return match (true) {
+                            $a?->n?->i() === 3 => $a->i + $a->n->i,
+                            default => 0,
+                        };
+                    }
+
+                    function severalConditions(?A $a): int {
+                        return match (true) {
+                            $a?->i() === 3, $a?->i() === 4 => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function matchFalse(?A $a): int {
+                        return match (false) {
+                            $a?->i() !== 3 => $a->i,
+                            default => 0,
+                        };
+                    }
+
+                    function isNull(?A $a): int {
+                        return match (true) {
+                            $a?->s === null => 0,
+                            default => strlen($a->s),
+                        };
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToABoolLiteralNarrowsReceiver' => [
+                'code' => '<?php
+                    class A {
+                        public int $i = 1;
+                        public ?string $s = null;
+                        public ?A $n = null;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function s(): ?string {
+                            return $this->s;
+                        }
+
+                        public function b(): bool {
+                            return true;
+                        }
+
+                        public function n(): ?A {
+                            return $this->n;
+                        }
+                    }
+
+                    final class B extends A {}
+
+                    function identical(?A $a): int {
+                        if (($a?->i() === 3) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function reversed(?A $a): int {
+                        if (false !== (3 === $a?->i())) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function notIdentical(?A $a): int {
+                        if (($a?->i() !== 3) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function notEqual(?A $a): int {
+                        if (($a?->s() != null) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function equal(?A $a): int {
+                        if (($a?->s() == null) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function isInstanceof(?A $a): int {
+                        if (($a?->n instanceof B) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function isString(?A $a): int {
+                        if (is_string($a?->s()) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function coalesce(?A $a): int {
+                        if (($a?->b() ?? false) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function notEmpty(?A $a): int {
+                        if (empty($a?->n()) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function boolCast(?A $a): int {
+                        if ((bool) $a?->b() === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function earlyReturn(?A $a): int {
+                        if (($a?->i() === 3) !== true) {
+                            return 0;
+                        }
+
+                        return $a->i;
+                    }
+
+                    function twice(?A $a): int {
+                        if ((($a?->i() === 3) === true) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function twoHops(?A $a): int {
+                        if (($a?->n?->i() === 3) === true) {
+                            return $a->i + $a->n->i;
+                        }
+
+                        return 0;
+                    }
+
+                    function property(?A $a): int {
+                        if (($a?->s === null) === false) {
+                            return strlen($a->s);
+                        }
+
+                        return 0;
+                    }
+
+                    function ternary(?A $a): int {
+                        return ($a?->i() === 3) === true ? $a->i : 0;
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -5551,6 +5808,51 @@ final class MethodCallTest extends TestCase
                     '$t===' => 'Translatable',
                 ],
             ],
+            'staticOfPureMethodIsTheReceiverThatExtendsTheDeclaringInterface' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+                    abstract class Base implements Factory {}
+                    abstract class Child extends Base {}
+
+                    /** @var Widget $widget */
+                    $from_object = $widget::make();
+                    $from_instance_call = $widget->make();
+                    /** @var class-string<Widget> $class */
+                    $from_class_string = $class::make();
+                    /** @var Child $child */
+                    $from_subclass = $child::make();',
+                'assertions' => [
+                    '$from_object===' => 'Widget',
+                    '$from_instance_call===' => 'Widget',
+                    '$from_class_string===' => 'Widget',
+                    '$from_subclass===' => 'Child',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticOfCallThroughAnEnumCaseIsTheEnum' => [
+                'code' => '<?php
+                    enum State {
+                        case Off;
+                        case On;
+
+                        public static function turnOn(): static {
+                            return self::On;
+                        }
+                    }
+
+                    $state = State::Off;
+                    $made = $state::turnOn();',
+                'assertions' => [
+                    '$made===' => 'State',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticOfCallOnObjectIsTheReceiverClassInCovariantPositions' => [
                 'code' => '<?php
                     /** @template-covariant T */
@@ -7045,6 +7347,26 @@ final class MethodCallTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'staticOfPureMethodIsTheTemplateBoundByAnInterfaceThatExtendsTheDeclaringOne' => [
+                'code' => '<?php
+                    interface Factory {
+                        /** @psalm-pure */
+                        public static function make(): static;
+                    }
+                    interface Widget extends Factory {}
+
+                    /**
+                     * @template T of Widget
+                     * @param T $widget
+                     */
+                    function build(Widget $widget): void {
+                        $made = $widget::make();
+                        /** @psalm-trace $made */;
+                    }',
+                'error_message' => 'Trace - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:50 - $made: T:fn-build as Widget',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'staticOfThisNotReboundByCallOnTemplatedResult' => [
                 'code' => '<?php
                     /** @template T */
@@ -7482,6 +7804,214 @@ final class MethodCallTest extends TestCase
                         }
                     }',
                 'error_message' => 'NullReference',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckThatFailsInAnArmOfMatchTrueKeepsPossiblyNullReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        return match (true) {
+                            $a?->i() !== 3 => $a->i,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckInAnArmOfMatchFalseKeepsPossiblyNullReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        return match (false) {
+                            $a?->i() === 3 => $a->i,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckInAnArmOfMatchTrueKeepsPossiblyNullReceiverInTheDefaultArm' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        return match (true) {
+                            $a?->i() === 3 => 1,
+                            default => $a->i,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckInAnArmOfMatchTrueWithAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+
+                        return 3;
+                    }
+
+                    function a(?A $a): int {
+                        return match (true) {
+                            $a?->j(clear($a)) === 3 => $a->i,
+                            default => 0,
+                        };
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToFalseKeepsPossiblyNullReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->i() === 3) === false) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckThatFailsComparedToTrueKeepsPossiblyNullReceiver' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->i() !== 3) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToTrueKeepsPossiblyNullReceiverAfterTheIf' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->i() === 3) === true) {
+                            return 0;
+                        }
+
+                        return $a->i;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nullsafeCheckComparedToTrueWithAnArgumentReassigningTheReceiverDoesNotNarrowIt' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+
+                        public function i(): int {
+                            return 1;
+                        }
+
+                        public function j(int $j): int {
+                            return $j;
+                        }
+                    }
+
+                    function clear(?A &$a): int {
+                        $a = null;
+
+                        return 3;
+                    }
+
+                    function a(?A $a): int {
+                        if (($a?->j(clear($a)) === 3) === true) {
+                            return $a->i;
+                        }
+
+                        return 0;
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
