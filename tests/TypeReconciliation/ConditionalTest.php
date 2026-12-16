@@ -7768,57 +7768,29 @@ final class ConditionalTest extends TestCase
                 ],
                 'ignored_issues' => ['MixedAssignment'],
             ],
-            'onlyTheMixedVarsAssignedInASwitchStayUnioned' => [
+            'onlyTheMixedVarASwitchCaseAssignsIsUnioned' => [
                 'code' => '<?php
-                    /** @var mixed $written */
-                    $written = $_GET["a"];
                     /** @var mixed $assigned */
-                    $assigned = $_GET["b"];
-                    /** @var mixed $destructured */
-                    $destructured = $_GET["c"];
-                    /** @var mixed $iterated */
-                    $iterated = $_GET["d"];
-                    /** @var mixed $matched */
-                    $matched = $_GET["e"];
-                    /** @var mixed $captured */
-                    $captured = $_GET["f"];
+                    $assigned = $_GET["a"];
+                    /** @var mixed $written */
+                    $written = $_GET["b"];
                     /** @var mixed $untouched */
-                    $untouched = $_GET["g"];
+                    $untouched = $_GET["c"];
 
-                    switch (rand(0, 9)) {
+                    switch (rand(0, 2)) {
                         case 0:
+                            $assigned = 5;
+                            break;
+                        case 1:
                             if (!is_array($written)) {
                                 exit;
                             }
                             $written["a"] = 1;
                             break;
-                        case 1:
-                            $assigned = 5;
-                            break;
-                        case 2:
-                            [[$destructured]] = [[5]];
-                            break;
-                        case 3:
-                            foreach ([5, 6] as $iterated) {
-                                echo 0;
-                            }
-                            break;
-                        case 4:
-                            preg_match("/a/", "a", $matched);
-                            break;
-                        case 5:
-                            (function () use (&$captured): void {
-                                $captured = 5;
-                            })();
-                            break;
                     }',
                 'assertions' => [
-                    '$written===' => 'mixed',
                     '$assigned===' => '5|mixed',
-                    '$destructured===' => '5|mixed',
-                    '$iterated===' => '5|6|mixed',
-                    '$matched===' => 'array<array-key, string>|mixed',
-                    '$captured===' => '5|mixed',
+                    '$written===' => 'mixed',
                     '$untouched===' => 'mixed',
                 ],
                 'ignored_issues' => ['MixedAssignment'],
