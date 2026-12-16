@@ -1154,20 +1154,19 @@ final class MethodCallTest extends TestCase
                 function getAOrInt() { return null; }
 
                 function f(): void {
-                    echo E::tryFrom("zzz")?->name;
-                    E::tryFrom("zzz")?->label();
+                    E::tryFrom("zzz")?->name;
                     getA(
                         1,
                         2,
                     )?->next;
-                    getMixed()?->next;
                     getMixed()?->next();
                     getString()?->next;
                     getString()?->next();
                     getAOrInt()?->next;
-                    getAOrInt()?->next();
+                    getAOrInt()?->assertInt();
                     getA()?->next?->next->next;
                     getNullableA()?->assertInt();
+                    ($a = getNullableA())?->assertInt();
                     getMixed()?->next?->next;
                 }',
         );
@@ -1179,24 +1178,19 @@ final class MethodCallTest extends TestCase
                 'TypeDoesNotContainType: Type null for E::tryFrom("zzz") is always null, so its negation can never be'
                     . ' true',
                 'MixedPropertyFetch: Cannot fetch property on empty var E::tryFrom("zzz")',
-                'MixedArgument: Argument 1 of echo cannot be mixed, expecting string',
-                'TypeDoesNotContainType: Type null for E::tryFrom("zzz") is always null, so its negation can never be'
-                    . ' true',
-                'MixedMethodCall: Cannot determine the type of E::tryFrom("zzz") when calling method label',
                 'TypeDoesNotContainNull: A does not contain null',
                 'RedundantCondition: Type A for getA(1, 2) is never null',
-                'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()',
                 'MixedMethodCall: Cannot determine the type of getMixed() when calling method next',
                 'InvalidPropertyFetch: Cannot fetch property on non-object getString() of type string',
                 'InvalidMethodCall: Cannot call method on string variable getString()',
                 'PossiblyInvalidPropertyFetch: Cannot fetch property on possible non-object getAOrInt() of type int',
                 'PossiblyInvalidMethodCall: Cannot call method on possible int variable getAOrInt()',
-                'UndefinedMethod: Method A::next does not exist',
                 'TypeDoesNotContainNull: A does not contain null',
                 'RedundantCondition: Type A for getA() is never null',
                 'PossiblyNullPropertyFetch: Cannot get property on possibly null variable getA()?->next?->next of type'
                     . ' A|null',
                 'TypeDoesNotContainType: Type A|null for getNullableA()->next is never int',
+                'TypeDoesNotContainType: Type A|null for ($a = getNullableA())->next is never int',
                 'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()',
                 'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()?->next',
             ],

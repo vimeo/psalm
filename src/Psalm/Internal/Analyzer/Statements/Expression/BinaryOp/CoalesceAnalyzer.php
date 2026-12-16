@@ -66,7 +66,6 @@ final class CoalesceAnalyzer
      * receiver
      *
      * @return ($var_id is null ? null : string)
-     * @psalm-capabilities read-globals
      */
     public static function getDisplayName(?string $var_id, CodeLocation $code_location): ?string
     {
