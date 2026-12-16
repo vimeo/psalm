@@ -68,7 +68,6 @@ use function is_string;
 use function spl_object_id;
 use function str_starts_with;
 use function strcspn;
-use function strtolower;
 use function substr;
 
 /**
@@ -317,6 +316,43 @@ final class FormulaGenerator
                         $cache,
                     );
                 }
+            }
+
+            // `($a?->p !== null) === true`, and the `true === ($a?->p !== null)` of an arm of `match (true)`, assert
+            // what `$a?->p !== null` does
+            if ($compared_bool !== null
+                && ($compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Identical
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\BinaryOp\Coalesce
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\Instanceof_
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\Empty_
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\Cast\Bool_
+                    || $compared_bool[0] instanceof PhpParser\Node\Expr\FuncCall)
+            ) {
+                // reports a comparison with the bool that is redundant or never holds
+                AssertionFinder::scrapeAssertions(
+                    $conditional,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                );
+
+                return self::getFormula(
+                    $conditional_object_id,
+                    spl_object_id($compared_bool[0]),
+                    $compared_bool[1]
+                        ? new VirtualBooleanNot($compared_bool[0], $conditional->getAttributes())
+                        : $compared_bool[0],
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    $cache,
+                );
             }
 
             $bool_comparison_clauses = self::getNullsafeMethodCallBoolComparisonClauses(
@@ -1765,7 +1801,7 @@ final class FormulaGenerator
                 continue;
             }
 
-            $constant_name = strtolower($constant->name->getFirst());
+            $constant_name = $constant->name->toLowerString();
 
             if ($constant_name !== 'true' && $constant_name !== 'false') {
                 continue;
@@ -2072,13 +2108,13 @@ final class FormulaGenerator
             && AssertionFinder::isBoolLiteral($conditional->right)
         ) {
             $nullsafe_call = $conditional->left;
-            $literal_is_true = strtolower($conditional->right->name->getFirst()) === 'true';
+            $literal_is_true = $conditional->right->name->toLowerString() === 'true';
         } elseif ($conditional->right instanceof PhpParser\Node\Expr\NullsafeMethodCall
             && $conditional->left instanceof PhpParser\Node\Expr\ConstFetch
             && AssertionFinder::isBoolLiteral($conditional->left)
         ) {
             $nullsafe_call = $conditional->right;
-            $literal_is_true = strtolower($conditional->left->name->getFirst()) === 'true';
+            $literal_is_true = $conditional->left->name->toLowerString() === 'true';
         } else {
             return null;
         }
@@ -2594,13 +2630,13 @@ final class FormulaGenerator
 
     private static function isNullLiteral(PhpParser\Node\Expr $expr): bool
     {
-        return $expr instanceof PhpParser\Node\Expr\ConstFetch && strtolower($expr->name->getFirst()) === 'null';
+        return $expr instanceof PhpParser\Node\Expr\ConstFetch && $expr->name->toLowerString() === 'null';
     }
 
     public static function isFalsyLiteral(PhpParser\Node\Expr $expr): bool
     {
         return ($expr instanceof PhpParser\Node\Expr\ConstFetch
-                && in_array(strtolower($expr->name->getFirst()), ['false', 'null'], true))
+                && in_array($expr->name->toLowerString(), ['false', 'null'], true))
             || ($expr instanceof PhpParser\Node\Scalar\Int_ && $expr->value === 0)
             || ($expr instanceof PhpParser\Node\Scalar\Float_ && $expr->value === 0.0)
             || ($expr instanceof PhpParser\Node\Scalar\String_ && in_array($expr->value, ['', '0'], true))

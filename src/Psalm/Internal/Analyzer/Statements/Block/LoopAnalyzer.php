@@ -12,6 +12,7 @@ use Psalm\Exception\ComplicatedExpressionException;
 use Psalm\Internal\Algebra;
 use Psalm\Internal\Algebra\FormulaGenerator;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
@@ -227,7 +228,13 @@ final class LoopAnalyzer
             $statements_analyzer->analyze($stmts, $continue_context, null, $loop_scope->body_start);
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
-            self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $loop_parent_context);
+            self::updateLoopScopeContexts(
+                $loop_scope,
+                $loop_context,
+                $continue_context,
+                $loop_parent_context,
+                $body_end_is_reached,
+            );
 
             // a body that always breaks never gets to the condition or the post-expressions
             if (self::analyzeLoopEnd(
@@ -347,7 +354,13 @@ final class LoopAnalyzer
             // the conditions and the next pass don't run right after what the body assigned
             $loop_scope->pass_assigned_types = [];
 
-            self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
+            self::updateLoopScopeContexts(
+                $loop_scope,
+                $loop_context,
+                $continue_context,
+                $original_parent_context,
+                $body_end_is_reached,
+            );
 
             $continue_context->protected_var_ids = $original_protected_var_ids;
 
@@ -726,7 +739,13 @@ final class LoopAnalyzer
                 // the conditions and the next pass don't run right after what the body assigned
                 $loop_scope->pass_assigned_types = [];
 
-                self::updateLoopScopeContexts($loop_scope, $loop_context, $continue_context, $original_parent_context);
+                self::updateLoopScopeContexts(
+                    $loop_scope,
+                    $loop_context,
+                    $continue_context,
+                    $original_parent_context,
+                    $body_end_is_reached,
+                );
 
                 $continue_context->protected_var_ids = $original_protected_var_ids;
 
@@ -976,7 +995,10 @@ final class LoopAnalyzer
             }
         }
 
-        if (!$does_always_break) {
+        // an iteration that always returns or throws doesn't go on to leave the loop
+        if (!$does_always_break
+            && ($body_end_is_reached || in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true))
+        ) {
             foreach ($loop_parent_context->vars_in_scope as $var_id => $type) {
                 if (!isset($continue_context->vars_in_scope[$var_id])) {
                     $loop_parent_context->removePossibleReference($var_id);
@@ -1476,6 +1498,7 @@ final class LoopAnalyzer
                 // all the `&&` operands of a while hold where it is entered, only the last comma condition of a for
                 $stmt instanceof PhpParser\Node\Stmt\For_ ? array_slice($pre_conditions, -1) : $pre_conditions,
                 $entry_vars_in_scope,
+                $vars_possibly_in_scope_before_loop,
             );
 
         if ($always_enters_loop) {
@@ -1650,6 +1673,13 @@ final class LoopAnalyzer
             true,
             $code_location,
         );
+
+        // what the condition says of an offset or a property narrows the variable it is read from
+        foreach ($vars_in_scope_reconciled as $var_id => $type) {
+            if (isset($exit_vars[$var_id]) && $type !== $exit_vars[$var_id]) {
+                $changed_var_ids[$var_id] = true;
+            }
+        }
 
         // a write the condition can skip (`$a && $n-- > 0`) leaves the value the variable had before, which the
         // condition being false narrows too
@@ -2130,6 +2160,20 @@ final class LoopAnalyzer
                     }
                 }
             } else {
+                // a variable assigned before the body holds after the loop what an iteration ended with, at the end
+                // of the body, at a break or at a continue
+                if ($has_break && !$loop_scope->breaks_through_finally
+                    && isset($loop_scope->vars_at_breaks[$var_id])
+                ) {
+                    $type = Type::combineUnionTypes($type, $loop_scope->vars_at_breaks[$var_id]);
+                }
+
+                if ($has_continue && !$loop_scope->continues_through_finally
+                    && isset($loop_scope->vars_at_continues[$var_id])
+                ) {
+                    $type = Type::combineUnionTypes($type, $loop_scope->vars_at_continues[$var_id]);
+                }
+
                 $context->vars_in_scope[$var_id] = $type;
             }
         }
@@ -2142,6 +2186,7 @@ final class LoopAnalyzer
      * @param list<PhpParser\Node\Expr> $evaluated_conditions the conditions that run before the loop is entered
      * @param list<PhpParser\Node\Expr> $conditions the conditions that all hold where the loop is entered
      * @param array<string, Union> $entry_vars_in_scope
+     * @param array<string, bool> $entry_vars_possibly_in_scope
      */
     private static function isConditionTrueOnEntry(
         StatementsAnalyzer $statements_analyzer,
@@ -2149,6 +2194,7 @@ final class LoopAnalyzer
         array $evaluated_conditions,
         array $conditions,
         array $entry_vars_in_scope,
+        array $entry_vars_possibly_in_scope,
     ): bool {
         // what the conditions change is not known on entry
         if ($conditions === []
@@ -2162,7 +2208,13 @@ final class LoopAnalyzer
         }
 
         foreach ($conditions as $condition) {
-            if (!self::isNegationRuledOut($statements_analyzer, $context, $condition, $entry_vars_in_scope)) {
+            if (!self::isNegationRuledOut(
+                $statements_analyzer,
+                $context,
+                $condition,
+                $entry_vars_in_scope,
+                $entry_vars_possibly_in_scope,
+            )) {
                 return false;
             }
         }
@@ -2174,12 +2226,14 @@ final class LoopAnalyzer
      * Whether the types of the variables rule out that the condition is false
      *
      * @param array<string, Union> $vars_in_scope
+     * @param array<string, bool> $vars_possibly_in_scope
      */
     private static function isNegationRuledOut(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr $condition,
         array $vars_in_scope,
+        array $vars_possibly_in_scope,
     ): bool {
         $condition_id = spl_object_id($condition);
 
@@ -2206,7 +2260,21 @@ final class LoopAnalyzer
 
         foreach ($negated_truths as $var_id => $_) {
             if (!isset($vars_in_scope[$var_id])) {
-                return false;
+                $root_var_id = substr($var_id, 0, strcspn($var_id, '[-:'));
+
+                // a variable a function never defined, and what is read from it, is null
+                if (!$statements_analyzer->getSource() instanceof FunctionLikeAnalyzer
+                    || !$context->check_variables
+                    || !str_starts_with($root_var_id, '$')
+                    || isset($vars_in_scope[$root_var_id])
+                    || isset($vars_possibly_in_scope[$root_var_id])
+                    || !self::isLoopVar($root_var_id)
+                    || $root_var_id === '$this'
+                ) {
+                    return false;
+                }
+
+                $vars_in_scope[$var_id] = Type::getNull();
             }
         }
 
@@ -2471,11 +2539,16 @@ final class LoopAnalyzer
             && !VariableFetchAnalyzer::isSuperGlobal($var_id);
     }
 
+    /**
+     * @param bool $body_end_is_reached whether an iteration can go on from the end of the body, not only from a
+     *                                  `continue`
+     */
     private static function updateLoopScopeContexts(
         LoopScope $loop_scope,
         Context $loop_context,
         Context $continue_context,
         Context $pre_outer_context,
+        bool $body_end_is_reached,
     ): void {
         if (!in_array(ScopeAnalyzer::ACTION_CONTINUE, $loop_scope->final_actions, true)) {
             $loop_context->vars_in_scope = $pre_outer_context->vars_in_scope;
@@ -2535,6 +2608,15 @@ final class LoopAnalyzer
                         ) {
                             $continue_context->vars_in_scope[$var] = $at_continues;
                         }
+                    }
+                }
+
+                // a variable unset by the end of the body is defined where a `continue` kept it
+                foreach ($loop_scope->vars_at_continues as $var => $at_continues) {
+                    if (!isset($continue_context->vars_in_scope[$var]) && self::isLoopVar($var)) {
+                        $continue_context->vars_in_scope[$var] = $at_continues->setPossiblyUndefined(
+                            $at_continues->possibly_undefined || $body_end_is_reached,
+                        );
                     }
                 }
             }

@@ -336,7 +336,7 @@ final class CommentAnalyzer
                 }
                 try {
                     $var_comment->removed_taints |= TaintFlowGraph::withSecretKeys(
-                        $codebase->getOrRegisterTaint($param),
+                        $codebase->getOrRegisterEscapedTaint($param),
                     );
                 } catch (RuntimeException $e) {
                     throw new DocblockParseException($e->getMessage(), 0, $e);
