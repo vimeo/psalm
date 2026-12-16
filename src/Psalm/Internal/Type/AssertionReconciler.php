@@ -1434,6 +1434,7 @@ final class AssertionReconciler extends Reconciler
                 new Union([$new_type_part]),
                 $any_scalar_type_match_found,
                 $assertion instanceof IsIdentical,
+                $assertion instanceof IsLooselyEqual,
             );
 
             // a key or a value of the bound of T can be one of key-of<T> or value-of<T>
@@ -1723,6 +1724,7 @@ final class AssertionReconciler extends Reconciler
         Union $new_type,
         bool &$any_scalar_type_match_found = false,
         bool $is_identity = false,
+        bool $is_loose_equality = false,
     ): ?Union {
         $matching_atomic_types = [];
 
@@ -1738,6 +1740,7 @@ final class AssertionReconciler extends Reconciler
                     $new_type_part,
                     $codebase,
                     $any_scalar_type_match_found,
+                    $is_loose_equality,
                 );
 
                 if ($matching_atomic_type) {
@@ -1759,6 +1762,7 @@ final class AssertionReconciler extends Reconciler
                     $codebase,
                     $any_scalar_type_match_found,
                     $is_identity,
+                    $is_loose_equality,
                 );
 
                 $new_type_part_matches = [...$new_type_part_matches, ...$matching_parts];
@@ -1860,6 +1864,7 @@ final class AssertionReconciler extends Reconciler
         Codebase $codebase,
         bool &$any_scalar_type_match_found,
         bool $is_identity = false,
+        bool $is_loose_equality = false,
     ): array {
         $type_1_parts = AtomicParts::split($type_1_atomic, $type_2_atomic, $codebase);
         $type_2_parts = $type_1_parts === null ? AtomicParts::split($type_2_atomic, $type_1_atomic, $codebase) : null;
@@ -1903,6 +1908,7 @@ final class AssertionReconciler extends Reconciler
                     $type_2_part,
                     $codebase,
                     $any_scalar_type_match_found,
+                    $is_loose_equality,
                 );
 
                 $matching_atomic_types = [
@@ -1915,6 +1921,7 @@ final class AssertionReconciler extends Reconciler
                             $codebase,
                             $any_scalar_type_match_found,
                             $is_identity,
+                            $is_loose_equality,
                         )),
                 ];
             }
@@ -2701,6 +2708,7 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_1_atomic,
         Atomic $type_2_atomic,
         Codebase $codebase,
+        bool $is_loose_equality,
     ): ?TTemplateParam {
         if (!$type_1_atomic instanceof TTemplateParam || !$type_2_atomic instanceof TTemplateParam) {
             return null;
@@ -2711,6 +2719,11 @@ final class AssertionReconciler extends Reconciler
             && $type_1_atomic->as->hasObject()
         ) {
             return $type_2_atomic->addIntersectionType($type_1_atomic);
+        }
+
+        // loosely equal values can be of different types (`1 == true`), so the bounds need no common type
+        if ($is_loose_equality) {
+            return $type_1_atomic;
         }
 
         if (!AtomicTypeComparator::canBeIdentical($codebase, $type_1_atomic, $type_2_atomic)) {
@@ -2729,6 +2742,7 @@ final class AssertionReconciler extends Reconciler
         Atomic $type_2_atomic,
         Codebase $codebase,
         bool &$any_scalar_type_match_found,
+        bool $is_loose_equality = false,
     ): ?Atomic {
         if ($type_1_atomic instanceof TFloat
             && $type_2_atomic instanceof TInt
@@ -2876,7 +2890,12 @@ final class AssertionReconciler extends Reconciler
             }
         }*/
 
-        $template_intersection = self::intersectTemplates($type_1_atomic, $type_2_atomic, $codebase);
+        $template_intersection = self::intersectTemplates(
+            $type_1_atomic,
+            $type_2_atomic,
+            $codebase,
+            $is_loose_equality,
+        );
         if ($template_intersection !== null) {
             return $template_intersection;
         }
@@ -2995,6 +3014,29 @@ final class AssertionReconciler extends Reconciler
             );
         }
 
+        $matching_atomic_type = self::intersectPartiallyMatchingAtomics(
+            $type_1_atomic,
+            $type_2_atomic,
+            $matching_atomic_type,
+        );
+
+        if (!$atomic_comparison_results->type_coerced && $atomic_comparison_results->scalar_type_match_found) {
+            $any_scalar_type_match_found = true;
+        }
+
+        return $matching_atomic_type;
+    }
+
+    /**
+     * The types that match only partly, which AtomicTypeComparator does not handle: int ranges and refined strings
+     *
+     * @psalm-pure
+     */
+    private static function intersectPartiallyMatchingAtomics(
+        Atomic $type_1_atomic,
+        Atomic $type_2_atomic,
+        ?Atomic $matching_atomic_type,
+    ): ?Atomic {
         //These partial match wouldn't have been handled by AtomicTypeComparator
         $new_range = null;
         if ($type_2_atomic instanceof TIntRange
@@ -3029,10 +3071,6 @@ final class AssertionReconciler extends Reconciler
 
         if ($matching_atomic_type === null) {
             $matching_atomic_type = self::intersectDecimalIntString($type_1_atomic, $type_2_atomic);
-        }
-
-        if (!$atomic_comparison_results->type_coerced && $atomic_comparison_results->scalar_type_match_found) {
-            $any_scalar_type_match_found = true;
         }
 
         return $matching_atomic_type;

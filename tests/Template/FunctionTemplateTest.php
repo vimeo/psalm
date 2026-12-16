@@ -7052,6 +7052,38 @@ final class FunctionTemplateTest extends TestCase
                         return null;
                     }',
             ],
+            'valuesOfTwoTemplatesBoundByUnionsCanBeLooselyEqualWithDifferentTypes' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function isIntEqualTo($first, $second): bool {
+                        if ($first == $second) {
+                            return is_int($first);
+                        }
+
+                        return false;
+                    }',
+            ],
+            'valuesOfTwoTemplatesBoundByDisjointScalarsCanBeLooselyEqual' => [
+                'code' => '<?php
+                    /**
+                     * @template TFirst of int
+                     * @template TSecond of string
+                     * @param TFirst $first
+                     * @param TSecond $second
+                     */
+                    function same($first, $second): bool {
+                        if ($first == $second) {
+                            return true;
+                        }
+
+                        return false;
+                    }',
+            ],
             'templateIdenticalToATemplateBoundByItsNullableBoundIsNotNull' => [
                 'code' => '<?php
                     /**
