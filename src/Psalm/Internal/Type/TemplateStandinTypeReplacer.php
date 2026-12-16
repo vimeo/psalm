@@ -2253,22 +2253,7 @@ final class TemplateStandinTypeReplacer
             $resolved_atomic_types = [];
 
             foreach ($atomic_types as $candidate_atomic_type) {
-                if ($candidate_atomic_type instanceof TTypeVariable) {
-                    $resolved_atomic_types[] = $candidate_atomic_type;
-                    continue;
-                }
-
-                $candidate_union = new Union([$candidate_atomic_type]);
-                $candidate_resolver = new TypeVariableResolver(
-                    $codebase,
-                    from_call: false,
-                    construction_site_only: false,
-                );
-                $candidate_resolver->traverse($candidate_union);
-
-                foreach ($candidate_union->getAtomicTypes() as $resolved_atomic_type) {
-                    $resolved_atomic_types[] = $resolved_atomic_type;
-                }
+                $resolved_atomic_types[] = $candidate_atomic_type;
             }
 
             $atomic_types = $resolved_atomic_types;
