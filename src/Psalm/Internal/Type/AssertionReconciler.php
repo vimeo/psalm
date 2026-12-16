@@ -2921,6 +2921,7 @@ final class AssertionReconciler extends Reconciler
                     $type_1_param,
                     $type_2_param,
                     $any_scalar_type_match_found,
+                    is_loose_equality: $is_loose_equality,
                 );
 
                 if ($type_2_param === null) {
