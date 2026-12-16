@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\NativeClassTaintAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\MethodCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
@@ -753,9 +754,14 @@ final class AtomicPropertyFetchAnalyzer
             return Type::getMixed();
         }
 
+        $var_property_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer)
+            ?? '$object->' . $prop_name;
+
         $property_node = DataFlowNode::getForAssignment(
-            ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? '$object->' . $prop_name,
+            $var_property_id,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
+            null,
+            self::getNodeLabel($statements_analyzer, $var_property_id),
         );
         $graph->addNode($property_node);
 
@@ -1171,13 +1177,19 @@ final class AtomicPropertyFetchAnalyzer
         $var_node = DataFlowNode::getForAssignment(
             $var_id,
             $var_location,
+            null,
+            self::getNodeLabel($statements_analyzer, $var_id),
         );
 
         $graph->addNode($var_node);
 
+        $var_property_id = $var_property_id ?: $var_id . '->$property';
+
         $property_node = DataFlowNode::getForAssignment(
-            $var_property_id ?: $var_id . '->$property',
+            $var_property_id,
             $property_location,
+            null,
+            self::getNodeLabel($statements_analyzer, $var_property_id),
         );
 
         $graph->addNode($property_node);
@@ -1278,6 +1290,17 @@ final class AtomicPropertyFetchAnalyzer
         return $type->addParentNodes([$taint_source->id => $taint_source]);
     }
 
+    /**
+     * What the taint traces call the node of $var_id: the temporary variable of the receiver of a nullsafe operator is
+     * shown as the code of the receiver. Only the taint graph shows its labels.
+     */
+    private static function getNodeLabel(StatementsAnalyzer $statements_analyzer, string $var_id): string
+    {
+        return $statements_analyzer->taint_flow_graph
+            ? NullsafeAnalyzer::getDisplayName($var_id, $statements_analyzer->getFilePath())
+            : $var_id;
+    }
+
     public static function processUnspecialTaints(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
@@ -1301,9 +1324,13 @@ final class AtomicPropertyFetchAnalyzer
 
         $property_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
+        $var_property_id = $var_property_id ?: $property_id;
+
         $localized_property_node = DataFlowNode::getForAssignment(
-            $var_property_id ?: $property_id,
+            $var_property_id,
             $property_location,
+            null,
+            self::getNodeLabel($statements_analyzer, $var_property_id),
         );
 
         $data_flow_graph->addNode($localized_property_node);

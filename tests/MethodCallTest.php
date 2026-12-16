@@ -1124,6 +1124,83 @@ final class MethodCallTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testMessagesOfANullsafeOnACallNameTheCodeOfTheReceiver(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                enum E: string { case A = "a"; }
+
+                final class A {
+                    public ?A $next = null;
+
+                    /** @psalm-assert int $this->next */
+                    public function assertInt(): void {}
+                }
+
+                function getA(int ...$args): A { return new A; }
+
+                function getNullableA(): ?A { return null; }
+
+                /** @return mixed */
+                function getMixed() { return 1; }
+
+                function getString(): ?string { return null; }
+
+                /** @return A|int|null */
+                function getAOrInt() { return null; }
+
+                function f(): void {
+                    E::tryFrom("zzz")?->name;
+                    getA(
+                        1,
+                        2,
+                    )?->next;
+                    getMixed()?->next();
+                    getString()?->next;
+                    getString()?->next();
+                    getAOrInt()?->next;
+                    getAOrInt()?->assertInt();
+                    getA()?->next?->next->next;
+                    getNullableA()?->assertInt();
+                    ($a = getNullableA())?->assertInt();
+                    getMixed()?->next?->next;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [
+                'TypeDoesNotContainType: Type null for E::tryFrom("zzz") is always null, so its negation can never be'
+                    . ' true',
+                'MixedPropertyFetch: Cannot fetch property on empty var E::tryFrom("zzz")',
+                'TypeDoesNotContainNull: A does not contain null',
+                'RedundantCondition: Type A for getA(1, 2) is never null',
+                'MixedMethodCall: Cannot determine the type of getMixed() when calling method next',
+                'InvalidPropertyFetch: Cannot fetch property on non-object getString() of type string',
+                'InvalidMethodCall: Cannot call method on string variable getString()',
+                'PossiblyInvalidPropertyFetch: Cannot fetch property on possible non-object getAOrInt() of type int',
+                'PossiblyInvalidMethodCall: Cannot call method on possible int variable getAOrInt()',
+                'TypeDoesNotContainNull: A does not contain null',
+                'RedundantCondition: Type A for getA() is never null',
+                'PossiblyNullPropertyFetch: Cannot get property on possibly null variable getA()?->next?->next of type'
+                    . ' A|null',
+                'TypeDoesNotContainType: Type A|null for getNullableA()->next is never int',
+                'TypeDoesNotContainType: Type A|null for ($a = getNullableA())->next is never int',
+                'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()',
+                'MixedPropertyFetch: Cannot fetch property on mixed var getMixed()?->next',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @psalm-pure
      */
