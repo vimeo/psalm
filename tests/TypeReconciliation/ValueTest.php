@@ -1458,6 +1458,60 @@ final class ValueTest extends TestCase
                     }
                     PHP,
             ],
+            'nonEmptyStringThatIsNotZeroIsNonFalsy' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-string $a
+                     * @param non-empty-lowercase-string $b
+                     * @param numeric-string $c
+                     * @param lowercase-string&numeric-string $d
+                     * @param lowercase-string $e
+                     * @param non-empty-string|int $f
+                     */
+                    function f(string $a, string $b, string $c, string $d, string $e, $f): void {
+                        if ($a !== '0') {
+                            /** @psalm-check-type-exact $a = non-falsy-string */
+                        }
+                        if ($b !== '0') {
+                            /** @psalm-check-type-exact $b = lowercase-string&non-falsy-string */
+                        }
+                        if ($c !== '0') {
+                            /** @psalm-check-type-exact $c = non-falsy-string&numeric-string */
+                        }
+                        if ($d !== '0') {
+                            /** @psalm-check-type-exact $d = lowercase-string&non-falsy-string&numeric-string */
+                        }
+                        if ($e !== '0') {
+                            /** @psalm-check-type-exact $e = lowercase-string */
+                        }
+                        if ($f !== '0') {
+                            /** @psalm-check-type-exact $f = int|non-falsy-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'numericNonFalsyLiteralStringIsANonFalsyNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string&non-falsy-string $a
+                     * @param non-empty-literal-string $b
+                     * @param literal-string $c
+                     */
+                    function f(string $a, string $b, string $c): void {
+                        if (is_numeric($a)) {
+                            /** @psalm-check-type-exact $a = non-falsy-string&numeric-string */
+                        }
+                        if (is_numeric($b)) {
+                            /** @psalm-check-type-exact $b = numeric-string */
+                        }
+                        if (is_numeric($c)) {
+                            /** @psalm-check-type-exact $c = numeric-string */
+                        }
+                    }
+                    PHP,
+            ],
             'literalStringIdenticalToANullableLowercaseStringIsNotNull' => [
                 'code' => <<<'PHP'
                     <?php
