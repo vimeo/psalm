@@ -111,6 +111,7 @@ use function array_find;
 use function array_key_first;
 use function array_keys;
 use function array_map;
+use function array_pop;
 use function array_shift;
 use function array_slice;
 use function array_values;
@@ -204,14 +205,32 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         'preg_match' => true,
     ];
 
-    /**
-     * @psalm-suppress ComplexMethod
-     */
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\FuncCall $stmt,
         Context $context,
         ?TemplateResult $template_result = null,
+    ): bool {
+        $union_receiver_assertions = $context->union_receiver_assertions;
+
+        try {
+            return self::analyzeCall($statements_analyzer, $stmt, $context, $template_result);
+        } finally {
+            // of the call of one of several callables
+            if ($context->union_receiver_assertions !== $union_receiver_assertions) {
+                $context->union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
+            }
+        }
+    }
+
+    /**
+     * @psalm-suppress ComplexMethod
+     */
+    private static function analyzeCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        Context $context,
+        ?TemplateResult $template_result,
     ): bool {
         $function_name = $stmt->name;
 
@@ -233,6 +252,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $passes_list_references = false;
         // what the callees of a union other than the named function return, null when it is the only one
         $other_callees_type = null;
+        // the params of the closures of a union of callees whose params aren't those of the call
+        $other_callables_params = [];
 
         if ($function_name instanceof PhpParser\Node\Name
             && !$is_first_class_callable
@@ -304,6 +325,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $function_name,
                 $context,
             );
+
+            $other_callables_params = $function_call_info->callables_params;
+
+            if (!$function_call_info->new_function_name) {
+                array_pop($other_callables_params);
+            }
 
             $unnamed_callees_type = $statements_analyzer->node_data->getType($real_stmt);
 
@@ -460,6 +487,29 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $analyzer = $codebase->analyzer;
                 $file_path = $statements_analyzer->getFilePath();
                 $original_mixed_counts = $analyzer->getMixedCountsForFile($file_path);
+
+                $union_receiver_assertions = UnionReceiverAssertions::forArguments($stmt->getArgs(), $context);
+
+                if ($union_receiver_assertions !== null) {
+                    // the closures given to the call take the parameters each of the other callables gives them too:
+                    // the arguments are evaluated once, with those of the last callee
+                    foreach ($other_callables_params as $callable_params) {
+                        $union_receiver_assertions->startReceiver();
+
+                        ArgumentsAnalyzer::analyze(
+                            $statements_analyzer,
+                            $stmt->getArgs(),
+                            $callable_params,
+                            null,
+                            clone $context,
+                            clone $template_result,
+                        );
+
+                        $analyzer->setMixedCountsForFile($file_path, $original_mixed_counts);
+                    }
+
+                    $union_receiver_assertions->startReceiver();
+                }
 
                 ArgumentsAnalyzer::analyze(
                     $statements_analyzer,
@@ -1235,9 +1285,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         FunctionCallInfo $function_call_info,
         ?Union $type,
     ): ?Union {
+        $union_receiver_assertions = UnionReceiverAssertions::forCall($stmt, $context);
+
         foreach (array_slice($function_call_info->function_names, 0, -1) as $function_name) {
             // their taints are still followed
             if ($type?->isMixed() && $statements_analyzer->getTaintFlowGraphWithSuppressed() === null) {
+                $union_receiver_assertions?->addUnknownReceiver();
                 break;
             }
 
@@ -1352,6 +1405,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         } elseif (!$var_type_part instanceof TLiteralString) {
             // a literal string names a function, whose call gives the type
             self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
+        }
+
+        // the arguments are analysed with the params of a named function only
+        if ($potential_method_id || !$var_type_part instanceof TLiteralString) {
+            UnionReceiverAssertions::forCall($stmt, $context)?->addUnknownReceiver();
         }
 
         if ($potential_method_id && $codebase->methods->hasStorage($potential_method_id)) {
@@ -2380,6 +2438,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         TMixed $var_type_part,
         FunctionCallInfo $function_call_info,
     ): void {
+        UnionReceiverAssertions::forCall($stmt, $context)?->addUnknownReceiver();
+
         IssueBuffer::maybeAdd(
             new MixedFunctionCall(
                 'Cannot call function on ' . $var_type_part->getId(),
@@ -2453,6 +2513,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $var_type_part = CallableTemplates::atBounds($codebase, $var_type_part);
 
         $function_call_info->function_params = $var_type_part->params;
+        $function_call_info->callables_params[] = $var_type_part->params;
 
         // the type variables the closure returns resolve as those a method call returns
         $closure_return_type = $var_type_part->return_type
@@ -2770,6 +2831,13 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $var_atomic_types = $stmt_name_type->getAtomicTypes();
 
+            UnionReceiverAssertions::startCall(
+                $stmt,
+                $context,
+                count($var_atomic_types),
+                array_any($var_atomic_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+            );
+
             while ($var_atomic_types) {
                 $var_type_part = array_shift($var_atomic_types);
 
@@ -2805,6 +2873,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     $has_valid_function_call_type = true;
                     $function_call_info->arguments_counted = true;
+                    // its `__invoke()` has no known params
+                    UnionReceiverAssertions::forCall($stmt, $context)?->addUnknownReceiver();
                     self::analyzeInvokeCall(
                         $statements_analyzer,
                         $stmt,
@@ -2819,6 +2889,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 ) {
                     // this is fine, but the callee is unknown, so it may do anything
                     $has_valid_function_call_type = true;
+                    UnionReceiverAssertions::forCall($stmt, $context)?->addUnknownReceiver();
                     $function_call_info->addCallable(Capabilities::ALL);
 
                     $statements_analyzer->signalMutation(
@@ -3012,6 +3083,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $atomic_type = CallableTypeComparator::getInvokeMember($statements_analyzer->getCodebase(), $atomic_type)
                 ?? $atomic_type;
         }
+
+        UnionReceiverAssertions::forCall($stmt, $context)?->startReceiver();
 
         $fake_method_call = new VirtualMethodCall(
             $function_name,
