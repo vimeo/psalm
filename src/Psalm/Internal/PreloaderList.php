@@ -256,6 +256,7 @@ final class PreloaderList {
         \Composer\Semver\VersionParser::class,
         \Composer\XdebugHandler\XdebugHandler::class,
         \Fidry\CpuCoreCounter\CpuCoreCounter::class,
+        \Fidry\CpuCoreCounter\NumberOfCpuCoreNotFound::class,
         \JsonMapper::class,
         \Kelunik\Certificate\Certificate::class,
         \LanguageServerProtocol\ClientCapabilities::class,
