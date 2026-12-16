@@ -604,7 +604,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             (bool) $template_types,
         );
 
-        self::addParamSources($statements_analyzer, $params);
+        // without a body, nothing gets the parameters
+        if ($this->function->getStmts() !== null) {
+            self::addParamSources($statements_analyzer, $params);
+        }
 
         if (!$this->checkGlobalTypes($storage, $context)) {
             $check_stmts = false;

@@ -38,6 +38,7 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function stripos;
 use function strlen;
 use function strtolower;
@@ -426,7 +427,19 @@ final class FunctionLikeDocblockParser
     {
         $sources = $docblock->tags['psalm-taint-source'] ?? [];
 
-        return count($sources) === 1 && trim(implode('', $sources)) === 'none';
+        return count($sources) === 1 && self::getFirstWord(implode('', $sources)) === 'none';
+    }
+
+    /**
+     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
+     *
+     * @psalm-pure
+     */
+    private static function getFirstWord(string $text): string
+    {
+        $text = trim($text);
+
+        return substr($text, 0, strcspn($text, " \t\r\n"));
     }
 
     /**
@@ -447,7 +460,7 @@ final class FunctionLikeDocblockParser
         $taints = 0;
 
         foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
-            $taint_type = explode(' ', trim($source))[0];
+            $taint_type = self::getFirstWord($source);
 
             if ($taint_type === '' || $taint_type[0] === '(') {
                 $docblock_issues[] = new InvalidDocblock(
@@ -586,9 +599,9 @@ final class FunctionLikeDocblockParser
             }
         }
 
-        if (isset($parsed_docblock->tags['psalm-taint-source'])) {
-            $return_source_count = 0;
+        $return_source_count = 0;
 
+        if (isset($parsed_docblock->tags['psalm-taint-source'])) {
             foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
                 if (str_starts_with(trim($param), '(')) {
                     $line_parts = CommentAnalyzer::splitDocLine(trim($param));
@@ -653,7 +666,10 @@ final class FunctionLikeDocblockParser
                 );
                 $info->no_taint_source = false;
             }
-        } elseif (isset($parsed_docblock->tags['return-taint'])) {
+        }
+
+        // a `@psalm-taint-source` naming a parameter says nothing of what the function-like returns
+        if ($return_source_count === 0 && isset($parsed_docblock->tags['return-taint'])) {
             // support for MediaWiki taint plugin
             foreach ($parsed_docblock->tags['return-taint'] as $param) {
                 $param_parts = preg_split('/\s+/', trim($param));

@@ -2701,6 +2701,8 @@ final class Populator
 
         $interfaces = $storage->is_interface ? $storage->direct_interface_parents : $storage->direct_class_interfaces;
 
+        $interface_sources = [];
+
         foreach ($interfaces as $interface_lc => $_) {
             if (!$this->classlike_storage_provider->has($interface_lc)) {
                 continue;
@@ -2709,10 +2711,14 @@ final class Populator
             $interface_storage = $this->classlike_storage_provider->get($interface_lc);
 
             foreach ($interface_storage->property_taint_sources as $property_name => $taints) {
-                // the `none` of the parent class (an entry of 0) wins, whatever interface brings the property again
-                if (($sources[$property_name] ?? null) !== 0) {
-                    $sources[$property_name] = ($sources[$property_name] ?? 0) | $taints;
-                }
+                $interface_sources[$property_name] = ($interface_sources[$property_name] ?? 0) | $taints;
+            }
+        }
+
+        foreach ($interface_sources as $property_name => $taints) {
+            // the `none` of the parent class (an entry of 0) wins, whatever interface brings the property again
+            if (($sources[$property_name] ?? null) !== 0) {
+                $sources[$property_name] = ($sources[$property_name] ?? 0) | $taints;
             }
         }
 

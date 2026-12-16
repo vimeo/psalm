@@ -938,15 +938,19 @@ final class InstancePropertyFetchAnalyzer
             }
         }
 
-        // the type in scope keeps where the value came from, the read itself is still a source
+        // the type in scope keeps where the value came from, the read itself is still a source, also of what a
+        // reference to the property takes
         if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
-            $statements_analyzer->node_data->setType($stmt, self::addDeclaredSources(
+            $stmt_type = self::addDeclaredSources(
                 $statements_analyzer,
                 $stmt,
                 $context,
                 $stmt_var_id,
                 $statements_analyzer->node_data->getType($stmt) ?? $stmt_type,
-            ));
+            );
+
+            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+            $context->vars_in_scope[$var_id] = $stmt_type;
         }
     }
 

@@ -240,7 +240,7 @@ final class StaticPropertyFetchAnalyzer
             $context->vars_in_scope[$var_id] = $stmt_type;
             $statements_analyzer->node_data->setType($stmt, $stmt_type);
             // the type in scope keeps where the value came from, the read itself is still a source
-            self::addDeclaredSource($statements_analyzer, $stmt, $property_id);
+            self::addDeclaredSource($statements_analyzer, $stmt, $context, $property_id);
 
             // the cached type skips the full analysis below, but every fetch is still checked and migrated
             $declaring_property_class = $codebase->properties->getDeclaringClassForProperty(
@@ -471,7 +471,7 @@ final class StaticPropertyFetchAnalyzer
             $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
-        self::addDeclaredSource($statements_analyzer, $stmt, $property_id);
+        self::addDeclaredSource($statements_analyzer, $stmt, $context, $property_id);
 
         return true;
     }
@@ -479,27 +479,47 @@ final class StaticPropertyFetchAnalyzer
     /**
      * Adds to the type of the read $stmt of the static property $property_id the source of what the property is a
      * source of (see AtomicPropertyFetchAnalyzer::addDeclaredSource()). The static property is the one of the class
-     * the read names, a private one of the class the code is in only if that is the class named.
+     * the read names, a private one of the class the code is in only if that is the class named. The type in scope
+     * gets it too, which a reference to the property takes (each read replaces the parent nodes of it).
      */
     private static function addDeclaredSource(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
         string $property_id,
     ): void {
         [$fq_class_name, $prop_name] = explode('::$', $property_id, 2) + ['', ''];
         $class_storage = $statements_analyzer->getCodebase()->classlikes->getStorageFor($fq_class_name);
         $type = $statements_analyzer->node_data->getType($stmt);
 
-        if ($class_storage !== null && $type !== null) {
-            $statements_analyzer->node_data->setType($stmt, AtomicPropertyFetchAnalyzer::addDeclaredSource(
-                $statements_analyzer,
-                $stmt,
-                $type,
-                $class_storage,
-                $prop_name,
-                null,
-                0,
-            ));
+        if ($class_storage === null || $type === null) {
+            return;
+        }
+
+        $source_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+            $statements_analyzer,
+            $stmt,
+            $type,
+            $class_storage,
+            $prop_name,
+            null,
+            0,
+        );
+
+        if ($source_type === $type) {
+            return;
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $source_type);
+
+        $var_id = ExpressionIdentifier::getVarId(
+            $stmt,
+            $context->self ?? $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($var_id !== null) {
+            $context->vars_in_scope[$var_id] = $source_type;
         }
     }
 
