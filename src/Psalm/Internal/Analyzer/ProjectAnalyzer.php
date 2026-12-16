@@ -15,6 +15,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\LanguageServer\LanguageServer;
 use Psalm\Internal\MethodIdentifier;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
@@ -119,8 +120,6 @@ final class ProjectAnalyzer
     public Progress $progress;
 
     public bool $debug_lines = false;
-
-    public bool $debug_performance = false;
 
     public bool $show_issues = true;
 
@@ -233,6 +232,7 @@ final class ProjectAnalyzer
         $this->config->processPluginFileExtensions($this);
         $file_extensions = $this->config->getFileExtensions();
 
+        Perf\Collector::step('files.list');
         foreach ($this->config->getProjectDirectories() as $dir_name) {
             $file_paths = $this->file_provider->getFilesInDir(
                 $dir_name,
@@ -260,6 +260,9 @@ final class ProjectAnalyzer
         foreach ($this->config->getProjectFiles() as $file_path) {
             $this->project_files[$file_path] = $file_path;
         }
+
+        // the files are listed here, in the bootstrap stage: what the CLI does with the analyzer next is no part of it
+        Perf\Collector::endStep();
 
         self::$instance = $this;
     }
@@ -391,12 +394,14 @@ final class ProjectAnalyzer
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
+        Perf\Collector::stage('scan.setup');
 
         $diff_files = null;
         $deleted_files = null;
 
         $this->full_run = true;
 
+        Perf\Collector::step('reference_cache.load');
         $reference_cache = $this->file_reference_provider->loadReferenceCache(true);
 
         $this->codebase->diff_methods = $is_diff;
@@ -415,20 +420,27 @@ final class ProjectAnalyzer
 
         $diff_no_files = false;
 
+        if ($diff_files !== null && count($diff_files) > 200) {
+            Perf\Collector::cap('diff.too_many_files');
+        }
+
         if ($diff_files === null
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            Perf\Collector::step('stubs.preloaded');
             $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
+            Perf\Collector::step('autoload');
             $this->visitAutoloadFiles();
 
             $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
             $this->codebase->scanner->addFilesToDeepScan($this->project_files);
             $this->codebase->analyzer->addFilesToAnalyze($this->project_files);
 
+            Perf\Collector::step('plugins.init');
             $this->config->initializePlugins($this);
 
-            $this->codebase->scanFiles($this->scanThreads);
+            $this->codebase->scanFiles($this->scanThreads, 'scan.project');
 
             $this->codebase->infer_types_from_usage = true;
         } else {
@@ -450,9 +462,10 @@ final class ProjectAnalyzer
 
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
 
+                    Perf\Collector::step('plugins.init');
                     $this->config->initializePlugins($this);
 
-                    $this->codebase->scanFiles($this->scanThreads);
+                    $this->codebase->scanFiles($this->scanThreads, 'scan.project');
                 } else {
                     $diff_no_files = true;
                 }
@@ -462,8 +475,10 @@ final class ProjectAnalyzer
         }
 
         if (!$diff_no_files) {
+            Perf\Collector::step('stubs');
             $this->config->visitStubFiles($this->codebase, $this->progress);
 
+            Perf\Collector::step('plugins.after_populated');
             $event = new AfterCodebasePopulatedEvent($this->codebase);
 
             $this->config->eventDispatcher->dispatchAfterCodebasePopulated($event);
@@ -948,15 +963,20 @@ final class ProjectAnalyzer
     {
         $this->progress->write($this->generatePHPVersionMessage());
         $this->progress->startScanningFiles();
+        Perf\Collector::stage('scan.setup');
 
+        Perf\Collector::step('stubs.preloaded');
         $this->config->visitPreloadedStubFiles($this->codebase, $this->progress);
 
+        Perf\Collector::step('plugins.init');
         $this->config->initializePlugins($this);
 
+        Perf\Collector::step('autoload');
         $this->visitAutoloadFiles();
 
         $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
 
+        Perf\Collector::step('files.list');
         foreach ($paths_to_check as $path) {
             $this->progress->debug('Checking ' . $path . PHP_EOL);
 
@@ -969,12 +989,15 @@ final class ProjectAnalyzer
             }
         }
 
+        Perf\Collector::step('reference_cache.load');
         $this->file_reference_provider->loadReferenceCache();
 
-        $this->codebase->scanFiles($this->scanThreads);
+        $this->codebase->scanFiles($this->scanThreads, 'scan.project');
 
+        Perf\Collector::step('stubs');
         $this->config->visitStubFiles($this->codebase, $this->progress);
 
+        Perf\Collector::step('plugins.after_populated');
         $event = new AfterCodebasePopulatedEvent($this->codebase);
 
         $this->config->eventDispatcher->dispatchAfterCodebasePopulated($event);

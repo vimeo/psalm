@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Block\IfElse\IfAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Analyzer\TraitAnalyzer;
 use Psalm\Internal\Clause;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualBooleanNot;
@@ -138,6 +139,8 @@ final class IfElseAnalyzer
         );
 
         if (count($if_clauses) > 200) {
+            Perf\Collector::cap('if.too_many_clauses');
+
             $if_clauses = [];
         }
 

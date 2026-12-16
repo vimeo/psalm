@@ -18,6 +18,7 @@ use Psalm\Internal\Composer;
 use Psalm\Internal\ErrorHandler;
 use Psalm\Internal\Fork\PsalmRestarter;
 use Psalm\Internal\IncludeCollector;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Preloader;
 use Psalm\Internal\Provider\ClassLikeStorageCacheProvider;
 use Psalm\Internal\Provider\FileProvider;
@@ -82,6 +83,7 @@ use function sort;
 use function str_repeat;
 use function str_starts_with;
 use function strlen;
+use function strval;
 use function substr;
 use function trim;
 use function wordwrap;
@@ -90,6 +92,7 @@ use const DIRECTORY_SEPARATOR;
 use const JSON_THROW_ON_ERROR;
 use const LC_CTYPE;
 use const PHP_EOL;
+use const PHP_INT_SIZE;
 use const PHP_URL_SCHEME;
 use const PHP_VERSION;
 use const STDERR;
@@ -103,6 +106,7 @@ require_once __DIR__ . '/../IncludeCollector.php';
 require_once __DIR__ . '/../../IssueBuffer.php';
 require_once __DIR__ . '/../../Report.php';
 require_once __DIR__ . '/IdeDetector.php';
+require_once __DIR__ . '/../Perf/Collector.php';
 
 /**
  * @internal
@@ -126,7 +130,8 @@ final class Psalm
         'config:',
         'debug',
         'debug-by-line',
-        'debug-performance',
+        'debug-performance::',
+        'profile::',
         'debug-emitted-issues',
         'diff',
         'disable-extension:',
@@ -196,10 +201,13 @@ final class Psalm
         $args = array_slice($argv, 1);
 
         // get options from command line
-        $options = getopt(implode('', self::SHORT_OPTIONS), self::LONG_OPTIONS);
+        $options = getopt(implode('', self::SHORT_OPTIONS), self::LONG_OPTIONS, $rest_index);
         if (false === $options) {
             throw new RuntimeException('Failed to parse CLI options');
         }
+        $given_option_names = array_map(strval(...), array_keys($options));
+        // what getopt() read: it stops at `--` or at the first argument that is not an option
+        $option_args = array_slice($args, 0, $rest_index - 1);
 
         // debug CI environment
         if (!array_key_exists('debug', $options)
@@ -212,6 +220,8 @@ final class Psalm
         self::forwardCliCall($options, $argv);
 
         self::validateCliArguments($args);
+
+        self::startPerformanceCollector($options, $given_option_names, $option_args);
 
         CliUtils::setMemoryLimit($options);
 
@@ -259,6 +269,8 @@ final class Psalm
 
         $output_format = self::initOutputFormat($options);
 
+        Perf\Collector::step('config');
+
         [$config, $init_source_dir] = self::initConfig(
             $current_dir,
             $args,
@@ -288,6 +300,7 @@ final class Psalm
         $progress = self::initProgress($options, $config, $in_ci);
 
         $force_jit = $config->force_jit || isset($options['force-jit']);
+        Perf\Collector::step('restart.check');
         self::restart($options, $force_jit, $threads, $scanThreads, $progress);
 
         if (isset($options['debug-emitted-issues'])) {
@@ -349,6 +362,7 @@ final class Psalm
             self::clearGlobalCache($config);
         }
 
+        Perf\Collector::step('providers');
         $providers = self::initProviders($options, $config, $current_dir);
 
         $stdout_report_options = self::initStdoutReportOptions($options, $show_info, $output_format, $in_ci);
@@ -403,6 +417,8 @@ final class Psalm
             $project_analyzer->checkPaths($paths_to_check);
         }
 
+        Perf\Collector::stage('post');
+
         if ($find_references_to) {
             $project_analyzer->findReferencesTo($find_references_to);
         }
@@ -417,6 +433,9 @@ final class Psalm
             self::generateStubs($options, $providers, $project_analyzer);
         }
 
+        Perf\Collector::stage('report');
+        Perf\Collector::step('baseline');
+
         if (!isset($options['i'])) {
             IssueBuffer::finish(
                 $project_analyzer,
@@ -428,6 +447,66 @@ final class Psalm
         } else {
             self::autoGenerateConfig($project_analyzer, $current_dir, $init_source_dir, $vendor_dir);
         }
+    }
+
+    /**
+     * @param list<string> $given_option_names
+     * @param list<string> $option_args the arguments getopt() read
+     */
+    private static function startPerformanceCollector(
+        array $options,
+        array $given_option_names,
+        array $option_args,
+    ): void {
+        // getopt() drops an option given with an empty value
+        $is_value = false;
+        foreach ($option_args as $arg) {
+            // the value of the option before it, like the path in `--config psalm.xml`
+            if ($is_value) {
+                $is_value = false;
+                continue;
+            }
+
+            if ($arg === '--debug-performance=' || $arg === '--profile=') {
+                $name = substr($arg, 2, -1);
+                fwrite(STDERR, '--' . $name . '= needs a path: use --' . $name . '=PATH or no value' . PHP_EOL);
+                exit(1);
+            }
+
+            $is_value = str_starts_with($arg, '--')
+                ? in_array(substr($arg, 2) . ':', self::LONG_OPTIONS, true)
+                : strlen($arg) === 2 && in_array($arg[1] . ':', self::SHORT_OPTIONS, true);
+        }
+
+        if (isset($options['debug-performance'])) {
+            if (isset($options['profile'])) {
+                fwrite(STDERR, 'Only one of --debug-performance and --profile can be given' . PHP_EOL);
+                exit(1);
+            }
+
+            $name = 'debug-performance';
+            /** @var list<string>|string|false $path type guaranteed by argument to getopt() */
+            $path = $options['debug-performance'];
+        } elseif (isset($options['profile'])) {
+            $name = 'profile';
+            /** @var list<string>|string|false $path type guaranteed by argument to getopt() */
+            $path = $options['profile'];
+        } else {
+            return;
+        }
+
+        if (is_array($path)) {
+            fwrite(STDERR, 'Only one --' . $name . ' path can be given' . PHP_EOL);
+            exit(1);
+        }
+
+        // its nanosecond timestamps overflow a 32-bit int
+        if (PHP_INT_SIZE < 8) {
+            fwrite(STDERR, '--' . $name . ' needs a 64-bit PHP' . PHP_EOL);
+            exit(1);
+        }
+
+        Perf\Collector::start(is_string($path) ? $path : null, $given_option_names);
     }
 
     /** @return int<1, max> */
@@ -1070,6 +1149,7 @@ final class Psalm
             }
         }
 
+        Perf\Collector::step('preload');
         Preloader::preload($progress, $hasJit);
     }
 
@@ -1308,10 +1388,6 @@ final class Psalm
 
         if (array_key_exists('debug-by-line', $options)) {
             $project_analyzer->debug_lines = true;
-        }
-
-        if (array_key_exists('debug-performance', $options)) {
-            $project_analyzer->debug_performance = true;
         }
 
         if ($find_references_to !== null) {
@@ -1563,6 +1639,14 @@ final class Psalm
 
             --debug-by-line
                 Debug information on a line-by-line level
+
+            --debug-performance[=PATH]
+                Print where the time and memory went: stages, slowest files, hottest statements and functions.
+                With =PATH, also write all of it as a JSON performance profile to PATH. The path needs the `=`: after a space it is
+                a file to analyse. Debug output (--debug) distorts the timings.
+
+            --profile[=PATH]
+                Alias of --debug-performance.
 
             --debug-emitted-issues
                 Print a php backtrace to stderr when emitting issues.

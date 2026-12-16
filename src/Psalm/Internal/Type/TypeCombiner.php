@@ -6,6 +6,7 @@ namespace Psalm\Internal\Type;
 
 use InvalidArgumentException;
 use Psalm\Codebase;
+use Psalm\Internal\Perf;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
@@ -955,6 +956,10 @@ final class TypeCombiner
                 if ($combination->floats !== null && count($combination->floats) < $literal_limit) {
                     $combination->floats[$type_key] = $type;
                 } else {
+                    if ($combination->floats !== null) {
+                        Perf\Collector::cap('literals.combine.float');
+                    }
+
                     $combination->floats = null;
                     $combination->value_types['float'] = new TFloat();
                 }
@@ -1020,6 +1025,10 @@ final class TypeCombiner
             if ($combination->strings !== null && count($combination->strings) < $literal_limit) {
                 $combination->strings[$type_key] = $type;
             } else {
+                if ($combination->strings !== null) {
+                    Perf\Collector::cap('literals.combine.string');
+                }
+
                 $shared_classlikes = $codebase ? self::getSharedTypes($combination, $codebase) : [];
 
                 $combination->strings = null;
@@ -1262,6 +1271,10 @@ final class TypeCombiner
             if ($combination->ints !== null && count($combination->ints) < $literal_limit) {
                 $combination->ints[$type_key] = $type;
             } else {
+                if ($combination->ints !== null) {
+                    Perf\Collector::cap('literals.combine.int');
+                }
+
                 $combination->ints[$type_key] = $type;
 
                 $all_nonnegative = !array_any(

@@ -15,6 +15,7 @@ use Psalm\Internal\Analyzer\AlgebraAnalyzer;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
 use Psalm\Internal\PhpVisitor\TypeMappingVisitor;
 use Psalm\Internal\Scope\CaseScope;
@@ -360,6 +361,10 @@ final class SwitchCaseAnalyzer
             );
         }
 
+        if (count($switch_scope->negated_clauses) >= 50) {
+            Perf\Collector::cap('switch.too_many_negated_clauses');
+        }
+
         if ($switch_scope->negated_clauses && count($switch_scope->negated_clauses) < 50) {
             $entry_clauses = Algebra::simplifyCNF(
                 [...$original_context->clauses, ...$switch_scope->negated_clauses],
@@ -381,6 +386,7 @@ final class SwitchCaseAnalyzer
             if (count($entry_clauses) + count($case_clauses) < 50) {
                 $case_context->clauses = Algebra::simplifyCNF([...$entry_clauses, ...$case_clauses]);
             } else {
+                Perf\Collector::cap('switch.too_many_case_clauses');
                 $case_context->clauses = [...$entry_clauses, ...$case_clauses];
             }
         } else {

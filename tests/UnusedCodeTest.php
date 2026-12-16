@@ -331,6 +331,13 @@ final class UnusedCodeTest extends TestCase
                     $a = strlen("goodbye");
                     echo $a;',
             ],
+            'voidFunctionNewerThanTheAnalysedPhpVersionIsNotPure' => [
+                'code' => '<?php
+                    // PHP 8.2+, so not in the callmap of the analysed version
+                    if (function_exists("memory_reset_peak_usage")) {
+                        memory_reset_peak_usage();
+                    }',
+            ],
             'possiblyUnusedParamWithUnderscore' => [
                 'code' => '<?php
                     final class A {
@@ -1558,6 +1565,14 @@ final class UnusedCodeTest extends TestCase
             'unusedFunctionCall' => [
                 'code' => '<?php
                     strlen("goodbye");',
+                'error_message' => 'UnusedFunctionCall',
+            ],
+            'unusedCallOfAPureFunctionNewerThanTheAnalysedPhpVersion' => [
+                'code' => '<?php
+                    // PHP 8.1+, so not in the callmap of the analysed version
+                    if (function_exists("array_is_list")) {
+                        array_is_list([1]);
+                    }',
                 'error_message' => 'UnusedFunctionCall',
             ],
             'unusedMethodCallSimple' => [

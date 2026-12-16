@@ -45,6 +45,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\VariableUseGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
+use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\ReferenceConstraint;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -218,7 +219,17 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
 
         foreach ($stmts as $stmt) {
-            if (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
+            if (Perf\Collector::$enabled) {
+                $perf_outer_child_ns = Perf\Collector::$child_ns;
+                Perf\Collector::$child_ns = 0;
+                $perf_start_ns = Perf\Collector::nowNs();
+                $analysis_result = self::analyzeStatement($this, $stmt, $context, $global_context);
+                Perf\Collector::statementEnd($this, $stmt, $perf_start_ns, $perf_outer_child_ns);
+
+                if ($analysis_result === false) {
+                    return false;
+                }
+            } elseif (self::analyzeStatement($this, $stmt, $context, $global_context) === false) {
                 return false;
             }
         }

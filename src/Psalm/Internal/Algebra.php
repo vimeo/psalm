@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Psalm\Internal;
 
 use Psalm\Exception\ComplicatedExpressionException;
+use Psalm\Internal\Perf;
 use Psalm\Storage\Assertion;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -85,6 +86,8 @@ final class Algebra
         //65536 seems to be a significant threshold, when put at 65537, the code https://psalm.dev/r/216f362ea6 goes
         //from seconds in analysis to many minutes
         if ($clause_count > 65_536) {
+            Perf\Collector::cap('algebra.simplify_cnf.too_many_clauses');
+
             return [];
         }
 
@@ -107,6 +110,8 @@ final class Algebra
             }
 
             if ($all_has_unknown) {
+                Perf\Collector::cap('algebra.simplify_cnf.unknown_clauses');
+
                 return $clauses;
             }
         }
@@ -242,6 +247,10 @@ final class Algebra
         }
 
         $clause_count = count($simplified_clauses);
+
+        if ($clause_count >= 256) {
+            Perf\Collector::cap('algebra.simplify_cnf.no_resolution_pass');
+        }
 
         // simplify (A || X) && (!A || Y) && (X || Y)
         // to
@@ -510,6 +519,8 @@ final class Algebra
             $complexity_upper_bound *= $i;
 
             if ($complexity_upper_bound > 20_000) {
+                Perf\Collector::cap('algebra.group_impossibilities.upper_bound');
+
                 throw new ComplicatedExpressionException();
             }
         }
@@ -566,6 +577,8 @@ final class Algebra
                         ++$complexity;
 
                         if ($complexity > 20_000) {
+                            Perf\Collector::cap('algebra.group_impossibilities.complexity');
+
                             throw new ComplicatedExpressionException();
                         }
                     }
@@ -590,6 +603,8 @@ final class Algebra
         int $conditional_object_id,
     ): array {
         if (count($left_clauses) > 60_000 || count($right_clauses) > 60_000) {
+            Perf\Collector::cap('algebra.combine_ored_clauses');
+
             return [];
         }
 
