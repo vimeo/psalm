@@ -681,6 +681,225 @@ final class CallableTest extends TestCase
                 'ignored_issues' => ['MixedAssignment'],
                 'php_version' => '8.0',
             ],
+            'callOfAUnionOfAnUnknownCallableAndAFunctionNameIsMixed' => [
+                'code' => '<?php
+                    /** @return callable-string */
+                    function cs(): string {
+                        return "strlen";
+                    }
+                    function c(): callable {
+                        return "strlen";
+                    }
+                    $b = rand(0, 1) === 1;
+                    $stringFirst = $b ? cs() : "strtoupper";
+                    $stringLast = $b ? "strtoupper" : cs();
+                    $callableFirst = $b ? c() : "strtoupper";
+                    $callableLast = $b ? "strtoupper" : c();
+                    $unknownFirst = $b ? "no_such_function" : "strtoupper";
+                    $unknownLast = $b ? "strtoupper" : "no_such_function";
+                    $r1 = $stringFirst("x");
+                    $r2 = $stringLast("x");
+                    $r3 = $callableFirst("x");
+                    $r4 = $callableLast("x");
+                    $r5 = $unknownFirst("x");
+                    $r6 = $unknownLast("x");
+                    $r7 = call_user_func($callableFirst, "x");
+                    $r8 = call_user_func_array($stringFirst, ["x"]);',
+                'assertions' => [
+                    '$r1' => 'mixed|string',
+                    '$r2' => 'mixed|string',
+                    '$r3' => 'mixed|string',
+                    '$r4' => 'mixed|string',
+                    '$r5' => 'mixed|string',
+                    '$r6' => 'mixed',
+                    '$r7' => 'mixed|string',
+                    '$r8' => 'mixed|string',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionWithAFunctionNameIsTheUnionOfTheReturnTypes' => [
+                'code' => '<?php
+                    final class Foo {
+                        public static function bar(string $_s): int {
+                            return 1;
+                        }
+                        public function __invoke(string $_s): int {
+                            return 1;
+                        }
+                    }
+                    /**
+                     * @template T of float|bool
+                     * @param T|string $_value
+                     * @return T
+                     */
+                    function bounded(mixed $_value): mixed {
+                        throw new RuntimeException();
+                    }
+                    $b = rand(0, 1) === 1;
+                    $r1 = ($b ? "strlen" : "strtoupper")("x");
+                    $r2 = ($b ? "strtoupper" : "strlen")("x");
+                    $r3 = ($b ? "strtoupper" : fn(string $_s): int => 1)("x");
+                    $r4 = ($b ? "strtoupper" : "Foo::bar")("x");
+                    $r5 = ($b ? [Foo::class, "bar"] : "strtoupper")("x");
+                    $r6 = ($b ? "strtoupper" : new Foo())("x");
+                    $r7 = ($b ? "bounded" : "strtoupper")("x");
+                    $r8 = ($b ? "strtoupper" : (rand(0, 1) ? "strlen" : "is_numeric"))("x");
+                    $r9 = ($b ? "get_class" : fn(object $_o): int => 1)(new Foo());',
+                'assertions' => [
+                    '$r1' => 'int|string',
+                    '$r2' => 'int|string',
+                    '$r3' => 'int|string',
+                    '$r4' => 'int|string',
+                    '$r5' => 'int|string',
+                    '$r6' => 'int|string',
+                    '$r7' => 'bool|float|string',
+                    '$r8' => 'bool|int|string',
+                    '$r9' => 'class-string<Foo>|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAUnionOfFunctionNamesInfersEachReturnTypeFromTheArguments' => [
+                'code' => '<?php
+                    /** @return list<int> */
+                    function ints(): array {
+                        return [1];
+                    }
+                    /**
+                     * @template T
+                     * @param T $value
+                     * @return T
+                     */
+                    function identity(mixed $value): mixed {
+                        return $value;
+                    }
+                    $b = rand(0, 1) === 1;
+                    $i = rand(0, 5);
+                    $s = (string) $i;
+                    $minMax = ($b ? "min" : "max")($i, rand(6, 9));
+                    $replace = ($b ? "str_replace" : "str_ireplace")("a", "b", $s);
+                    $list = ($b ? "array_values" : "array_reverse")(ints());
+                    $export = ($b ? "var_export" : "print_r")($i, true);
+                    $templated = ($b ? "identity" : "strtoupper")($s);
+                    $called = call_user_func($b ? "str_replace" : "str_ireplace", "a", "b", $s);',
+                'assertions' => [
+                    '$minMax' => 'int<0, 9>',
+                    '$replace' => 'string',
+                    '$list' => 'list<int>',
+                    '$export' => 'string',
+                    '$templated' => 'string',
+                    '$called' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfAFunctionNameInAConditionAnalysedTwiceKeepsItsAssertions' => [
+                'code' => '<?php
+                    /** @psalm-assert int $x */
+                    function assertsInt(mixed $x): bool {
+                        return is_int($x) ? $x > 0 : throw new RuntimeException();
+                    }
+                    /** @return int|string */
+                    function value(): mixed {
+                        return 1;
+                    }
+                    function inDoWhile(): int {
+                        $f = "assertsInt";
+                        do {
+                            $v = value();
+                        } while (!$f($v));
+                        return $v;
+                    }
+                    function inMatch(): int {
+                        $f = "assertsInt";
+                        $v = value();
+                        return match (true) {
+                            $f($v) => $v,
+                            default => $v,
+                        };
+                    }
+                    function takes(int $i): bool {
+                        return $i > 2;
+                    }
+                    function inMatchCondition(): int {
+                        $f = "assertsInt";
+                        $v = value();
+                        return match (true) {
+                            rand(0, 1) === 1, $f($v) && takes($v) => 3,
+                            default => 4,
+                        };
+                    }
+                    function ofAUnion(bool $b): string {
+                        $f = $b ? fn(string $_s): int => rand(0, 1) : "strtoupper";
+                        do {
+                            $r = "";
+                        } while (($r = $f(uniqid())) === "A");
+                        return is_int($r) ? "int" : $r;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'callOfANullableFunctionNameKeepsItsReturnType' => [
+                'code' => '<?php
+                    $f = rand(0, 1) ? "strtoupper" : null;
+                    $r = $f("x");',
+                'assertions' => [
+                    '$r' => 'string',
+                ],
+                'ignored_issues' => ['PossiblyNullFunctionCall'],
+            ],
+            'callOfAUnionWithAFunctionThatNeverReturnsMayReturn' => [
+                'code' => '<?php
+                    function stop(string $s): never {
+                        throw new RuntimeException($s);
+                    }
+                    function run(callable $c, bool $b): int {
+                        $f = $b ? $c : "stop";
+                        $f("x");
+                        return 1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callOfAUnionWithAnAssertingFunctionAssertsNothing' => [
+                'code' => '<?php
+                    /** @psalm-assert int $x */
+                    function assertsInt(mixed $x): void {
+                        if (!is_int($x)) {
+                            throw new RuntimeException();
+                        }
+                    }
+                    /** @psalm-assert-if-true int $x */
+                    function isInt(mixed $x): bool {
+                        return is_int($x);
+                    }
+                    function c(): callable {
+                        return "strlen";
+                    }
+                    /** @return int|string */
+                    function value(): mixed {
+                        return 1;
+                    }
+                    $b = rand(0, 1) === 1;
+                    $v = value();
+                    ($b ? c() : "assertsInt")($v);
+                    $w = value();
+                    if (!($b ? c() : "isInt")($w)) {
+                        throw new RuntimeException();
+                    }
+                    $x = value();
+                    ($b ? c() : "assert")(is_int($x));',
+                'assertions' => [
+                    '$x' => 'int|string',
+                    '$v' => 'int|string',
+                    '$w' => 'int|string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callOfACallableArrayGivesTheMethodTemplatesTheirBounds' => [
                 'code' => '<?php
                     final class A {
