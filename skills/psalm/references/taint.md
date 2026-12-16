@@ -90,6 +90,14 @@ run(['label' => $_GET['l']]);   // safe: only the value under 'command' is a sin
 
 /** @psalm-taint-source input */
 function requestParam(string $name): string {}
+
+final class Signup {
+    /** @psalm-taint-source input */
+    public string $email = ''; // each read of the property is a source
+}
+
+/** @psalm-taint-source input $body */
+function handle(string $body): void {} // $body is a source inside handle(), not at its callers
 ```
 
 `@psalm-taint-escape` on a statement removes the taint from what it assigns. Use it only where the code
