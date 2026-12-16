@@ -70,13 +70,18 @@ use Psalm\Node\VirtualNode;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TBool;
+use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
 
+use function array_all;
+use function array_filter;
 use function count;
 use function in_array;
+use function is_string;
 use function ltrim;
 use function preg_match;
 use function str_contains;
@@ -90,9 +95,15 @@ use function substr;
 final class ExpressionAnalyzer
 {
     /**
-     * The attribute that carries the docblock in front of an argument to the argument's expression
+     * The attribute that carries a docblock suppressing issues in front of an argument to the argument's expression
      */
     public const ARGUMENT_DOCBLOCK_ATTRIBUTE = 'psalm-argument-docblock';
+
+    /**
+     * Whether an expression was given the attribute in this process. It is never reset, as the attribute stays on the
+     * expression, which may be analysed again.
+     */
+    public static bool $has_argument_docblocks = false;
 
     /**
      * @param bool $assigned_to_reference This is set to true when the expression being analyzed
@@ -112,6 +123,12 @@ final class ExpressionAnalyzer
             return true;
         }
 
+        if ($context->isUnreachableForThis()) {
+            $statements_analyzer->node_data->setType($stmt, Type::getNever());
+
+            return true;
+        }
+
         $codebase = $statements_analyzer->getCodebase();
         $event_dispatcher = $codebase->config->eventDispatcher;
 
@@ -121,7 +138,9 @@ final class ExpressionAnalyzer
             return false;
         }
 
-        $suppressed_issues = $from_stmt === null ? self::addDocblockSuppressions($statements_analyzer, $stmt) : [];
+        $suppressed_issues = self::$has_argument_docblocks && $from_stmt === null
+            ? self::addDocblockSuppressions($statements_analyzer, $stmt)
+            : [];
 
         $if_body_context = $context->if_body_context;
 
@@ -167,7 +186,7 @@ final class ExpressionAnalyzer
         if (($stmt instanceof PhpParser\Node\Expr\Array_
                 || $stmt instanceof PhpParser\Node\Scalar\String_
                 || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat)
-            && $codebase->code_use_graph->record_edges
+            && $codebase->code_use_graph->recordsEdges()
         ) {
             self::addCallableLiteralUse($statements_analyzer, $stmt, $context);
         }
@@ -246,9 +265,7 @@ final class ExpressionAnalyzer
                 $suffix = $right_type->getSingleStringLiteral()->value . $suffix;
             }
 
-            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1
-                && isset($matches[1])
-            ) {
+            if (preg_match('/::([a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)$/D', $suffix, $matches) === 1) {
                 $method_id = new MethodIdentifier($context->self, strtolower($matches[1]));
             }
         }
@@ -280,18 +297,46 @@ final class ExpressionAnalyzer
         Type\Union $type,
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $stmt,
+        ?Context $context,
     ): void {
+        $operand = $stmt instanceof PhpParser\Node\Expr\BooleanNot || $stmt instanceof PhpParser\Node\Expr\Empty_
+            ? $stmt->expr
+            : $stmt;
+
+        // the null of a reference bound to an offset of unknown key is there only for a check of whether the binding
+        // created the item
+        if ($type->ignore_nullable_issues
+            && $type->isNullable()
+            && !$type->isNull()
+            && $operand instanceof PhpParser\Node\Expr\Variable
+            && is_string($operand->name)
+            && $context
+            && str_contains(self::getReferencedId($context, '$' . $operand->name), '[')
+        ) {
+            $type = $type->getBuilder();
+            $type->removeType('null');
+            $type = $type->freeze();
+        }
+
         // mixed already contains the other types: like mixed alone, it says nothing of what is compared
         $atomic_types = $type->getAtomicTypes();
         if (count($atomic_types) > 1
             && !(isset($atomic_types['mixed']) && $atomic_types['mixed']::class === TMixed::class)
         ) {
+            // when one of the ints of a union may be 0 or not, all of them are: they are compared like one int type
+            $ints = array_filter($atomic_types, static fn(Atomic $atomic): bool => $atomic instanceof TInt);
+            $ints_are_exclusive = array_all(
+                $ints,
+                static fn(Atomic $int): bool => $int->isTruthy() || $int->isFalsy(),
+            );
+
             $has_truthy_or_falsy_exclusive_type = false;
             $both_types = $type->getBuilder();
             foreach ($both_types->getAtomicTypes() as $key => $atomic_type) {
-                if ($atomic_type->isTruthy()
-                    || $atomic_type->isFalsy()
-                    || $atomic_type instanceof TBool) {
+                if ($atomic_type instanceof TInt
+                    ? $ints_are_exclusive
+                    : $atomic_type->isTruthy() || $atomic_type->isFalsy() || $atomic_type instanceof TBool
+                ) {
                     $both_types->removeType($key);
                     $has_truthy_or_falsy_exclusive_type = true;
                 }
@@ -312,6 +357,23 @@ final class ExpressionAnalyzer
                 );
             }
         }
+    }
+
+    /**
+     * What a variable is bound to by reference, through references to references
+     *
+     * @psalm-mutation-free
+     */
+    private static function getReferencedId(Context $context, string $var_id): string
+    {
+        $seen = [];
+
+        while (isset($context->references_in_scope[$var_id]) && !isset($seen[$var_id])) {
+            $seen[$var_id] = true;
+            $var_id = $context->references_in_scope[$var_id];
+        }
+
+        return $var_id;
     }
 
     /**
@@ -746,7 +808,7 @@ final class ExpressionAnalyzer
     ): array {
         $docblock = $stmt->getAttribute(self::ARGUMENT_DOCBLOCK_ATTRIBUTE);
 
-        if (!$docblock instanceof PhpParser\Comment\Doc || !str_contains($docblock->getText(), 'psalm-suppress')) {
+        if (!$docblock instanceof PhpParser\Comment\Doc) {
             return [];
         }
 
@@ -783,10 +845,6 @@ final class ExpressionAnalyzer
             )
         ) {
             foreach ($new_issues as $offset => $issue_type) {
-                if ($issue_type === 'InaccessibleMethod') {
-                    continue;
-                }
-
                 IssueBuffer::addUnusedSuppression(
                     $statements_analyzer->getFilePath(),
                     $offset,
@@ -802,7 +860,7 @@ final class ExpressionAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props
      */
     public static function isMock(string $fq_class_name): bool
     {

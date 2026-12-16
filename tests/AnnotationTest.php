@@ -583,6 +583,85 @@ final class AnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'duplicatedParamTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param string $string
+                     * @param string $string
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     */
+                    function dup(string $string, array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        /** @psalm-check-type-exact $string = string */;
+                        echo $string, count($array);
+
+                        return [];
+                    }
+
+                    $returned = dup("a", []);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'list<int>',
+                ],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedParamTagsWithDifferentTypesLeaveTheTypeOfTheSignature' => [
+                'code' => '<?php
+                    /**
+                     * @param int $s
+                     * @param numeric-string $s
+                     * @param non-empty-string $other
+                     */
+                    function conflicting(string $s, string $other): void {
+                        /** @psalm-check-type-exact $s = string */;
+                        /** @psalm-check-type-exact $other = non-empty-string */;
+                        echo $s, $other;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
+            'duplicatedReturnTagLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    /**
+                     * @param array<int, string> $array
+                     * @return list<int>
+                     * @return list<string>
+                     */
+                    function dupReturn(array $array): array {
+                        /** @psalm-check-type-exact $array = array<int, string> */;
+                        echo count($array);
+
+                        return [];
+                    }
+
+                    $returned = dupReturn([]);
+                    echo count($returned);',
+                'assertions' => [
+                    '$returned===' => 'array<array-key, mixed>',
+                ],
+                'ignored_issues' => ['InvalidDocblock', 'MixedAssignment'],
+            ],
+            'duplicatedParamTagOfAMethodLeavesTheOtherTagsOfTheDocblock' => [
+                'code' => '<?php
+                    interface I {
+                        /**
+                         * @param string $string
+                         * @param string $string
+                         * @param array<int, string> $array
+                         */
+                        public function func(string $string, array $array): void;
+                    }
+
+                    final class C implements I {
+                        public function func(string $string, array $array): void {
+                            /** @psalm-check-type-exact $array = array<int, string> */;
+                            echo $string, count($array);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
+            ],
             'nonEmptyMixedTakesTruthyValuesAndMixedReturnsAnything' => [
                 'code' => '<?php
                     /** @param non-empty-mixed $x */
@@ -751,6 +830,74 @@ final class AnnotationTest extends TestCase
 
                     function f(mixed $m): void {
                         take(/** @psalm-suppress MixedArgument */ $m, 'a');
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInATraitUsedByTwoClasses' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    trait T {
+                        public function run(mixed $m): void {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                        }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    final class B {
+                        use T;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInAConstructor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    final class A {
+                        private int $i;
+
+                        public function __construct(mixed $m) {
+                            take(/** @psalm-suppress MixedArgument */ $m);
+                            $this->i = 1;
+                        }
+
+                        public function get(): int {
+                            return $this->i;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'suppressDocblockInFrontOfAnArgumentInALoop' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function take(int $i): void {
+                        echo $i;
+                    }
+
+                    function f(int $times): void {
+                        $next = 1;
+                        for ($i = 0; $i < $times; $i++) {
+                            take(/** @psalm-suppress PossiblyNullArgument */ $next);
+                            $next = null;
+                        }
                     }
                     PHP,
                 'assertions' => [],
@@ -2694,6 +2841,70 @@ final class AnnotationTest extends TestCase
 
                     takesFlags(FileFlag::MODIFIED | FileFlag::NEW);',
             ],
+            'intMaskOfAUnionOfClassWildcards' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                        public const OUTPUT_RAW = 2;
+                        public const VERBOSITY_QUIET = 16;
+                        public const VERBOSITY_DEBUG = 256;
+                        public const NAME = "output";
+
+                        /** @param int-mask-of<self::OUTPUT_*> $options */
+                        public function oneFamily(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|2|3 */
+                            echo $options;
+                        }
+
+                        /** @param int-mask-of<self::OUTPUT_*|self::VERBOSITY_*> $options */
+                        public function twoFamilies(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|2|3|16|17|18|19|256|257|258|259|272|273|274|275 */
+                            echo $options;
+                        }
+
+                        /** @param int-mask-of<self::OUTPUT_NORMAL|self::VERBOSITY_*> $options */
+                        public function aConstantAndAFamily(int $options): void
+                        {
+                            /** @psalm-check-type-exact $options = 0|1|16|17|256|257|272|273 */
+                            echo $options;
+                        }
+                    }
+
+                    function takes(Output $output): void
+                    {
+                        $output->twoFamilies(Output::OUTPUT_RAW | Output::VERBOSITY_DEBUG);
+                        $output->aConstantAndAFamily(Output::OUTPUT_NORMAL | Output::VERBOSITY_QUIET);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'intMaskOfAUnionOfGlobalConstantWildcardAndAConstant' => [
+                'code' => '<?php
+                    /** @param int-mask-of<(FILTER_FLAG_*)|FILTER_NULL_ON_FAILURE> $options */
+                    function takes(int $options): void
+                    {
+                        echo $options;
+                    }
+
+                    takes(FILTER_FLAG_ALLOW_OCTAL | FILTER_NULL_ON_FAILURE);
+
+                    const PB_FLAG_A = 1;
+                    const PB_FLAG_B = 2;
+                    const PB_OTHER = 4;
+
+                    /** @param int-mask-of<(PB_FLAG_*)|PB_OTHER> $flags */
+                    function flags(int $flags): void
+                    {
+                        /** @psalm-check-type-exact $flags = 0|1|2|3|4|5|6|7 */
+                        echo $flags;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intMaskOfWithZero' => [
                 'code' => '<?php
                     class FileFlag {
@@ -2706,6 +2917,74 @@ final class AnnotationTest extends TestCase
                     function takesFlags(int $_flags): void {}
 
                     takesFlags(0);
+                ',
+            ],
+            'intMaskOfInUnionWithLiteralInt' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int-mask-of<self::*>|-1 $flags */
+                        public static function literalLast(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param -1|int-mask-of<self::*> $flags */
+                        public static function literalFirst(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param int-mask<self::OPEN, self::MODIFIED>|8 $flags */
+                        public static function maskLiteralLast(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param 8|int-mask<self::OPEN, self::MODIFIED> $flags */
+                        public static function maskLiteralFirst(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::literalLast(-1);
+                    FileFlag::literalLast(FileFlag::OPEN | FileFlag::MODIFIED);
+                    FileFlag::literalFirst(-1);
+                    FileFlag::literalFirst(0);
+                    FileFlag::maskLiteralLast(8);
+                    FileFlag::maskLiteralLast(3);
+                    FileFlag::maskLiteralFirst(8);
+                    FileFlag::maskLiteralFirst(1);
+                ',
+            ],
+            'intMaskOfInUnionWithIntRangeOrString' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int<10, 20>|int-mask-of<self::*> $flags */
+                        public static function orRange(int $flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param \'all\'|int-mask-of<self::*>|-1 $flags */
+                        public static function orLiterals($flags): void {
+                            echo $flags;
+                        }
+
+                        /** @param int-mask-of<self::*>|int-mask<4, 8> $flags */
+                        public static function twoMasks(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::orRange(15);
+                    FileFlag::orRange(3);
+                    FileFlag::orLiterals("all");
+                    FileFlag::orLiterals(-1);
+                    FileFlag::orLiterals(3);
+                    FileFlag::twoMasks(12);
+                    FileFlag::twoMasks(3);
                 ',
             ],
             'emptyStringFirst' => [
@@ -3417,6 +3696,78 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:6:21 - Found duplicated @param or prefixed @param tag in docblock for dupVariadic',
             ],
+            'unparsableMethodParamTypeIsReportedWithTheExceptionMessageOnly' => [
+                'code' => '<?php
+                    /** @method void edge1((array<) $x) */
+                    final class E1 {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:33 - Badly-formatted @method string edge1((array<) $x) - No generic params provided for type in docblock for E1',
+            ],
+            'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @return array<int, string, */
+                    function unterminated(): array {
+                        return [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
+            'returnTypeUnionWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return int|array<int */
+                    function unterminated(): int|array {
+                        return 1;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeNullableWithAnUnterminatedBracketIsInvalid' => [
+                'code' => '<?php
+                    /** @return ?array{a: int */
+                    function unterminated(): ?array {
+                        return null;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21 - Unterminated bracket in docblock for unterminated',
+            ],
+            'extendsTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @template T */
+                    class Base {}
+                    /** @extends Base<int, */
+                    final class Child extends Base {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:21 - Unterminated bracket in docblock for Child',
+            ],
+            'useTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @template T */
+                    trait Tr {}
+                    final class User {
+                        /** @use Tr<int, */
+                        use Tr;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:6:25 - Unterminated bracket in docblock for User',
+            ],
+            'varTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    class A {
+                        /** @var array{a: int, */
+                        public $v = [];
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:4:25 - array{a: int, is not a valid type',
+            ],
+            'paramTypeEndingInACommaInsideABracketIsUnterminated' => [
+                'code' => '<?php
+                    /** @param array{a: int, $x */
+                    function unterminated(array $x): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:21',
+            ],
             'suppressDocblockInFrontOfAnArgumentDoesNotCoverTheNextArgumentCheck' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3585,6 +3936,71 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'intMaskOfInUnionWithLiteralIntStillChecksTheArgument' => [
+                'code' => '<?php
+                    final class FileFlag {
+                        public const OPEN = 1;
+                        public const MODIFIED = 2;
+
+                        /** @param int-mask-of<self::*>|-1 $flags */
+                        public static function a(int $flags): void {
+                            echo $flags;
+                        }
+                    }
+
+                    FileFlag::a(-2);',
+                'error_message' => 'InvalidArgument',
+            ],
+            'intMaskOfAUnionOfClassWildcardsStillChecksTheArgument' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                        public const VERBOSITY_QUIET = 16;
+                    }
+
+                    /** @param int-mask-of<Output::OUTPUT_*|Output::VERBOSITY_*> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }
+
+                    takes(2);',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:27 - '
+                    . 'Argument 1 of takes expects 0|1|16|17, but 2 provided',
+            ],
+            'intMaskOfAUnionOfAWildcardAndANonConstantIsStillRejected' => [
+                'code' => '<?php
+                    final class Output {
+                        public const OUTPUT_NORMAL = 1;
+                    }
+
+                    /** @param int-mask-of<Output::OUTPUT_*|string> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'InvalidDocblock',
+            ],
+            'intMaskOfAUnionOfAGlobalConstantWildcardThatMatchesNothingIsReported' => [
+                'code' => '<?php
+                    const PB_FOUR = 4;
+
+                    /** @param int-mask-of<(NOPE_*)|PB_FOUR> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'UndefinedConstant - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32',
+            ],
+            'intMaskOfAUnionOfAGlobalConstantWildcardThatMatchesOnlyStringsIsReported' => [
+                'code' => '<?php
+                    const PB_STR_ONE = "a";
+                    const PB_STR_TWO = "b";
+                    const PB_FOUR = 4;
+
+                    /** @param int-mask-of<(PB_STR_*)|PB_FOUR> $options */
+                    function takes(int $options): void {
+                        echo $options;
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32',
             ],
             'intMaskOfClassWildcardMatchingAStringConstantStillChecksTheArgument' => [
                 'code' => '<?php

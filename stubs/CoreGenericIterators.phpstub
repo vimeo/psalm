@@ -1238,9 +1238,9 @@ class MultipleIterator implements Iterator {
 }
 
 /**
- * @template TKey
- * @template TValue
- * @template TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template-covariant TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
  * @psalm-purity-template TPurity(impure)
  *
  * @template-extends FilterIterator[TPurity]<TKey, TValue, TIterator>
@@ -1288,9 +1288,9 @@ abstract class RecursiveFilterIterator extends FilterIterator implements Recursi
 }
 
 /**
- * @template TKey
- * @template TValue
- * @template TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template-covariant TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
  * @psalm-purity-template TPurity(impure)
  *
  * @template-extends RecursiveFilterIterator[TPurity]<TKey, TValue, TIterator>
@@ -1404,9 +1404,9 @@ class RecursiveArrayIterator extends ArrayIterator implements RecursiveIterator 
 }
 
 /**
- * @template TKey
- * @template TValue
- * @template TIterator as Iterator[TPurity]<TKey, TValue> = Iterator<TKey, TValue>
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template-covariant TIterator as Iterator[TPurity]<TKey, TValue> = Iterator<TKey, TValue>
  * @psalm-purity-template TPurity(impure)
  *
  * @template-implements RecursiveIterator[TPurity]<TKey, TValue>
@@ -1436,9 +1436,9 @@ class RecursiveCachingIterator extends CachingIterator implements RecursiveItera
 }
 
 /**
- * @template TKey
- * @template TValue
- * @template TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template-covariant TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
  * @psalm-purity-template TPurity(impure)
  *
  * @template-implements RecursiveIterator[TPurity]<TKey, TValue>
@@ -1561,7 +1561,7 @@ class RecursiveDirectoryIterator extends FilesystemIterator implements Recursive
  * iteration calls (beginIteration(), callHasChildren(), nextElement(), ...) do nothing else, and
  * overrides have to keep it that way.
  *
- * @template TIterator as RecursiveIterator[TPurity]|IteratorAggregate[TPurity]
+ * @template-covariant TIterator as RecursiveIterator[TPurity]|IteratorAggregate[TPurity]
  * @psalm-purity-template TPurity(impure)
  *
  * @template-implements OuterIterator[TPurity]<mixed, mixed>
@@ -1708,9 +1708,9 @@ class RecursiveIteratorIterator implements OuterIterator {
 }
 
 /**
- * @template TKey
- * @template TValue
- * @template TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template-covariant TIterator as RecursiveIterator[TPurity]<TKey, TValue> = RecursiveIterator<TKey, TValue>
  * @psalm-purity-template TPurity(impure)
  *
  * @template-implements RecursiveIterator[TPurity]<TKey, TValue>
@@ -1762,8 +1762,8 @@ class RecursiveRegexIterator extends RegexIterator implements RecursiveIterator 
  * TPurity is what iterating over the wrapped iterator and its children may do. The entries are
  * converted to strings: their __toString() is assumed not to have side effects.
  *
- * @template TKey
- * @template TValue
+ * @template-covariant TKey
+ * @template-covariant TValue
  * @psalm-purity-template TPurity(impure)
  *
  * @template-extends RecursiveIteratorIterator[TPurity]<RecursiveIterator[TPurity]<TKey, TValue>|IteratorAggregate[TPurity]<TKey, TValue>>
@@ -1921,9 +1921,9 @@ class RecursiveTreeIterator extends RecursiveIteratorIterator implements OuterIt
  * TPurity is what iterating over the inner iterator may do. Matching converts the values (or keys)
  * to strings: their __toString() is assumed not to have side effects.
  *
- * @template TKey
- * @template TValue
- * @template TIterator as Iterator[TPurity]<TKey, TValue> = Iterator<TKey, TValue>
+ * @template-covariant TKey
+ * @template-covariant TValue
+ * @template-covariant TIterator as Iterator[TPurity]<TKey, TValue> = Iterator<TKey, TValue>
  * @psalm-purity-template TPurity(impure)
  *
  * @template-extends FilterIterator[TPurity]<TKey, TValue, TIterator>
