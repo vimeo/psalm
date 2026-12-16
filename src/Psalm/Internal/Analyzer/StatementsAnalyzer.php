@@ -266,8 +266,11 @@ final class StatementsAnalyzer extends SourceAnalyzer
             ? $source->getSource()
             : null;
 
+        // a closure counts like the method around it
         $this->counts_mixed = $this->file_path === $source->getRootFilePath()
-            && !$function_source instanceof TraitAnalyzer;
+            && ($function_source instanceof self
+                ? $function_source->counts_mixed
+                : !$function_source instanceof TraitAnalyzer);
 
         if ($function_source instanceof self) {
             $this->type_variable_tracker = $function_source->type_variable_tracker;
@@ -893,7 +896,7 @@ final class StatementsAnalyzer extends SourceAnalyzer
                 if ($suppressed) {
                     // the suppressions of every docblock of the statement are removed after it
                     $new_issues = ($new_issues ?? [])
-                        + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed);
+                        + ExpressionAnalyzer::addSuppressions($statements_analyzer, $suppressed, $stmt);
                 }
             }
 

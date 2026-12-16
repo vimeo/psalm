@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -144,8 +145,9 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
-        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var);
-        $var_id_in_message = $name_in_messages ?? $stmt_var_id;
+        $stmt_var_name = NullsafeAnalyzer::getDisplayName($stmt_var_id, $statements_analyzer->getFilePath());
+        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_name, $stmt->var);
+        $var_id_in_message = $name_in_messages ?? $stmt_var_name;
 
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
             $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
@@ -219,7 +221,7 @@ final class InstancePropertyFetchAnalyzer
 
             return !IssueBuffer::accepts(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on empty var ' . $stmt_var_id,
+                    'Cannot fetch property on empty var ' . $stmt_var_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),

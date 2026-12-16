@@ -1741,15 +1741,18 @@ final class AssertionFinder
     }
 
     /**
-     * What a call with `@psalm-assert-if-false` assertions says where it returns true and where it returns false, each
-     * as its tags assert it, and for each side whether every tag of it names a variable (a tag about an argument
-     * without an id asserts nothing): null for a call without them
+     * What a call with `@psalm-assert-if-false` assertions, or with targets that assert different things, says where
+     * it returns true and where it returns false, each as its tags assert it; for each side whether it fails as a
+     * whole where the call has the other result (not if a tag about an argument without an id asserts nothing, or if
+     * only some targets make a tag of it); and for each side what only some targets assert: null for another call
      *
      * @return array{
      *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>,
      *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>,
      *     bool,
-     *     bool
+     *     bool,
+     *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>,
+     *     list<non-empty-array<string, non-empty-list<non-empty-list<Assertion>>>>
      * }|null
      */
     public static function getConditionalCallAssertions(
@@ -1761,9 +1764,10 @@ final class AssertionFinder
             return null;
         }
 
-        $if_false_assertions = $source->node_data->getIfFalseAssertions($expr);
+        $if_false_assertions = $source->node_data->getIfFalseAssertions($expr) ?? [];
+        [$some_if_true_assertions, $some_if_false_assertions] = $source->node_data->getAssertionsOfSomeTargets($expr);
 
-        if ($if_false_assertions === null || $if_false_assertions === []) {
+        if ($if_false_assertions === [] && $some_if_true_assertions === [] && $some_if_false_assertions === []) {
             return null;
         }
 
@@ -1775,8 +1779,10 @@ final class AssertionFinder
         return [
             $if_true_types,
             $if_false_types,
-            count($if_true_types) === count($if_true_assertions),
-            count($if_false_types) === count($if_false_assertions),
+            $some_if_true_assertions === [] && count($if_true_types) === count($if_true_assertions),
+            $some_if_false_assertions === [] && count($if_false_types) === count($if_false_assertions),
+            self::getIfTrueTypes($expr, $some_if_true_assertions, $this_class_name, $source),
+            self::getIfFalseTypes($expr, $some_if_false_assertions, $this_class_name, $source, false),
         ];
     }
 

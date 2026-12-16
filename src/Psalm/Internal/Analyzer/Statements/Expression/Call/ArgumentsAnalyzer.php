@@ -1737,7 +1737,7 @@ final class ArgumentsAnalyzer
             );
         };
 
-        $receiver_bound = $template_result->receiver_bound_template_types;
+        $star_inputs = $template_result->star_bindings !== [] ? $template_result->getStarInputs() : null;
 
         /** @param array<string, array<string, Union>> $bounds */
         $replace = static function (
@@ -1745,11 +1745,17 @@ final class ArgumentsAnalyzer
             array $bounds,
         ) use (
             $uninferred,
-            $receiver_bound,
+            $template_result,
             $replace_once,
+            $star_inputs,
+            $codebase,
         ): Union {
+            if ($star_inputs !== null) {
+                $type = TemplateInferredTypeReplacer::replace($type, $star_inputs, $codebase);
+            }
+
             $resolved = [];
-            self::resolveUninferredBounds($type, $bounds, $uninferred, $receiver_bound, $resolved, $replace_once);
+            self::resolveUninferredBounds($type, $bounds, $uninferred, $template_result, $resolved, $replace_once);
 
             return $replace_once($type, $bounds);
         };
@@ -2261,12 +2267,11 @@ final class ArgumentsAnalyzer
 
     /**
      * The `as` type of a template inferred from nothing is in the callee's terms, and takes the bounds of the templates
-     * it names before $type takes it. One with the receiver's bindings already ($receiver_bound) only takes those of
-     * the function-like templates: the class templates it names are the caller's.
+     * it names before $type takes it. One with the receiver's bindings already only takes those of the function-like
+     * templates: the class templates it names are the caller's.
      *
      * @param array<string, array<string, Union>> $bounds
      * @param array<string, array<string, true>> $uninferred
-     * @param array<string, array<string, true>> $receiver_bound
      * @param array<string, array<string, true>> $resolved
      * @param callable(Union, array<string, array<string, Union>>): Union $replace_once
      */
@@ -2274,7 +2279,7 @@ final class ArgumentsAnalyzer
         Union $type,
         array &$bounds,
         array $uninferred,
-        array $receiver_bound,
+        TemplateResult $template_result,
         array &$resolved,
         callable $replace_once,
     ): void {
@@ -2295,13 +2300,13 @@ final class ArgumentsAnalyzer
                 $bounds[$k][$kk],
                 $bounds,
                 $uninferred,
-                $receiver_bound,
+                $template_result,
                 $resolved,
                 $replace_once,
             );
 
             $as_bounds = $bounds;
-            if (isset($receiver_bound[$k][$kk])) {
+            if ($template_result->boundHasReceiverBindings($template)) {
                 foreach ($bounds as $as_k => $template_map) {
                     foreach ($template_map as $defining_id => $_) {
                         if (!str_starts_with($defining_id, 'fn-')) {

@@ -1908,9 +1908,9 @@ final class TemplateStandinTypeReplacer
             return [$atomic_type];
         }
 
-        $template_type = $template_result->template_types
-            [$atomic_type->param_name]
-            [$atomic_type->defining_class];
+        $template_type = $template_result->boundHasReceiverBindings($atomic_type)
+            ? $template_result->bindReceiverTemplates($atomic_type->as, $codebase)
+            : $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class];
 
         if ($template_type->getId() === $key) {
             return array_values($template_type->getAtomicTypes());

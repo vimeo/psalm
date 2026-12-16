@@ -124,6 +124,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function krsort;
+use function ltrim;
 use function max;
 use function mb_strpos;
 use function preg_match;
@@ -379,6 +380,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     );
                 }
             }
+        }
+
+        if ($storage->stmt_location !== null) {
+            $codebase->taint_flow_graph?->addSuppressions(
+                $docblock_suppressed_issues,
+                $storage->stmt_location->file_path,
+                $storage->stmt_location->raw_file_start,
+                $storage->stmt_location->raw_file_end,
+            );
         }
 
         foreach ($storage->docblock_issues as $docblock_issue) {
@@ -1907,6 +1917,104 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
     }
 
+    private function checkParamDefault(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $function_param,
+        PhpParser\Node\Expr $default,
+        Union $param_type,
+        ?string $cased_method_id,
+        int $offset,
+    ): void {
+        $this->analyzeParamDefault($statements_analyzer, $default, $context, $function_param);
+
+        $default_type = $statements_analyzer->node_data->getType($default);
+        $type_location = $function_param->type_location;
+
+        if (!$default_type || !$type_location) {
+            return;
+        }
+
+        // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
+        // which may be narrower than what the closure declares: its default value is checked against the latter
+        $default_param_type = $function_param->type_inferred && $function_param->signature_type
+            ? $function_param->signature_type
+            : $param_type;
+
+        if (!$default_type->hasMixed()
+            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
+            && !UnionTypeComparator::isContainedBy(
+                $statements_analyzer->getCodebase(),
+                $default_type,
+                $default_param_type,
+                false,
+                false,
+                null,
+                !$default instanceof New_,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidParamDefault(
+                    'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                        . ' of method ' . $cased_method_id
+                        . ' does not match the given type ' . $default_param_type->getId(),
+                    $type_location,
+                ),
+                $storage->suppressed_issues,
+            );
+        }
+
+        $signature_type = $function_param->signature_type;
+        $message = null;
+
+        if ($signature_type && $signature_type->getCallableTypes()) {
+            // a default is a constant expression: only a native callable type forbids everything but null, a
+            // docblock one does not stop PHP from accepting a string or an array as the default
+            if (!$default_type->isNull() && $signature_type->isSingleAndMaybeNullable()) {
+                $message = 'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
+                    . ' of method ' . $cased_method_id
+                    . ' can only be null, ' . $default_type->getId() . ' specified';
+            }
+        } elseif ($param_type->isSingleAndMaybeNullable()
+            && $param_type->getCallableTypes()
+            && $default_type->isSingleStringLiteral()
+            && $default_type->getSingleStringLiteral()->value !== ''
+            && !self::namesExistingCallable($statements_analyzer, $default_type->getSingleStringLiteral()->value)
+        ) {
+            // the string of a docblock callable has to name a function or a static method that exists, as it does
+            // for an argument
+            $message = 'Default value ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                . ' of method ' . $cased_method_id . ' does not name a function or a static method that exists';
+        }
+
+        if ($message !== null) {
+            IssueBuffer::maybeAdd(
+                new InvalidParamDefault($message, $type_location),
+                $storage->suppressed_issues,
+            );
+        }
+    }
+
+    private static function namesExistingCallable(StatementsAnalyzer $statements_analyzer, string $callable): bool
+    {
+        $codebase = $statements_analyzer->getCodebase();
+        $callable = ltrim($callable, '\\');
+
+        $parts = explode('::', $callable, 2);
+
+        if (count($parts) === 2) {
+            [$class_name, $method_name] = $parts;
+
+            return $class_name !== ''
+                && $method_name !== ''
+                && $codebase->classOrInterfaceOrEnumExists($class_name)
+                && $codebase->methodExists(new MethodIdentifier($class_name, strtolower($method_name)));
+        }
+
+        return $callable !== '' && $codebase->functions->functionExists($statements_analyzer, strtolower($callable));
+    }
+
     /**
      * A template without a bound may be given null as a parameter's default value (#2431), although null is not
      * contained by it elsewhere: the caller may pick a type without null
@@ -2530,8 +2638,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Stack traces print the arguments of a parameter unless its declaration is marked `#[\SensitiveParameter]`
-     * (PHP 8.2 and later), so a secret mustn't reach one. They don't print default values: the sink only takes the
-     * arguments.
+     * (PHP 8.2 and later), so a secret or personal data mustn't reach one. They don't print default values: the sink
+     * only takes the arguments.
      *
      * @param non-empty-list<DataFlowNode> $arguments the nodes of what the calls give the parameter
      */
@@ -2560,7 +2668,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_id,
             $offset,
             $param->location,
-            TaintFlowGraph::STACK_TRACE_SECRETS,
+            TaintFlowGraph::STACK_TRACE_TAINTS,
         );
         $graph->addStackTraceSink($sink, $arguments);
     }
@@ -2949,55 +3057,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($parser_param && $parser_param->default) {
-                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
-
-                $default_type = $statements_analyzer->node_data->getType($parser_param->default);
-
-                // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
-                // which may be narrower than what the closure declares: its default value is checked against the latter
-                $default_param_type = $function_param->type_inferred && $function_param->signature_type
-                    ? $function_param->signature_type
-                    : $param_type;
-
-                if ($default_type
-                    && !$default_type->hasMixed()
-                    && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $default_type,
-                        $default_param_type,
-                        false,
-                        false,
-                        null,
-                        !$parser_param->default instanceof New_,
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id
-                                . ' does not match the given type ' . $default_param_type->getId(),
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
-
-                if ($default_type
-                    && !$default_type->isNull()
-                    && $param_type->isSingleAndMaybeNullable()
-                    && $param_type->getCallableTypes()
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id
-                                . ' can only be null, ' . $default_type->getId() . ' specified',
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
+                $this->checkParamDefault(
+                    $statements_analyzer,
+                    $context,
+                    $storage,
+                    $function_param,
+                    $parser_param->default,
+                    $param_type,
+                    $cased_method_id,
+                    $offset,
+                );
             }
 
             if ($has_template_types && !$inherited_type) {

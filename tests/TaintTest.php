@@ -15,6 +15,7 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
 use Psalm\Context;
@@ -23,6 +24,7 @@ use Psalm\Internal\Analyzer\DataFlowNodeData;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Codebase\HardcodedSecretSearch;
 use Psalm\Internal\Codebase\TaintShadows;
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
@@ -44,6 +46,7 @@ use function array_fill;
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
+use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
@@ -63,6 +66,7 @@ use function range;
 use function sort;
 use function str_repeat;
 use function str_starts_with;
+use function strlen;
 use function strpos;
 use function substr_count;
 use function trim;
@@ -518,6 +522,98 @@ final class TaintTest extends TestCase
         }
 
         self::assertEqualsCanonicalizing($expected_traces, $traces);
+    }
+
+    public function testTracesOfANullsafeFetchOnACallNameTheCodeOfTheReceiver(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $code = '<?php
+            final class A {
+                public string $s = "";
+            }
+
+            /** @psalm-taint-specialize */
+            final class Specialized {
+                public string $s = "";
+            }
+
+            function getA(): ?A {
+                $a = new A;
+                $a->s = (string) $_GET["a"];
+                return $a;
+            }
+
+            function getSpecialized(): ?Specialized {
+                $specialized = new Specialized;
+                $specialized->s = (string) $_GET["s"];
+                return $specialized;
+            }
+
+            function getObject(): ?object {
+                return json_decode((string) $_GET["o"]);
+            }
+
+            echo getA()?->s;
+            echo ($a = getA())?->s;
+            echo getSpecialized()?->s;
+            echo getObject()?->dynamic;';
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->trackTaintedInputs();
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $labels = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            foreach ($issue->taint_trace ?? [] as $node) {
+                // the nodes of the echo statements
+                if ($node instanceof DataFlowNodeData && $node->file_path === $file_path && $node->line_from >= 27) {
+                    $labels[$node->label] = true;
+                }
+            }
+        }
+
+        self::assertSame(
+            [
+                'getA()->s',
+                'call to echo',
+                '($a = getA())->s',
+                'getSpecialized()',
+                'getSpecialized()->s',
+                'getObject()->dynamic',
+            ],
+            array_keys($labels),
+        );
+
+        // the ids of the nodes keep the temporary variable: the code of a receiver may hold what the graph reads in ids
+        $codebase = $this->project_analyzer->getCodebase();
+        $graph = $codebase->taint_flow_graph;
+        $this->assertNotNull($graph);
+
+        $contents = $codebase->getFileContents($file_path);
+
+        $fetches = ['getA()?->s' => '->s', 'getSpecialized()?->s' => '->s', 'getObject()?->dynamic' => '->dynamic'];
+
+        foreach ($fetches as $fetch => $property) {
+            $start = (int) strpos($contents, $fetch);
+
+            $this->assertTrue(
+                $graph->hasNode(DataFlowNode::getForAssignment(
+                    '$__tmp_nullsafe__' . $start . $property,
+                    new Raw(
+                        $contents,
+                        $file_path,
+                        'src' . DIRECTORY_SEPARATOR . 'somefile.php',
+                        $start,
+                        $start + strlen($fetch) - 1,
+                    ),
+                )),
+                $fetch,
+            );
+        }
     }
 
     /**
@@ -2694,6 +2790,66 @@ final class TaintTest extends TestCase
             array_map(
                 static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
                 IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    public function testAComplementAPluginAddsGivesNoPersonalData(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            $complement = "a";
+            $explicit = "b";
+            $both = "c";
+            error_log($complement);
+            error_log($explicit);
+            error_log($both);
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $complement = new class implements AddTaintsInterface {
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return $expr instanceof Variable && ($expr->name === 'complement' || $expr->name === 'both')
+                    ? $event->getCodebase()->getOrRegisterTaint('~header')
+                    : 0;
+            }
+        };
+        $explicit = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return $expr instanceof Variable && ($expr->name === 'explicit' || $expr->name === 'both')
+                    ? TaintKind::PII
+                    : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($complement::class);
+        $socket->registerHooksFromClass($explicit::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['TaintedPii 6', 'TaintedPii 7'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
             ),
         );
     }
@@ -5462,6 +5618,15 @@ final class TaintTest extends TestCase
                 foreach ($joined as &$w) { $w .= (string) $_GET["x"]; }
                 unset($w);
                 call_user_func_array("system", $joined); // TaintedShell',
+            'callsOfUnionsOfFunctionNames' => '
+                /** @var callable(string):mixed $unknown */
+                $unknown = $GLOBALS["callback"];
+                $command = (string) $_GET["x"];
+                $named = rand(0, 1) ? "system" : "strtoupper";
+                $named($command); // TaintedShell
+                $mixed = rand(0, 1) ? $unknown : (rand(0, 1) ? "system" : "strtoupper");
+                $mixed($command); // TaintedShell
+                $named("ls");',
             'configurationObjects' => '
                 final class Config {
                     /** @param array<string, string> $values */
@@ -5781,6 +5946,18 @@ final class TaintTest extends TestCase
     #[DataProvider('providerStackTraces')]
     public function testStackTraces(string $code, bool $track_unused_variables, string $php_version): void
     {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, $php_version);
+    }
+
+    /**
+     * Asserts that the code reports the taint issues named by the comments ending its lines, `// TaintedPii` or
+     * `// TaintedPii, TaintedStackTrace`, and no other
+     */
+    private function assertTaintIssuesOfTheComments(
+        string $code,
+        bool $track_unused_variables,
+        string $php_version,
+    ): void {
         if ($track_unused_variables) {
             $this->trackUnusedVariables();
         }
@@ -5800,11 +5977,17 @@ final class TaintTest extends TestCase
             }
         }
         ksort($taint_issues);
+        foreach ($taint_issues as &$types) {
+            sort($types);
+        }
+        unset($types);
 
         $expected_issues = [];
         foreach (explode("\n", $code) as $i => $line) {
-            if (preg_match('~// (Tainted\w+)$~', $line, $matches)) {
-                $expected_issues[$i + 1][] = $matches[1];
+            if (preg_match('~// (Tainted\w+(?:, Tainted\w+)*)$~', $line, $matches)) {
+                $types = explode(', ', $matches[1]);
+                sort($types);
+                $expected_issues[$i + 1] = $types;
             }
         }
 
@@ -5831,6 +6014,23 @@ final class TaintTest extends TestCase
                 both(password() . apiKey());
                 plain((string) $_GET["a"]);
                 plain("a");',
+            // personal data is reported as TaintedPii, and with a secret, which is reported as before, once each
+            'personalData' => '
+                /**
+                 * @psalm-taint-source user_secret
+                 * @psalm-taint-source pii
+                 */
+                function credentials(): string { return ""; }
+                function send(string $to): void {} // TaintedPii
+                function sendSafely(#[\SensitiveParameter] string $to): void {}
+                function both(string $value): void {} // TaintedPii, TaintedStackTrace
+                function joined(string $value): void {} // TaintedPii, TaintedStackTrace
+                function hashed(string $value): void {}
+                send(email());
+                sendSafely(email());
+                both(credentials());
+                joined(password() . email());
+                hashed(hash("sha256", email()));',
             'marked' => '
                 use SensitiveParameter as Hidden;
                 function login(#[\SensitiveParameter] string $password): void {}
@@ -5969,16 +6169,165 @@ final class TaintTest extends TestCase
         foreach ($cases as $name => $code) {
             $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }'
                 . ' /** @psalm-taint-source system_secret */ function apiKey(): string { return ""; }'
-                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }' . $code;
+                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }'
+                . ' /** @psalm-taint-source pii */ function email(): string { return ""; }' . $code;
             $data[$name] = [$code, false, '8.2'];
             $data[$name . ' tracking unused variables'] = [$code, true, '8.2'];
         }
 
         // the attribute does nothing before PHP 8.2
         $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }
+            /** @psalm-taint-source pii */ function email(): string { return ""; }
             function login(string $password): void {}
-            login(password());';
+            login(password());
+            login(email());';
         $data['beforePhp82'] = [$code, false, '8.1'];
+
+        return $data;
+    }
+
+    /**
+     * The taint issues expected are those named by the comments ending the lines of the code
+     */
+    #[DataProvider('providerPersonalData')]
+    public function testPersonalData(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
+    }
+
+    /**
+     * Personal data written to logs and debug output, before PHP 8.2: no parameter is a sink of stack traces
+     *
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerPersonalData(): array
+    {
+        $cases = [
+            'logs' => '
+                final class Customer {
+                    public string $email = "";
+                    /** @var array<string, string> */
+                    public array $fields = [];
+                }
+                function load(Customer $customer): void {
+                    $customer->email = email();
+                    $customer->fields["phone"] = email();
+                }
+                function show(Customer $customer): void {
+                    $email = email();
+                    error_log($email); // TaintedPii
+                    error_log("login of " . $customer->email); // TaintedPii
+                    syslog(LOG_INFO, "login of {$customer->fields["phone"]}"); // TaintedPii
+                    syslog(message: sprintf("login of %s", $email), priority: LOG_INFO); // TaintedPii
+                    error_log((string) json_encode(["user" => ["email" => $email]])); // TaintedPii
+                    error_log(base64_encode($email)); // TaintedPii
+                    error_log(base_convert($email, 36, 10)); // TaintedPii
+                    error_log("login", 3, $email);
+                    syslog(LOG_INFO, "login");
+                    trigger_error("login of " . $email, E_USER_NOTICE); // TaintedPii
+                    user_error($email); // TaintedPii
+                    trigger_error("login", (int) $email);
+                    openlog($email, LOG_PID, LOG_USER); // TaintedPii
+                    openlog("app", (int) $email, (int) $email);
+                    // an int keeps personal data: the error level and the flags are no sinks
+                    error_log((string) (int) $email); // TaintedPii
+                }',
+            // print_r() and var_export() return what they would print when told to
+            'debugOutput' => '
+                var_dump(email()); // TaintedPii
+                var_dump(1, email()); // TaintedPii
+                debug_zval_dump(email()); // TaintedPii
+                debug_zval_dump(1, email()); // TaintedPii
+                print_r(["email" => email()]); // TaintedPii
+                var_export(email()); // TaintedPii
+                $printed = print_r(email(), true);
+                $exported = var_export(email(), return: true);
+                error_log($printed); // TaintedPii
+                error_log($exported); // TaintedPii',
+            // showing personal data to its owner is fine
+            'output' => '
+                error_log(email()); // TaintedPii
+                echo email();
+                print email();
+                printf("%s", email());
+                vprintf("%s", [email()]);
+                echo "<p>" . htmlspecialchars(email()) . "</p>";
+                file_put_contents("php://output", email());
+                $out = fopen("php://output", "w");
+                fwrite($out, email());
+                exit(email());',
+            'hashes' => '
+                /** @psalm-taint-escape pii */
+                function mask(string $email): string { return substr($email, 0, 1) . "***"; }
+                error_log(hash("sha256", email()));
+                error_log(hash("sha256", email(), true));
+                error_log(md5(email()));
+                error_log(sha1(email()));
+                error_log(hash_hmac("sha256", email(), (string) getenv("KEY")));
+                error_log(mask(email()));
+                var_dump(strlen(email()));
+                error_log(email()); // TaintedPii',
+            // logs are no sinks of secrets
+            'secrets' => '
+                error_log(password());
+                syslog(LOG_INFO, apiKey());
+                var_dump(password()); // TaintedUserSecret
+                error_log(email()); // TaintedPii',
+            // a complement leaves out personal data, but in an escape
+            'complements' => '
+                /** @psalm-taint-source ~(header|user_secret|system_secret|secret_key) */
+                function requestPath(): string { return ""; }
+                /** @psalm-taint-source ~header */
+                function everything(): string { return ""; }
+                /** @return-taint ~header */
+                function legacy(): string { return ""; }
+                /** @psalm-taint-source ($key is "path" ? "~header" : null) */
+                function server(string $key): string { return ""; }
+                final class Request {
+                    /** @psalm-taint-source ~header */
+                    public const PATH = "/";
+                }
+                /**
+                 * @psalm-flow ($value) -> return
+                 * @psalm-taint-unescape ~header
+                 */
+                function decode(string $value): string { return $value; }
+                /**
+                 * @psalm-flow ($value) -> return
+                 * @psalm-taint-escape ~user_secret
+                 */
+                function encode(string $value): string { return $value; }
+                /**
+                 * @psalm-flow ($value) -> return
+                 * @psalm-taint-escape ~pii
+                 */
+                function keep(string $value): string { return $value; }
+                /** @psalm-taint-sink ~ssrf $value */
+                function store(string $value): void {}
+                error_log(requestPath());
+                error_log(everything());
+                error_log(legacy());
+                error_log(server("path"));
+                error_log(Request::PATH);
+                error_log(decode(requestPath()));
+                error_log(encode(email()));
+                error_log(keep(email())); // TaintedPii
+                /** @psalm-taint-escape ~user_secret */
+                $encoded = email();
+                error_log($encoded);
+                store(email());',
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => $code) {
+            $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }'
+                . ' /** @psalm-taint-source system_secret */ function apiKey(): string { return ""; }'
+                . ' /** @psalm-taint-source pii */ function email(): string { return ""; }' . $code;
+            $data[$name] = [$code, false];
+            $data[$name . ' tracking unused variables'] = [$code, true];
+        }
 
         return $data;
     }
@@ -6603,6 +6952,303 @@ final class TaintTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'itemOfAnArrayNarrowedByIssetDoesNotTakeWhatAnArrayAccessClassReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function render(array $attributes): void {
+                        if (isset($attributes["instance"]["title"])) {
+                            echo (string) $attributes["instance"]["title"];
+                        }
+                    }',
+            ],
+            'itemOfAnObjectOnlyKnownByBuiltinInterfacesDoesNotTakeWhatAnArrayAccessClassReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function render(mixed $value): void {
+                        if ($value instanceof Traversable && $value instanceof ArrayAccess) {
+                            echo (string) $value["title"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoAnArrayNarrowedByIssetDoesNotGoIntoAnArrayAccessClass' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Buffer implements ArrayAccess {
+                        /** @var array<string, string> */
+                        private array $values = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->values[(string) $offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return $this->values[(string) $offset] ?? "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            $this->values[(string) $offset] = (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function configure(array $options): void {
+                        if (isset($options["groups"]["name"])) {
+                            $options["groups"]["name"] = (string) $_GET["name"];
+                        }
+                    }
+
+                    $buffer = new Buffer();
+                    $buffer["a"] = "safe";
+                    echo $buffer["a"];',
+            ],
+            'offsetOfAnObjectOnlyKnownToBeArrayAccessDoesNotGoIntoAnArrayAccessClass' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Buffer implements ArrayAccess {
+                        /** @var array<string, string> */
+                        private array $values = [];
+
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($this->values[(string) $offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            $this->values[(string) $offset] ??= (string) $offset;
+
+                            return $this->values[(string) $offset];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            $this->values[(string) $offset] = (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function find(mixed $options): mixed {
+                        if ($options instanceof ArrayAccess) {
+                            return $options[(string) $_GET["key"]];
+                        }
+
+                        return null;
+                    }
+
+                    $buffer = new Buffer();
+                    $buffer["a"] = "safe";
+                    echo $buffer["a"];',
+            ],
+            'valueWrittenIntoAnObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if ($o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoAMixedValueNarrowedByIsAToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(mixed $m): void {
+                        if (is_a($m, ArrayAccess::class)) {
+                            $m["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoACountableMixedValueNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(mixed $m): void {
+                        if (is_countable($m) && $m instanceof ArrayAccess) {
+                            $m["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoACountableObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if (is_countable($o) && $o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoATraversableObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if ($o instanceof Traversable && $o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'valueWrittenIntoAnIterableObjectNarrowedToArrayAccessGoesIntoNoImplementation' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(object $o): void {
+                        if (is_iterable($o) && $o instanceof ArrayAccess) {
+                            $o["k"] = $_GET["w1"];
+                        }
+                    }',
+            ],
+            'itemOfAnArrayAccessObjectIsNotTaintedWhenOffsetGetReturnsAConstant' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Labels implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "Label";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    $labels = new Labels();
+                    echo $labels[(string) $_GET["key"]];',
+            ],
+            'keyedStoreOfPhpredisHashSetFromAnArrayKeepsEachField' => [
+                'code' => '<?php
+                    function write(Redis $redis): void {
+                        $redis->hMset("h", ["name" => (string) $_GET["x"], "safe" => "a"]);
+                    }
+
+                    function read(Redis $redis): void {
+                        $all = $redis->hGetAll("h");
+                        if (is_array($all)) {
+                            echo (string) $all["safe"];
+                        }
+                    }',
+            ],
             'privatePropertyOfSelfReadOnAChildWithATaintedMagicGetter' => [
                 'code' => '<?php
                     class P {
@@ -6650,19 +7296,6 @@ final class TaintTest extends TestCase
                         $r->real = (string) $_GET["a"];
                         if (isset($r->c)) {
                             echo (string) $r->c;
-                        }
-                    }',
-            ],
-            'keyedStoreOfPhpredisHashSetFromAnArrayKeepsEachField' => [
-                'code' => '<?php
-                    function write(Redis $redis): void {
-                        $redis->hMset("h", ["name" => (string) $_GET["x"], "safe" => "a"]);
-                    }
-
-                    function read(Redis $redis): void {
-                        $all = $redis->hGetAll("h");
-                        if (is_array($all)) {
-                            echo (string) $all["safe"];
                         }
                     }',
             ],
@@ -19902,6 +20535,436 @@ final class TaintTest extends TestCase
                     $values = new ArrayObject($_GET);
                     [$first] = $values;
                     echo (string) $first;',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoAnObjectOfAnInterfaceExtendingArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class EchoStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function save(Store $store): void {
+                        $store["name"] = (string) $_GET["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnObjectOfAnInterfaceExtendingArrayAccessIsWhatItsImplementationsReturn' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class RequestStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Store $store): void {
+                        echo $store["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAMixedValueNarrowedToAnArrayAccessClassIsWhatItsOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function read(mixed $m): void {
+                        if ($m instanceof RequestStore) {
+                            echo $m["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnObjectNarrowedToAnArrayAccessClassIsWhatItsOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function read(object $o): void {
+                        if ($o instanceof RequestStore) {
+                            echo $o["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAMixedValueNarrowedToAnInterfaceExtendingArrayAccessIsWhatItsImplementationsReturn' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class RequestStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function read(mixed $m): void {
+                        if ($m instanceof Store) {
+                            echo $m["k"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoAMixedValueNarrowedToAnInterfaceExtendingArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @extends ArrayAccess<string, string> */
+                    interface Store extends ArrayAccess {}
+
+                    final class EchoStore implements Store {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+                    function write(mixed $m): void {
+                        if ($m instanceof Store) {
+                            $m["k"] = $_GET["w1"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemReadFromAnArrayAccessObjectIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    $request = new Request();
+                    echo $request["name"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueGivenToOffsetSetOfADeclaredArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function writeCall(ArrayAccess $a): void {
+                        $a->offsetSet("k", $_GET["w1"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoADeclaredArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function writeSugar(ArrayAccess $a): void {
+                        $a["k"] = $_GET["w1"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'valueWrittenIntoADeclaredObjectNarrowedToArrayAccessGoesIntoItsImplementations' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class EchoStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return false;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "";
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {
+                            echo (string) $value;
+                        }
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function write(Countable $c): void {
+                        if ($c instanceof ArrayAccess) {
+                            $c["k"] = $_GET["w1"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfADeclaredArrayAccessIsWhatItsImplementationsReturn' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class RequestStore implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) $_GET["name"];
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param ArrayAccess<string, string> $a */
+                    function readSugar(ArrayAccess $a): void {
+                        echo $a["k"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectWithATaintSourceOnOffsetGetIsTainted' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, mixed> */
+                    final class Bag implements ArrayAccess {
+                        /** @psalm-taint-source input */
+                        public function offsetGet(mixed $offset): mixed {
+                            return $_GET["q"] ?? "";
+                        }
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function viaSugar(Bag $b): void {
+                        echo (string) $b["q"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayOrAnArrayAccessObjectIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array<string, string>|Bag $b */
+                    function read(array|Bag $b): void {
+                        echo $b["q"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectAssignedToAVariableIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Request $request): void {
+                        $name = $request["name"];
+                        echo $name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectPassedByReferenceIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(mixed &$value): void {
+                        echo (string) $value;
+                    }
+
+                    $request = new Request();
+                    show($request["name"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectReferencedIsWhatOffsetGetReturns' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    function show(Request $request): void {
+                        $name = &$request["name"];
+                        echo $name;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayOrArrayAccessObjectReadAgainIsWhatOffsetGetReturned' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Request implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return isset($_GET[$offset]);
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return (string) ($_GET[$offset] ?? "");
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    /** @param array<string, string>|Request $data */
+                    function show(array|Request $data): void {
+                        echo strlen($data["name"]);
+                        echo $data["name"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'itemOfAnArrayAccessObjectUnderATaintedKeyIsWhatOffsetGetReturnsForIt' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<string, string> */
+                    final class Labels implements ArrayAccess {
+                        public function offsetExists(mixed $offset): bool {
+                            return true;
+                        }
+
+                        public function offsetGet(mixed $offset): string {
+                            return "Label: " . (string) $offset;
+                        }
+
+                        public function offsetSet(mixed $offset, mixed $value): void {}
+
+                        public function offsetUnset(mixed $offset): void {}
+                    }
+
+                    $labels = new Labels();
+                    echo $labels[(string) $_GET["key"]];',
                 'error_message' => 'TaintedHtml',
             ],
             'superglobalIsStillTaintedAfterEval' => [

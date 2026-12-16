@@ -494,16 +494,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::setCommonAssertions(
+            $statements_analyzer->node_data,
+            $stmt,
+            $targets_if_true_assertions,
+            $targets_if_false_assertions,
+        );
     }
 
     /**
