@@ -5383,6 +5383,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->assertTrue($config->isSuppressible('InvalidArgument'));
     }
 
+    public function testUnsuppressibleIssuesTheBaselineCanHold(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm errorLevel="8">
+                <issueHandlers>
+                    <WeakHash errorLevel="suppress" />
+                </issueHandlers>
+                <unsuppressibleIssues>
+                    <issue name="SecurityIssue" allowBaseline="true" />
+                    <issue name="PossiblyNullReference" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+
+        $this->assertSame(
+            Config::REPORT_ERROR,
+            $config->getReportingLevelForIssue(
+                new WeakHash(
+                    'md5 is a weak hash',
+                    new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+        $this->assertFalse($config->isSuppressible('WeakHash'));
+        $this->assertFalse($config->isSuppressible('TaintedInput'));
+        $this->assertTrue($config->isBaselinable('WeakHash'));
+        $this->assertTrue($config->isBaselinable('TaintedSql'));
+        $this->assertFalse($config->isSuppressible('PossiblyNullReference'));
+        $this->assertFalse($config->isBaselinable('PossiblyNullReference'));
+        $this->assertTrue($config->isSuppressible('InvalidArgument'));
+        $this->assertTrue($config->isBaselinable('InvalidArgument'));
+    }
+
+    public function testUnsuppressibleIssuesTheBaselineCantHoldOnly(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm errorLevel="8">
+                <issueHandlers>
+                    <WeakHash errorLevel="suppress" />
+                </issueHandlers>
+                <unsuppressibleIssues>
+                    <issue name="SecurityIssue" allowSuppressions="true" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+
+        $this->assertSame(
+            Config::REPORT_SUPPRESS,
+            $config->getReportingLevelForIssue(
+                new WeakHash(
+                    'md5 is a weak hash',
+                    new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+        $this->assertTrue($config->isSuppressible('WeakHash'));
+        $this->assertFalse($config->isBaselinable('WeakHash'));
+        $this->assertFalse($config->isBaselinable('TaintedInput'));
+        $this->assertTrue($config->isBaselinable('InvalidArgument'));
+    }
+
+    public function testAnUnsuppressibleIssueCantAllowBothSuppressionsAndTheBaseline(): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('allows both suppressions and the baseline');
+
+        Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm>
+                <unsuppressibleIssues>
+                    <issue name="WeakHash" allowSuppressions="true" allowBaseline="true" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+    }
+
     public function testIssuesOfAClassCantAllBeSuppressedIfOneIsUnsuppressible(): void
     {
         $config = Config::loadFromXML(
