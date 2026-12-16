@@ -6129,6 +6129,13 @@ final class TaintTest extends TestCase
                     error_log(base_convert($email, 36, 10)); // TaintedPii
                     error_log("login", 3, $email);
                     syslog(LOG_INFO, "login");
+                    trigger_error("login of " . $email, E_USER_NOTICE); // TaintedPii
+                    user_error($email); // TaintedPii
+                    trigger_error("login", (int) $email);
+                    openlog($email, LOG_PID, LOG_USER); // TaintedPii
+                    openlog("app", (int) $email, (int) $email);
+                    // an int keeps personal data: the error level and the flags are no sinks
+                    error_log((string) (int) $email); // TaintedPii
                 }',
             // print_r() and var_export() return what they would print when told to
             'debugOutput' => '
