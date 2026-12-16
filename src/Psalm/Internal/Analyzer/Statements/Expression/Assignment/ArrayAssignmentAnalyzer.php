@@ -3017,7 +3017,8 @@ final class ArrayAssignmentAnalyzer
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
-            if (!$child_stmt_type->hasObjectType()) {
+            // an object the item may be is written through its offsetSet() and stays as it is in the new type
+            if (!$child_stmt_type->hasObjectType() || $child_stmt_type->hasArray()) {
                 $child_stmt_type = $new_child_type;
                 $statements_analyzer->node_data->setType($child_stmt, $new_child_type);
             }
