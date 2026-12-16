@@ -305,7 +305,7 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\ConstFetch) {
-            $name = $stmt->name->getFirst();
+            $name = $stmt->name->toString();
             $name_lowercase = strtolower($name);
             if ($name_lowercase === 'false') {
                 return Type::getFalse();
@@ -321,6 +321,11 @@ final class SimpleTypeInferer
 
             if ($name === '__NAMESPACE__') {
                 return Type::getString($aliases->namespace);
+            }
+
+            // a relative qualified name is resolved against the current namespace, the global constants don't apply
+            if (!$stmt->name->isUnqualified() && !$stmt->name->isFullyQualified()) {
+                return null;
             }
 
             // `use const A\SOME;` makes `SOME` the constant of A, not the global one of that name
@@ -527,15 +532,12 @@ final class SimpleTypeInferer
             $new_types = [];
             $may_overflow = false;
             foreach ($type_to_invert->getAtomicTypes() as $type_part) {
-                $result_types = UnaryPlusMinusAnalyzer::getResultTypes(
+                UnaryPlusMinusAnalyzer::addResultTypes(
                     $type_part,
                     $stmt instanceof PhpParser\Node\Expr\UnaryMinus,
                     $may_overflow,
+                    $new_types,
                 );
-
-                foreach ($result_types as $result_type) {
-                    $new_types[] = $result_type;
-                }
             }
 
             // as in UnaryPlusMinusAnalyzer, an operand that may be a float from an overflow stays one

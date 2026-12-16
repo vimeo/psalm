@@ -21,6 +21,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\Base64Characters;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -189,7 +190,13 @@ final class FunctionCallReturnTypeFetcher
                                 $template_result->lower_bounds[$template_name] = [
                                     'fn-' . strtolower($function_id) => [
                                         new TemplateBound(
-                                            Type::getInt(false, count($stmt->getArgs())),
+                                            Type::getInt(
+                                                false,
+                                                FunctionCallAnalyzer::getFuncNumArgs(
+                                                    $stmt->getArgs(),
+                                                    $function_storage->params,
+                                                ) ?? count($stmt->getArgs()),
+                                            ),
                                         ),
                                     ],
                                 ];
@@ -239,7 +246,13 @@ final class FunctionCallReturnTypeFetcher
                             );
 
                             $return_type = TemplateInferredTypeReplacer::replace(
-                                $return_type,
+                                ReturnTypeVariables::open(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $function_storage,
+                                    $return_type,
+                                    $template_result,
+                                ),
                                 $template_result,
                                 $codebase,
                             );
@@ -2775,6 +2788,12 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
             )) {
+                [$removed_from_base64, $added_to_base64] = Base64Characters::getRemovedAndAddedTaints(
+                    $statements_analyzer,
+                    $function_id,
+                    $args,
+                );
+
                 self::taintUsingFlows(
                     $function_storage,
                     $taint_flow_graph,
@@ -2784,9 +2803,9 @@ final class FunctionCallReturnTypeFetcher
                     $function_call_node,
                     $codebase->getInputTaints(),
                     $removed_taints | $conditionally_removed_taints,
-                    $added_taints,
+                    $added_taints | $added_to_base64,
                     $arg_removed_taints,
-                    $position_removed_taints,
+                    $position_removed_taints | $removed_from_base64,
                     $arg_position_removed_taints,
                     $arg_restored_taints,
                     $function_id === 'implode' || $function_id === 'join'
@@ -3250,6 +3269,19 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The other builtins returning only characters of the string they are given, cut or reordered: they don't decode
+     * what was encoded as base64url (see TaintShadows::ENCODED)
+     */
+    private const CHARACTER_KEEPING_FLOWS = [
+        'explode' => true,
+        'ltrim' => true,
+        'str_split' => true,
+        'strrev' => true,
+        'substr' => true,
+        'trim' => true,
+    ];
+
+    /**
      * The filters filter_var() gives the value back with as it is, but for whitespace around it
      */
     private const START_KEEPING_FILTERS = [
@@ -3504,6 +3536,9 @@ final class FunctionCallReturnTypeFetcher
      * the characters of such a value, so trim() removes none of them, nor does a trim of a literal list of other
      * characters (see isWholeKeepingTrim()).
      *
+     * Those only cutting the string don't give back what its encoding as base64url removed (see
+     * CHARACTER_KEEPING_FLOWS).
+     *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
@@ -3526,7 +3561,11 @@ final class FunctionCallReturnTypeFetcher
         }
 
         if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
-            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
+            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH & ~TaintShadows::ENCODED;
+        }
+
+        if (isset(self::CHARACTER_KEEPING_FLOWS[$function_id])) {
+            return TaintShadows::ALL & ~TaintShadows::ENCODED;
         }
 
         // browsers drop the tabs and line breaks in a URL themselves, and what a URL start fixes is read without them
