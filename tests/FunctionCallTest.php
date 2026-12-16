@@ -8356,6 +8356,15 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'pgFieldPrtlenRejectsANullRowBeforePhp83' => [
+                'code' => '<?php
+                    function f(PgSql\Result $result, int $i): int|false {
+                        return pg_field_prtlen($result, null, $i);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:57',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
                 'code' => '<?php
                     function f(float $price): string { return (string) str_replace(".", ",", $price); }',
