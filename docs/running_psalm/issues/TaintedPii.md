@@ -37,8 +37,9 @@ function logLogin(LoggerInterface $logger, Customer $customer): void {
 }
 ```
 
-`error_log()` and `syslog()` are sinks of their message, not of their other arguments. `print_r()` and `var_export()`
-when they print, `debug_zval_dump()` and Monolog's `Logger::addRecord()` are sinks too. So is every method of
+`error_log()`, `syslog()`, `trigger_error()` and `user_error()` are sinks of their message, not of their other
+arguments, and `openlog()` of the ident it puts at the start of every line. `print_r()` and `var_export()` when they
+print, `debug_zval_dump()` and Monolog's `Logger::addRecord()` are sinks too. So is every method of
 `Psr\Log\LoggerInterface`, in every class that implements it.
 
 In PHP 8.2 and later, Psalm reports personal data passed to a parameter that isn't marked `#[\SensitiveParameter]`,

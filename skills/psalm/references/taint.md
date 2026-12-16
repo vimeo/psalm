@@ -99,8 +99,8 @@ function email(): string {}
 function audit(string $message): void {}
 ```
 
-Personal data has a source only where `@psalm-taint-source pii` says so: a complement like `~header` doesn't
-give it. `log` names what logs must not get: use it for the sinks of your own loggers, and `pii` for sources.
+No built-in source gives personal data (`pii`), and a complement like `~header` leaves it out: mark its
+sources. `log` names what logs must not get: use `pii` for sources and `log` for sinks.
 
 `@psalm-taint-escape` on a statement removes the taint from what it assigns. Use it only where the code
 really escapes for that sink. `TaintedTextWithQuotes` is the separate `has_quotes` taint: a sanitiser for
