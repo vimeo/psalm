@@ -6000,13 +6000,9 @@ final class TaintFlowResolution
 
         while (true) {
             // An added edge can trace an arbitrary incoming taint. Its origin may change when a call gets more
-            // taints, so it can't identify interchangeable callers (see getSinkCallerTaints()).
-            if ($stable_origin && $which === self::TRACE_ANY) {
-                return [];
-            }
-
-            // nor can a flow with the sources of others (see reportSharedFlow())
-            if ($stable_origin && isset($this->shared_reaches[$state])) {
+            // taints, so it can't identify interchangeable callers (see getSinkCallerTaints()). Nor can a flow with the
+            // sources of others (see reportSharedFlow()).
+            if ($stable_origin && ($which === self::TRACE_ANY || isset($this->shared_reaches[$state]))) {
                 return [];
             }
 
@@ -6084,13 +6080,7 @@ final class TaintFlowResolution
             $before = $sequence;
         }
 
-        $trace = [];
-
-        for ($i = count($steps) - 1; $i >= 0; $i--) {
-            $trace[] = $steps[$i];
-        }
-
-        return $trace;
+        return array_reverse($steps);
     }
 
     /**
