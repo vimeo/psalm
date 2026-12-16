@@ -231,6 +231,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $args = $is_first_class_callable ? [] : $stmt->getArgs();
 
         $passes_list_references = false;
+        // what the callees of a union other than the named function return, null when it is the only one
+        $other_callees_type = null;
 
         if ($function_name instanceof PhpParser\Node\Name
             && !$is_first_class_callable
@@ -307,6 +309,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             if ($function_call_info->new_function_name) {
                 // a literal callable string: from here on it is a call of the named function
                 $function_name = $function_call_info->new_function_name;
+                $other_callees_type = $is_first_class_callable ? null : $function_call_info->other_callees_type;
 
                 $named_function_id = strtolower(implode('\\', $function_name->getParts()));
 
@@ -329,6 +332,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 } else {
                     // an unknown function may do anything
                     $function_call_info->addCallable(Capabilities::ALL);
+                    self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
 
                     $statements_analyzer->signalMutation(
                         Capabilities::ALL,
@@ -589,6 +593,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 // a generator function always returns a new generator, and `@psalm-return-fresh` a new object:
                 // nothing else holds it
                 $stmt_type = $stmt_type->setProperties(['reference_free' => true]);
+            }
+
+            if ($other_callees_type !== null) {
+                $stmt_type = Type::combineUnionTypes($stmt_type, $other_callees_type, $codebase);
             }
 
             // the result of a pure function called with the same arguments is the same every time: what is known
@@ -858,7 +866,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             self::chargeStringConversions($statements_analyzer, $stmt, $context, $builtin_id);
         }
 
-        if ($function_call_info->function_storage) {
+        // another callee of the union may not assert anything
+        if ($function_call_info->function_storage && $other_callees_type === null) {
             $function_storage = $function_call_info->function_storage;
             // the conditions holding the call look these assertions up by the call written in them
             $written_stmt = $stmt->name === $real_stmt->name ? $real_stmt : $stmt;
@@ -934,6 +943,18 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 strtolower($function_call_info->function_id),
                 $context,
             );
+
+            // the handler gives the calls of some functions their type
+            if ($other_callees_type !== null) {
+                $statements_analyzer->node_data->setType(
+                    $real_stmt,
+                    Type::combineUnionTypes(
+                        $statements_analyzer->node_data->getType($real_stmt),
+                        $other_callees_type,
+                        $codebase,
+                    ),
+                );
+            }
         }
 
         if (!$statements_analyzer->node_data->getType($real_stmt)) {
@@ -1170,9 +1191,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
-     * A call of a callable array or `Class::method` string returns what the method it names returns
+     * A call of a callable array or string returns what the method or function it names returns
      */
-    private static function setCallableMethodReturnType(
+    private static function addReturnTypeOfNamedCallable(
         StatementsAnalyzer $statements_analyzer,
         Context $context,
         PhpParser\Node\Expr\FuncCall $real_stmt,
@@ -1262,7 +1283,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         $has_new_function_name = $function_call_info->new_function_name !== null;
 
         if ($potential_method_id) {
-            self::setCallableMethodReturnType($statements_analyzer, $context, $real_stmt, $var_type_part);
+            self::addReturnTypeOfNamedCallable($statements_analyzer, $context, $real_stmt, $var_type_part);
         } elseif (!$var_type_part instanceof TLiteralString) {
             // a literal string names a function, whose call gives the type
             self::addToTypeOfCall($statements_analyzer, $real_stmt, null);
@@ -2681,6 +2702,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             $invalid_function_call_types = [];
             $has_valid_function_call_type = false;
+            $callee_count = 0;
+            $named_function = null;
 
             $var_atomic_types = $stmt_name_type->getAtomicTypes();
 
@@ -2692,6 +2715,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 if ($called_types !== null) {
                     $var_atomic_types = [...$called_types[0], ...$var_atomic_types, ...$called_types[1]];
                     continue;
+                }
+
+                if (!$var_type_part instanceof TNull) {
+                    $callee_count++;
                 }
 
                 if ($var_type_part instanceof TClosure || $var_type_part instanceof TCallable) {
@@ -2780,6 +2807,17 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             $fq_class_name = (string) preg_replace('/^\\\/', '', $fq_class_name, 1);
                             $potential_method_id = new MethodIdentifier($fq_class_name, $parts[1]);
                         } else {
+                            // the call is analysed as one of the last function named: the others give their type
+                            if ($named_function !== null) {
+                                self::addReturnTypeOfNamedCallable(
+                                    $statements_analyzer,
+                                    $context,
+                                    $real_stmt,
+                                    $named_function,
+                                );
+                            }
+
+                            $named_function = $var_type_part;
                             $function_call_info->new_function_name = new VirtualFullyQualified(
                                 $var_type_part->value,
                                 $function_name->getAttributes(),
@@ -2835,6 +2873,10 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         $var_type_part,
                     );
                 }
+            }
+
+            if ($named_function !== null && $callee_count > 1) {
+                $function_call_info->other_callees_type = $statements_analyzer->node_data->getType($real_stmt);
             }
 
             if ($invalid_function_call_types) {

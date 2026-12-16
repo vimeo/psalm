@@ -49,6 +49,11 @@ final class FunctionCallInfo
     public ?PhpParser\Node\Name $new_function_name = null;
 
     /**
+     * What the other callees return when $new_function_name is one of several the call may run
+     */
+    public ?Union $other_callees_type = null;
+
+    /**
      * When the call target is a callable value (closure / first-class callable) whose
      * underlying function id is known, this holds that id so taint sources can be
      * re-dispatched on invocation. If the target is a union of several distinct
