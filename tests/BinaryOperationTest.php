@@ -257,6 +257,27 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testStrictTrueEquivalenceOfAComparison(): void
+    {
+        $config = Config::getInstance();
+        $config->allow_bool_to_literal_bool_comparison = false;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $i): void {
+                    if (($i === 3) === true) {
+                        echo "hi!";
+                    }
+                }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('RedundantIdentityWithTrue');
+
+        $this->analyzeFile('somefile.php', new Context());
+    }
+
     public function testComparisonWithABoolConstantIsNoRedundantIdentityWithTrue(): void
     {
         $config = Config::getInstance();
