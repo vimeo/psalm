@@ -705,7 +705,10 @@ abstract class CallAnalyzer
                 // (by the arguments and by the defaults of the params not passed); the method keeps its own storage
                 // otherwise (its taint sinks, named arguments)
                 if ($documenting_method_storage->template_types) {
-                    $template_result->template_types += $documenting_method_storage->template_types;
+                    $template_result->template_types += $template_result->bindReceiverTemplatesInBounds(
+                        $documenting_method_storage->template_types,
+                        $codebase,
+                    );
 
                     $method_storage = clone $method_storage;
                     $method_storage->template_types = $documenting_method_storage->template_types;
@@ -1537,6 +1540,65 @@ abstract class CallAnalyzer
             static fn(Possibilities $assertion): bool => !is_string($assertion->var_id)
                 || ($assertion->var_id !== '$this' && !str_starts_with($assertion->var_id, '$this->')),
         );
+    }
+
+    /**
+     * Records on a call of several targets the assertions all of them make, and apart from them those only some
+     * targets make: the side they are on doesn't fail as a whole where the call has the other result
+     *
+     * @param list<array<int, Possibilities>> $targets_if_true_assertions
+     * @param list<array<int, Possibilities>> $targets_if_false_assertions
+     */
+    public static function setCommonAssertions(
+        NodeDataProvider $node_data,
+        PhpParser\Node\Expr\MethodCall|PhpParser\Node\Expr\StaticCall $stmt,
+        array $targets_if_true_assertions,
+        array $targets_if_false_assertions,
+    ): void {
+        if (!$targets_if_true_assertions || !$targets_if_false_assertions) {
+            // an earlier analysis of the call may have had several targets
+            $node_data->setAssertionsOfSomeTargets($stmt, [], []);
+
+            return;
+        }
+
+        $if_true_assertions = self::getCommonAssertions($targets_if_true_assertions);
+        $if_false_assertions = self::getCommonAssertions($targets_if_false_assertions);
+
+        $node_data->setIfTrueAssertions($stmt, $if_true_assertions);
+        $node_data->setIfFalseAssertions($stmt, $if_false_assertions);
+        $node_data->setAssertionsOfSomeTargets(
+            $stmt,
+            self::getAssertionsOfSomeTargets($if_true_assertions, $targets_if_true_assertions),
+            self::getAssertionsOfSomeTargets($if_false_assertions, $targets_if_false_assertions),
+        );
+    }
+
+    /**
+     * @param list<Possibilities> $common_assertions
+     * @param list<array<int, Possibilities>> $targets_assertions
+     * @return list<Possibilities>
+     * @psalm-capabilities read-props
+     */
+    private static function getAssertionsOfSomeTargets(array $common_assertions, array $targets_assertions): array
+    {
+        $common_ids = [];
+
+        foreach ($common_assertions as $possibilities) {
+            $common_ids[self::getPossibilitiesId($possibilities)] = true;
+        }
+
+        $assertions_of_some_targets = [];
+
+        foreach ($targets_assertions as $assertions) {
+            foreach ($assertions as $possibilities) {
+                if (!isset($common_ids[self::getPossibilitiesId($possibilities)])) {
+                    $assertions_of_some_targets[] = $possibilities;
+                }
+            }
+        }
+
+        return $assertions_of_some_targets;
     }
 
     /**

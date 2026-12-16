@@ -755,10 +755,27 @@ final class ArrayFunctionCallTest extends TestCase
             'implodeOfAShapeWithAUnionOfLiterals' => [
                 'code' => '<?php
                     $a = implode(",", ["x", rand(0, 1) ? "a" : "b"]);
+                    $b = implode("", [rand(0, 1) ? "" : "a", rand(0, 1) ? "0" : "b"]);
                 ',
                 'assertions' => [
-                    '$a===' => 'non-empty-literal-string',
+                    '$a===' => 'literal-string&non-falsy-string',
+                    '$b===' => 'non-empty-literal-string',
                 ],
+            ],
+            'implodeWithANonFalsyLiteralStringPiece' => [
+                'code' => '<?php
+                    /**
+                     * @param literal-string&non-falsy-string $non_falsy
+                     * @param literal-string $literal
+                     */
+                    function f(string $non_falsy, string $literal): void {
+                        $a = implode("", [$literal, $non_falsy]);
+                        $b = implode($non_falsy, [$literal, $literal]);
+                        $c = implode("", [$literal, $literal, "0"]);
+                        /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $c = non-empty-literal-string */
+                    }',
             ],
             'arraySpliceWithAUnionOfStringLiteralsAsReplacement' => [
                 'code' => '<?php
@@ -4024,8 +4041,8 @@ final class ArrayFunctionCallTest extends TestCase
                     ksort($params);
                     $key = implode("-", $params);',
                 'assertions' => [
-                    '$full_name===' => 'non-empty-literal-string',
-                    '$key===' => 'non-empty-literal-string',
+                    '$full_name===' => 'literal-string&non-falsy-string',
+                    '$key===' => 'literal-string&non-falsy-string',
                 ],
             ],
             'implodeOfAShapeWrittenInTheCallIsOneLiteral' => [
@@ -4041,8 +4058,8 @@ final class ArrayFunctionCallTest extends TestCase
                     '$shape===' => "'x,y'",
                     '$unordered_keys===' => "'a,b'",
                     '$mixed_keys===' => "'x,y,z,w'",
-                    '$unpacked===' => 'non-empty-literal-string',
-                    '$of_variable===' => 'non-empty-literal-string',
+                    '$unpacked===' => 'literal-string&non-falsy-string',
+                    '$of_variable===' => 'literal-string&non-falsy-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',

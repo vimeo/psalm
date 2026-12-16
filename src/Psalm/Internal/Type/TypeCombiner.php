@@ -2531,8 +2531,13 @@ final class TypeCombiner
     {
         $refinements = StringRefinement::getImplied($type_1) & StringRefinement::getImplied($type_2);
 
-        // the refinements shared by two string types, without the literal one, always make a string type
-        $type = StringRefinement::getType($refinements & ~StringRefinement::LITERAL);
+        // a literal string type has no other refinement than being non-empty or non-falsy
+        $refinements &= ($refinements & StringRefinement::LITERAL) !== 0
+            ? StringRefinement::LITERAL | StringRefinement::NON_EMPTY | StringRefinement::NON_FALSY
+            : ~StringRefinement::LITERAL;
+
+        // the refinements shared by two string types always make a string type then
+        $type = StringRefinement::getType($refinements);
         assert($type !== null);
 
         return $type;

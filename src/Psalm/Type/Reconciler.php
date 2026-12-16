@@ -105,6 +105,7 @@ use ReflectionProperty;
 use UnexpectedValueException;
 
 use function array_any;
+use function array_filter;
 use function array_intersect;
 use function array_key_first;
 use function array_keys;
@@ -1135,6 +1136,35 @@ class Reconciler
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
                     unset($existing_types[$key]);
+
+                    // isset() leaves the offset untracked: a check of its value narrows what a read of it gives, as
+                    // it does after the isset() (`isset($a["k"]) && is_string($a["k"])`)
+                    $value_checks = array_values(array_filter(
+                        $new_type_parts,
+                        static fn(array $assertions): bool => !array_any(
+                            $assertions,
+                            static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                                || $assertion instanceof IsEqualIsset
+                                || $assertion instanceof ArrayKeyExists
+                                || $assertion instanceof HasStringArrayAccess,
+                        ),
+                    ));
+
+                    if ($value_checks !== [] && count($value_checks) < count($new_type_parts)) {
+                        [$existing_types, $existing_references] = self::reconcileKeyedTypes(
+                            [$key => $value_checks],
+                            [],
+                            $existing_types,
+                            $existing_references,
+                            $changed_var_ids,
+                            $referenced_var_ids,
+                            $statements_analyzer,
+                            $template_type_map,
+                            $inside_loop,
+                            null,
+                            $negated,
+                        );
+                    }
                 }
             }
 
