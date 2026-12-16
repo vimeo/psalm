@@ -5909,6 +5909,29 @@ final class PropertyTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MissingClosureReturnType'],
             ],
+            'constructorCallsAClosureThatAssignsAVariableByReference' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $set = function () use (&$a): void { $a = 5; };
+                            $set();
+
+                            if (is_int($a)) {
+                                $this->a = $a;
+                            } else {
+                                throw new Exception("no");
+                            }
+                        }
+
+                        public function getA(): int { return $this->a; }
+                    }',
+            ],
             'constructorLeavesThroughAClosureThatNeverReturns' => [
                 'code' => '<?php
                     final class A {

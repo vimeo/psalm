@@ -759,7 +759,6 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         // did. The type of an argument depends on the call, which gives its parameters their types.
         $analysed_closures = $stmt instanceof PhpParser\Node\Expr\Closure
             && $stmt->uses === []
-            && $bound_atomic === null
             && !$context->inside_call
                 ? $context->analysed_closures
                 : null;
