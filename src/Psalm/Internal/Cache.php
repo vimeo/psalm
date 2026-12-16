@@ -9,6 +9,7 @@ use DirectoryIterator;
 use Generator;
 use Psalm\Config;
 use Psalm\Internal\Fork\IgbinarySerializer;
+use Psalm\Type\TaintKind;
 use RuntimeException;
 use Webmozart\Assert\Assert;
 
@@ -165,6 +166,9 @@ final class Cache
         hash_update($hash, $this->serializer->serialize($this->serializer));
         hash_update($hash, "\0");
         hash_update($hash, self::LAYOUT_VERSION);
+        hash_update($hash, "\0");
+        // the storages hold taint bits, whose meaning the number of built-in taints sets (see ProjectCacheProvider)
+        hash_update($hash, (string) TaintKind::BUILTIN_TAINT_COUNT);
 
         $dir .= DIRECTORY_SEPARATOR . hash_final($hash);
 
