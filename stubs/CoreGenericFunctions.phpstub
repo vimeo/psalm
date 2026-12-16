@@ -515,6 +515,7 @@ function sodium_memzero(string &$string): void
  * @psalm-taint-sink has_quotes $value
  * @psalm-taint-sink user_secret $value
  * @psalm-taint-sink system_secret $value
+ * @psalm-taint-sink pii $value
  */
 function var_export($value, bool $return = false) {}
 
@@ -533,6 +534,8 @@ function var_export($value, bool $return = false) {}
  * @psalm-taint-sink has_quotes $values
  * @psalm-taint-sink user_secret $values
  * @psalm-taint-sink system_secret $values
+ * @psalm-taint-sink pii $value
+ * @psalm-taint-sink pii $values
  */
 function var_dump($value, ...$values) {}
 
@@ -549,6 +552,8 @@ function var_dump($value, ...$values) {}
  * @psalm-taint-sink has_quotes $values
  * @psalm-taint-sink user_secret $values
  * @psalm-taint-sink system_secret $values
+ * @psalm-taint-sink pii $value
+ * @psalm-taint-sink pii $values
  */
 function debug_zval_dump($value, ...$values): void {}
 
@@ -563,6 +568,7 @@ function debug_zval_dump($value, ...$values): void {}
  * @psalm-taint-sink has_quotes $value
  * @psalm-taint-sink user_secret $value
  * @psalm-taint-sink system_secret $value
+ * @psalm-taint-sink pii $value
  */
 function print_r($value, bool $return = false) {}
 
