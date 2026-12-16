@@ -56,8 +56,9 @@ use function filter_var;
 use function get_class;
 use function implode;
 use function in_array;
-use function is_finite;
+use function is_numeric;
 use function preg_match;
+use function str_contains;
 use function strtolower;
 
 use const FILTER_CALLBACK;
@@ -1598,10 +1599,15 @@ final class FilterUtils
                         continue;
                     }
 
-                    if ($atomic_type instanceof TFloat
-                        || $atomic_type instanceof TInt
-                        || $atomic_type instanceof TNumeric) {
+                    if ($atomic_type instanceof TInt
+                        || ($atomic_type instanceof TLiteralFloat && is_numeric((string) $atomic_type->value))
+                    ) {
                         $filter_types[] = new TNumericString();
+                        continue;
+                    }
+
+                    if ($atomic_type instanceof TFloat || $atomic_type instanceof TNumeric) {
+                        $filter_types[] = new TNonEmptyString();
                         continue;
                     }
 
@@ -1738,11 +1744,18 @@ final class FilterUtils
                         continue;
                     }
 
-                    // INF, -INF and NAN are not numeric strings
-                    if ($atomic_type instanceof TInt
-                        || ($atomic_type instanceof TLiteralFloat && is_finite($atomic_type->value))
-                    ) {
+                    // INF, -INF and NAN are not numeric strings, and the + of an exponent is encoded
+                    if ($atomic_type instanceof TInt) {
                         $filter_types[] = new TNumericString();
+                        continue;
+                    }
+
+                    if ($atomic_type instanceof TLiteralFloat) {
+                        $float_string = (string) $atomic_type->value;
+                        $filter_types[] = is_numeric($float_string)
+                            && ($filter_int_used !== FILTER_SANITIZE_ENCODED || !str_contains($float_string, '+'))
+                            ? new TNumericString()
+                            : new TNonEmptyString();
                         continue;
                     }
 
