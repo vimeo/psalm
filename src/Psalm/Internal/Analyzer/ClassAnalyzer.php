@@ -474,6 +474,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $class->stmts,
         );
 
+        $class_context->analysed_closures = new AnalysedClosures();
+
         $constructor_analyzer = null;
         $member_stmts = [];
 
