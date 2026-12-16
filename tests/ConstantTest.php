@@ -570,6 +570,17 @@ final class ConstantTest extends TestCase
                     '$c===' => '1',
                 ],
             ],
+            'constantOfAStubKeepsItsLiteralTypeWhenTheStubDeclaresNoVar' => [
+                'code' => '<?php
+                    $exponent = AMQPDecimal::EXPONENT_MAX;
+                    $significand = AMQPDecimal::SIGNIFICAND_MAX;
+                    $timestamp = AMQPTimestamp::MIN;',
+                'assertions' => [
+                    '$exponent===' => '255',
+                    '$significand===' => '4294967295',
+                    '$timestamp===' => 'float(0)',
+                ],
+            ],
             'constantFetchedOnAnExpressionOfAnUnionOfClassesIsTheUnionOfTheConstants' => [
                 'code' => '<?php
                     final class A {
