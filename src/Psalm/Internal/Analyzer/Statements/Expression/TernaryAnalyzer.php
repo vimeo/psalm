@@ -18,6 +18,7 @@ use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\IfScope;
 use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
+use Psalm\Node\Expr\VirtualTernary;
 use Psalm\Node\Stmt\VirtualExpression;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
@@ -43,10 +44,32 @@ final class TernaryAnalyzer
         PhpParser\Node\Expr\Ternary $stmt,
         Context $context,
     ): bool {
+        if ($stmt instanceof VirtualTernary) {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        }
+
+        // a written ternary is only in isset mode at the root of a fetch chain (`(isset($a) ? $a : $b->c)->d ?? 1`),
+        // which PHP evaluates normally; the ternary made for a `?->` fetch keeps the mode
+        $was_inside_isset = $context->inside_isset;
+        $context->inside_isset = false;
+
+        try {
+            return self::analyzeTernary($statements_analyzer, $stmt, $context);
+        } finally {
+            $context->inside_isset = $was_inside_isset;
+        }
+    }
+
+    private static function analyzeTernary(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\Ternary $stmt,
+        Context $context,
+    ): bool {
         $codebase = $statements_analyzer->getCodebase();
 
         $if_scope = new IfScope();
 
+        $context->calculateClauseNegations();
         $pre_cond_clauses = $context->clauses;
         $pre_cond_reconciled_clauses = $context->reconciled_expression_clauses;
         $pre_cond_remove_vars = $context->parent_remove_vars;
@@ -160,7 +183,9 @@ final class TernaryAnalyzer
             ];
         }
 
-        $t_else_context->clauses = $if_scope->addNegatedClauses($t_else_context->clauses);
+        $t_else_context->clauses = $if_scope->addNegatedClauses(
+            $t_else_context->getClausesForNextOperand($pre_cond_clauses, $pre_cond_remove_vars),
+        );
 
         $changed_var_ids = [];
 
@@ -207,8 +232,27 @@ final class TernaryAnalyzer
             $context->removeClausesOfVarsChangedIn($t_else_context);
         }
 
+        // what a branch forgot by assigning its object or array isn't known after the ternary
+        if (!$if_exits) {
+            foreach ($context->getItemsForgottenIn($if_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
+        if (!$else_exits) {
+            foreach ($context->getItemsForgottenIn($t_else_context, $pre_cond_remove_vars) as $forgotten_var_id) {
+                $context->remove($forgotten_var_id, false);
+            }
+        }
+
         if ($if_exits !== $else_exits) {
             $completing_context = $if_exits ? $t_else_context : $if_context;
+
+            $context->detachReferencesReboundIn(
+                $completing_context,
+                $statements_analyzer,
+                $if_exits ? [$stmt->else] : ($stmt->if ? [$stmt->if] : []),
+            );
 
             foreach ($completing_context->getRedefinedVars($context->vars_in_scope) as $var_id => $type) {
                 $context->vars_in_scope[$var_id] = $type;
@@ -235,6 +279,7 @@ final class TernaryAnalyzer
             ];
 
             $context->keepReferencesPossiblyBoundIn($completing_context);
+            $context->keepReferencesReleasedOnEveryPath($completing_context->released_references);
 
             return self::setResultType($statements_analyzer, $stmt, $context);
         }
@@ -247,6 +292,9 @@ final class TernaryAnalyzer
 
         $context->keepReferencesPossiblyBoundIn($if_context);
         $context->keepReferencesPossiblyBoundIn($t_else_context);
+        $context->keepReferencesReleasedOnEveryPath(
+            array_intersect_key($if_context->released_references, $t_else_context->released_references),
+        );
 
         // the branches start with the assignments made before the ternary
         $assign_var_ifs = array_diff_assoc($if_context->assigned_var_ids, $context->assigned_var_ids);

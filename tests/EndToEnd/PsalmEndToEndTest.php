@@ -1043,6 +1043,54 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolReportsTheSameIssuesAsASingleProcess(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The file of A gets f() through B if B's file is populated before it, and g() takes the constant of the last
+        // of A and B. 201 of each, as an odd number puts A and B in different workers when two take turns.
+        for ($i = 0; $i < 201; $i++) {
+            file_put_contents(
+                self::$tmpDir . "/src/A$i.php",
+                "<?php\nconst K{$i}_X = 1;\nfunction a$i(B$i \$_b): int { return f$i(); }\n",
+            );
+            file_put_contents(
+                self::$tmpDir . "/src/B$i.php",
+                "<?php\nconst K{$i}_X = 'b';\nclass B$i { public function c(C$i \$_c): void {} }\n",
+            );
+            file_put_contents(
+                self::$tmpDir . "/src/C$i.php",
+                "<?php\nclass C$i {}\nfunction f$i(): int { return 1; }\n"
+                    . "/** @param K{$i}_* \$k */\nfunction g$i(\$k): int { return \$k; }\n",
+            );
+        }
+
+        $messages = [];
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages[$threads] = [];
+            foreach ($issues as $issue) {
+                $messages[$threads][] = $issue['type'] . ': ' . $issue['message'];
+            }
+            sort($messages[$threads]);
+        }
+
+        $this->assertSame($messages[1], $messages[2]);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
     public function testClassesArePreloadedWhenTheFilesOfAPluginMakeTheAnalysisFork(): void
     {
         $this->runPsalmInit(1);
@@ -1620,7 +1668,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         assert($psalmXmlContent !== false);
         $count = 0;
         $psalmXmlContent = (string) preg_replace('/resolveFromConfigFile="true"/', 'resolveFromConfigFile="false"', $psalmXmlContent, -1, $count);
-        $this->assertEquals(1, $count);
+        $this->assertSame(1, $count);
 
         file_put_contents(self::$tmpDir . '/src/psalm.xml', $psalmXmlContent);
 
