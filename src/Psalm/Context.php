@@ -11,6 +11,7 @@ use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
@@ -2555,7 +2556,8 @@ final class Context
     }
 
     /**
-     * Resets the static properties a callee assigns directly to their declared types
+     * Resets the static properties a callee assigns directly to their declared types, and those it only writes items
+     * of to what they are declared to hold of the kinds they were known to hold
      *
      * @param array<string, bool> $mutations MethodStorage::$static_property_mutations
      * @param string $called_class the class the method is called on: what `static` stands for
@@ -2573,7 +2575,7 @@ final class Context
         // the classes a mutated property can belong to, by its name
         $mutated_classes = [];
 
-        foreach ($mutations as $mutation => $_) {
+        foreach ($mutations as $mutation => $writes_property) {
             $separator = strpos($mutation, '::$');
 
             if ($separator === false) {
@@ -2598,7 +2600,9 @@ final class Context
             }
 
             foreach ($class_names as $class_name) {
-                $mutated_classes[$property_name][strtolower($class_name)] = true;
+                $class_name_lc = strtolower($class_name);
+                $mutated_classes[$property_name][$class_name_lc] = $writes_property
+                    || ($mutated_classes[$property_name][$class_name_lc] ?? false);
             }
         }
 
@@ -2648,6 +2652,22 @@ final class Context
                     $property_name,
                     $codebase->classlike_storage_provider->get($class_name),
                 );
+
+                $existing_type = $this->vars_in_scope[$var_id] ?? null;
+
+                if ($declared_type !== null
+                    && $existing_type !== null
+                    && !self::writesMutatedStaticProperty(
+                        $codebase,
+                        $class_name,
+                        $property_name,
+                        $mutated_classes[$property_name],
+                    )
+                ) {
+                    $declared_type = $existing_type->isObjectType()
+                        ? $existing_type
+                        : MethodCallPurityAnalyzer::getTypeAfterItemWrites($codebase, $existing_type, $declared_type);
+                }
             }
 
             $this->forgetPropertyBoundByReference($var_id, true);
@@ -2661,7 +2681,36 @@ final class Context
     }
 
     /**
-     * @param array<string, true> $mutated_class_names lowercased
+     * @param array<string, bool> $mutated_class_names lowercased, whether the property itself is assigned
+     */
+    private static function writesMutatedStaticProperty(
+        Codebase $codebase,
+        string $class_name,
+        string $property_name,
+        array $mutated_class_names,
+    ): bool {
+        $class_name_lc = strtolower($class_name);
+
+        if (in_array($class_name_lc, ['self', 'static', 'parent'], true)) {
+            return true;
+        }
+
+        $declaring_class = self::getStaticPropertyDeclaringClass($codebase, $class_name, $property_name);
+
+        foreach ($mutated_class_names as $mutated_class_name => $writes_property) {
+            if ($writes_property
+                && self::getStaticPropertyDeclaringClass($codebase, $mutated_class_name, $property_name)
+                    === $declaring_class
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param array<string, bool> $mutated_class_names lowercased
      */
     private static function isMutatedStaticPropertyClass(
         Codebase $codebase,
