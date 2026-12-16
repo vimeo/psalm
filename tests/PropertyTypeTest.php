@@ -3512,6 +3512,162 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'staticPropertyAssignedByAMethodTheCalledMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int> */
+                        private static array $q = [];
+
+                        private static function clear(): void {
+                            self::$q = [];
+                        }
+
+                        private static function nested(): void {
+                            self::clear();
+                        }
+
+                        public static function run(): void {
+                            if (self::$q !== []) {
+                                self::nested();
+
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodTheCalledInstanceMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        /** @var list<int> */
+                        private static array $q = [];
+
+                        private function clear(): void {
+                            self::$q = [];
+                        }
+
+                        private function nested(): void {
+                            $this->clear();
+                        }
+
+                        public function run(): void {
+                            if (self::$q !== []) {
+                                $this->nested();
+
+                                if (!self::$q) {
+                                    echo "empty";
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedThroughThreeCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        public static bool $ready = false;
+
+                        private static function a(): void {
+                            self::$ready = true;
+                        }
+
+                        private static function b(): void {
+                            self::a();
+                        }
+
+                        private static function c(): void {
+                            self::b();
+                        }
+
+                        public static function run(): void {
+                            self::$ready = false;
+                            self::c();
+
+                            if (self::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByARecursiveMethodIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class B {
+                        public static int $depth = 0;
+
+                        private static function down(int $n): void {
+                            self::$depth = $n;
+
+                            if ($n > 0) {
+                                self::up($n - 1);
+                            }
+                        }
+
+                        private static function up(int $n): void {
+                            self::down($n);
+                        }
+
+                        public static function run(): void {
+                            self::$depth = 0;
+                            self::up(3);
+
+                            if (self::$depth === 0) {
+                                echo "zero";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAMethodOfAnotherClassTheCalledMethodCallsIsForgottenAfterTheCall' => [
+                'code' => '<?php
+                    final class Registry {
+                        public static bool $ready = false;
+
+                        public static function mark(): void {
+                            self::$ready = true;
+                        }
+                    }
+
+                    final class Boot {
+                        public static function start(): void {
+                            Registry::mark();
+                        }
+                    }
+
+                    final class App {
+                        public static function run(): void {
+                            Registry::$ready = false;
+                            Boot::start();
+
+                            if (Registry::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
+            'staticPropertyAssignedByAParentMethodThroughParentIsForgottenInTheChildClass' => [
+                'code' => '<?php
+                    class Base {
+                        public static bool $ready = false;
+
+                        public static function mark(): void {
+                            self::$ready = true;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        public static function mark(): void {
+                            parent::mark();
+                        }
+
+                        public static function run(): void {
+                            Base::$ready = false;
+                            self::mark();
+
+                            if (Base::$ready) {
+                                echo "ready";
+                            }
+                        }
+                    }',
+            ],
             'staticPropertyAssignedByAnInstanceMethodIsForgottenInALoop' => [
                 'code' => '<?php
                     final class Widget {
@@ -10276,6 +10432,30 @@ final class PropertyTypeTest extends TestCase
                 'error_message' => 'NullableReturnStatement',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'staticPropertyIsKeptAfterACallsThatDoNotAssignIt' => [
+                'code' => '<?php
+                    final class Widget {
+                        private static bool $isSomething = false;
+
+                        public function run(): void {
+                            self::$isSomething = false;
+                            $this->helper();
+
+                            if (self::$isSomething) {
+                                echo "never";
+                            }
+                        }
+
+                        private function helper(): void {
+                            $this->inner();
+                        }
+
+                        private function inner(): void {
+                            echo "nothing";
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:33 - Operand of type false is always falsy',
             ],
             'staticPropertyIsKeptAfterACallThatDoesNotAssignIt' => [
                 'code' => '<?php
