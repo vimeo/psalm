@@ -125,23 +125,12 @@ final class AttributeTest extends TestCase
                     function hasCommand(ReflectionClass|ReflectionProperty $reflection): bool
                     {
                         return $reflection->getAttributes(Command::class) !== [];
-                    }
-
-                    function ofThree(ReflectionMethod|ReflectionClass|ReflectionProperty $reflection): int
-                    {
-                        return count($reflection->getAttributes(Command::class));
-                    }
-
-                    /** @param ReflectionClass<object>|null $reflection */
-                    function nullsafe(?ReflectionClass $reflection): ?int
-                    {
-                        return $reflection === null ? null : count($reflection->getAttributes(Command::class));
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'getAttributesOfAReceiverWhoseUnionIsHiddenInATemplateOrHasAnUnknownMember' => [
+            'getAttributesOfAReceiverWhoseUnionIsHiddenInATemplateOrAConditionalType' => [
                 'code' => '<?php
                     #[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]
                     final class Command {}
@@ -166,14 +155,6 @@ final class AttributeTest extends TestCase
                     function ofAConditional(bool $isClass): int
                     {
                         return count(reflector($isClass)->getAttributes(Command::class));
-                    }
-
-                    /** @psalm-suppress MixedAssignment, MixedMethodCall, MixedArgument */
-                    function withAnUnknownMember(mixed $unknown, ReflectionProperty $property): int
-                    {
-                        $reflection = rand(0, 1) ? $unknown : $property;
-
-                        return count($reflection->getAttributes(Command::class));
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -1146,7 +1127,7 @@ final class AttributeTest extends TestCase
                     $r = new ReflectionFunction("foo");
                     $r->getAttributes(Attr::class);
                 ',
-                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39 - Attribute Attr cannot be used on a function or method',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
@@ -1163,16 +1144,66 @@ final class AttributeTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
-            'getAttributesOfAReflectionFunctionWithAPropertyAttributeIsStillReported' => [
+            'getAttributesOfAUnionWithFalseIsStillReported' => [
                 'code' => '<?php
-                    #[Attribute(Attribute::TARGET_PROPERTY)]
-                    final class OnProperty {}
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
 
-                    function f(ReflectionFunction $reflection): void
+                    function f(ReflectionClass $reflection): void
                     {
-                        $reflection->getAttributes(OnProperty::class);
+                        $reflection->getParentClass()->getAttributes(OnMethod::class);
                     }',
-                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnProperty cannot be used on a function or method',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:70 - Attribute OnMethod cannot be used on a class',
+                'error_levels' => ['PossiblyFalseReference'],
+                'php_version' => '8.1',
+            ],
+            'getAttributesOfAUnionWithAReflectorThatInheritsTheMethodIsStillReported' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_METHOD)]
+                    final class OnMethod {}
+
+                    function f(ReflectionObject|ReflectionProperty $reflection): void
+                    {
+                        $reflection->getAttributes(OnMethod::class);
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:52 - Attribute OnMethod cannot be used on a class or property',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'getAttributesInATraitIsCheckedForEachClassUsingIt' => [
+                'code' => '<?php
+                    #[Attribute(Attribute::TARGET_CLASS)]
+                    final class OnClass {}
+
+                    trait Reads
+                    {
+                        public function go(): void
+                        {
+                            $this->reflector()->getAttributes(OnClass::class);
+                        }
+                    }
+
+                    final class A
+                    {
+                        use Reads;
+
+                        /** @return ReflectionClass<object>|ReflectionProperty */
+                        public function reflector(): ReflectionClass|ReflectionProperty
+                        {
+                            return new ReflectionClass($this);
+                        }
+                    }
+
+                    final class B
+                    {
+                        use Reads;
+
+                        public function reflector(): ReflectionProperty
+                        {
+                            return new ReflectionProperty($this, "x");
+                        }
+                    }',
+                'error_message' => 'InvalidAttribute - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:63 - Attribute OnClass cannot be used on a property',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],

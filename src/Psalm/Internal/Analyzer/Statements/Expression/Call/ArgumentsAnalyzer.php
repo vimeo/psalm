@@ -9,7 +9,6 @@ use PhpParser;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
-use Psalm\Internal\Analyzer\AttributesAnalyzer;
 use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
@@ -89,7 +88,6 @@ use function array_reduce;
 use function array_reverse;
 use function array_search;
 use function array_slice;
-use function array_values;
 use function assert;
 use function count;
 use function dirname;
@@ -685,16 +683,6 @@ final class ArgumentsAnalyzer
             if ($toggled_class_exists) {
                 $context->inside_class_exists = false;
             }
-        }
-
-        if ($method_id === "ReflectionClass::getattributes"
-            || $method_id === "ReflectionClassConstant::getattributes"
-            || $method_id === "ReflectionFunction::getattributes"
-            || $method_id === "ReflectionMethod::getattributes"
-            || $method_id === "ReflectionParameter::getattributes"
-            || $method_id === "ReflectionProperty::getattributes"
-        ) {
-            AttributesAnalyzer::analyzeGetAttributes($statements_analyzer, $method_id, array_values($args));
         }
 
         return null;

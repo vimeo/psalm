@@ -7,16 +7,15 @@ namespace Psalm\Internal\Analyzer;
 use Attribute as GlobalAttribute;
 use Generator;
 use PhpParser\Node\Arg;
-use PhpParser\Node\ArgPlaceholder;
 use PhpParser\Node\Attribute;
 use PhpParser\Node\AttributeGroup;
 use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Stmt\Expression;
-use PhpParser\Node\VariadicPlaceholder;
 use Psalm\CodeLocation;
 use Psalm\Context;
 use Psalm\Internal\Codebase\ConstantTypeResolver;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\PartialApplicationVisitor;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
@@ -27,10 +26,6 @@ use Psalm\IssueBuffer;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\HasAttributesInterface;
-use Psalm\Type\Atomic;
-use Psalm\Type\Atomic\TNamedObject;
-use Psalm\Type\Atomic\TNull;
-use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_key_first;
@@ -44,8 +39,6 @@ use function strtolower;
  */
 final class AttributesAnalyzer
 {
-    private const TARGETS_ATTRIBUTE = 'psalmGetAttributesTargets';
-
     private const TARGET_DESCRIPTIONS = [
         1 => 'class',
         2 => 'function',
@@ -402,13 +395,59 @@ final class AttributesAnalyzer
     }
 
     /**
-     * Analyze Reflection getAttributes method calls.
+     * Analyzes a `getAttributes()` call once, for all the methods it can run: the attribute only has to fit the
+     * targets of one of them. A method that is not a known reflector's may accept any attribute.
+     *
+     * @param array<string, bool> $existent_method_ids
+     * @param list<Arg> $args
+     */
+    public static function analyzeGetAttributesCall(
+        StatementsAnalyzer $statements_analyzer,
+        array $existent_method_ids,
+        array $args,
+    ): void {
+        $codebase = $statements_analyzer->getCodebase();
+        $target = 0;
 
+        foreach ($existent_method_ids as $existent_method_id => $_) {
+            $method_id = MethodIdentifier::wrap($existent_method_id);
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id) ?? $method_id;
+            $method_target = self::getTargetOfGetAttributes((string) $declaring_method_id);
+
+            // ReflectionFunction and ReflectionMethod inherit the method from ReflectionFunctionAbstract
+            if ($method_target === null && $declaring_method_id->fq_class_name === 'ReflectionFunctionAbstract') {
+                foreach (['ReflectionFunction', 'ReflectionMethod'] as $reflector) {
+                    if ($method_id->fq_class_name === $reflector
+                        || $codebase->classExtends($method_id->fq_class_name, $reflector)
+                    ) {
+                        $method_target = self::getTargetOfGetAttributes($reflector . '::getattributes');
+
+                        break;
+                    }
+                }
+            }
+
+            if ($method_target === null) {
+                return;
+            }
+
+            $target |= $method_target;
+        }
+
+        if ($target !== 0) {
+            self::analyzeGetAttributes($statements_analyzer, $target, $args);
+        }
+    }
+
+    /**
+     * Analyze Reflection getAttributes method calls.
+     *
+     * @param int $target the targets the attribute may have
      * @param list<Arg> $args
      */
     public static function analyzeGetAttributes(
         StatementsAnalyzer $statements_analyzer,
-        string $method_id,
+        int $target,
         array $args,
     ): void {
         if (count($args) !== 1) {
@@ -418,16 +457,7 @@ final class AttributesAnalyzer
             return;
         }
 
-        $target = self::getTargetOfGetAttributes($method_id);
-
-        if ($target === null) {
-            return;
-        }
-
         $arg = $args[0];
-        // a receiver of several types has the attributes of each of them: the attribute only has to fit one
-        $marked_targets = (int) $arg->getAttribute(self::TARGETS_ATTRIBUTE);
-        $target = $marked_targets !== 0 ? $marked_targets : $target;
         if ($arg->name !== null) {
             for (; !empty($args) && ($arg->name->name ?? null) !== "name"; $arg = array_shift($args));
             if ($arg->name->name ?? null !== "name") {
@@ -497,58 +527,5 @@ final class AttributesAnalyzer
             'ReflectionParameter::getattributes' => GlobalAttribute::TARGET_PARAMETER,
             default => null,
         };
-    }
-
-    /**
-     * Gives the arguments of a `getAttributes()` call on a union of reflectors the targets of all of its members, for
-     * analyzeGetAttributes(), which runs once per member. A member that is not a known reflector may accept any
-     * attribute, so the call is then not reported.
-     *
-     * @param array<array-key, Arg|ArgPlaceholder|VariadicPlaceholder> $args
-     * @param array<array-key, Atomic> $receiver_types
-     */
-    public static function markGetAttributesTargets(array $args, array $receiver_types): void
-    {
-        $targets = 0;
-        $members = 0;
-
-        self::collectGetAttributesTargets($receiver_types, $targets, $members);
-
-        if ($members < 2) {
-            return;
-        }
-
-        foreach ($args as $arg) {
-            if ($arg instanceof Arg) {
-                $arg->setAttribute(self::TARGETS_ATTRIBUTE, $targets);
-            }
-        }
-    }
-
-    /**
-     * @param array<array-key, Atomic> $types
-     * @psalm-capabilities write-refs
-     */
-    private static function collectGetAttributesTargets(array $types, int &$targets, int &$members): void
-    {
-        foreach ($types as $type) {
-            if ($type instanceof TNull) {
-                continue;
-            }
-
-            if ($type instanceof TTemplateParam) {
-                self::collectGetAttributesTargets($type->as->getAtomicTypes(), $targets, $members);
-
-                continue;
-            }
-
-            $members++;
-
-            $target = $type instanceof TNamedObject
-                ? self::getTargetOfGetAttributes($type->value . '::getattributes')
-                : null;
-
-            $targets |= $target ?? GlobalAttribute::TARGET_ALL;
-        }
     }
 }

@@ -266,10 +266,6 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
-        if ($stmt->name instanceof PhpParser\Node\Identifier && strtolower($stmt->name->name) === 'getattributes') {
-            AttributesAnalyzer::markGetAttributesTargets($stmt->args, $lhs_types);
-        }
-
         $result = new AtomicMethodCallAnalysisResult();
 
         $method_var_id = !$stmt->isFirstClassCallable()
@@ -296,6 +292,18 @@ final class MethodCallAnalyzer extends CallAnalyzer
         );
 
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
+
+        if ($result->existent_method_ids
+            && !$result->has_mixed_method_call
+            && $stmt->name instanceof PhpParser\Node\Identifier
+            && strtolower($stmt->name->name) === 'getattributes'
+        ) {
+            AttributesAnalyzer::analyzeGetAttributesCall(
+                $statements_analyzer,
+                $result->existent_method_ids,
+                $stmt->getArgs(),
+            );
+        }
 
         if ($method_var_id !== null) {
             if ($codebase->config->memoize_method_calls || $result->can_memoize) {
