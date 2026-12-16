@@ -92,6 +92,7 @@ use function array_key_first;
 use function array_keys;
 use function array_map;
 use function array_reduce;
+use function array_values;
 use function array_reverse;
 use function array_search;
 use function array_slice;
