@@ -2755,6 +2755,66 @@ final class TaintTest extends TestCase
         );
     }
 
+    public function testAComplementAPluginAddsGivesNoPersonalData(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            $complement = "a";
+            $explicit = "b";
+            $both = "c";
+            error_log($complement);
+            error_log($explicit);
+            error_log($both);
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $complement = new class implements AddTaintsInterface {
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return $expr instanceof Variable && ($expr->name === 'complement' || $expr->name === 'both')
+                    ? $event->getCodebase()->getOrRegisterTaint('~header')
+                    : 0;
+            }
+        };
+        $explicit = new class implements AddTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return $expr instanceof Variable && ($expr->name === 'explicit' || $expr->name === 'both')
+                    ? TaintKind::PII
+                    : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($complement::class);
+        $socket->registerHooksFromClass($explicit::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['TaintedPii 6', 'TaintedPii 7'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
     public function testPluginTaintHandlersRunOncePerFunctionCall(): void
     {
         $this->testConfig->throw_exception = false;
@@ -5847,6 +5907,18 @@ final class TaintTest extends TestCase
     #[DataProvider('providerStackTraces')]
     public function testStackTraces(string $code, bool $track_unused_variables, string $php_version): void
     {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, $php_version);
+    }
+
+    /**
+     * Asserts that the code reports the taint issues named by the comments ending its lines, `// TaintedPii` or
+     * `// TaintedPii, TaintedStackTrace`, and no other
+     */
+    private function assertTaintIssuesOfTheComments(
+        string $code,
+        bool $track_unused_variables,
+        string $php_version,
+    ): void {
         if ($track_unused_variables) {
             $this->trackUnusedVariables();
         }
@@ -5866,11 +5938,17 @@ final class TaintTest extends TestCase
             }
         }
         ksort($taint_issues);
+        foreach ($taint_issues as &$types) {
+            sort($types);
+        }
+        unset($types);
 
         $expected_issues = [];
         foreach (explode("\n", $code) as $i => $line) {
-            if (preg_match('~// (Tainted\w+)$~', $line, $matches)) {
-                $expected_issues[$i + 1][] = $matches[1];
+            if (preg_match('~// (Tainted\w+(?:, Tainted\w+)*)$~', $line, $matches)) {
+                $types = explode(', ', $matches[1]);
+                sort($types);
+                $expected_issues[$i + 1] = $types;
             }
         }
 
@@ -5897,6 +5975,23 @@ final class TaintTest extends TestCase
                 both(password() . apiKey());
                 plain((string) $_GET["a"]);
                 plain("a");',
+            // personal data is reported as TaintedPii, and with a secret, which is reported as before, once each
+            'personalData' => '
+                /**
+                 * @psalm-taint-source user_secret
+                 * @psalm-taint-source pii
+                 */
+                function credentials(): string { return ""; }
+                function send(string $to): void {} // TaintedPii
+                function sendSafely(#[\SensitiveParameter] string $to): void {}
+                function both(string $value): void {} // TaintedPii, TaintedStackTrace
+                function joined(string $value): void {} // TaintedPii, TaintedStackTrace
+                function hashed(string $value): void {}
+                send(email());
+                sendSafely(email());
+                both(credentials());
+                joined(password() . email());
+                hashed(hash("sha256", email()));',
             'marked' => '
                 use SensitiveParameter as Hidden;
                 function login(#[\SensitiveParameter] string $password): void {}
@@ -6035,16 +6130,165 @@ final class TaintTest extends TestCase
         foreach ($cases as $name => $code) {
             $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }'
                 . ' /** @psalm-taint-source system_secret */ function apiKey(): string { return ""; }'
-                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }' . $code;
+                . ' /** @psalm-taint-source secret_key */ function token(): string { return ""; }'
+                . ' /** @psalm-taint-source pii */ function email(): string { return ""; }' . $code;
             $data[$name] = [$code, false, '8.2'];
             $data[$name . ' tracking unused variables'] = [$code, true, '8.2'];
         }
 
         // the attribute does nothing before PHP 8.2
         $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }
+            /** @psalm-taint-source pii */ function email(): string { return ""; }
             function login(string $password): void {}
-            login(password());';
+            login(password());
+            login(email());';
         $data['beforePhp82'] = [$code, false, '8.1'];
+
+        return $data;
+    }
+
+    /**
+     * The taint issues expected are those named by the comments ending the lines of the code
+     */
+    #[DataProvider('providerPersonalData')]
+    public function testPersonalData(string $code, bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments($code, $track_unused_variables, '8.0');
+    }
+
+    /**
+     * Personal data written to logs and debug output, before PHP 8.2: no parameter is a sink of stack traces
+     *
+     * @return array<string, array{string, bool}>
+     * @psalm-pure
+     */
+    public static function providerPersonalData(): array
+    {
+        $cases = [
+            'logs' => '
+                final class Customer {
+                    public string $email = "";
+                    /** @var array<string, string> */
+                    public array $fields = [];
+                }
+                function load(Customer $customer): void {
+                    $customer->email = email();
+                    $customer->fields["phone"] = email();
+                }
+                function show(Customer $customer): void {
+                    $email = email();
+                    error_log($email); // TaintedPii
+                    error_log("login of " . $customer->email); // TaintedPii
+                    syslog(LOG_INFO, "login of {$customer->fields["phone"]}"); // TaintedPii
+                    syslog(message: sprintf("login of %s", $email), priority: LOG_INFO); // TaintedPii
+                    error_log((string) json_encode(["user" => ["email" => $email]])); // TaintedPii
+                    error_log(base64_encode($email)); // TaintedPii
+                    error_log(base_convert($email, 36, 10)); // TaintedPii
+                    error_log("login", 3, $email);
+                    syslog(LOG_INFO, "login");
+                    trigger_error("login of " . $email, E_USER_NOTICE); // TaintedPii
+                    user_error($email); // TaintedPii
+                    trigger_error("login", (int) $email);
+                    openlog($email, LOG_PID, LOG_USER); // TaintedPii
+                    openlog("app", (int) $email, (int) $email);
+                    // an int keeps personal data: the error level and the flags are no sinks
+                    error_log((string) (int) $email); // TaintedPii
+                }',
+            // print_r() and var_export() return what they would print when told to
+            'debugOutput' => '
+                var_dump(email()); // TaintedPii
+                var_dump(1, email()); // TaintedPii
+                debug_zval_dump(email()); // TaintedPii
+                debug_zval_dump(1, email()); // TaintedPii
+                print_r(["email" => email()]); // TaintedPii
+                var_export(email()); // TaintedPii
+                $printed = print_r(email(), true);
+                $exported = var_export(email(), return: true);
+                error_log($printed); // TaintedPii
+                error_log($exported); // TaintedPii',
+            // showing personal data to its owner is fine
+            'output' => '
+                error_log(email()); // TaintedPii
+                echo email();
+                print email();
+                printf("%s", email());
+                vprintf("%s", [email()]);
+                echo "<p>" . htmlspecialchars(email()) . "</p>";
+                file_put_contents("php://output", email());
+                $out = fopen("php://output", "w");
+                fwrite($out, email());
+                exit(email());',
+            'hashes' => '
+                /** @psalm-taint-escape pii */
+                function mask(string $email): string { return substr($email, 0, 1) . "***"; }
+                error_log(hash("sha256", email()));
+                error_log(hash("sha256", email(), true));
+                error_log(md5(email()));
+                error_log(sha1(email()));
+                error_log(hash_hmac("sha256", email(), (string) getenv("KEY")));
+                error_log(mask(email()));
+                var_dump(strlen(email()));
+                error_log(email()); // TaintedPii',
+            // logs are no sinks of secrets
+            'secrets' => '
+                error_log(password());
+                syslog(LOG_INFO, apiKey());
+                var_dump(password()); // TaintedUserSecret
+                error_log(email()); // TaintedPii',
+            // a complement leaves out personal data, but in an escape
+            'complements' => '
+                /** @psalm-taint-source ~(header|user_secret|system_secret|secret_key) */
+                function requestPath(): string { return ""; }
+                /** @psalm-taint-source ~header */
+                function everything(): string { return ""; }
+                /** @return-taint ~header */
+                function legacy(): string { return ""; }
+                /** @psalm-taint-source ($key is "path" ? "~header" : null) */
+                function server(string $key): string { return ""; }
+                final class Request {
+                    /** @psalm-taint-source ~header */
+                    public const PATH = "/";
+                }
+                /**
+                 * @psalm-flow ($value) -> return
+                 * @psalm-taint-unescape ~header
+                 */
+                function decode(string $value): string { return $value; }
+                /**
+                 * @psalm-flow ($value) -> return
+                 * @psalm-taint-escape ~user_secret
+                 */
+                function encode(string $value): string { return $value; }
+                /**
+                 * @psalm-flow ($value) -> return
+                 * @psalm-taint-escape ~pii
+                 */
+                function keep(string $value): string { return $value; }
+                /** @psalm-taint-sink ~ssrf $value */
+                function store(string $value): void {}
+                error_log(requestPath());
+                error_log(everything());
+                error_log(legacy());
+                error_log(server("path"));
+                error_log(Request::PATH);
+                error_log(decode(requestPath()));
+                error_log(encode(email()));
+                error_log(keep(email())); // TaintedPii
+                /** @psalm-taint-escape ~user_secret */
+                $encoded = email();
+                error_log($encoded);
+                store(email());',
+        ];
+
+        $data = [];
+
+        foreach ($cases as $name => $code) {
+            $code = '<?php /** @psalm-taint-source user_secret */ function password(): string { return ""; }'
+                . ' /** @psalm-taint-source system_secret */ function apiKey(): string { return ""; }'
+                . ' /** @psalm-taint-source pii */ function email(): string { return ""; }' . $code;
+            $data[$name] = [$code, false];
+            $data[$name . ' tracking unused variables'] = [$code, true];
+        }
 
         return $data;
     }

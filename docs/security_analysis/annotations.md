@@ -47,7 +47,10 @@ You can write `~(<taint-type>|<taint-type>)` (or `~<taint-type>` for one) for an
 to match every taint except the ones you list. It matches built-in taints (`user_secret`, `system_secret` and
 `secret_key` too) and custom taints, even if another annotation registers them later, but never `hardcoded_secret`
 (see [TaintedHardcodedSecret](../running_psalm/issues/TaintedHardcodedSecret.md)): a value written in the code isn't
-something coming in or going out. You can list aliases, like `input`. Write it without spaces.
+something coming in or going out. It doesn't match `pii` either, except in `@psalm-taint-escape`: only an annotation
+naming personal data gives it or is a sink of it (see [TaintedPii](../running_psalm/issues/TaintedPii.md)), and an
+escape of every taint but a few, like the `~secret_key` of hashes, removes it. You can list aliases, like `input`.
+Write it without spaces.
 
 ```php
 <?php // --taint-analysis

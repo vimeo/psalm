@@ -396,15 +396,19 @@ final class FunctionLikeDocblockParser
      * Registers the taint a docblock names. What is wrong with it is added to the issues found while scanning.
      *
      * @param list<CodeIssue> $scan_issues
+     * @param bool $escaped whether the docblock escapes the taint (see Codebase::getOrRegisterEscapedTaint())
      */
     public static function registerTaint(
         Codebase $codebase,
         string $taint_type,
         CodeLocation $code_location,
         array &$scan_issues,
+        bool $escaped = false,
     ): ?int {
         try {
-            return $codebase->getOrRegisterTaint($taint_type);
+            return $escaped
+                ? $codebase->getOrRegisterEscapedTaint($taint_type)
+                : $codebase->getOrRegisterTaint($taint_type);
         } catch (RuntimeException $e) {
             $scan_issues[] = new InvalidDocblock($e->getMessage(), $code_location);
 
