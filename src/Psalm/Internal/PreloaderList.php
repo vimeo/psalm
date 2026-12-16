@@ -2057,6 +2057,7 @@ final class PreloaderList {
         \Psalm\Type\Atomic\TNonEmptyString::class,
         \Psalm\Type\Atomic\TNonFalsyLowercaseNumericString::class,
         \Psalm\Type\Atomic\TNonFalsyLowercaseString::class,
+        \Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString::class,
         \Psalm\Type\Atomic\TNonFalsyNumericString::class,
         \Psalm\Type\Atomic\TNonFalsyString::class,
         \Psalm\Type\Atomic\TNonspecificLiteralInt::class,

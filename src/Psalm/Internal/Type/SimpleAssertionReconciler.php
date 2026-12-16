@@ -70,6 +70,7 @@ use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -1790,9 +1791,13 @@ final class SimpleAssertionReconciler extends Reconciler
             $string_type = $existing_var_type->getAtomicTypes()['string'] ?? null;
             $refinements = $string_type instanceof TString ? StringRefinement::get($string_type) : null;
             $existing_var_type->removeType('string');
-            // e.g. lowercase-string&numeric-string for a lowercase-string
+            $numeric_refinements = $refinements !== null ? $refinements | StringRefinement::NUMERIC : null;
+            // e.g. lowercase-string&numeric-string for a lowercase-string. Psalm has no numeric literal string type
             $existing_var_type->addType(
-                ($refinements !== null ? StringRefinement::getType($refinements | StringRefinement::NUMERIC) : null)
+                ($numeric_refinements !== null
+                    ? StringRefinement::getType($numeric_refinements)
+                        ?? StringRefinement::getType($numeric_refinements & ~StringRefinement::LITERAL)
+                    : null)
                     ?? new TNumericString,
             );
         }
@@ -3383,9 +3388,11 @@ final class SimpleAssertionReconciler extends Reconciler
             ) {
                 unset($types['string']);
                 $types []= new TNonFalsyLowercaseString();
-            } elseif ($string_atomic_type::class === TNonspecificLiteralString::class) {
+            } elseif ($string_atomic_type::class === TNonspecificLiteralString::class
+                || $string_atomic_type::class === TNonEmptyNonspecificLiteralString::class
+            ) {
                 unset($types['string']);
-                $types []= new TNonEmptyNonspecificLiteralString();
+                $types []= new TNonFalsyNonspecificLiteralString();
             } elseif ($string_atomic_type::class === TNonEmptyString::class) {
                 unset($types['string']);
                 $types []= new TNonFalsyString();
