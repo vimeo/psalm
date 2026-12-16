@@ -1220,7 +1220,10 @@ final class LoopAnalyzer
             );
 
             // a loop entered at least once whose body always returns or throws never goes on after it
-            if ($pre_conditions === [] && $final_actions === [ScopeAnalyzer::ACTION_END]) {
+            if ($pre_conditions === []
+                && $final_actions === [ScopeAnalyzer::ACTION_END]
+                && !ScopeAnalyzer::containsGoto($stmts)
+            ) {
                 $loop_parent_context->has_returned = true;
             }
         }
@@ -1591,12 +1594,14 @@ final class LoopAnalyzer
             $context->vars_possibly_in_scope = $pre_context->vars_possibly_in_scope;
         }
 
-        // a loop that is only left by a return or a throw, in its first iteration or whenever it is not left by a break
-        if (!$can_leave_loop
-            || ($always_enters_loop
-                && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
-                    ScopeAnalyzer::ACTION_END,
-                ])
+        // nothing after the loop runs if no break leaves it, or if it is always entered and its body always returns or
+        // throws; a goto may leave it either way
+        if ((!$can_leave_loop
+                || ($always_enters_loop
+                    && ScopeAnalyzer::getControlActions($stmt->stmts, $statements_analyzer->node_data, []) === [
+                        ScopeAnalyzer::ACTION_END,
+                    ]))
+            && !ScopeAnalyzer::containsGoto($stmt->stmts)
         ) {
             $context->has_returned = true;
         }
