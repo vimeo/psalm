@@ -3601,6 +3601,13 @@ final class AnnotationTest extends TestCase
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
                     . 'somefile.php:5:33 - bad(callable(array<int,):void $cb) is not a valid method: Unterminated bracket',
             ],
+            'unparsableMethodParamTypeIsReportedWithTheExceptionMessageOnly' => [
+                'code' => '<?php
+                    /** @method void edge1((array<) $x) */
+                    final class E1 {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:3:33 - Badly-formatted @method string edge1((array<) $x) - No generic params provided for type in docblock for E1',
+            ],
             'returnTypeEndingInACommaInsideABracketIsUnterminated' => [
                 'code' => '<?php
                     /** @return array<int, string, */

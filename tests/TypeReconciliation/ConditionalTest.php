@@ -2991,7 +2991,7 @@ final class ConditionalTest extends TestCase
                         if ($id === null || !str_contains($id, "::")) {
                             return "";
                         }
-                        /** @psalm-check-type-exact $id = non-empty-string */;
+                        /** @psalm-check-type-exact $id = non-falsy-string */;
 
                         if ($name === null || !isFilled($name)) {
                             return "";
