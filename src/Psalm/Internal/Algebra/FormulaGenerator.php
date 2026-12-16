@@ -277,6 +277,55 @@ final class FormulaGenerator
             }
         }
 
+        // `$a ? $b : $c` is `($a && $b) || (!$a && $c)`; the condition is evaluated once, so one that assigns is not
+        // expanded
+        if ($conditional instanceof PhpParser\Node\Expr\Ternary
+            && $conditional->if !== null
+            && !self::getAssignedVarIds($conditional->cond, $this_class_name, self::getNodeData($source))
+        ) {
+            $ternary_expr = new VirtualBooleanOr(
+                new VirtualBooleanAnd($conditional->cond, $conditional->if, $conditional->getAttributes()),
+                new VirtualBooleanAnd(
+                    new VirtualBooleanNot($conditional->cond, $conditional->cond->getAttributes()),
+                    $conditional->else,
+                    $conditional->getAttributes(),
+                ),
+                $conditional->getAttributes(),
+            );
+
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $ternary_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $ternary_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $ternary_clauses = null;
+            }
+
+            if ($ternary_clauses !== null) {
+                // the halves of the expansion are no conditions of their own
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $ternary_clauses,
+                );
+            }
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
