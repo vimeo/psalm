@@ -3751,11 +3751,14 @@ final class AssertionReconciler extends Reconciler
             return $number < 1 || (float) $number !== floor($number);
         }
 
-        // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric
+        // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric. As of PHP 8,
+        // the number is cast to a string, which isn't numeric only for an infinite float: `INF == 'INF'`
         return $type instanceof TNumeric
             && $scalar instanceof TLiteralString
             && $codebase->analysis_php_version_id >= 8_00_00
-            && !self::isNumericString($scalar->value, $codebase->analysis_php_version_id);
+            && !self::isNumericString($scalar->value, $codebase->analysis_php_version_id)
+            && $scalar->value !== 'INF'
+            && $scalar->value !== '-INF';
     }
 
     /**

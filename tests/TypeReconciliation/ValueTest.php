@@ -53,7 +53,7 @@ final class ValueTest extends TestCase
             'looseComparisonOfAnObjectOrAStringWithAStringKeepsTheObject' => [
                 'code' => <<<'PHP'
                     <?php
-                    class Plain {}
+                    final class Plain {}
 
                     function anObject(object|string $x): void {
                         if ($x == 'a') {
@@ -226,6 +226,34 @@ final class ValueTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'looseEqualityWithAStringKeepsObjectsOfAClassThatCanBeStringable' => [
+                'code' => '<?php
+                    class Base {}
+
+                    class Child extends Base {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    interface Marker {}
+
+                    final class Plain {}
+
+                    /**
+                     * @var Base|string $a
+                     * @var Marker|string $b
+                     * @var Plain|string $c
+                     */
+                    $a_result = $a == "x" ? $a : null;
+                    $b_result = $b == "x" ? $b : null;
+                    $c_result = $c == "x" ? $c : null;',
+                'assertions' => [
+                    '$a_result===' => '\'x\'|Base|null',
+                    '$b_result===' => '\'x\'|Marker|null',
+                    '$c_result===' => '\'x\'|null',
+                ],
+            ],
             'looseEqualityWithALiteralKeepsResourcesAndOtherTypesThatCanBeEqual' => [
                 'code' => '<?php
                     /**
@@ -263,16 +291,21 @@ final class ValueTest extends TestCase
                      * @var 0|1|""|"abc"|"0.0" $h
                      * @var string $s
                      * @var string|resource $r
+                     * @var numeric|array $n
                      */
                     $g_result = $g == 5 ? $g : null;
                     $h_result = $h == 0 ? $h : null;
                     $trailing_whitespace_result = $s == "5 " ? $s : null;
-                    $not_numeric_result = $r == "abc" ? $r : null;',
+                    $not_numeric_result = $r == "abc" ? $r : null;
+                    $infinity_result = $n == "INF" ? $n : null;
+                    $negative_infinity_result = $n == "-INF" ? $n : null;',
                 'assertions' => [
                     '$g_result===' => '\'05\'|float(5)|null',
                     '$h_result===' => '\'0.0\'|0|null',
                     '$trailing_whitespace_result===' => 'null|numeric-string',
                     '$not_numeric_result===' => '\'abc\'|null',
+                    '$infinity_result===' => 'null|numeric',
+                    '$negative_infinity_result===' => 'null|numeric',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
