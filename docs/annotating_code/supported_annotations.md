@@ -563,7 +563,10 @@ See [Annotations](purity_model.md#annotations).
 ### `@psalm-capabilities`
 
 `@psalm-capabilities <set>` on a function, method or closure gives the capabilities it may use,
-separated by `|` or commas, as in `@psalm-capabilities read-props|write-this-props`. The set may be
+separated by `|` or commas, as in `@psalm-capabilities read-props|write-this-props`, or the
+capabilities it excludes, each with `!` and joined with `&`, as in
+`@psalm-capabilities !write-globals&!write-caches` (see
+[Excluding capabilities](purity_model.md#excluding-capabilities)). The set may be
 a [type alias](purity_model.md#capability-aliases). On a class or interface, it is a
 [contract](purity_model.md#class-level-contracts) for every method of the class and of the classes
 extending or implementing it. See [Capabilities](purity_model.md#capabilities).

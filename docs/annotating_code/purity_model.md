@@ -198,6 +198,93 @@ final class MyMessage implements Message {
 }
 ```
 
+### Excluding capabilities
+
+A set can also give the capabilities it excludes, each with `!` and joined with `&`:
+`!write-globals` is every capability but `write-globals`, and `!io&!time` every capability but `io`
+and `time`. Unlike a list, such a set also allows the capabilities later versions of Psalm add. It
+is accepted wherever a set is: in `@psalm-capabilities`, closure, callable and iterable types,
+purity arguments, the upper bound and default of a purity template, conditional capabilities and
+type aliases.
+
+`write-globals` includes `write-caches`, so `!write-globals` still allows calling code that
+declares `write-caches`. Excluding `write-caches` excludes `write-globals` too: write
+`!write-globals&!write-caches` to forbid both. Class contracts are not inherited, so each
+subclass declares the set again:
+
+```php
+<?php
+final class Names
+{
+    /** @var array<string, string> */
+    private static array $names = [];
+
+    /** @psalm-capabilities read-globals|write-caches */
+    public static function format(string $name): string
+    {
+        return self::$names[$name] ??= ucfirst($name);
+    }
+}
+
+/** @psalm-capabilities !write-globals */
+abstract class Controller {}
+
+/** @psalm-capabilities !write-globals */
+final class TenantController extends Controller
+{
+    private static ?int $tenant = null;
+
+    public function show(string $name): void
+    {
+        echo Names::format($name), time(); // no issue
+    }
+
+    public function switch(int $tenant): void
+    {
+        self::$tenant = $tenant; // ImpureStaticProperty: The context is !write-globals but writing a static property requires write-globals
+    }
+}
+
+/** @psalm-capabilities !write-globals&!write-caches */
+function render(string $name): string
+{
+    return Names::format($name); // ImpureMethodCall: The context is !write-globals&!write-caches but method Names::format requires read-globals|write-caches
+}
+```
+
+A set written this way names no capability, so a function-like declaring it does not declare
+`write-caches` and its body may not write global state. The list
+`read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches` holds the
+same capabilities as `!write-globals`, but a function-like declaring the list declares
+`write-caches`, and its body may write any global state (see [Caches](#caches)):
+
+```php
+<?php
+final class State
+{
+    public static int $requests = 0;
+}
+
+/** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches */
+function countAsCacheWrite(): void
+{
+    State::$requests = 1; // no issue
+}
+
+/** @psalm-capabilities !write-globals */
+function countRequest(): void
+{
+    State::$requests = 1; // ImpureStaticProperty: The context is !write-globals but writing a static property requires write-globals
+}
+```
+
+`!` only goes before a capability: `!pure`, `!impure`, `!` before a type alias or a purity
+template, exclusions joined with `|` or commas (`!io|!time`), several `@psalm-capabilities` tags
+with an exclusion, and sets mixing allowed and excluded capabilities (`read-props|!io`) are
+reported as `InvalidDocblock`, and so is the lower bound of a purity template written this way.
+Issue messages describing a declaration or a context print a set by what it excludes when that
+takes fewer names. Types and suggested annotations always list the capabilities a set allows.
+
 ### Capability aliases
 
 A capability set can be named once with a type alias and used in `@psalm-capabilities`, in
