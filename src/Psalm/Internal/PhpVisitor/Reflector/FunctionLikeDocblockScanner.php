@@ -503,10 +503,21 @@ final class FunctionLikeDocblockScanner
     ): void {
         $param_names = [];
         foreach ($storage->params as $param_storage) {
-            $param_names[$param_storage->name] = true;
+            $param_names[$param_storage->name] = $param_storage;
         }
 
         $invalid_annotations = self::addTaintSinkParams($docblock_info, $storage, $param_names);
+
+        foreach ($docblock_info->taint_source_params as $taint_source_param) {
+            $param_storage = $param_names[substr($taint_source_param['name'], 1)] ?? null;
+
+            if ($param_storage === null) {
+                $invalid_annotations[] = '@psalm-taint-source names ' . $taint_source_param['name']
+                    . ', which is not a parameter';
+            } else {
+                $param_storage->taint_source_types |= $taint_source_param['taint'];
+            }
+        }
 
         // merge taints from doc block to storage, enforce uniqueness and having consecutive index keys
         $storage->taint_source_types |= $docblock_info->taint_source_types;
@@ -602,7 +613,7 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * @param array<string, true> $param_names
+     * @param array<string, FunctionLikeParameter> $param_names
      * @return list<string> the invalid annotations
      */
     private static function addTaintSinkParams(
@@ -1955,7 +1966,7 @@ final class FunctionLikeDocblockScanner
      * What is wrong with the `@psalm-flow` annotation $flow: it is malformed (see TaintFlowAnnotation), it names a
      * parameter (`$name`) that isn't one of $param_names, or a property of `$this` in a function-like without it
      *
-     * @param array<string, true> $param_names
+     * @param array<string, FunctionLikeParameter> $param_names
      * @return non-empty-string|null
      * @psalm-pure
      */
