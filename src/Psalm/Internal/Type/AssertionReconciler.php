@@ -3794,6 +3794,13 @@ final class AssertionReconciler extends Reconciler
                 || $atomic_type instanceof TString
                 || ($assertion_type instanceof TLiteralString
                     && SimpleAssertionReconciler::canBeStringableObject($codebase, $atomic_type))
+                // an object is cast to the number 1, and some classes compare to numbers (`gmp_init(5) == 5`); an
+                // enum case equals no number
+                || (!$assertion_type instanceof TLiteralString
+                    && ($atomic_type instanceof TObject
+                        || ($atomic_type instanceof TNamedObject
+                            && !$atomic_type instanceof TEnumCase
+                            && !$codebase->classlikes->enumExists($atomic_type->value))))
             ) {
                 $loosely_equal_types[$key] = $atomic_type;
             }

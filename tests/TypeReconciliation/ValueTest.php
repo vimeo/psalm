@@ -199,6 +199,33 @@ final class ValueTest extends TestCase
                     '$trailing_whitespace_result===' => '\'5 \'|null',
                 ],
             ],
+            'looseEqualityWithALiteralKeepsTheObjectsThatCanBeEqual' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    final class Plain {}
+
+                    /**
+                     * @var GMP|string $a
+                     * @var Plain|int $b
+                     * @var Suit|int $c
+                     * @var GMP|Plain|string $d
+                     */
+                    $a_result = $a == 1 ? $a : null;
+                    $b_result = $b == 1 ? $b : null;
+                    $c_result = $c == 1 ? $c : null;
+                    $d_result = $d == "1" ? $d : null;',
+                'assertions' => [
+                    '$a_result===' => 'GMP|null|string',
+                    '$b_result===' => '1|Plain|null',
+                    '$c_result===' => '1|null',
+                    '$d_result===' => 'GMP|null|numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'looseEqualityWithALiteralKeepsOnlyNumericStringsInPhp8' => [
                 'code' => '<?php
                     /**
