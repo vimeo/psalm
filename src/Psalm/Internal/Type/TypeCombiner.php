@@ -691,7 +691,7 @@ final class TypeCombiner
                 $combination->objectlike_entry_literals[$key] = $literals;
 
                 return self::setEntryTypes(
-                    Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array),
+                    self::combineValues($entry, $type, $codebase, $overwrite_empty_array),
                     $entry->getAtomicTypes(),
                 );
             }
@@ -701,7 +701,24 @@ final class TypeCombiner
             $entry = self::getEntryWithLiterals($entry, $literals);
         }
 
-        return Type::combineUnionTypes($entry, $type, $codebase, $overwrite_empty_array);
+        return self::combineValues($entry, $type, $codebase, $overwrite_empty_array);
+    }
+
+    /**
+     * Combines the values of arrays. With $overwrite_empty_array, an empty array that is one of the values is
+     * overwritten (the item a write created), but not the empty arrays in such a value
+     *
+     * @psalm-external-mutation-free
+     */
+    private static function combineValues(
+        ?Union $combined,
+        Union $type,
+        ?Codebase $codebase,
+        bool $overwrite_empty_array,
+    ): Union {
+        return $combined !== null && $overwrite_empty_array
+            ? Type::combineArrayWithWrite($combined, $type, $codebase, false)
+            : Type::combineUnionTypes($combined, $type, $codebase);
     }
 
     /**
@@ -1232,18 +1249,12 @@ final class TypeCombiner
 
                 // See https://github.com/vimeo/psalm/pull/9439#issuecomment-1464563015
                 /** @psalm-suppress PropertyTypeCoercion */
-                $combination->array_type_params[$i] = $combined_param !== null
-                    && $codebase !== null
-                    && $overwrite_empty_array
-                    && $overwrite_array_values
-                    // an empty array that is a value is overwritten, but not the empty arrays in that value
-                    ? Type::combineArrayWithWrite($combined_param, $type_param, $codebase, false)
-                    : Type::combineUnionTypes(
-                        $combined_param,
-                        $type_param,
-                        $codebase,
-                        $overwrite_empty_array && $overwrite_array_values,
-                    );
+                $combination->array_type_params[$i] = self::combineValues(
+                    $combined_param,
+                    $type_param,
+                    $codebase,
+                    $overwrite_empty_array && $overwrite_array_values,
+                );
             }
 
             if ($type instanceof TNonEmptyArray) {
@@ -1479,9 +1490,9 @@ final class TypeCombiner
                     $codebase,
                     $overwrite_empty_array,
                 );
-                $combination->objectlike_value_type = Type::combineUnionTypes(
-                    $type->fallback_params[1],
+                $combination->objectlike_value_type = self::combineValues(
                     $combination->objectlike_value_type,
+                    $type->fallback_params[1],
                     $codebase,
                     $overwrite_empty_array && $overwrite_array_values,
                 );

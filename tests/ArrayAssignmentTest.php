@@ -477,6 +477,14 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $a = non-empty-array<string, array{lit: list<int>, o: int}> */;
                     }
 
+                    /**
+                     * @param array{x: array<string, non-empty-list<int>>, ...<string, array<string, non-empty-list<int>>>} $a
+                     */
+                    function unsealedShape(array $a, string $k, string $j): void {
+                        $a[$k][$j] = [];
+                        /** @psalm-check-type-exact $a = array{x: array<string, list<int>>, ...<string, array<string, list<int>>>} */;
+                    }
+
                     /** @param array<string, array<string, non-empty-list<int>>> $a */
                     function nonEmptyWrite(array $a, string $k, string $j): void {
                         $a[$k][$j] = [1];
