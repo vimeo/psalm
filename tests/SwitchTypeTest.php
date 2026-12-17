@@ -6,6 +6,8 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Algebra;
+use Psalm\Internal\Perf\Collector;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -82,6 +84,49 @@ final class SwitchTypeTest extends TestCase
 
         // the labels before each label used to be analysed again for it: tens of seconds
         $this->assertLessThan(5_000_000_000, $nanoseconds);
+    }
+
+    public function testNumericLabelAfterHundredsOfCasesSkipsTheNegationsOfLabelsItCannotEqual(): void
+    {
+        // the code after the switch knows the negations of all the labels, as many as the algebra simplifies fully
+        $cases = array_map(
+            static fn(int $i): string => 'case "k' . $i . '": return ' . $i . ";\n",
+            range(1, Algebra::MAX_FORMULA_CLAUSES - 2),
+        );
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(string $s, int $a, int $b, int $c): int {
+                    switch ($s) {
+                        ' . implode('', $cases) . '
+                        case "5":
+                        case "five":
+                            if ($a === 1 || $b === 2 || $c === 3) {
+                                return -2;
+                            }
+
+                            return -1;
+                    }
+
+                    return 0;
+                }',
+        );
+
+        Collector::start(null, []);
+
+        try {
+            $this->analyzeFile('somefile.php', new Context());
+
+            $result = Collector::finish(0, 0);
+        } finally {
+            Collector::reset();
+        }
+
+        // a numeric label keeps the string from being one of a few values, and the body used to get the negations
+        // of all the labels before, past the clauses the algebra simplifies fully
+        $this->assertNotNull($result);
+        $this->assertSame([], $result['caps']);
     }
 
     /**

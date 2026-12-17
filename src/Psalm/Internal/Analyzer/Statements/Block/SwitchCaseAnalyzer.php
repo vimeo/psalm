@@ -25,6 +25,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\PhpVisitor\ConditionCloningVisitor;
 use Psalm\Internal\Scope\CaseScope;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\AssertionReconciler;
 use Psalm\Internal\Type\AtomicKind;
 use Psalm\Issue\ContinueOutsideLoop;
 use Psalm\Issue\DeprecatedSyntax;
@@ -44,6 +45,10 @@ use Psalm\Node\Stmt\VirtualIf;
 use Psalm\Node\VirtualArg;
 use Psalm\Node\VirtualArrayItem;
 use Psalm\Node\VirtualName;
+use Psalm\Storage\Assertion\IsIdentical;
+use Psalm\Storage\Assertion\IsLooselyEqual;
+use Psalm\Storage\Assertion\IsNotIdentical;
+use Psalm\Storage\Assertion\IsNotLooselyEqual;
 use Psalm\Type;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TDependentGetDebugType;
@@ -56,6 +61,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 
+use function array_any;
 use function array_diff_key;
 use function array_intersect;
 use function array_intersect_key;
@@ -644,15 +650,75 @@ final class SwitchCaseAnalyzer
                 $clause_hashes[$clause->hash] = true;
             }
 
+            // a string loosely equal to one of the scalar labels of the case is never an earlier label equal to none
+            // of them (`'a'` for `case '5': case 'b':`), so its negation adds nothing to know
+            $label_values = null;
+
+            if (($case_context->vars_in_scope[$switch_var_id] ?? null)?->isString()) {
+                foreach ($case_clauses as $clause) {
+                    if (count($clause->possibilities) !== 1 || !isset($clause->possibilities[$switch_var_id])) {
+                        continue;
+                    }
+
+                    $label_values = [];
+
+                    foreach ($clause->possibilities[$switch_var_id] as $assertion) {
+                        $label_type = $assertion instanceof IsLooselyEqual || $assertion instanceof IsIdentical
+                            ? $assertion->type
+                            : null;
+
+                        if (!$label_type instanceof TLiteralInt
+                            && !$label_type instanceof TLiteralString
+                            && !$label_type instanceof TLiteralFloat
+                        ) {
+                            $label_values = null;
+                            break;
+                        }
+
+                        $label_values[] = $label_type->value;
+                    }
+
+                    if ($label_values !== null) {
+                        break;
+                    }
+                }
+            }
+
             foreach (FormulaGenerator::withoutClausesOfVarsAssignedIn(
                 array_values($switch_scope->switch_var_negations),
                 $case_equality_expr,
                 $context->self,
                 $statements_analyzer->node_data,
             ) as $clause) {
-                if (!isset($clause_hashes[$clause->hash])) {
-                    $case_context->clauses[] = $clause;
+                if (isset($clause_hashes[$clause->hash])) {
+                    continue;
                 }
+
+                if ($label_values !== null) {
+                    $negation = $clause->possibilities[$switch_var_id][
+                        array_key_first($clause->possibilities[$switch_var_id])
+                    ];
+                    $negated_type = $negation instanceof IsNotLooselyEqual || $negation instanceof IsNotIdentical
+                        ? $negation->type
+                        : null;
+
+                    if (($negated_type instanceof TLiteralInt
+                            || $negated_type instanceof TLiteralString
+                            || $negated_type instanceof TLiteralFloat)
+                        && !array_any(
+                            $label_values,
+                            static fn(int|float|string $label_value): bool => AssertionReconciler::isLooselyEqualScalar(
+                                $negated_type->value,
+                                $label_value,
+                                $codebase->analysis_php_version_id,
+                            ),
+                        )
+                    ) {
+                        continue;
+                    }
+                }
+
+                $case_context->clauses[] = $clause;
             }
         }
 
