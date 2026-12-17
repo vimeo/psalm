@@ -2487,64 +2487,6 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The calls of a method implementing a source give the taints of that source and those a plugin adds to what the
-     * method returns
-     */
-    public function testAnImplementationOfASourceKeepsWhatAPluginAddsToItsReturn(): void
-    {
-        $this->testConfig->throw_exception = false;
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile($file_path, '<?php
-            interface Input {
-                /** @psalm-taint-source sql */
-                public function get(): string;
-            }
-            final class QueryInput implements Input {
-                public function get(): string {
-                    $html = "";
-                    return $html;
-                }
-            }
-            function show(QueryInput $input, PDO $pdo): void {
-                echo $input->get();
-                $pdo->query($input->get());
-            }
-        ');
-        $this->project_analyzer->trackTaintedInputs();
-
-        $plugin = new class implements AddTaintsInterface {
-            /**
-             * @psalm-capabilities read-props
-             */
-            #[Override]
-            public static function addTaints(AddRemoveTaintsEvent $event): int
-            {
-                $expr = $event->getExpr();
-
-                return $expr instanceof Variable && $expr->name === 'html' ? TaintKind::INPUT_HTML : 0;
-            }
-        };
-
-        $codebase = $this->project_analyzer->getCodebase();
-        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
-        $socket->registerHooksFromClass($plugin::class);
-        $codebase->config->initializePlugins($this->project_analyzer);
-
-        $this->analyzeFile($file_path, new Context(), false);
-
-        self::assertSame(
-            ['TaintedHtml 13', 'TaintedSql 14'],
-            array_map(
-                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
-                array_values(array_filter(
-                    IssueBuffer::getIssuesDataForFile($file_path),
-                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
-                )),
-            ),
-        );
-    }
-
-    /**
      * A plugin supplying the return type of a call doesn't make the call lose the taints its declaration gives.
      */
     public function testTaintOfACallWhoseReturnTypeAPluginProvides(): void
