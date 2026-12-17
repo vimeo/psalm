@@ -11555,6 +11555,18 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
             ],
+            'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-list<int> */
+                        public array $types = [1];
+
+                        public function pop(): void {
+                            unset($this->types[count($this->types) - 1]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
             'unsetRemovesARequiredKeyOfAShapeProperty' => [
                 'code' => '<?php
                     final class Registry {
