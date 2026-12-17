@@ -671,7 +671,7 @@ final class AtomicPropertyFetchAnalyzer
             $unset_charged,
         );
 
-        self::processTaints(
+        $removed_taints = self::processTaints(
             $statements_analyzer,
             $stmt,
             $class_property_type,
@@ -680,6 +680,19 @@ final class AtomicPropertyFetchAnalyzer
             $in_assignment,
             $context,
         );
+
+        // PHP reads the property through __get() where it can't read it
+        if (!$in_assignment && $property_storage !== null && !$has_magic_getter) {
+            $class_property_type = self::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $class_property_type,
+                $class_storage,
+                $prop_name,
+                $context,
+                $removed_taints,
+            );
+        }
 
         // a readonly property of an object that can't be replaced keeps its value after a call
         if ($class_storage->isMutationFree()
@@ -1074,6 +1087,9 @@ final class AtomicPropertyFetchAnalyzer
         return $class_property_type;
     }
 
+    /**
+     * @return int the taints the plugins remove from what the read gives
+     */
     public static function processTaints(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -1082,9 +1098,9 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $class_storage,
         bool $in_assignment,
         ?Context $context = null,
-    ): void {
+    ): int {
         if (!$statements_analyzer->data_flow_graph) {
-            return;
+            return 0;
         }
 
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
@@ -1129,7 +1145,7 @@ final class AtomicPropertyFetchAnalyzer
                 );
             }
 
-            return;
+            return $removed_taints;
         }
 
         // The assignment node is keyed by location, so a temporary receiver needs only a label.
@@ -1152,7 +1168,7 @@ final class AtomicPropertyFetchAnalyzer
             if ($var_type) {
                 $statements_analyzer->node_data->setType($stmt->var, $var_type->setParentNodes([]));
             }
-            return;
+            return $removed_taints;
         }
 
         $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
@@ -1206,6 +1222,72 @@ final class AtomicPropertyFetchAnalyzer
             $taint_source = $var_node->setTaints($taints);
             $graph->addSource($taint_source);
         }
+
+        return $removed_taints;
+    }
+
+    /**
+     * Adds to what a read of the property $prop_name of an object of $class_storage gives the source of the taints the
+     * property is a source of (see ClassLikeStorage::$property_taint_sources), in a taint analysis. Like any source,
+     * it has only the taints the native type of the property can hold, and none the plugins remove from the read:
+     * $removed_taints, or those they return for it if null.
+     */
+    public static function addDeclaredSource(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Union $type,
+        ?ClassLikeStorage $class_storage,
+        string $prop_name,
+        Context $context,
+        ?int $removed_taints,
+    ): Union {
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+        if ($graph === null || $class_storage === null) {
+            return $type;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $self = $context->self;
+
+        // the code of a class reads its own private property on the objects of its children too
+        if ($stmt instanceof PhpParser\Node\Expr\PropertyFetch
+            && $self !== null
+            && $self !== $class_storage->name
+            && InheritedMethodTaints::isPrivateIn($codebase, $self, $prop_name)
+            && $codebase->classlikes->classExtends($class_storage->name, $self)
+        ) {
+            $class_storage = $codebase->classlike_storage_provider->get($self);
+        }
+
+        $source_taints = $class_storage->property_taint_sources[$prop_name] ?? 0;
+        if ($source_taints === 0) {
+            return $type;
+        }
+
+        $removed_taints ??= $codebase->config->eventDispatcher->dispatchRemoveTaints(
+            new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase),
+        );
+
+        $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
+        $property = $declaring_class !== null
+            ? $codebase->classlikes->getStorageFor($declaring_class)->properties[$prop_name] ?? null
+            : null;
+
+        $taints = $source_taints
+            & ~$removed_taints
+            & ~($property?->signature_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
+        if ($taints === 0) {
+            return $type;
+        }
+
+        $taint_source = DataFlowNode::getForTaint(
+            $class_storage->name . '::$' . $prop_name,
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            $taints,
+        );
+        $graph->addSource($taint_source);
+
+        return $type->addParentNodes([$taint_source->id => $taint_source]);
     }
 
     /**
@@ -1586,19 +1668,15 @@ final class AtomicPropertyFetchAnalyzer
             // then an interface with a matching hook, then any other class
             $property_name = $stmt->name instanceof PhpParser\Node\Identifier ? $stmt->name->name : null;
 
-            if ($property_name !== null) {
-                foreach ($intersection_types as $intersection_type) {
-                    if ($intersection_type instanceof TNamedObject
-                        && $codebase->classExists($intersection_type->value)
-                        && isset($codebase->classlike_storage_provider->get($intersection_type->value)
-                            ->declaring_property_ids[$property_name])
-                    ) {
-                        $lhs_type_part = $intersection_type;
-                        $fq_class_name = $intersection_type->value;
-                        $class_exists = true;
-                        return;
-                    }
-                }
+            $class_type = $property_name !== null
+                ? self::findClassWithProperty($codebase, $intersection_types, $property_name)
+                : null;
+
+            if ($class_type !== null) {
+                $lhs_type_part = $class_type;
+                $fq_class_name = $class_type->value;
+                $class_exists = true;
+                return;
             }
 
             $first_class_type = null;
@@ -1680,6 +1758,26 @@ final class AtomicPropertyFetchAnalyzer
         if (!$class_exists && !$interface_exists) {
             PropertyAccessAnalyzer::reportUndefinedClass($statements_analyzer, $stmt, $lhs_type_part, false);
         }
+    }
+
+    /**
+     * The first of the types that is a class declaring the property: of an interface intersected with classes, the
+     * property read is the one of the class
+     *
+     * @param array<Atomic> $types
+     */
+    public static function findClassWithProperty(Codebase $codebase, array $types, string $prop_name): ?TNamedObject
+    {
+        foreach ($types as $type) {
+            if ($type instanceof TNamedObject
+                && $codebase->classExists($type->value)
+                && isset($codebase->classlike_storage_provider->get($type->value)->declaring_property_ids[$prop_name])
+            ) {
+                return $type;
+            }
+        }
+
+        return null;
     }
 
     /**
