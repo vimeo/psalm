@@ -196,48 +196,25 @@ final class FunctionCallReturnTypeFetcher
                 if ($function_storage && $function_storage->template_types) {
                     foreach ($function_storage->template_types as $template_name => $_) {
                         if (!isset($template_result->lower_bounds[$template_name])) {
-                            if ($template_name === 'TFunctionArgCount') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(
-                                                false,
-                                                FunctionCallAnalyzer::getFuncNumArgs(
-                                                    $stmt->getArgs(),
-                                                    $function_storage->params,
-                                                ) ?? count($stmt->getArgs()),
-                                            ),
+                            $template_result->lower_bounds[$template_name] = [
+                                'fn-' . strtolower($function_id) => [
+                                    new TemplateBound(match ($template_name) {
+                                        'TFunctionArgCount' => Type::getInt(
+                                            false,
+                                            FunctionCallAnalyzer::getFuncNumArgs(
+                                                $stmt->getArgs(),
+                                                $function_storage->params,
+                                            ) ?? count($stmt->getArgs()),
                                         ),
-                                    ],
-                                ];
-                            } elseif ($template_name === 'TPhpMajorVersion') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
+                                        'TPhpMajorVersion' => Type::getInt(
+                                            false,
+                                            $codebase->getMajorAnalysisPhpVersion(),
                                         ),
-                                    ],
-                                ];
-                            } elseif ($template_name === 'TPhpVersionId') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(
-                                                false,
-                                                $codebase->analysis_php_version_id,
-                                            ),
-                                        ),
-                                    ],
-                                ];
-                            } else {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getNever(),
-                                        ),
-                                    ],
-                                ];
-                            }
+                                        'TPhpVersionId' => Type::getInt(false, $codebase->analysis_php_version_id),
+                                        default => Type::getNever(),
+                                    }),
+                                ],
+                            ];
                         }
                     }
                 }
