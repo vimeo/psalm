@@ -354,11 +354,12 @@ final class FunctionCallReturnTypeFetcher
             $stmt_type = Type::getMixed();
         }
 
-        $stmt_type = TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase);
+        $stmt_type = self::markReturnedArrayKeys(
+            $function_id,
+            TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase),
+        );
 
         if (!$stmt->isFirstClassCallable()) {
-            $stmt_type = self::markReturnedArrayKeys($function_id, $stmt_type);
-
             self::taintPhpInputSource(
                 $statements_analyzer,
                 $stmt,
@@ -479,10 +480,10 @@ final class FunctionCallReturnTypeFetcher
     private static function markReturnedArrayKeys(string $function_id, Union $stmt_type): Union
     {
         if (in_array($function_id, self::FUNCTIONS_RETURNING_A_KEY, true)) {
-            return ArrayAnalyzer::getReadKeyType($stmt_type);
+            $stmt_type = ArrayAnalyzer::getReadKeyType($stmt_type);
         }
 
-        if ($function_id !== 'array_keys') {
+        if ($function_id !== 'array_keys' && $function_id !== 'array_rand') {
             return $stmt_type;
         }
 

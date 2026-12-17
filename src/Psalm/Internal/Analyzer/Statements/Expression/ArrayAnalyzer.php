@@ -459,8 +459,9 @@ final class ArrayAnalyzer
 
             if ($atomic_type instanceof TTemplateParam) {
                 $may_hide_int = $may_hide_int || self::mayHideIntKey($atomic_type->as);
+            } elseif ($atomic_type instanceof TLiteralString) {
+                $may_hide_int = $may_hide_int || self::isIntArrayKeyString($atomic_type);
             } elseif ($atomic_type instanceof TString
-                && !$atomic_type instanceof TLiteralString
                 && !$atomic_type instanceof TNonDecimalIntString
                 && !$atomic_type instanceof TClassString
                 && !$atomic_type instanceof TTraitString

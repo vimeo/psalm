@@ -1131,6 +1131,10 @@ abstract class Type
                     $combined_type->from_calculation = true;
                 }
 
+                if ($type_1->from_array_key && $type_2->from_array_key) {
+                    $combined_type->from_array_key = true;
+                }
+
                 if ($type_1->ignore_nullable_issues && $type_2->ignore_nullable_issues) {
                     $combined_type->ignore_nullable_issues = true;
                 }

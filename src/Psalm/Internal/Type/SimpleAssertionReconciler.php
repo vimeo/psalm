@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -2308,6 +2309,10 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
+        if ($existing_var_type->hasInt()) {
+            $new_var_type = ArrayAnalyzer::addHiddenIntKey($new_var_type);
+        }
+
         $intersection = Type::intersectUnionTypes(
             $new_var_type,
             $existing_var_type,
