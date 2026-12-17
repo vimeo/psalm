@@ -16,9 +16,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\DocComment;
 use Psalm\Exception\CircularReferenceException;
-use Psalm\Exception\DocblockParseException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -129,6 +127,7 @@ use function count;
 use function explode;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_quote;
@@ -471,7 +470,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $class_context,
             $this->fq_class_name,
             $this->parent_fq_class_name,
-            $class->stmts,
         );
 
         // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
@@ -1004,13 +1002,42 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $ids;
     }
 
+    /**
+     * @param ClassLikeStorage $declaring_storage the class or trait that declares the property
+     * @param ClassLikeStorage $storage the class analyzed
+     * @return array<array-key, string>
+     */
+    private static function getSuppressedIssuesOfProperty(
+        PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_storage,
+        ClassLikeStorage $storage,
+        StatementsSource $statements_source,
+    ): array {
+        $suppressed_issues = $property_storage->suppressed_issues + $declaring_storage->suppressed_issues;
+        $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
+
+        if ($declaring_storage->location?->file_path === $storage->location?->file_path) {
+            return $suppressed_issues + $class_suppressed_issues;
+        }
+
+        // an int key is an offset in a file: one of the other file could be the offset of another suppression here
+        foreach ($class_suppressed_issues as $offset => $suppressed_issue) {
+            if (is_int($offset)) {
+                $suppressed_issues[] = $suppressed_issue;
+            } else {
+                $suppressed_issues[$offset] = $suppressed_issue;
+            }
+        }
+
+        return $suppressed_issues;
+    }
+
     public static function addContextProperties(
         StatementsSource $statements_source,
         ClassLikeStorage $storage,
         Context $class_context,
         string $fq_class_name,
         ?string $parent_fq_class_name,
-        array $stmts = [],
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1408,27 +1435,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
             if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
-                $stmt = array_filter(
-                    $stmts,
-                    static fn($stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Property
-                        && isset($stmt->props[0]->name->name)
-                        && $stmt->props[0]->name->name === $property_name,
+                $suppressed_issues = self::getSuppressedIssuesOfProperty(
+                    $property_storage,
+                    $property_class_storage,
+                    $storage,
+                    $statements_source,
                 );
-
-                $suppressed = [];
-                if (count($stmt) > 0) {
-                    $stmt = array_pop($stmt);
-
-                    $docComment = $stmt->getDocComment();
-                    if ($docComment) {
-                        try {
-                            $docBlock = DocComment::parsePreservingLength($docComment);
-                            $suppressed = $docBlock->tags['psalm-suppress'] ?? [];
-                        } catch (DocblockParseException) {
-                            // do nothing to keep original behavior
-                        }
-                    }
-                }
 
                 if (!$property_storage->inherited_type) {
                     // expanding the type below replaces the class constants of an intersection; a property of a
@@ -1439,14 +1451,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $property_type,
                             $statements_source,
                             $property_type_location,
-                            $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                            $suppressed_issues,
                         );
                     }
 
                     (new TypeChecker(
                         $statements_source,
                         $property_type_location,
-                        $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                        $suppressed_issues,
                         [],
                         false,
                         false,
@@ -1488,6 +1500,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     '\', should be \'' . $signature_type->getId() . '\'',
                                 $property_type_location,
                             ),
+                            $suppressed_issues,
                         );
                     }
 
@@ -1504,7 +1517,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             (new Union($signature_classes))->check(
                                 $statements_source,
                                 $property_storage->signature_type_location,
-                                $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                                $suppressed_issues,
                                 [],
                                 false,
                             );
