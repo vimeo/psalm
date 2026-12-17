@@ -1001,16 +1001,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $ids;
     }
 
-    /**
-     * @param bool $check_declarations false when the analysis of the class has checked them already
-     */
     public static function addContextProperties(
         StatementsSource $statements_source,
         ClassLikeStorage $storage,
         Context $class_context,
         string $fq_class_name,
         ?string $parent_fq_class_name,
-        bool $check_declarations = true,
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1085,7 +1081,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
-            if ($check_declarations && isset($storage->overridden_property_ids[$property_name])) {
+            if (isset($storage->overridden_property_ids[$property_name])) {
                 foreach ($storage->overridden_property_ids[$property_name] as $overridden_property_id) {
                     [$guide_class_name] = explode('::$', $overridden_property_id);
                     $guide_class_storage = $codebase->classlike_storage_provider->get($guide_class_name);
@@ -1407,13 +1403,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && ($property_storage->inherited_type
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
-            if ($check_declarations
-                && $property_type_location
-                && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)
-            ) {
-                $suppressed_issues = $storage->suppressed_issues
-                    + $statements_source->getSuppressedIssues()
-                    + $property_storage->suppressed_issues;
+            if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
+                $suppressed_issues = $property_storage->suppressed_issues + $property_class_storage->suppressed_issues;
+                $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
+
+                if ($property_class_storage === $storage) {
+                    $suppressed_issues += $class_suppressed_issues;
+                } else {
+                    // the keys are offsets in the file of each class
+                    foreach ($class_suppressed_issues as $suppressed_issue) {
+                        $suppressed_issues[] = $suppressed_issue;
+                    }
+                }
 
                 if (!$property_storage->inherited_type) {
                     // expanding the type below replaces the class constants of an intersection; a property of a
