@@ -1461,7 +1461,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $suppressed_issues,
                         [],
                         false,
-                        false,
+                        // a deprecated class is reported where the property appears, not in the child classes
+                        explode('::$', $appearing_property_id)[0] !== $fq_class_name,
                         // a property of a parent class is checked there, one of a trait in the class that uses it
                         $property_class_storage === $storage || $property_class_storage->is_trait
                             ? self::getPropertyTypePosition($storage, $property_storage)
