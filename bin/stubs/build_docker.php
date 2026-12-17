@@ -233,6 +233,13 @@ const SOURCES = [
 
 const INSTALLER_URL = 'https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions';
 
+/**
+ * PEAR's installer, which provides pecl, from the repository of its releases: pear.php.net can
+ * answer with an empty file. Pinned, so its checksum is known.
+ */
+const PEAR_INSTALLER_URL = 'https://raw.githubusercontent.com/pear/pearweb_phars/72aa5f771f56aaf826641b21159453f993e44450/install-pear-nozlib.phar';
+const PEAR_INSTALLER_SHA256 = 'a71349da29f1a6e3f0792695b167e582375a93c70c0e9d35e7c4675697c5f039';
+
 function fail(string $message): never
 {
     fwrite(STDERR, $message . PHP_EOL);
@@ -658,17 +665,22 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
         static fn(string $extension): string => GIT_INSTALLS[$version][explode('-', $extension, 2)[0]] ?? $extension,
         array_diff($extensions, array_keys($pieInstalls)),
     ));
-    // The base images of a version with no release come without pecl, and install-php-extensions
-    // refuses a version it doesn't know yet: install PEAR, and let it treat the version like the
-    // ones it supports (else it falls back to pickle, which doesn't run on the new version either).
+    // install-php-extensions refuses a version it doesn't know yet: let it treat the version like
+    // the ones it supports.
     $supportStep = '';
     if (isset(BASE_IMAGE_TAGS[$version])) {
         $majorMinor = str_replace('.', '0', $version);
         $supportStep = " && \\\n    sed -i -E '/^[[:space:]]*505 \\| 506 \\|/ s/\\) ;;\$/ | $majorMinor) ;;/'"
-            . ' /usr/local/bin/install-php-extensions'
-            . " && \\\n    curl -fsSL https://pear.php.net/install-pear-nozlib.phar -o /tmp/pear.phar"
-            . " && \\\n    php /tmp/pear.phar && rm /tmp/pear.phar";
+            . ' /usr/local/bin/install-php-extensions';
     }
+    // The base images come without pecl since PHP 8.6; install-php-extensions uses the one it finds.
+    $pearStep = version_compare($version, '8.6', '>=')
+        ? "\nADD --checksum=sha256:" . PEAR_INSTALLER_SHA256 . ' ' . PEAR_INSTALLER_URL . " /tmp/pear.phar\n\n"
+            . "RUN php -n -dshort_open_tag=0 -dopen_basedir= -derror_reporting=1803 -dmemory_limit=-1 /tmp/pear.phar \\\n"
+            . "        -d /usr/local/lib/php -b /usr/local/bin && \\\n"
+            . "    rm /tmp/pear.phar && \\\n"
+            . "    pecl version\n"
+        : '';
     // 8.6 dropped XtOffsetOf, an alias of offsetof, which grpc and imagick still use. Not CFLAGS:
     // grpc's config.m4 overwrites it
     $cppflags = version_compare($version, '8.6', '>=') ? "CPPFLAGS='-DXtOffsetOf=offsetof' " : '';
@@ -693,7 +705,7 @@ function generateDockerfile(string $version, array $extensions, array $pieInstal
     return <<<DOCKERFILE
         # Generated on the fly by bin/stubs/build_docker.php - do not commit.
         FROM $baseImage
-        {$ownLayerStep}
+        {$ownLayerStep}{$pearStep}
         ADD $installerUrl /usr/local/bin/
 
         RUN chmod +x /usr/local/bin/install-php-extensions{$supportStep}
