@@ -170,6 +170,7 @@ final class FuncGetArgsTaints
      * The methods calling func_get_args() or the like that may run instead of $method_id, by the id of their body
      *
      * @return array<string, MethodStorage>
+     * @psalm-capabilities read-props
      */
     private static function getVariadicOverrides(Codebase $codebase, MethodIdentifier $method_id): array
     {
