@@ -2397,6 +2397,15 @@ final class ArrayAssignmentTest extends TestCase
                     }
 
                     /** @param array<string, int> $a */
+                    function inIntsAndStrings(array $a): void {
+                        foreach ($a as $k => $_) {
+                            if (in_array($k, [1, "a"], true)) {
+                                echo is_int($k) ? 1 : 2;
+                            }
+                        }
+                    }
+
+                    /** @param array<string, int> $a */
                     function intInKeys(array $a, int $i): void {
                         if (in_array($i, array_keys($a), true)) {
                             takesInt($i);
@@ -2455,6 +2464,55 @@ final class ArrayAssignmentTest extends TestCase
                                     $this->p[$k] = $v;
                                 }
                             }
+                        }
+                    }',
+            ],
+            'keyOrIntOrFloatCheckedNotToBeAStringIsStillAnInt' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    /** @param array<string, int|float|null> $a */
+                    function check(array $a): void {
+                        foreach ($a as $k => $v) {
+                            $x = $v ?? $k;
+
+                            if (is_string($x)) {
+                                echo $x;
+                            } elseif (is_float($x)) {
+                                echo $x;
+                            } else {
+                                takesInt($x);
+                            }
+                        }
+                    }',
+            ],
+            'intOrStringFoundAmongStringKeysIsAString' => [
+                'code' => '<?php
+                    function takesString(string $s): void {
+                        echo $s;
+                    }
+
+                    /**
+                     * @param array<string, int> $a
+                     * @param int|string $id
+                     */
+                    function identical(array $a, $id): void {
+                        foreach ($a as $k => $_) {
+                            if ($id === $k) {
+                                takesString($id);
+                            }
+                        }
+                    }
+
+                    /**
+                     * @param array<string, int> $a
+                     * @param int|string $id
+                     */
+                    function inKeys(array $a, $id): void {
+                        if (in_array($id, array_keys($a), true)) {
+                            takesString($id);
                         }
                     }',
             ],

@@ -436,7 +436,7 @@ final class ArrayAnalyzer
      */
     public static function addHiddenIntKey(Union $type): Union
     {
-        return $type->from_array_key
+        return $type->from_array_key && !$type->hasInt()
             ? $type->getBuilder()->addType(new TInt())->freeze()->setProperties(['from_array_key' => false])
             : $type;
     }
@@ -459,9 +459,10 @@ final class ArrayAnalyzer
 
             if ($atomic_type instanceof TTemplateParam) {
                 $may_hide_int = $may_hide_int || self::mayHideIntKey($atomic_type->as);
-            } elseif ($atomic_type instanceof TLiteralString) {
-                $may_hide_int = $may_hide_int || self::isIntArrayKeyString($atomic_type);
+            } elseif (self::isIntArrayKeyString($atomic_type)) {
+                $may_hide_int = true;
             } elseif ($atomic_type instanceof TString
+                && !$atomic_type instanceof TLiteralString
                 && !$atomic_type instanceof TNonDecimalIntString
                 && !$atomic_type instanceof TClassString
                 && !$atomic_type instanceof TTraitString

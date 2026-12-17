@@ -350,13 +350,9 @@ final class FunctionCallReturnTypeFetcher
             }
         }
 
-        if (!$stmt_type) {
-            $stmt_type = Type::getMixed();
-        }
-
         $stmt_type = self::markReturnedArrayKeys(
             $function_id,
-            TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase),
+            TypeVariableTracker::resolveTypeVariables($stmt_type ?: Type::getMixed(), $codebase),
         );
 
         if (!$stmt->isFirstClassCallable()) {

@@ -374,7 +374,7 @@ final class AssertionReconciler extends Reconciler
             $assertion = new IsType($assertion->string_type);
         }
 
-        if ($existing_var_type?->from_array_key) {
+        if ($existing_var_type?->from_array_key && !$existing_var_type->hasInt()) {
             return self::reconcileArrayKey(
                 $assertion,
                 $existing_var_type,
@@ -500,7 +500,9 @@ final class AssertionReconciler extends Reconciler
         );
 
         if (!$is_check_of_int_or_string) {
-            return ArrayAnalyzer::getReadKeyType($reconciled_type);
+            return $assertion instanceof InArray && $assertion->type->hasInt()
+                ? $reconciled_type->setProperties(['from_array_key' => true])
+                : ArrayAnalyzer::getReadKeyType($reconciled_type);
         }
 
         if (!$assertion instanceof IsNotType || $reconciled_type->isSingleAtomic()) {
