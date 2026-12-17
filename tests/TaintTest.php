@@ -41,6 +41,7 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
+use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Type;
@@ -4057,6 +4058,59 @@ final class TaintTest extends TestCase
             function sink(string $kind, string $value): void {}
             sink("a", input()); // TaintedHtml, TaintedSql
             sink("b", input());', $track_unused_variables, '8.0');
+    }
+
+    /**
+     * The array sinks a virtual call inherits keep what a plugin adds to and removes from the argument, as those of
+     * the override do. A system secret also gives secret keys to the argument, only the path out can take them away.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testInheritedArraySinksKeepWhatACallAddsAndRemoves(bool $track_unused_variables): void
+    {
+        $plugin = new class implements AddCallTaintsInterface, RemoveCallTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                return $event->getArgumentOffset() === 0 ? TaintKind::SYSTEM_SECRET : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function removeCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                return $event->getArgumentOffset() === 0 ? TaintKind::SECRET_KEY : 0;
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->assertTaintIssuesOfTheComments('<?php
+            class P {
+                /** @psalm-taint-sink secret_key $a[*] */
+                public function values(array $a): void {}
+                /** @psalm-taint-sink secret_key $a["k"] */
+                public function keys(array $a): void {}
+            }
+            class M extends P {
+                public function values(array $a): void {}
+                public function keys(array $a): void {}
+            }
+            class C extends M {
+                /** @psalm-taint-sink system_secret $a[*] */
+                public function values(array $a): void {}
+                /** @psalm-taint-sink system_secret $a["k"] */
+                public function keys(array $a): void {}
+            }
+            function f(M $m, array $data): void {
+                $m->values($data); // TaintedSystemSecret
+                $m->keys($data); // TaintedSystemSecret
+            }', $track_unused_variables, '8.0');
     }
 
     /**
