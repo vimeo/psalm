@@ -13,6 +13,7 @@ use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 
+use function array_key_first;
 use function explode;
 use function implode;
 use function ltrim;
@@ -538,22 +539,33 @@ final class TaintSourceParams
      */
     private static function hasAncestors(Codebase $codebase, ClassLikeStorage $class_storage): bool
     {
-        foreach ($class_storage->used_traits as $trait_lc => $_) {
-            if (!$codebase->classlike_storage_provider->has($trait_lc)) {
-                return false;
-            }
-        }
+        $traits = $class_storage->used_traits;
 
         foreach ($class_storage->parent_classes as $parent_lc => $_) {
             if (!$codebase->classlike_storage_provider->has($parent_lc)) {
                 return false;
             }
 
-            foreach ($codebase->classlike_storage_provider->get($parent_lc)->used_traits as $trait_lc => $_) {
-                if (!$codebase->classlike_storage_provider->has($trait_lc)) {
-                    return false;
-                }
+            $traits += $codebase->classlike_storage_provider->get($parent_lc)->used_traits;
+        }
+
+        // the traits the traits use too, each once
+        $checked = [];
+
+        while ($traits !== []) {
+            $trait_lc = array_key_first($traits);
+            unset($traits[$trait_lc]);
+
+            if (isset($checked[$trait_lc])) {
+                continue;
             }
+
+            if (!$codebase->classlike_storage_provider->has($trait_lc)) {
+                return false;
+            }
+
+            $checked[$trait_lc] = true;
+            $traits += $codebase->classlike_storage_provider->get($trait_lc)->used_traits;
         }
 
         return true;

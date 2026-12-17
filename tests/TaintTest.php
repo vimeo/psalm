@@ -3170,34 +3170,58 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * An action registered on a class whose chain of parents is broken by a change is no action until it is whole
+     * @return iterable<string, array{?string, list<array{int, string}>}>
+     * @psalm-pure
      */
-    public function testAnActionAddedByAPluginThroughALostParentIsNoAction(): void
+    public static function providerLostClassLikesOfAnAction(): iterable
+    {
+        yield 'none lost' => [null, [[4, 'TaintedHtml'], [4, 'TaintedTextWithQuotes']]];
+        yield 'parent lost' => ['middle.php', []];
+        yield 'trait used by a trait lost' => ['inner.php', []];
+    }
+
+    /**
+     * An action registered on a class whose chain of parents and traits is broken by a change is no action until it is
+     * whole
+     *
+     * @param list<array{int, string}> $expected_issues
+     */
+    #[DataProvider('providerLostClassLikesOfAnAction')]
+    public function testAnActionAddedByAPluginThroughALostParentIsNoAction(?string $lost, array $expected_issues): void
     {
         $codebase = $this->getCodebaseThatReloadsFiles();
 
         $base_path = self::$src_dir_path . 'base.php';
-        $middle_path = self::$src_dir_path . 'middle.php';
-        $leaf_path = self::$src_dir_path . 'leaf.php';
-        $this->file_provider->registerFile($base_path, '<?php
+        $files = [
+            $base_path => '<?php
             class BaseController {
                 public function show(string $slug): void {
                     echo $slug;
                 }
             }
-        ');
-        $this->file_provider->registerFile($middle_path, '<?php class MiddleController extends BaseController {}');
-        $this->file_provider->registerFile($leaf_path, '<?php final class LeafController extends MiddleController {}');
-        $codebase->reloadFiles($this->project_analyzer, [$base_path, $middle_path, $leaf_path]);
+        ',
+            self::$src_dir_path . 'middle.php' => '<?php class MiddleController extends BaseController {}',
+            self::$src_dir_path . 'leaf.php' => '<?php final class LeafController extends MiddleController {
+                use OuterTrait;
+            }',
+            self::$src_dir_path . 'outer.php' => '<?php trait OuterTrait { use InnerTrait; }',
+            self::$src_dir_path . 'inner.php' => '<?php trait InnerTrait {}',
+        ];
+        foreach ($files as $file_path => $contents) {
+            $this->file_provider->registerFile($file_path, $contents);
+        }
+        $codebase->reloadFiles($this->project_analyzer, array_keys($files));
 
         self::assertTrue($codebase->addTaintAction('LeafController::show'));
 
-        $codebase->invalidateInformationForFile($middle_path);
+        if ($lost !== null) {
+            $codebase->invalidateInformationForFile(self::$src_dir_path . $lost);
+        }
         $codebase->reloadFiles($this->project_analyzer, [$base_path]);
         $codebase->addFilesToAnalyze([$base_path => $base_path]);
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
 
-        self::assertSame([], self::getIssuesOfFile($base_path));
+        self::assertEqualsCanonicalizing($expected_issues, self::getIssuesOfFile($base_path));
     }
 
     /**
