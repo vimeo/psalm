@@ -80,6 +80,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -1645,6 +1646,11 @@ final class ArgumentsAnalyzer
             $replaced_type = $element_params ? new Union([new TCallable($element_params)]) : $param->type;
         } else {
             $replaced_type = $param->type;
+        }
+
+        // the callable of an imported type alias is what types the closure's params
+        if (array_any($replaced_type->getAtomicTypes(), static fn(Atomic $part): bool => $part instanceof TTypeAlias)) {
+            $replaced_type = TypeExpander::expandUnion($codebase, $replaced_type, null, null, null);
         }
 
         $new_bounds = $template_result->template_types;
