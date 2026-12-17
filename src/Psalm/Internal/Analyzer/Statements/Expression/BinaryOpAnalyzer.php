@@ -77,6 +77,11 @@ final class BinaryOpAnalyzer
     /** Whether an operation gives a number, set by addDataFlow() */
     private const NUMBER_ATTRIBUTE = 'givesANumber';
 
+    /**
+     * The number of operations an operation is an operand of, which ExpressionAnalyzer passes back to analyze()
+     */
+    public const NESTING_ATTRIBUTE = 'psalm-binary-op-nesting';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -154,44 +159,42 @@ final class BinaryOpAnalyzer
             return PipeAnalyzer::analyze($statements_analyzer, $stmt, $context);
         }
 
+        // an operation that is an operand is analysed as any other expression, which plugins see, and the depth of the
+        // concatenations it is part of is kept on it
         if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp) {
-            if (self::analyze($statements_analyzer, $stmt->left, $context, $nesting + 1) === false) {
-                return false;
-            }
-        } else {
-            $was_inside_negation = $context->inside_negation;
-            $context->inside_negation = $context->inside_conditional
-                && self::isCallComparedToFalse($stmt, $stmt->left, $stmt->right)
-                ? !$was_inside_negation
-                : $was_inside_negation;
+            $stmt->left->setAttribute(self::NESTING_ATTRIBUTE, $nesting + 1);
+        }
 
-            $left_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $context);
+        $was_inside_negation = $context->inside_negation;
+        $context->inside_negation = $context->inside_conditional
+            && self::isCallComparedToFalse($stmt, $stmt->left, $stmt->right)
+            ? !$was_inside_negation
+            : $was_inside_negation;
 
-            $context->inside_negation = $was_inside_negation;
+        $left_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->left, $context);
 
-            if ($left_result === false) {
-                return false;
-            }
+        $context->inside_negation = $was_inside_negation;
+
+        if ($left_result === false) {
+            return false;
         }
 
         if ($stmt->right instanceof PhpParser\Node\Expr\BinaryOp) {
-            if (self::analyze($statements_analyzer, $stmt->right, $context, $nesting + 1) === false) {
-                return false;
-            }
-        } else {
-            $was_inside_negation = $context->inside_negation;
-            $context->inside_negation = $context->inside_conditional
-                && self::isCallComparedToFalse($stmt, $stmt->right, $stmt->left)
-                ? !$was_inside_negation
-                : $was_inside_negation;
+            $stmt->right->setAttribute(self::NESTING_ATTRIBUTE, $nesting + 1);
+        }
 
-            $right_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $context);
+        $was_inside_negation = $context->inside_negation;
+        $context->inside_negation = $context->inside_conditional
+            && self::isCallComparedToFalse($stmt, $stmt->right, $stmt->left)
+            ? !$was_inside_negation
+            : $was_inside_negation;
 
-            $context->inside_negation = $was_inside_negation;
+        $right_result = ExpressionAnalyzer::analyze($statements_analyzer, $stmt->right, $context);
 
-            if ($right_result === false) {
-                return false;
-            }
+        $context->inside_negation = $was_inside_negation;
+
+        if ($right_result === false) {
+            return false;
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
