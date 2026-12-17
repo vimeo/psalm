@@ -117,6 +117,7 @@ use function array_values;
 use function assert;
 use function count;
 use function floor;
+use function is_finite;
 use function is_int;
 use function is_numeric;
 use function is_string;
@@ -3751,12 +3752,17 @@ final class AssertionReconciler extends Reconciler
 
         // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric. As of PHP 8,
         // the number is cast to a string, which isn't numeric only for an infinite float: `INF == 'INF'`
-        return $type instanceof TNumeric
-            && $scalar instanceof TLiteralString
-            && $codebase->analysis_php_version_id >= 8_00_00
-            && !self::isNumericString($scalar->value, $codebase->analysis_php_version_id)
-            && $scalar->value !== 'INF'
-            && $scalar->value !== '-INF';
+        if (!$scalar instanceof TLiteralString
+            || $codebase->analysis_php_version_id < 8_00_00
+            || self::isNumericString($scalar->value, $codebase->analysis_php_version_id)
+        ) {
+            return false;
+        }
+
+        return $type instanceof TInt
+            || (($type instanceof TFloat || $type instanceof TNumeric)
+                && $scalar->value !== 'INF'
+                && $scalar->value !== '-INF');
     }
 
     /**
@@ -3818,11 +3824,12 @@ final class AssertionReconciler extends Reconciler
                     $loosely_equal_types[$key] = $atomic_type;
                 }
             } elseif ($atomic_type instanceof TString
-                && $assertion_type instanceof TLiteralString
-                && self::isNumericString($assertion_type->value, $codebase->analysis_php_version_id)
+                && ($assertion_type instanceof TLiteralString
+                    ? self::isNumericString($assertion_type->value, $codebase->analysis_php_version_id)
+                    : $codebase->analysis_php_version_id >= 8_00_00 && is_finite((float) $assertion_type->value))
             ) {
-                // two numeric strings are compared by their numbers: any numeric spelling of the literal matches
-                // (`'05'`, `' 5'`, `'5.0'`)
+                // two numeric strings, and as of PHP 8 a number and a string, are equal only when the string is a
+                // numeric spelling of the number (`'05'`, `' 5'`, `'5.0'`); `INF == 'INF'` is the exception
                 $numeric_string = new TNumericString();
 
                 if (!$atomic_type instanceof TNumericString

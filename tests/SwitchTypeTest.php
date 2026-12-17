@@ -2134,7 +2134,7 @@ final class SwitchTypeTest extends TestCase
                             case 3:
                             case "b":
                             case 4:
-                                /** @psalm-check-type-exact $s = "a"|"b"|1|2|3|4 */
+                                /** @psalm-check-type-exact $s = 1|2|3|4|non-empty-string */
                                 return 1;
                             default:
                                 return 2;
