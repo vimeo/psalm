@@ -326,6 +326,7 @@ final class ValueTest extends TestCase
                      * @var float|string $fs
                      */
                     $inf = rand(0, 1) ? INF : "x";
+                    $inf_or_cut_negative = rand(0, 1) ? INF : "-IN";
                     $g_result = $g == 5 ? $g : null;
                     $h_result = $h == 0 ? $h : null;
                     $trailing_whitespace_result = $s == "5 " ? $s : null;
@@ -336,6 +337,7 @@ final class ValueTest extends TestCase
                     $cut_negative_infinity_result = $n == "-" ? $n : null;
                     $not_infinity_result = $fs == "N" ? $fs : null;
                     $infinite_literal_result = $inf == "IN" ? $inf : null;
+                    $other_sign_result = $inf_or_cut_negative == "-IN" ? $inf_or_cut_negative : null;
                     $equal_to_an_int_result = $u == 5 ? $u : null;
                     $equal_to_a_float_result = $u == 5.5 ? $u : null;
                     $not_numeric_string_result = $u == "a" ? $u : null;
@@ -351,6 +353,7 @@ final class ValueTest extends TestCase
                     '$cut_negative_infinity_result===' => 'null|numeric',
                     '$not_infinity_result===' => '\'N\'|null',
                     '$infinite_literal_result===' => 'float(INF)|null',
+                    '$other_sign_result===' => '\'-IN\'|null',
                     '$equal_to_an_int_result===' => '5|null|numeric-string',
                     '$equal_to_a_float_result===' => 'int|null|numeric-string',
                     '$not_numeric_string_result===' => '\'a\'|null',
