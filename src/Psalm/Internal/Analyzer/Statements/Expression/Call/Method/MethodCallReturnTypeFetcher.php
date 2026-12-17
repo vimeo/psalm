@@ -1240,7 +1240,7 @@ final class MethodCallReturnTypeFetcher
             $codebase->getInputTaints(),
         );
 
-        // a source replaces the one of the node taintUsingStorage() added
+        // adds to the taints of the source taintUsingStorage() added for the node
         $taints = self::getSourceTaintsOfOverride($codebase, $method_id, $method_storage)
             & ~($method_storage->signature_return_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
 
