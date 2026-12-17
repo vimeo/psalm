@@ -54,11 +54,13 @@ use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TClosure;
+use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
@@ -307,6 +309,11 @@ final class ReturnAnalyzer
 
         $context->has_returned = true;
 
+        // a `finally` block may still write the properties
+        if ($source instanceof FunctionLikeAnalyzer && $context->finally_scope === null) {
+            $source->examineUnsetProperties($statements_analyzer, $context);
+        }
+
         if ($source instanceof FunctionLikeAnalyzer
             && $source->getSource() instanceof TraitAnalyzer
         ) {
@@ -322,8 +329,16 @@ final class ReturnAnalyzer
                 && $storage->signature_return_type->by_ref
                 && $stmt->expr !== null
                 && !($stmt->expr instanceof PhpParser\Node\Expr\Variable
-                    || $stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
-                    || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                    || (($stmt->expr instanceof PhpParser\Node\Expr\PropertyFetch
+                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticPropertyFetch
+                            || $stmt->expr instanceof PhpParser\Node\Expr\ArrayDimFetch)
+                        && !self::isNullsafeChain($stmt->expr))
+                    // the result of a call keeps being a reference if the function returns one
+                    || (($stmt->expr instanceof PhpParser\Node\Expr\FuncCall
+                            || $stmt->expr instanceof PhpParser\Node\Expr\MethodCall
+                            || $stmt->expr instanceof PhpParser\Node\Expr\StaticCall)
+                        && !self::isNullsafeChain($stmt->expr)
+                        && $statements_analyzer->node_data->getType($stmt->expr)?->by_ref)
                 )
             ) {
                 IssueBuffer::maybeAdd(
@@ -935,7 +950,8 @@ final class ReturnAnalyzer
         $method_id = MethodIdentifier::wrap($cased_method_id);
         $declared_type = self::mustReturnThis($codebase, $storage, $method_id)
             ? '$this'
-            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id);
+            : self::returnsOtherThanThisMember($statements_analyzer, $expr, $storage, $method_id)
+                ?? self::returnsOtherThanThisBranch($statements_analyzer, $expr, $storage, $method_id);
 
         if ($declared_type !== null) {
             IssueBuffer::maybeAdd(
@@ -1004,6 +1020,126 @@ final class ReturnAnalyzer
         return self::mayReturnObjectOutside($statements_analyzer, $expr, $other_members)
             ? $declaring_storage->this_member_return_type
             : null;
+    }
+
+    /**
+     * The declared conditional return type, if the return may give back an object that only its `$this` branch
+     * accepts. Overrides keep the promise of every method they override.
+     */
+    private static function returnsOtherThanThisBranch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): ?string {
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach (self::getConditionalThisStorages($codebase, $storage, $method_id) as $declaring_storage) {
+            if ($declaring_storage->conditional_this_return_type !== null
+                && self::mayReturnObjectOutside(
+                    $statements_analyzer,
+                    $expr,
+                    self::getOtherThanThisBranches(
+                        $codebase,
+                        $declaring_storage->conditional_this_return_type,
+                        $method_id,
+                    ),
+                )
+            ) {
+                return $declaring_storage->conditional_this_docblock_return_type;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The method and the methods it overrides whose conditional return type has a `$this` branch
+     *
+     * @return list<MethodStorage>
+     * @psalm-mutation-free
+     */
+    private static function getConditionalThisStorages(
+        Codebase $codebase,
+        MethodStorage $storage,
+        MethodIdentifier $method_id,
+    ): array {
+        $storages = $storage->conditional_this_return_type !== null ? [$storage] : [];
+
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        foreach ($class_storage->overridden_method_ids[$method_id->method_name] ?? [] as $overridden_method_id) {
+            $overridden_storage = $codebase->methods->getStorage($overridden_method_id);
+
+            if ($overridden_storage->conditional_this_return_type !== null) {
+                $storages[] = $overridden_storage;
+            }
+        }
+
+        return $storages;
+    }
+
+    /**
+     * The types the branches of a conditional return type other than `$this` accept, expanded in the class
+     */
+    public static function getOtherThanThisBranches(
+        Codebase $codebase,
+        Union $conditional_this_return_type,
+        MethodIdentifier $method_id,
+    ): Union {
+        $class = $method_id->fq_class_name;
+        $class_storage = $codebase->classlike_storage_provider->get($class);
+
+        return TypeExpander::expandUnion(
+            $codebase,
+            new Union(self::getOtherThanThisBranchTypes($conditional_this_return_type) ?: [new TNever()]),
+            $class,
+            $class,
+            $class_storage->parent_class,
+            final: $class_storage->final,
+            expand_templates: true,
+        );
+    }
+
+    /** @psalm-pure */
+    public static function hasThisBranch(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional
+                ? self::hasThisBranch($atomic->if_type) || self::hasThisBranch($atomic->else_type)
+                : $atomic instanceof TTemplateParam
+                    && $atomic->param_name === MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getOtherThanThisBranchTypes(Union $type): array
+    {
+        $types = [];
+
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic instanceof TConditional) {
+                $types = [
+                    ...$types,
+                    ...self::getOtherThanThisBranchTypes($atomic->if_type),
+                    ...self::getOtherThanThisBranchTypes($atomic->else_type),
+                ];
+            } elseif (!$atomic instanceof TTemplateParam
+                || $atomic->param_name !== MethodCallPurityAnalyzer::RECEIVER_TEMPLATE
+            ) {
+                $types[] = $atomic;
+            }
+        }
+
+        return $types;
     }
 
     private static function mayReturnObjectOutside(
@@ -1214,5 +1350,38 @@ final class ReturnAnalyzer
             return $parent_return_type;
         }
         return $return_type;
+    }
+
+    /**
+     * PHP can't take a reference of a nullsafe chain
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function isNullsafeChain(PhpParser\Node\Expr $expr): bool
+    {
+        while (true) {
+            if ($expr instanceof PhpParser\Node\Expr\NullsafePropertyFetch
+                || $expr instanceof PhpParser\Node\Expr\NullsafeMethodCall
+            ) {
+                return true;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\ArrayDimFetch
+                || $expr instanceof PhpParser\Node\Expr\PropertyFetch
+                || $expr instanceof PhpParser\Node\Expr\MethodCall
+            ) {
+                $expr = $expr->var;
+
+                continue;
+            }
+
+            if ($expr instanceof PhpParser\Node\Expr\StaticCall && $expr->class instanceof PhpParser\Node\Expr) {
+                $expr = $expr->class;
+
+                continue;
+            }
+
+            return false;
+        }
     }
 }

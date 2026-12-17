@@ -58,6 +58,22 @@ final class StaticPropertyFetchAnalyzer
         PhpParser\Node\Expr\StaticPropertyFetch $stmt,
         Context $context,
     ): bool {
+        if (!self::analyzeFetch($statements_analyzer, $stmt, $context)) {
+            return false;
+        }
+
+        if ($stmt->getAttribute(self::ASSIGNMENT_TARGET_ATTRIBUTE) !== true) {
+            AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
+        }
+
+        return true;
+    }
+
+    private static function analyzeFetch(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
+    ): bool {
         if (!$stmt->class instanceof PhpParser\Node\Name) {
             self::analyzeVariableStaticPropertyFetch($statements_analyzer, $stmt->class, $stmt, $context);
             return true;
@@ -112,11 +128,9 @@ final class StaticPropertyFetchAnalyzer
             }
         }
 
-        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+        $referenced_class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
-        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
-            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
-
+        if ($referenced_class_storage !== null) {
             ClassLikeAnalyzer::checkClassReferenceProhibitions(
                 $statements_analyzer,
                 $context,
@@ -233,8 +247,16 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                0,
-                0,
+            );
+
+            // the type in scope keeps where the value came from, the read itself is still a source
+            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $referenced_class_storage,
+                $prop_name,
+                $context,
             );
 
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -449,12 +471,24 @@ final class StaticPropertyFetchAnalyzer
                 $stmt_type,
                 $property_id,
                 false,
-                0,
-                0,
             );
+        } else {
+            $stmt_type = Type::getMixed();
+        }
 
+        $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+            $statements_analyzer,
+            $stmt,
+            $stmt_type,
+            $referenced_class_storage,
+            $prop_name,
+            $context,
+        );
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+
+        if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
@@ -465,8 +499,6 @@ final class StaticPropertyFetchAnalyzer
                     $stmt_type->getId(),
                 );
             }
-        } else {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
         return true;
@@ -596,7 +628,7 @@ final class StaticPropertyFetchAnalyzer
                         $stmt->getAttributes(),
                     );
 
-                    self::analyze($statements_analyzer, $fake_static_property, $context);
+                    self::analyzeFetch($statements_analyzer, $fake_static_property, $context);
 
                     $fake_stmt_type = Type::combineUnionTypes(
                         $fake_stmt_type,
