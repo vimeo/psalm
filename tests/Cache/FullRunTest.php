@@ -105,7 +105,7 @@ final class FullRunTest extends TestCase
         $this->files = new FakeFileProvider();
         $this->registerFiles(self::CALLEE, self::UNRELATED);
 
-        $this->parser_cache = new ParserCacheProvider($this->config, '', CacheMode::Memory);
+        $this->parser_cache = new ParserCacheProvider($this->config, CacheMode::Memory);
         $this->file_storage_cache = new FileStorageCacheProvider($this->config, '', CacheMode::Memory);
         $this->classlike_storage_cache = new ClassLikeStorageCacheProvider($this->config, '', CacheMode::Memory);
         $this->reference_cache = new FileReferenceCacheProvider($this->config, '', CacheMode::Memory);
