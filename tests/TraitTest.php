@@ -416,6 +416,16 @@ final class TraitTest extends TestCase
                     final class UsesCycle { use CycA; }',
                 'expected_issues' => ['2 CircularReference'],
             ],
+            'traitListedAfterTheOneThatClosesTheCycle' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA, After; }
+                    trait After {
+                        public function after(): int { return "a"; }
+                    }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => ['2 CircularReference', '5 InvalidReturnType'],
+            ],
             'traitThatUsesItself' => [
                 'code' => '<?php
                     trait Cyc { use Cyc; }
@@ -442,13 +452,14 @@ final class TraitTest extends TestCase
             ],
             'traitUsedTwiceWithoutCycle' => [
                 'code' => '<?php
+                    /** @deprecated */
                     trait Base {
                         public function base(): int { return "a"; }
                     }
                     trait Left { use Base; }
                     trait Right { use Base; }
                     final class UsesBoth { use Left, Right; }',
-                'expected_issues' => ['3 InvalidReturnType'],
+                'expected_issues' => ['6 DeprecatedTrait', '4 InvalidReturnType', '7 DeprecatedTrait'],
             ],
             'constructorCallsMethodThatSetsTheProperty' => [
                 'code' => '<?php
@@ -468,7 +479,25 @@ final class TraitTest extends TestCase
                     }',
                 'expected_issues' => ['2 CircularReference'],
             ],
-            'constructorCallsMethodNoTraitHas' => [
+            'constructorCallsMethodOfATraitListedAfterTheOneThatClosesTheCycle' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA, After; }
+                    trait After {
+                        private function init(): void {
+                            $this->x = 1;
+                        }
+                    }
+                    final class UsesCycle {
+                        use CycA;
+                        private int $x;
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constructorCallsMethodOfTheClass' => [
                 'code' => '<?php
                     trait CycA { use CycB; }
                     trait CycB { use CycA; }
@@ -478,12 +507,11 @@ final class TraitTest extends TestCase
                         public function __construct() {
                             $this->init();
                         }
+                        private function init(): void {
+                            $this->x = 1;
+                        }
                     }',
-                'expected_issues' => [
-                    '2 CircularReference',
-                    '8 UndefinedMethod',
-                    '6 PropertyNotSetInConstructor',
-                ],
+                'expected_issues' => ['2 CircularReference'],
             ],
         ];
     }
