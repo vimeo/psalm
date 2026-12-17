@@ -412,7 +412,18 @@ final class ClassLikes
             $fq_class_name_lc = strtolower($this->getUnAliasedName($fq_class_name));
         }
 
-        if (!(($this->classlike_kinds_lc[$fq_class_name_lc] ?? 0) & $kinds)) {
+        $found_kinds = $this->classlike_kinds_lc[$fq_class_name_lc] ?? 0;
+
+        if (!($found_kinds & $kinds)) {
+            // a diff run analyses the code again once a changed file declares the name
+            if ($found_kinds === 0 && ($location !== null || $context !== null)) {
+                $this->file_reference_provider->code_use_graph->addReference(
+                    CodeUseGraph::missingClassNode($fq_class_name_lc),
+                    $context,
+                    $location,
+                );
+            }
+
             return false;
         }
 
