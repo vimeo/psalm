@@ -10,6 +10,7 @@ use Psalm\Internal\Type\AtomicParts;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\SimpleNegatedAssertionReconciler;
 use Psalm\Internal\Type\TemplateBound;
+use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\FunctionLikeParameter;
@@ -1782,6 +1783,39 @@ final class UnionTypeComparator
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * The input as canBeContainedBy() compares it, i.e. what its type aliases and constants (down to a type
+     * that is none) stand for, and the classes of a `get_class()` of a union apart: the keys of the matching
+     * input parts it reports are those of this type, not of the input
+     */
+    public static function getComparedInputType(Codebase $codebase, Union $input_type): Union
+    {
+        foreach ($input_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TTypeAlias
+                || $atomic_type instanceof TDependentGetClass
+                || ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
+            ) {
+                $compared_type = $input_type;
+
+                // a constant can stand for another one, e.g. by its docblock; the depth stops a cycle
+                for ($depth = 0; $depth < 8; $depth++) {
+                    /** @var non-empty-list<Atomic> $parts a union has a part, and so has what it stands for */
+                    $parts = self::withDependentGetClassesOfUnionsSplit(self::getTypeParts($codebase, $compared_type));
+
+                    if ($parts === array_values($compared_type->getAtomicTypes())) {
+                        break;
+                    }
+
+                    $compared_type = $input_type->setTypes(TypeCombiner::combine($parts, $codebase)->getAtomicTypes());
+                }
+
+                return $compared_type;
+            }
+        }
+
+        return $input_type;
     }
 
     /**

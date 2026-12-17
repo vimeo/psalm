@@ -2148,21 +2148,26 @@ final class TemplateStandinTypeReplacer
 
             if ($input_type && !$template_result->readonly) {
                 $generic_param = $input_type->getBuilder();
+                $compared_input_type = $atomic_type->as->isMixed()
+                    ? $input_type
+                    : UnionTypeComparator::getComparedInputType($codebase, $input_type);
 
                 if ($atomic_type->as->isMixed()
                     || UnionTypeComparator::canBeContainedBy(
                         $codebase,
-                        $input_type,
+                        $compared_input_type,
                         $atomic_type->as,
                         false,
                         false,
                         $matching_input_keys,
                     )
                 ) {
-                    if ($matching_input_keys
-                        && self::keepMatchingInputTypes($codebase, $generic_param, $matching_input_keys, $atomic_type->as)
-                    ) {
-                        $generic_param = null;
+                    if ($matching_input_keys) {
+                        $generic_param = $compared_input_type->getBuilder();
+
+                        if (self::keepMatchingInputTypes($codebase, $generic_param, $matching_input_keys, $atomic_type->as)) {
+                            $generic_param = null;
+                        }
                     }
                 } elseif ($input_type->hasTemplate()) {
                     // a template stands for values not known yet, none of which may be in the parts it contains
@@ -2309,6 +2314,7 @@ final class TemplateStandinTypeReplacer
             }
 
             $generic_param = $input_type->getBuilder();
+            $compared_input_type = UnionTypeComparator::getComparedInputType($codebase, $input_type);
             $bound_part_is_generic = false;
 
             if (self::isBoundedByItself($atomic_type, $replacement_type, $template_result)
@@ -2328,13 +2334,14 @@ final class TemplateStandinTypeReplacer
                 }
             } elseif (UnionTypeComparator::canBeContainedBy(
                 $codebase,
-                $input_type,
+                $compared_input_type,
                 $gate_replacement_type,
                 false,
                 false,
                 $matching_input_keys,
             )) {
                 if ($matching_input_keys) {
+                    $generic_param = $compared_input_type->getBuilder();
                     $bound_part_is_generic = self::keepMatchingInputTypes(
                         $codebase,
                         $generic_param,

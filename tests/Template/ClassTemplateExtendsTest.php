@@ -104,6 +104,272 @@ final class ClassTemplateExtendsTest extends TestCase
         );
     }
 
+    public function testInheritedConstructorPassesAParamOfAClassConstantTemplateArgumentToATemplatedMethodOfThis(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(int $status) {
+                        $this->setStatus($status);
+                    }
+
+                    /**
+                     * @template NewS of int
+                     * @param NewS $status
+                     * @psalm-this-out static<NewS>
+                     */
+                    public function setStatus(int $status): void {}
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::STATUS_*>
+                 */
+                final class DataResponse extends Response {
+                    private string $data;
+
+                    /** @param Http::STATUS_* $status */
+                    public function __construct(string $data, int $status) {
+                        parent::__construct($status);
+                        $this->data = $data;
+                    }
+
+                    public function getData(): string {
+                        return $this->data;
+                    }
+                }',
+        );
+
+        // the analysis used to hit an "Undefined array key 0" warning, which PHPUnit does not report as a failure
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, new Context()));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+    }
+
+    public function testTemplateOfAFunctionInfersTheClassConstantTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::STATUS_*>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersTheImportedTypeAliasTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @psalm-type Status = Http::STATUS_* */
+                final class Holder {}
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @psalm-import-type Status from Holder
+                 * @extends Response<Status>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionKeepsAStringOfAnImportedAliasOfANonEmptyStringInTheTemplateArgumentOfAMappedSubclass(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @psalm-type NotBlank = non-empty-string */
+                final class Holder {}
+
+                /** @template S of string */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected string $status) {}
+
+                    /** @return S */
+                    public function getStatus(): string {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T of string
+                 * @psalm-import-type NotBlank from Holder
+                 * @extends Response<T|NotBlank>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of string
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): string {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse("a");
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('string', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblockNamesAnotherConstantsWildcard(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'http.phpstub',
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+
+                    /** @var Http::STATUS_* */
+                    public const DEFAULT_STATUS = 200;
+                }',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<Http::DEFAULT_STATUS>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
     /**
      * @psalm-pure
      */
