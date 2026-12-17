@@ -534,13 +534,13 @@ final class ClassLikeStorage implements HasAttributesInterface
     public array $template_lower_bounds = [];
 
     /**
-     * The lower bounds of purity templates that name imported type aliases, which the populator reads into
-     * {@see self::$template_lower_bounds} once every class is scanned.
+     * The lower bounds of purity templates that name imported type aliases, with their text: the populator tells
+     * whether they exclude capabilities once every class is scanned.
      *
      * @internal
-     * @var array<string, Union>
+     * @var array<string, array{Union, string}>
      */
-    public array $template_lower_bound_types = [];
+    public array $template_lower_bound_aliases = [];
 
     /**
      * A map of which generic classlikes are extended or implemented by this class or interface.

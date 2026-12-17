@@ -751,27 +751,42 @@ final class ClassLikeNodeScanner
                             continue;
                         }
 
-                        if ($lower->hasTypeAlias()) {
-                            // an imported type alias: the populator reads it once every class is scanned
-                            $storage->template_lower_bound_types[$purity_template] = $lower;
-                        } else {
-                            $lower_bound_error = self::getPurityTemplateLowerBoundError(
-                                $purity_template,
-                                $docblock_info->purity_template_lower_bounds[$purity_template],
-                                $lower,
-                                $bound,
+                        $lower_capabilities = Capabilities::fromType($lower);
+
+                        if (CapabilitiesExpressionResolver::excludes($lower)) {
+                            $storage->docblock_issues[] = new InvalidDocblock(
+                                self::getExcludedLowerBoundMessage(
+                                    $purity_template,
+                                    $docblock_info->purity_template_lower_bounds[$purity_template],
+                                ) . ' in docblock for ' . $fq_classlike_name,
+                                $name_location ?? $class_location,
                             );
 
-                            if ($lower_bound_error !== null) {
-                                $storage->docblock_issues[] = new InvalidDocblock(
-                                    $lower_bound_error . ' in docblock for ' . $fq_classlike_name,
-                                    $name_location ?? $class_location,
-                                );
+                            continue;
+                        }
 
-                                continue;
-                            }
+                        if (!Capabilities::isPurityType($lower)
+                            || ($bound !== null
+                                && !Capabilities::allowsAnyOf(Capabilities::fromType($bound), $lower_capabilities))
+                        ) {
+                            $storage->docblock_issues[] = new InvalidDocblock(
+                                'The lower bound of the purity template ' . $purity_template . ' must be a set'
+                                . ' of capabilities within its upper bound, ' . $lower->getId()
+                                . ' given, in docblock for ' . $fq_classlike_name,
+                                $name_location ?? $class_location,
+                            );
 
-                            $storage->template_lower_bounds[$purity_template] = Capabilities::fromType($lower);
+                            continue;
+                        }
+
+                        $storage->template_lower_bounds[$purity_template] = $lower_capabilities;
+
+                        if ($lower->hasTypeAlias()) {
+                            // an imported type alias may exclude capabilities, as the populator tells
+                            $storage->template_lower_bound_aliases[$purity_template] = [
+                                $lower,
+                                $docblock_info->purity_template_lower_bounds[$purity_template],
+                            ];
                         }
                     }
 
@@ -2809,32 +2824,16 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * What is wrong with the lower bound of a purity template, if anything: it must list the capabilities every value
-     * of the template requires, within its upper bound. A set excluding capabilities would make the methods depending
-     * on the template declare what it allows (see FunctionLikeDocblockScanner::applyPurityTemplateLowerBounds()).
+     * The lower bound of a purity template must list the capabilities every value of the template requires: a set
+     * excluding capabilities would make the methods depending on the template declare what it allows (see
+     * FunctionLikeDocblockScanner::applyPurityTemplateLowerBounds()).
      *
      * @psalm-pure
      */
-    public static function getPurityTemplateLowerBoundError(
-        string $purity_template,
-        string $written_lower,
-        Union $lower,
-        ?Union $bound,
-    ): ?string {
-        if (CapabilitiesExpressionResolver::excludes($lower)) {
-            return 'The lower bound of the purity template ' . $purity_template . ' cannot exclude capabilities ('
-                . $written_lower . '): list the capabilities every value requires, as in read-props|io';
-        }
-
-        if (!Capabilities::isPurityType($lower)
-            || ($bound !== null
-                && !Capabilities::allowsAnyOf(Capabilities::fromType($bound), Capabilities::fromType($lower)))
-        ) {
-            return 'The lower bound of the purity template ' . $purity_template . ' must be a set of capabilities'
-                . ' within its upper bound, ' . $lower->getId() . ' given,';
-        }
-
-        return null;
+    public static function getExcludedLowerBoundMessage(string $purity_template, string $written_lower): string
+    {
+        return 'The lower bound of the purity template ' . $purity_template . ' cannot exclude capabilities ('
+            . $written_lower . '): list the capabilities every value requires, as in read-props|io';
     }
 
     /**

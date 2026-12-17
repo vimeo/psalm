@@ -1858,7 +1858,7 @@ final class TypeParser
 
     /**
      * The capability set written with the capabilities it excludes (`!io`, `!write-globals&!write-caches`):
-     * Capabilities::fromList() reads it, and tells what is wrong with `!pure` or `!io&time`.
+     * Capabilities::fromExcluded() reads it, and tells what is wrong with `!pure` or `!io&time`.
      *
      * @throws TypeParseTreeException
      * @psalm-pure
@@ -1866,7 +1866,7 @@ final class TypeParser
     private static function getExcludedCapabilities(string $source, bool $from_docblock): TCapabilities
     {
         try {
-            return new TCapabilities(Capabilities::fromList($source), $from_docblock, true);
+            return new TCapabilities(Capabilities::fromExcluded($source), $from_docblock, true);
         } catch (CapabilitiesParseException $e) {
             throw new TypeParseTreeException($e->getMessage());
         }
@@ -1899,8 +1899,8 @@ final class TypeParser
     }
 
     /**
-     * What is wrong with a union holding a capability it excludes: Capabilities::fromList() tells it for one written
-     * out (`!io|!time`, `read-props|!io`)
+     * What is wrong with a union holding a capability it excludes: Capabilities::fromExcluded() tells it for one
+     * written out (`!io|!time`, `read-props|!io`)
      *
      * @psalm-capabilities read-props
      */
@@ -1909,25 +1909,21 @@ final class TypeParser
         $members = [];
 
         foreach ($parse_tree->children as $child_tree) {
-            $member = self::getWrittenSet($child_tree);
+            $members[] = self::getWrittenSet($child_tree);
+        }
 
-            if ($member === null) {
-                return new TypeParseTreeException(
-                    'A capability a set excludes, like !io, can only be joined with others it excludes, with &,'
-                    . ' as in !io&!time, and not in a union',
-                );
+        if (!in_array(null, $members, true)) {
+            try {
+                Capabilities::fromExcluded(implode('|', $members));
+            } catch (CapabilitiesParseException $e) {
+                return new TypeParseTreeException($e->getMessage());
             }
-
-            $members[] = $member;
         }
 
-        try {
-            Capabilities::fromList(implode('|', $members));
-        } catch (CapabilitiesParseException $e) {
-            return new TypeParseTreeException($e->getMessage());
-        }
-
-        return new TypeParseTreeException('Invalid capability set ' . implode('|', $members));
+        return new TypeParseTreeException(
+            'A capability a set excludes, like !io, can only be joined with others it excludes, with &,'
+            . ' as in !io&!time, and not in a union',
+        );
     }
 
     /**
@@ -1959,92 +1955,33 @@ final class TypeParser
     }
 
     /**
-     * The intersection of capability sets each excluding capabilities (`!io&!time`, or `NoIo&NoTime` with
-     * `@psalm-type NoIo = !io`), or null for an intersection of other types
+     * What is wrong with an intersection of a set excluding capabilities and another type:
+     * Capabilities::fromExcluded() tells it for one written out (`!io&time`)
      *
-     * @param  array<string, array<string, Union>> $template_type_map
-     * @param  array<string, TypeAlias> $type_aliases
-     * @throws TypeParseTreeException
+     * @psalm-capabilities read-props
      */
-    private static function getIntersectedCapabilities(
+    private static function getInvalidIntersectionOfExclusions(
         IntersectionTree $parse_tree,
-        Codebase $codebase,
-        array $template_type_map,
-        array $type_aliases,
-        bool $from_docblock,
-    ): ?TCapabilities {
-        $written_out = true;
-        $may_hold_sets = false;
+        Atomic|Union $other_member,
+    ): TypeParseTreeException {
+        $written_set = $other_member instanceof TTypeAlias ? null : self::getWrittenSet($parse_tree);
 
-        foreach ($parse_tree->children as $child_tree) {
-            if ($child_tree instanceof Value) {
-                $excluded = str_starts_with($child_tree->value, '!');
-                $written_out = $written_out && ($excluded || isset(Capabilities::NAMES[$child_tree->value]));
-                $may_hold_sets = $may_hold_sets || $excluded || isset($type_aliases[$child_tree->value]);
-            } else {
-                $written_out = false;
-                $may_hold_sets = $may_hold_sets
-                    || $child_tree instanceof EncapsulationTree
-                    || self::hasWrittenExclusion($child_tree);
+        if ($written_set !== null) {
+            try {
+                Capabilities::fromExcluded($written_set);
+            } catch (CapabilitiesParseException $e) {
+                return new TypeParseTreeException($e->getMessage());
             }
         }
 
-        if (!$may_hold_sets) {
-            return null;
-        }
-
-        if ($written_out) {
-            // Capabilities::fromList() tells what is wrong with `!io&time`
-            return self::getExcludedCapabilities((string) self::getWrittenSet($parse_tree), $from_docblock);
-        }
-
-        $capabilities = Capabilities::ALL;
-        $excludes = false;
-        $other_member = null;
-
-        foreach ($parse_tree->children as $child_tree) {
-            $type = self::getTypeFromTree(
-                $child_tree,
-                $codebase,
-                null,
-                $template_type_map,
-                $type_aliases,
-                $from_docblock,
-            );
-            $atomic = $type instanceof Union && $type->isSingleAtomic() ? $type->getSingleAtomic() : $type;
-
-            if ($atomic instanceof TCapabilities && $atomic->excluded) {
-                $capabilities &= $atomic->capabilities;
-                $excludes = true;
-
-                continue;
-            }
-
-            if ($atomic instanceof TTypeAlias) {
-                // known only once the class declaring it is scanned, so never joined with &
-                $resolved = self::resolveTypeAlias($codebase, $atomic);
-                $excludes = $excludes || ($resolved instanceof TCapabilities && $resolved->excluded);
-            }
-
-            $other_member ??= $atomic;
-        }
-
-        if (!$excludes) {
-            return null;
-        }
-
-        if ($other_member !== null) {
-            throw new TypeParseTreeException(
-                'Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not '
-                . match (true) {
-                    $other_member instanceof TTypeAlias => 'the imported type alias ' . $other_member->alias_name,
-                    $other_member instanceof TTemplateParam => 'the template ' . $other_member->param_name,
-                    default => $other_member->getId(),
-                },
-            );
-        }
-
-        return new TCapabilities($capabilities, $from_docblock, true);
+        return new TypeParseTreeException(
+            'Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not '
+            . match (true) {
+                $other_member instanceof TTypeAlias => 'the imported type alias ' . $other_member->alias_name,
+                $other_member instanceof TTemplateParam => 'the template ' . $other_member->param_name,
+                default => $other_member->getId(),
+            },
+        );
     }
 
     /**
@@ -2059,21 +1996,12 @@ final class TypeParser
         array $type_aliases,
         bool $from_docblock,
     ): Atomic|Union {
-        $intersected_capabilities = self::getIntersectedCapabilities(
-            $parse_tree,
-            $codebase,
-            $template_type_map,
-            $type_aliases,
-            $from_docblock,
-        );
-
-        if ($intersected_capabilities !== null) {
-            return $intersected_capabilities;
-        }
-
         $members = [];
         $member_types = [];
         $only_object_types = true;
+        // sets excluding capabilities (`!io&!time`, or `NoIo&NoTime` with `@psalm-type NoIo = !io`) intersect
+        $excluded_capabilities = null;
+        $other_member = null;
 
         foreach ($parse_tree->children as $name => $child_tree) {
             $type = self::getTypeFromTree(
@@ -2085,8 +2013,21 @@ final class TypeParser
                 $from_docblock,
             );
 
+            $atomic = $type instanceof Union && $type->isSingleAtomic() ? $type->getSingleAtomic() : $type;
+
+            if ($atomic instanceof TCapabilities && $atomic->excluded) {
+                $excluded_capabilities = ($excluded_capabilities ?? Capabilities::ALL) & $atomic->capabilities;
+
+                continue;
+            }
+
+            $other_member ??= $atomic;
+
             if ($type instanceof TTypeAlias) {
-                $type = self::resolveTypeAlias($codebase, $type);
+                $resolved = self::resolveTypeAlias($codebase, $type);
+
+                // a set of capabilities stays an alias, so that the intersection is rejected in any scan order
+                $type = $resolved instanceof TCapabilities ? $type : $resolved;
             }
 
             if ($type instanceof Union) {
@@ -2107,6 +2048,12 @@ final class TypeParser
             }
 
             $members[$name] = [$type];
+        }
+
+        if ($excluded_capabilities !== null) {
+            return $other_member === null
+                ? new TCapabilities($excluded_capabilities, $from_docblock, true)
+                : throw self::getInvalidIntersectionOfExclusions($parse_tree, $other_member);
         }
 
         if ($members === [] || $member_types === []) {

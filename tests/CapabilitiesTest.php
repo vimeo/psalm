@@ -3869,6 +3869,25 @@ final class CapabilitiesTest extends TestCase
                         public function valid(): bool { return $this->i < 3; }
                     }',
             ],
+            'lowerBoundOfAPurityTemplateNamingAnImportedAliasAllowsEveryCapability' => [
+                'code' => '<?php
+                    /** @psalm-type ReadProps = read-props */
+                    final class Policy {}
+
+                    /**
+                     * @psalm-import-type ReadProps from Policy
+                     * @psalm-purity-template ReadProps <= P(impure) <= impure
+                     */
+                    final class Task {
+                        /**
+                         * @psalm-capabilities pure
+                         * @psalm-purity-from-template P
+                         */
+                        public function run(): void {
+                            echo "x";
+                        }
+                    }',
+            ],
             'purityTemplateBoundAndDefaultExcludingCapabilities' => [
                 'code' => '<?php
                     /**
@@ -10751,6 +10770,22 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'The context is !io&!time but echo requires io',
             ],
+            'typeAliasJoiningImportedAliasesExcludingCapabilitiesWithAnd' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-import-type NoIo from Policy
+                     * @psalm-import-type NoTime from Policy
+                     * @psalm-type Quiet = NoIo&NoTime
+                     */
+                    final class Handler {}
+
+                    /**
+                     * @psalm-type NoIo = !io
+                     * @psalm-type NoTime = !time
+                     */
+                    final class Policy {}',
+                'error_message' => 'psalm-type Quiet contains invalid reference: Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not the imported type alias NoIo',
+            ],
             'importedTypeAliasExcludingCapabilitiesCannotBeJoinedWithAnd' => [
                 'code' => '<?php
                     /** @psalm-type NoIo = !io */
@@ -11522,6 +11557,22 @@ final class CapabilitiesTest extends TestCase
                     /** @psalm-purity-template !write-globals <= P(impure) */
                     final class Task {}',
                 'error_message' => 'The lower bound of the purity template P cannot exclude capabilities (!write-globals): list the capabilities every value requires, as in read-props|io',
+            ],
+            'lowerBoundOfAPurityTemplateCannotBeAUnionWithAnImportedAliasExcludingCapabilities' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type Negative = !write-globals
+                     * @psalm-type Positive = read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches
+                     */
+                    final class Policy {}
+
+                    /**
+                     * @psalm-import-type Negative from Policy
+                     * @psalm-import-type Positive from Policy
+                     * @psalm-purity-template Negative|Positive <= P <= impure
+                     */
+                    final class Task {}',
+                'error_message' => 'The lower bound of the purity template P cannot exclude capabilities (Negative|Positive): list the capabilities every value requires, as in read-props|io',
             ],
             'lowerBoundOfAPurityTemplateCannotBeAnImportedAliasExcludingCapabilities' => [
                 'code' => '<?php

@@ -19,7 +19,6 @@ use function explode;
 use function implode;
 use function preg_match;
 use function preg_split;
-use function str_contains;
 use function str_starts_with;
 use function strtolower;
 use function substr;
@@ -251,8 +250,7 @@ final class Capabilities
     }
 
     /**
-     * Parses the value of a `@psalm-capabilities` tag, e.g. `write-props, io` or `read-globals|io`, or
-     * `!write-globals&!write-caches` for every capability but those.
+     * Parses the value of a `@psalm-capabilities` tag, e.g. `write-props, io` or `read-globals|io`.
      *
      * @return CapabilitySet
      * @throws CapabilitiesParseException
@@ -260,10 +258,6 @@ final class Capabilities
      */
     public static function fromList(string $list): int
     {
-        if (str_contains($list, '!')) {
-            return self::fromExcluded(trim($list));
-        }
-
         $capabilities = self::NONE;
 
         foreach (preg_split('/[\s,|]+/', trim($list)) ?: [] as $name) {
@@ -282,12 +276,14 @@ final class Capabilities
      * largest set that doesn't allow it, and `&` intersects them. `write-globals` includes `write-caches`, so
      * `!write-globals` leaves `write-caches` and `!write-caches` excludes `write-globals` as well.
      *
+     * @internal
      * @return CapabilitySet
      * @throws CapabilitiesParseException
      * @psalm-pure
      */
-    private static function fromExcluded(string $list): int
+    public static function fromExcluded(string $list): int
     {
+        $list = trim($list);
         $capabilities = self::ALL;
 
         foreach (explode('&', $list) as $term) {
