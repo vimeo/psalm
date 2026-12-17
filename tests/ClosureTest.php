@@ -6368,7 +6368,7 @@ final class ClosureTest extends TestCase
                     }
 
                     final class MixedRunner {
-                        /** @param mixed $callback */
+                        /** @psalm-suppress MissingParamType */
                         public function run($callback): void {}
                     }
 
