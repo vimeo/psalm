@@ -1018,6 +1018,8 @@ final class ForeachTest extends TestCase
                 'assertions' => [
                     '$firsts===' => 'array<int, Box|list<Box>>',
                 ],
+                // the second time a key is set, its item may be a Box already
+                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
             'methodCallOnLoopVariableStartingAsNull' => [
                 'code' => '<?php
