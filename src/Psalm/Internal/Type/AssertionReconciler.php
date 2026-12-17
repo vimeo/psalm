@@ -2523,6 +2523,12 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($existing_var_type_part instanceof TTemplateParam) {
+            $narrowed_bound = self::getAcceptableBoundParts($codebase, $existing_var_type_part->as, $new_type_part);
+
+            if ($narrowed_bound) {
+                $existing_var_type_part = $existing_var_type_part->replaceAs(new Union($narrowed_bound));
+            }
+
             $existing_var_type_part = $existing_var_type_part->addIntersectionType($new_type_part);
             $acceptable_atomic_types[] = $existing_var_type_part;
         }
@@ -2540,6 +2546,47 @@ final class AssertionReconciler extends Reconciler
         }
 
         return $acceptable_atomic_types;
+    }
+
+    /**
+     * The types of the union bound of a template that can be the asserted class, each narrowed to it: a final class
+     * that isn't the asserted class, a scalar or null is dropped (`T of A|FinalB` narrowed to an interface `I` is
+     * bounded by `A&I`). Empty when the bound is left as it is.
+     *
+     * @return list<Atomic>
+     */
+    private static function getAcceptableBoundParts(
+        Codebase $codebase,
+        Union $bound,
+        TNamedObject $new_type_part,
+    ): array {
+        if ($bound->isSingleAtomic()) {
+            $bound_part = $bound->getSingleAtomic();
+
+            if (!$bound_part instanceof TTemplateParam) {
+                return [];
+            }
+
+            // `T of U` with `U of A|FinalB`
+            $nested_bound = self::getAcceptableBoundParts($codebase, $bound_part->as, $new_type_part);
+
+            return $nested_bound ? [$bound_part->replaceAs(new Union($nested_bound))] : [];
+        }
+
+        $acceptable_bound_parts = [];
+
+        foreach ($bound->getAtomicTypes() as $bound_part) {
+            if ($bound_part instanceof TNamedObject || $bound_part instanceof TTemplateParam) {
+                $acceptable_bound_parts = [
+                    ...$acceptable_bound_parts,
+                    ...self::getAcceptableParts($codebase, $bound_part, $new_type_part),
+                ];
+            } elseif (!$bound_part instanceof Scalar && !$bound_part instanceof TNull) {
+                return [];
+            }
+        }
+
+        return $acceptable_bound_parts;
     }
 
     /**
@@ -2743,29 +2790,6 @@ final class AssertionReconciler extends Reconciler
             : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
     }
 
-    /**
-     * The existing type narrowed to an asserted type that contains it. A template bounded by a union is contained by
-     * a class that contains one type of its bound, and that class narrows the other types of the bound too:
-     * `T of A|FinalI` narrowed to an interface `I` is a `T of FinalI|A&I`.
-     */
-    private static function refineAtomicContainedByAnother(
-        Atomic $existing_atomic,
-        Atomic $asserted_atomic,
-        Codebase $codebase,
-        bool $type_coerced,
-    ): ?Atomic {
-        if ($existing_atomic instanceof TTemplateParam && $asserted_atomic instanceof TNamedObject) {
-            $bound = $existing_atomic->as;
-            $narrowed_bound = self::filterTypeWithAnother($codebase, $bound, new Union([$asserted_atomic]));
-
-            if ($narrowed_bound !== null && $narrowed_bound->getId() !== $existing_atomic->as->getId()) {
-                return $existing_atomic->replaceAs($narrowed_bound);
-            }
-        }
-
-        return self::refineContainedAtomicWithAnother($asserted_atomic, $existing_atomic, $codebase, $type_coerced);
-    }
-
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2849,9 +2873,9 @@ final class AssertionReconciler extends Reconciler
         );
 
         if ($atomic_contained_by) {
-            return self::refineAtomicContainedByAnother(
-                $type_1_atomic,
+            return self::refineContainedAtomicWithAnother(
                 $type_2_atomic,
+                $type_1_atomic,
                 $codebase,
                 $atomic_comparison_results->type_coerced ?? false,
             );
@@ -3252,6 +3276,22 @@ final class AssertionReconciler extends Reconciler
             }
 
             return $type_1_atomic->replaceAs($type_1_as);
+        } elseif ($type_1_atomic instanceof TNamedObject
+            && $type_2_atomic instanceof TTemplateParam
+            && $type_2_atomic->as->hasObjectType()
+        ) {
+            // a template bounded by a union is contained by a class that contains one type of its bound, and
+            // that class narrows the other types of the bound too
+            $type_2_as_init = $type_2_atomic->as;
+            $type_2_as = self::filterTypeWithAnother(
+                $codebase,
+                $type_2_as_init,
+                new Union([$type_1_atomic]),
+            );
+
+            return $type_2_as === null || $type_2_as->getId() === $type_2_atomic->as->getId()
+                ? $type_2_atomic
+                : $type_2_atomic->replaceAs($type_2_as);
         } elseif ($type_1_atomic instanceof TNamedObject
             && $type_2_atomic instanceof TNamedObject
             && strtolower($type_1_atomic->value) === strtolower($type_2_atomic->value)

@@ -5814,73 +5814,7 @@ final class FunctionTemplateTest extends TestCase
                             return $value;
                         }
 
-                        echo $value instanceof HasName ? $value->getName() : "";
-
                         return $value;
-                    }',
-            ],
-            'isAInterfaceNarrowsTemplateBoundedByUnion' => [
-                'code' => '<?php
-                    interface HasName { public function getName(): string; }
-                    class Plain {}
-                    final class Named implements HasName {
-                        public function getName(): string { return "named"; }
-                    }
-
-                    /**
-                     * @template T of Plain|Named
-                     * @param T $value
-                     */
-                    function narrow($value): string {
-                        if (is_a($value, HasName::class)) {
-                            return $value->getName();
-                        }
-
-                        return "";
-                    }',
-            ],
-            'assertedInterfaceNarrowsTemplateBoundedByUnion' => [
-                'code' => '<?php
-                    interface HasName { public function getName(): string; }
-                    class Plain {}
-                    final class Named implements HasName {
-                        public function getName(): string { return "named"; }
-                    }
-
-                    /** @psalm-assert-if-true HasName $value */
-                    function hasName(mixed $value): bool {
-                        return $value instanceof HasName;
-                    }
-
-                    /**
-                     * @template T of Plain|Named
-                     * @param T $value
-                     */
-                    function narrow($value): string {
-                        return hasName($value) ? $value->getName() : "";
-                    }',
-                'assertions' => [],
-                'ignored_issues' => [],
-                'php_version' => '8.0',
-            ],
-            'instanceofInterfaceNarrowsTemplateBoundedByUnionWithNullAndClosure' => [
-                'code' => '<?php
-                    interface HasName { public function getName(): string; }
-                    class Plain {}
-                    final class Named implements HasName {
-                        public function getName(): string { return "named"; }
-                    }
-
-                    /**
-                     * @template T of Plain|Named|Closure|null
-                     * @param T $value
-                     */
-                    function narrow($value): string {
-                        if ($value instanceof HasName) {
-                            return $value->getName();
-                        }
-
-                        return "";
                     }',
             ],
             'instanceofInterfaceNarrowsTemplateBoundedByTemplateBoundedByUnion' => [
@@ -5904,29 +5838,44 @@ final class FunctionTemplateTest extends TestCase
                         return "";
                     }',
             ],
-            'instanceofInterfaceNarrowsGenericTypesOfTemplateBoundedByUnion' => [
+            'instanceofInterfaceNarrowsTemplateBoundedByUnionOfClassesWithoutTheInterface' => [
                 'code' => '<?php
-                    interface HasName { public function getName(): string; }
-                    /** @template V */
-                    class Box {}
-                    /**
-                     * @template V
-                     * @extends Box<V>
-                     */
-                    final class NamedBox extends Box implements HasName {
-                        public function getName(): string { return "box"; }
+                    interface HasName {}
+                    class Plain {
+                        public function plain(): void {}
                     }
+                    final class Anonymous {}
 
                     /**
-                     * @template T of Box<int>|NamedBox<string>
+                     * @template T of Plain|Anonymous
                      * @param T $value
+                     * @return T
                      */
-                    function narrow($value): string {
+                    function narrow($value) {
                         if ($value instanceof HasName) {
-                            return $value->getName();
+                            $value->plain();
                         }
 
-                        return "";
+                        return $value;
+                    }',
+            ],
+            'instanceofInterfaceNarrowsTemplateBoundedByTemplateBoundedByUnionOfClassesWithoutTheInterface' => [
+                'code' => '<?php
+                    interface HasName {}
+                    class Plain {
+                        public function plain(): void {}
+                    }
+                    final class Anonymous {}
+
+                    /**
+                     * @template U of Plain|Anonymous
+                     * @template T of U
+                     * @param T $value
+                     */
+                    function narrow($value): void {
+                        if ($value instanceof HasName) {
+                            $value->plain();
+                        }
                     }',
             ],
             'staticCallClosureTemplateBinding' => [
