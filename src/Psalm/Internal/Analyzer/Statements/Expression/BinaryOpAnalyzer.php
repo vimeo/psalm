@@ -40,6 +40,7 @@ use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
+use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TFalse;
@@ -73,6 +74,9 @@ use function strtolower;
  */
 final class BinaryOpAnalyzer
 {
+    /** Whether an operation gives a number, set by addDataFlow() */
+    private const NUMBER_ATTRIBUTE = 'givesANumber';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -747,15 +751,33 @@ final class BinaryOpAnalyzer
                 : TaintKind::ALL)
             : 0;
 
+        $stmt_left_type = $statements_analyzer->node_data->getType($left);
+        $stmt_right_type = $statements_analyzer->node_data->getType($right);
+
+        $is_number = $stmt instanceof PhpParser\Node\Expr\BinaryOp
+            && self::isArithmetic($stmt)
+            // `$a++` and `$a--` leave a string that isn't numeric as text
+            && $stmt->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) !== true
+            && self::givesANumber(
+                $stmt,
+                self::isNumber($left) ? Type::getFloat() : $stmt_left_type,
+                self::isNumber($right) ? Type::getFloat() : $stmt_right_type,
+            );
+        $stmt->setAttribute(self::NUMBER_ATTRIBUTE, $is_number);
+
+        if ($is_number) {
+            // also when the analysis doesn't know the type of the result, such as with a mixed operand
+            $removed_taints |= Type::getFloat()->getTaintsToRemove(
+                $statements_analyzer->getCodebase()->getInputTaints(),
+            );
+        }
+
         // those of strings give other characters than the ones they are given
         $restored_taints = $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
             ? TaintShadows::ALL
             : 0;
-
-            $stmt_left_type = $statements_analyzer->node_data->getType($left);
-            $stmt_right_type = $statements_analyzer->node_data->getType($right);
 
             $var_location = new CodeLocation($statements_analyzer, $stmt);
 
@@ -824,6 +846,71 @@ final class BinaryOpAnalyzer
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
             || $stmt instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight;
+    }
+
+    /**
+     * Whether an operand is an operation that gives a number, though its type may be mixed
+     */
+    private static function isNumber(PhpParser\Node\Expr $operand): bool
+    {
+        return $operand instanceof PhpParser\Node\Expr\UnaryMinus
+            || $operand instanceof PhpParser\Node\Expr\UnaryPlus
+            || $operand->getAttribute(self::NUMBER_ATTRIBUTE) === true;
+    }
+
+    /**
+     * Whether an arithmetic operation that doesn't throw gives a number (or a number object, which is no different as a
+     * string) whatever its operands are
+     *
+     * @psalm-pure
+     */
+    private static function givesANumber(
+        PhpParser\Node\Expr\BinaryOp $stmt,
+        ?Union $left_type,
+        ?Union $right_type,
+    ): bool {
+        // the + of two arrays gives an array
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
+            return ($left_type !== null && !self::mayBeArray($left_type))
+                || ($right_type !== null && !self::mayBeArray($right_type));
+        }
+
+        // the bitwise operators of two strings give a string
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseAnd
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseOr
+            || $stmt instanceof PhpParser\Node\Expr\BinaryOp\BitwiseXor
+        ) {
+            return ($left_type !== null
+                    && !$left_type->isFromTypeVariable()
+                    && !CastAnalyzer::mayBeString($left_type))
+                || ($right_type !== null
+                    && !$right_type->isFromTypeVariable()
+                    && !CastAnalyzer::mayBeString($right_type));
+        }
+
+        return true;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayBeArray(Union $type): bool
+    {
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if ($atomic->isFromTypeVariable()) {
+                return true;
+            }
+
+            if ($atomic instanceof TTemplateParam) {
+                if (self::mayBeArray($atomic->as)) {
+                    return true;
+                }
+            } elseif (!$atomic instanceof Scalar && !$atomic instanceof TNull && !$atomic instanceof TNamedObject) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function checkForImpureEqualityComparison(
