@@ -118,6 +118,20 @@ final class CacheTest extends TestCase
         ],
     ];
 
+    private const G_RETURNS_A_STRING = [
+        'src/A.php' => [
+            'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return type \'int\''
+                . ' for A::g',
+            'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'\'a\'\'',
+        ],
+    ];
+
+    private const H_GETS_A_NUMERIC_STRING = [
+        'src/A.php' => [
+            'InvalidArgument: Argument 1 of A::h expects callable[impure]():int, but \'123\' provided',
+        ],
+    ];
+
     /** One directory for the class, a cache directory under it for each test */
     private static string $cache_root;
 
@@ -2579,6 +2593,99 @@ final class CacheTest extends TestCase
             true,
         ];
 
+        // a string that cannot name a function is no function the code references
+        yield 'methodPassingANumericStringAsACallableIsAnalysedWhenAClassUsesATraitInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            trait T {}
+
+                            final class A {
+                                /** @param callable(): int $c */
+                                public static function h(callable $c): int
+                                {
+                                    return $c();
+                                }
+
+                                public function g(): int
+                                {
+                                    return self::h('123');
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::H_GETS_A_NUMERIC_STRING,
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            trait T {}
+
+                            final class A {
+                                use T;
+
+                                /** @param callable(): int $c */
+                                public static function h(callable $c): int
+                                {
+                                    return $c();
+                                }
+
+                                public function g(): int
+                                {
+                                    return self::h('123');
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::H_GETS_A_NUMERIC_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the functions of the file match each other, so the class is no longer the longest common subsequence
+        yield 'classChangedWhileTheFunctionsAboveItMoveIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 1;
+                                }
+                            }
+                            function x(): int { return 1; }
+                            function y(): int { return 2; }
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            function x(): int { return 1; }
+                            function y(): int { return 2; }
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 'a';
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::G_RETURNS_A_STRING,
+                ],
+            ],
+            true,
+            true,
+        ];
+
         yield 'methodSortingWithAFunctionIsAnalysedInADiffRun' => [
             [
                 [
@@ -2788,6 +2895,60 @@ final class CacheTest extends TestCase
                 [
                     'files' => ['src/x.php' => "<?php\ndefine('X', 'a');\n"],
                     'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the name of a constant that no code can write is still a name
+        yield 'changedFileDefiningAConstantWithANumericNameIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_constant, 'src/x.php' => "<?php\ndefine('X', 1);\ndefine('123', 1);\n"],
+                ],
+                [
+                    'files' => ['src/x.php' => "<?php\ndefine('X', 'a');\ndefine('123', 2);\n"],
+                    'issues' => $x_is_a_string,
+                ],
+            ],
+            true,
+            true,
+        ];
+
+        // the constants of the file match each other, so the class is no longer the longest common subsequence
+        yield 'classChangedWhileTheConstantsAboveItMoveIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 1;
+                                }
+                            }
+                            const X = 1;
+                            const Y = 2;
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            const X = 1;
+                            const Y = 2;
+                            final class A {
+                                public function g(): int
+                                {
+                                    return 'a';
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => self::G_RETURNS_A_STRING,
                 ],
             ],
             true,

@@ -47,62 +47,72 @@ final class FileStatementsDiffer extends AstDiffer
         string $b_code,
         string $namespace = '',
     ): array {
-        [$trace, $x, $y, $bc] = self::calculateTrace(
-            static function (
-                PhpParser\Node\Stmt $a,
-                PhpParser\Node\Stmt $b,
-                string $a_code,
-                string $b_code,
-                bool &$body_change = false,
-            ): bool {
-                if ($a::class !== $b::class) {
-                    return false;
-                }
-
-                if ($a instanceof PhpParser\Node\Stmt\Function_ && $b instanceof PhpParser\Node\Stmt\Function_) {
-                    return self::isSameFunction($a, $b, $a_code, $b_code, $body_change);
-                }
-
-                if ($a instanceof PhpParser\Node\Stmt\Const_ && $b instanceof PhpParser\Node\Stmt\Const_) {
-                    return self::getText($a, $a_code) === self::getText($b, $b_code);
-                }
-
-                if (($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_)
-                    || ($a instanceof PhpParser\Node\Stmt\Class_ && $b instanceof PhpParser\Node\Stmt\Class_)
-                    || ($a instanceof PhpParser\Node\Stmt\Interface_ && $b instanceof PhpParser\Node\Stmt\Interface_)
-                    || ($a instanceof PhpParser\Node\Stmt\Trait_ && $b instanceof PhpParser\Node\Stmt\Trait_)
-                ) {
-                    return (string)$a->name === (string)$b->name;
-                }
-
-                if (($a instanceof PhpParser\Node\Stmt\Use_
-                        && $b instanceof PhpParser\Node\Stmt\Use_)
-                    || ($a instanceof PhpParser\Node\Stmt\GroupUse
-                        && $b instanceof PhpParser\Node\Stmt\GroupUse)
-                ) {
-                    $a_start = (int)$a->getAttribute('startFilePos');
-                    $a_end = (int)$a->getAttribute('endFilePos');
-
-                    $b_start = (int)$b->getAttribute('startFilePos');
-                    $b_end = (int)$b->getAttribute('endFilePos');
-
-                    $a_size = $a_end - $a_start;
-                    $b_size = $b_end - $b_start;
-
-                    if (substr($a_code, $a_start, $a_size) === substr($b_code, $b_start, $b_size)) {
-                        return true;
-                    }
-                }
-
+        $is_equal = static function (
+            PhpParser\Node\Stmt $a,
+            PhpParser\Node\Stmt $b,
+            string $a_code,
+            string $b_code,
+            bool &$body_change = false,
+        ): bool {
+            if ($a::class !== $b::class) {
                 return false;
-            },
-            $a,
-            $b,
-            $a_code,
-            $b_code,
-        );
+            }
 
-        $diff = self::extractDiff($trace, $x, $y, $a, $b, $bc);
+            if ($a instanceof PhpParser\Node\Stmt\Function_ && $b instanceof PhpParser\Node\Stmt\Function_) {
+                return self::isSameFunction($a, $b, $a_code, $b_code, $body_change);
+            }
+
+            if ($a instanceof PhpParser\Node\Stmt\Const_ && $b instanceof PhpParser\Node\Stmt\Const_) {
+                return self::getText($a, $a_code) === self::getText($b, $b_code);
+            }
+
+            if (($a instanceof PhpParser\Node\Stmt\Namespace_ && $b instanceof PhpParser\Node\Stmt\Namespace_)
+                || ($a instanceof PhpParser\Node\Stmt\Class_ && $b instanceof PhpParser\Node\Stmt\Class_)
+                || ($a instanceof PhpParser\Node\Stmt\Interface_ && $b instanceof PhpParser\Node\Stmt\Interface_)
+                || ($a instanceof PhpParser\Node\Stmt\Trait_ && $b instanceof PhpParser\Node\Stmt\Trait_)
+            ) {
+                return (string)$a->name === (string)$b->name;
+            }
+
+            if (($a instanceof PhpParser\Node\Stmt\Use_
+                    && $b instanceof PhpParser\Node\Stmt\Use_)
+                || ($a instanceof PhpParser\Node\Stmt\GroupUse
+                    && $b instanceof PhpParser\Node\Stmt\GroupUse)
+            ) {
+                $a_start = (int)$a->getAttribute('startFilePos');
+                $a_end = (int)$a->getAttribute('endFilePos');
+
+                $b_start = (int)$b->getAttribute('startFilePos');
+                $b_end = (int)$b->getAttribute('endFilePos');
+
+                $a_size = $a_end - $a_start;
+                $b_size = $b_end - $b_start;
+
+                if (substr($a_code, $a_start, $a_size) === substr($b_code, $b_start, $b_size)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        // a function or a constant only matches one of its own kind: matching them with the class-likes and `use`
+        // statements around them would take the place of a class-like in the longest common subsequence, which
+        // makes the class-like removed and added
+        $diff = [];
+
+        foreach ([false, true] as $declarations) {
+            $a_group = self::getStatementsOfKind($a, $declarations);
+            $b_group = self::getStatementsOfKind($b, $declarations);
+
+            if ($a_group === [] && $b_group === []) {
+                continue;
+            }
+
+            [$trace, $x, $y, $bc] = self::calculateTrace($is_equal, $a_group, $b_group, $a_code, $b_code);
+
+            $diff = [...$diff, ...self::extractDiff($trace, $x, $y, $a_group, $b_group, $bc)];
+        }
 
         $keep = [];
         $keep_signature = [];
@@ -203,6 +213,26 @@ final class FileStatementsDiffer extends AstDiffer
         }
 
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Stmt> $stmts
+     * @return list<PhpParser\Node\Stmt>
+     * @psalm-pure
+     */
+    private static function getStatementsOfKind(array $stmts, bool $declarations): array
+    {
+        $result = [];
+
+        foreach ($stmts as $stmt) {
+            if (($stmt instanceof PhpParser\Node\Stmt\Function_ || $stmt instanceof PhpParser\Node\Stmt\Const_)
+                === $declarations
+            ) {
+                $result[] = $stmt;
+            }
+        }
+
+        return $result;
     }
 
     /**

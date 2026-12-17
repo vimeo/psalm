@@ -593,7 +593,14 @@ final class Codebase
      */
     public function addReferenceToFunction(string $function_id, Context $context, string $file_path): void
     {
-        if ($this->code_use_graph->record_edges && !InternalCallMapHandler::inCallMap($function_id)) {
+        // a callable string is any string: only a name a call can spell is a function the code references
+        if ($this->code_use_graph->record_edges
+            && !InternalCallMapHandler::inCallMap($function_id)
+            && preg_match(
+                '/^\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/D',
+                $function_id,
+            ) === 1
+        ) {
             $this->addReferenceToFunctionLike(strtolower(ltrim($function_id, '\\')), null, $context, false, $file_path);
         }
     }
