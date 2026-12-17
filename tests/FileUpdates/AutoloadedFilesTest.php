@@ -23,10 +23,9 @@ use Psalm\Tests\TestCase;
 use function array_column;
 use function array_keys;
 use function file_put_contents;
-use function glob;
 use function mkdir;
 use function realpath;
-use function rmdir;
+use function str_starts_with;
 use function sys_get_temp_dir;
 use function uniqid;
 use function unlink;
@@ -39,35 +38,40 @@ use const DIRECTORY_SEPARATOR;
  */
 final class AutoloadedFilesTest extends TestCase
 {
+    private static string $root = '';
+
     private string $dir = '';
+
+    #[Override]
+    public static function setUpBeforeClass(): void
+    {
+        parent::setUpBeforeClass();
+
+        self::$root = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-autoloaded-files-', true);
+    }
+
+    #[Override]
+    public static function tearDownAfterClass(): void
+    {
+        Config::removeCacheDirectory(self::$root);
+
+        parent::tearDownAfterClass();
+    }
 
     #[Override]
     public function setUp(): void
     {
         parent::setUp();
 
-        $dir = sys_get_temp_dir() . DIRECTORY_SEPARATOR . 'psalm-autoloaded-' . uniqid();
-        mkdir($dir);
+        $dir = self::$root . DIRECTORY_SEPARATOR . uniqid('', true);
+        mkdir($dir, 0777, true);
         $this->dir = (string) realpath($dir);
-    }
-
-    #[Override]
-    public function tearDown(): void
-    {
-        foreach (glob($this->dir . DIRECTORY_SEPARATOR . '*') ?: [] as $file_path) {
-            unlink($file_path);
-        }
-
-        rmdir($this->dir);
-        IssueBuffer::clear();
-
-        parent::tearDown();
     }
 
     /**
      * The functions and constants of a case have names of their own, as they stay declared in this process.
      *
-     * @return iterable<string, array{array<string, string>, list<array<string, string>>, string, list<string>}>
+     * @return iterable<string, array{array<string, string>, list<array<string, ?string>>, string, list<string>}>
      * @psalm-pure
      */
     public static function providerReloads(): iterable
@@ -134,6 +138,54 @@ final class AutoloadedFilesTest extends TestCase
             'autoloaded_again() + AUTOLOADED_AGAIN',
             [],
         ];
+        // as when switching to another branch and back
+        yield 'deletedAndBackWithTheSameContents' => [
+            ['helpers.php' => 'function autoloaded_back(): int { return AUTOLOADED_BACK; } define("AUTOLOADED_BACK", 1);'],
+            [
+                ['helpers.php' => null],
+                ['helpers.php' => 'function autoloaded_back(): int { return AUTOLOADED_BACK; } '
+                    . 'define("AUTOLOADED_BACK", 1);'],
+            ],
+            'autoloaded_back() + AUTOLOADED_BACK',
+            [],
+        ];
+        yield 'deletedButDeclaredByAnotherAutoloadedFile' => [
+            [
+                'helpers.php' => 'if (!function_exists("autoloaded_deleted")) { '
+                    . 'function autoloaded_deleted(): int { return 1; } }',
+                'helpers2.php' => 'if (!function_exists("autoloaded_deleted")) { '
+                    . 'function autoloaded_deleted(): int { return 1; } }',
+            ],
+            [['helpers.php' => null]],
+            'autoloaded_deleted()',
+            [],
+        ];
+        yield 'deletedButDeclaredByAStub' => [
+            [
+                'helpers.php' => 'define("AUTOLOADED_DELETED", 1);',
+                'stub.phpstub' => 'define("AUTOLOADED_DELETED", /** @var int */ 5);',
+            ],
+            [['helpers.php' => null]],
+            'AUTOLOADED_DELETED',
+            [],
+        ];
+        yield 'functionStillDeclaredByAnAutoloadedFileThatInheritsFromTheChangedOne' => [
+            [
+                'helpers.php' => 'class AutoloadedBase {} if (!function_exists("autoloaded_inherits")) { '
+                    . 'function autoloaded_inherits(): int { return 1; } }',
+                'helpers2.php' => 'class AutoloadedChild extends AutoloadedBase {} '
+                    . 'if (!function_exists("autoloaded_inherits")) { '
+                    . 'function autoloaded_inherits(): int { return 1; } }',
+            ],
+            [
+                // the first reload records which files inherit from which
+                ['helpers.php' => 'class AutoloadedBase {} if (!function_exists("autoloaded_inherits")) { '
+                    . 'function autoloaded_inherits(): int { return 2; } }'],
+                ['helpers.php' => 'class AutoloadedBase {}'],
+            ],
+            'autoloaded_inherits()',
+            [],
+        ];
         yield 'functionMovedToAnotherAutoloadedFile' => [
             ['helpers.php' => 'function autoloaded_moved(): int { return 1; }', 'helpers2.php' => ''],
             [['helpers.php' => '', 'helpers2.php' => 'function autoloaded_moved(): string { return "a"; }']],
@@ -184,11 +236,31 @@ final class AutoloadedFilesTest extends TestCase
             'AUTOLOADED_STUBBED',
             [],
         ];
+        yield 'constantThatAStubDeclaresWhenAnotherFileChanges' => [
+            [
+                'helpers.php' => 'if (uniqid() === "") { class AutoloadedOfProject extends ProjectBase {} } '
+                    . 'define("AUTOLOADED_OTHER", "a");',
+                'stub.phpstub' => 'define("AUTOLOADED_OTHER", /** @var int */ 5);',
+                'ProjectBase.php' => 'class ProjectBase {}',
+            ],
+            [['ProjectBase.php' => 'class ProjectBase { } '], ['ProjectBase.php' => 'class ProjectBase {  } ']],
+            'AUTOLOADED_OTHER',
+            [],
+        ];
+        yield 'constantThatAStubDeprecates' => [
+            [
+                'helpers.php' => 'const AUTOLOADED_DEPRECATED = 1;',
+                'stub.phpstub' => '/** @deprecated */ const AUTOLOADED_DEPRECATED = 1;',
+            ],
+            [['helpers.php' => 'const AUTOLOADED_DEPRECATED = 2;']],
+            'AUTOLOADED_DEPRECATED',
+            ['DeprecatedConstant'],
+        ];
     }
 
     /**
      * @param array<string, string> $files
-     * @param list<array<string, string>> $changes
+     * @param list<array<string, ?string>> $changes null deletes the file
      * @param list<string> $issues those of a method that returns $expression as an int
      */
     #[DataProvider('providerReloads')]
@@ -199,7 +271,7 @@ final class AutoloadedFilesTest extends TestCase
 
         $includes = '';
         foreach (array_keys($files) as $name) {
-            $includes .= $name === 'stub.phpstub' ? '' : "require_once __DIR__ . '/$name';";
+            $includes .= str_starts_with($name, 'helpers') ? "require_once __DIR__ . '/$name';" : '';
         }
         $this->write(['autoloader.php' => $includes]);
 
@@ -213,9 +285,17 @@ final class AutoloadedFilesTest extends TestCase
         $config->visitStubFiles($codebase);
 
         foreach ($changes as $change) {
-            foreach ($this->write($change) as $file_path) {
+            foreach ($change as $name => $code) {
+                $file_path = $this->dir . DIRECTORY_SEPARATOR . $name;
                 $codebase->file_provider->closeFile($file_path);
-                $codebase->reloadFiles($this->project_analyzer, [$file_path]);
+
+                if ($code === null) {
+                    unlink($file_path);
+                    $codebase->invalidateInformationForFile($file_path);
+                } else {
+                    $this->write([$name => $code]);
+                    $codebase->reloadFiles($this->project_analyzer, [$file_path]);
+                }
             }
         }
 
@@ -232,19 +312,12 @@ final class AutoloadedFilesTest extends TestCase
 
     /**
      * @param array<string, string> $files
-     * @return list<string>
      */
-    private function write(array $files): array
+    private function write(array $files): void
     {
-        $file_paths = [];
-
         foreach ($files as $name => $code) {
-            $file_path = $this->dir . DIRECTORY_SEPARATOR . $name;
-            file_put_contents($file_path, '<?php ' . $code);
-            $file_paths[] = $file_path;
+            file_put_contents($this->dir . DIRECTORY_SEPARATOR . $name, '<?php ' . $code);
         }
-
-        return $file_paths;
     }
 
     private function createProjectAnalyzer(bool $has_stub): ProjectAnalyzer
