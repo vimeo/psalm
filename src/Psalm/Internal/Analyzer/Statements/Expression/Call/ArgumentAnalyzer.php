@@ -55,7 +55,6 @@ use Psalm\Issue\PossiblyInvalidArgument;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
@@ -2344,9 +2343,8 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * What the handlers add to and remove from an argument, and what it can't carry: the HTML of what code running
-     * from the command line prints, and, where taint analysis runs, what the call taint handlers remove and what its
-     * type can't hold
+     * What is added to and removed from an argument: the HTML of what code running from the command line prints, and,
+     * where taint analysis runs, what the handlers add and remove and what its type can't hold
      *
      * @return array{int, int}
      */
@@ -2362,9 +2360,7 @@ final class ArgumentAnalyzer
         $codebase = $statements_analyzer->getCodebase();
         $dispatcher = $codebase->config->eventDispatcher;
 
-        $event = new AddRemoveTaintsEvent($expr, $context, $statements_analyzer, $codebase);
-        $added_taints = $dispatcher->dispatchAddTaints($event);
-        $removed_taints = $dispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($expr, $context);
 
         // printed by code only running from the command line: to a terminal
         if ($expr->getAttribute(CliOutput::PRINTED_ATTRIBUTE) === true) {
@@ -2979,6 +2975,8 @@ final class ArgumentAnalyzer
                 $cased_method_id,
                 $arg_location,
                 $argument_value_node,
+                $added_taints,
+                $removed_taints,
             );
         }
 
@@ -3050,6 +3048,8 @@ final class ArgumentAnalyzer
         string $cased_method_id,
         CodeLocation $arg_location,
         DataFlowNode $argument_value_node,
+        int $added_taints,
+        int $removed_taints,
     ): void {
         if (self::declaresSinks($function_param)) {
             return;
@@ -3092,14 +3092,19 @@ final class ArgumentAnalyzer
                 $sinks,
             );
             $taint_flow_graph->addSink($inherited_sink);
-            $taint_flow_graph->addPath($argument_value_node, $inherited_sink, 'arg');
+            $taint_flow_graph->addPath($argument_value_node, $inherited_sink, 'arg', $added_taints, $removed_taints);
         }
 
         if ($value_sinks !== 0) {
-            $taint_flow_graph->addArgumentValuesSink($argument_value_node, $value_sinks);
+            $taint_flow_graph->addArgumentValuesSink(
+                $argument_value_node,
+                $value_sinks,
+                $added_taints,
+                $removed_taints,
+            );
         }
 
-        $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks);
+        $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks, $added_taints, $removed_taints);
     }
 
     /**
@@ -3123,11 +3128,16 @@ final class ArgumentAnalyzer
         $key_sinks = $function_param->key_sinks;
 
         if ($is_virtual && $method_id !== null) {
-            foreach (self::getOverrideParams($codebase, $method_id, $argument_offset) as $override_param) {
-                $value_sinks |= $override_param->value_sinks;
-                foreach ($override_param->key_sinks as $key => $taints) {
-                    $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
-                }
+            [$override_value_sinks, $override_key_sinks] = self::getOverrideArraySinks(
+                $codebase,
+                $taint_flow_graph,
+                $method_id,
+                $argument_offset,
+            );
+            $value_sinks |= $override_value_sinks;
+
+            foreach ($override_key_sinks as $key => $taints) {
+                $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
             }
         }
 
@@ -3141,6 +3151,42 @@ final class ArgumentAnalyzer
         }
 
         $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks, $added_taints, $removed_taints);
+    }
+
+    /**
+     * The sinks on the values and on the keys of the array taken by the parameters at $offset (see
+     * DataFlowNode::getParameterOffset()) of the methods of the classes extending or implementing the class of
+     * $method_id that override it
+     *
+     * @return array{int, array<array-key, int>}
+     */
+    private static function getOverrideArraySinks(
+        Codebase $codebase,
+        TaintFlowGraph $taint_flow_graph,
+        MethodIdentifier $method_id,
+        int $offset,
+    ): array {
+        $sinks = $taint_flow_graph->getOverrideArraySinks((string) $method_id, $offset);
+
+        if ($sinks !== null) {
+            return $sinks;
+        }
+
+        $value_sinks = 0;
+        $key_sinks = [];
+
+        foreach (self::getOverrideParams($codebase, $method_id, $offset) as $param) {
+            $value_sinks |= $param->value_sinks;
+
+            foreach ($param->key_sinks as $key => $taints) {
+                $key_sinks[$key] = ($key_sinks[$key] ?? 0) | $taints;
+            }
+        }
+
+        $sinks = [$value_sinks, $key_sinks];
+        $taint_flow_graph->addOverrideArraySinks((string) $method_id, $offset, $sinks);
+
+        return $sinks;
     }
 
     /**

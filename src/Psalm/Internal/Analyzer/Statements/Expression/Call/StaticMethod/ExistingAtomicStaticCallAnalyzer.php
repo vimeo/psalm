@@ -141,6 +141,7 @@ final class ExistingAtomicStaticCallAnalyzer
         }
 
         $template_result = new TemplateResult($class_template_types, $class_lower_bounds);
+        $template_result->receiver_bindings = $found_generic_params ?? [];
 
         if ($class_template_types) {
             $template_result->constructed_class = $class_storage->name;
@@ -161,18 +162,7 @@ final class ExistingAtomicStaticCallAnalyzer
         )?->template_types;
 
         if ($method_template_types !== null && $method_template_types !== []) {
-            // the `as` types of the method's templates name the class templates, which take the receiver's bindings
-            if ($found_generic_params !== null && $found_generic_params !== []) {
-                $receiver_template_result = new TemplateResult([], $found_generic_params);
-
-                foreach ($method_template_types as $template_name => $type_map) {
-                    foreach ($type_map as $defining_id => $as_type) {
-                        $method_template_types[$template_name][$defining_id]
-                            = TemplateInferredTypeReplacer::replace($as_type, $receiver_template_result, $codebase);
-                        $template_result->receiver_bound_template_types[$template_name][$defining_id] = true;
-                    }
-                }
-            }
+            $method_template_types = $template_result->bindReceiverTemplatesInBounds($method_template_types, $codebase);
 
             // a template of the method may have the name of one of the class
             foreach ($method_template_types as $template_name => $type_map) {

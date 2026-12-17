@@ -36,6 +36,7 @@ use function array_pop;
 use function count;
 use function is_string;
 use function preg_match;
+use function preg_match_all;
 use function preg_replace;
 use function preg_split;
 use function rtrim;
@@ -231,7 +232,7 @@ final class CommentAnalyzer
                     $var_line_number = $line_number;
 
                     if (count($line_parts) > 1) {
-                        if ($line_parts[1][0] === '$') {
+                        if (str_starts_with($line_parts[1], '$')) {
                             $var_id = $line_parts[1];
                             $description = trim(substr($var_line, $type_end - $type_start + strlen($var_id) + 2));
                         } else {
@@ -336,7 +337,7 @@ final class CommentAnalyzer
                 }
                 try {
                     $var_comment->removed_taints |= TaintFlowGraph::withSecretKeys(
-                        $codebase->getOrRegisterTaint($param),
+                        $codebase->getOrRegisterEscapedTaint($param),
                     );
                 } catch (RuntimeException $e) {
                     throw new DocblockParseException($e->getMessage(), 0, $e);
@@ -531,7 +532,8 @@ final class CommentAnalyzer
                 }
 
                 // a description may start with `<` or `[` too, so the space stays a break unless the brackets
-                // hold only type syntax and are followed by the end of the type or by the name of the parameter
+                // hold only type syntax and are followed by the end of the type or by the name of the parameter.
+                // `<p>` at the end of a line is the tag of an HTML description if a later `</p>` closes it
                 if (($next_char === '<' || $next_char === '[')
                     && preg_match(
                         '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
@@ -540,6 +542,10 @@ final class CommentAnalyzer
                         $matches,
                         0,
                         $i + 1,
+                    )
+                    && !(preg_match('/<(\w+)> *\n/A', $return_block, $tag, 0, $i + 1)
+                        && preg_match_all('/<\/' . $tag[1] . '>/i', $return_block, $tags, 0, $i + 1)
+                            >= preg_match_all('/<' . $tag[1] . '\b[^>]*+(?<!\/)>/i', $return_block, $tags, 0, $i + 1)
                     )
                 ) {
                     $type .= ' ';

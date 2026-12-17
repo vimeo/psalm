@@ -33,6 +33,7 @@ use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_filter;
 use function array_map;
 use function array_slice;
@@ -404,7 +405,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
      * The type narrowed to the values for which the callback, given them at the parameter offset, can return true;
      * impossible or redundant conditions are reported only when asked
      */
-    private static function narrowByPredicate(
+    public static function narrowByPredicate(
         StatementsAnalyzer $statements_source,
         Context $context,
         PhpParser\Node\Arg $function_call_arg,
@@ -430,7 +431,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
 
             $mapping_assertions = [];
 
-            // the call only provides the assertions, the issues of the real call are reported by array_filter itself
+            // the call only provides the assertions, the issues of the real call are reported separately
             IssueBuffer::startRecording();
             ArrayMapReturnTypeProvider::getReturnTypeFromMappingIds(
                 $statements_source,
@@ -469,6 +470,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 && is_string($param->var->name)
                 && $stmt instanceof PhpParser\Node\Stmt\Return_
                 && $stmt->expr
+                && !self::isVariableWritten($statements_source, $stmt->expr, $param->var->name)
             ) {
                 $cond_object_id = spl_object_id($stmt->expr);
 
@@ -512,5 +514,20 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         );
 
         return $reconciled_types['$filtered'] ?? $type;
+    }
+
+    /**
+     * Whether evaluating the expression can change the variable, which then no longer holds what the callback was given
+     */
+    private static function isVariableWritten(
+        StatementsAnalyzer $statements_source,
+        PhpParser\Node\Expr $expr,
+        string $var_name,
+    ): bool {
+        return array_any(
+            FormulaGenerator::getWrittenExprs([$expr], false, $statements_source->node_data),
+            static fn(PhpParser\Node\Expr|string $written): bool => $written instanceof PhpParser\Node\Expr\Variable
+                && $written->name === $var_name,
+        );
     }
 }
