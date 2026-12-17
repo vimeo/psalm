@@ -113,10 +113,10 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked and the unpacked-taint bitmasks for the
-     * collapsed array type and the disjoint-shape array type
+     * known, with the parent nodes of the arrays unpacked and whether some of their items end up at an
+     * unknown key
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>, int, int}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
      */
     public array $unpacked_nodes = [];
 

@@ -862,14 +862,16 @@ final class SimpleTypeInferer
                     $all_non_empty = false;
                 }
 
-                [$shape_int_offsets_unknown, $combined_int_value] =
-                    ArrayAnalyzer::getUnpackedShapeIntKeyInfo($unpacked_atomic_type);
+                [$shape_int_offsets_unknown, $combined_int_value] = $array_creation_info->int_offset_known
+                    ? ArrayAnalyzer::getUnpackedShapeIntKeyInfo($unpacked_atomic_type)
+                    : [false, null];
 
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
                         $new_offset = $key;
                         $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
                         $array_creation_info->all_list = false;
+                        $array_creation_info->addItemValueTypes($property_value);
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
@@ -892,10 +894,9 @@ final class SimpleTypeInferer
 
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
+                        $array_creation_info->addItemValueTypes($property_value);
                         $property_value = $combined_int_value ?? $property_value;
                     }
-
-                    $array_creation_info->addItemValueTypes($property_value);
 
                     $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;

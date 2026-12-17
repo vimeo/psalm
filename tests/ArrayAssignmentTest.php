@@ -5695,6 +5695,8 @@ final class ArrayAssignmentTest extends TestCase
                      * @param array{5: int, ...<never, never>} $singleIntWithNeverRest
                      * @param array{a: bool, 5: int, 3: string} $mixed
                      * @param array{a?: bool, 5: int, 3: string} $optionalStringWithMultiInt
+                     * @param array{a?: bool, 5: int, ...<int, string>} $optionalStringWithIntRest
+                     * @param array{a: int, ...<string, bool>} $namedWithStringRest
                      * @param array{5: int, 3: string}|array{a: bool} $unionShape
                      * @param list{int, string} $list
                      */
@@ -5711,6 +5713,8 @@ final class ArrayAssignmentTest extends TestCase
                         array $singleIntWithNeverRest,
                         array $mixed,
                         array $optionalStringWithMultiInt,
+                        array $optionalStringWithIntRest,
+                        array $namedWithStringRest,
                         array $unionShape,
                         array $list,
                     ): void {
@@ -5741,6 +5745,10 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $_mixed = array{0: int|string, 1: int|string, a: bool} */
                         $_optionalStringWithMultiInt = [...$optionalStringWithMultiInt];
                         /** @psalm-check-type-exact $_optionalStringWithMultiInt = array{0: int|string, 1: int|string, a?: bool} */
+                        $_optionalStringWithIntRest = [...$optionalStringWithIntRest];
+                        /** @psalm-check-type-exact $_optionalStringWithIntRest = non-empty-array{a?: bool, ...<int, int|string>} */
+                        $_namedWithStringRestA = [...$namedWithStringRest]["a"];
+                        /** @psalm-check-type-exact $_namedWithStringRestA = int */
                         $_negativePrefixed = [-5 => "a", ...$sealed];
                         /** @psalm-check-type-exact $_negativePrefixed = array{-5: \'a\', -4: int|string, -3: int|string} */
                         $_singleThenSealed = [...$singleIntWithString, ...$sealed];
