@@ -41,6 +41,19 @@ return array (
         'datetime' => 'string',
       ),
     ),
+    'datetime::modify' => 
+    array (
+      'old' => 
+      array (
+        0 => 'false|static',
+        'modifier' => 'string',
+      ),
+      'new' => 
+      array (
+        0 => 'static',
+        'modifier' => 'string',
+      ),
+    ),
     'gc_status' => 
     array (
       'old' => 
