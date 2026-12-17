@@ -137,14 +137,25 @@ final class LooseEqualityAnalyzer
             return;
         }
 
-        IssueBuffer::maybeAdd(
-            new LooseEqualityComparison(
-                ($operator[1] ?? $stmt->getOperatorSigil()) . ' compares its operands after type juggling',
-                new CodeLocation($statements_analyzer, $stmt),
-            ),
-            $suppressed_issues,
-            $is_strict,
+        $sigil = $operator[1] ?? $stmt->getOperatorSigil();
+        $objects = self::OBJECT | self::VALUE_OBJECT;
+
+        // the classes using a trait may give its operands other kinds, and their reports are merged in any order
+        $issue = new LooseEqualityComparison(
+            ($left_kinds & $objects)
+                && ($right_kinds & $objects)
+                && (($left_kinds | $right_kinds) & ~($objects | self::NULL)) === 0
+                && !$statements_analyzer->isInTrait()
+                ? $sigil . ' compares the properties of the objects: use '
+                    . ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal ? '===' : '!==')
+                    . ', or list their class in <valueComparedClasses>'
+                : $sigil . ' compares its operands after type juggling',
+            new CodeLocation($statements_analyzer, $stmt),
         );
+        // one report for the location, whichever analysis of it adds the issue first
+        $issue->dupe_key = $sigil;
+
+        IssueBuffer::maybeAdd($issue, $suppressed_issues, $is_strict);
     }
 
     /**

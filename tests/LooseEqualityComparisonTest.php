@@ -173,6 +173,26 @@ final class LooseEqualityComparisonTest extends TestCase
                     '4:36 == compares its operands after type juggling',
                 ],
             ],
+            'objectsInATraitOneClassComparesAndIntsInAnother' => [
+                'code' => '<?php
+                    trait T {
+                        public function same(): bool {
+                            return $this->a == $this->b;
+                        }
+                    }
+                    final class A {
+                        use T;
+                        public function __construct(public stdClass $a, public stdClass $b) {}
+                    }
+                    final class B {
+                        use T;
+                        public int $a = 0;
+                        public int $b = 0;
+                    }',
+                'expected' => [
+                    '4:36 == compares its operands after type juggling',
+                ],
+            ],
             'classConstantPropertyDefaultAndParamDefault' => [
                 'code' => '<?php
                     const ONE = 1;
@@ -368,6 +388,18 @@ final class LooseEqualityComparisonTest extends TestCase
                         }
                     }',
                 'error_message' => 'LooseEqualityComparison',
+            ],
+            'objectsComparedByTheirProperties' => [
+                'code' => '<?php
+                    final class Point {
+                        public int $x = 0;
+                    }
+                    function f(Point $a, ?Point $b): bool {
+                        return $a <> $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32'
+                    . ' - <> compares the properties of the objects: use !==, or list their class in'
+                    . ' <valueComparedClasses',
             ],
             'valueComparedObjectAndNull' => [
                 'code' => '<?php
