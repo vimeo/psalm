@@ -5600,6 +5600,37 @@ final class ArrayAssignmentTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'unpackShapeWithOptionalKeysKeepsTheValuesOfAnArrayUnpackedBefore' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $counts
+                     * @param array{total?: string} $options
+                     * @param list<float> $list
+                     */
+                    function f(array $counts, array $options, array $list, string $key): void {
+                        $merged = [...$counts, ...$options];
+                        /** @psalm-check-type-exact $merged = array{total?: int|string, ...<string, int>} */;
+                        if (isset($merged["total"]) && is_int($merged["total"])) {}
+
+                        $after_item = [$key => true, ...$options];
+                        /** @psalm-check-type-exact $after_item = array{total?: string|true, ...<string, true>} */;
+
+                        $after_list = [...$list, ...$options];
+                        if (isset($after_list["total"])) {
+                            $total = $after_list["total"];
+                            /** @psalm-check-type-exact $total = string */;
+                        }
+
+                        $list_first = [...$list, ...$counts, ...$options];
+                        if (isset($list_first["total"])) {
+                            $total = $list_first["total"];
+                            /** @psalm-check-type-exact $total = int|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackTypedIterableWithStringKeysIntoArray' => [
                 'code' => '<?php
 

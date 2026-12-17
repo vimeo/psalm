@@ -584,6 +584,132 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'ownMixinPseudoMethodOfAnInterfaceWinsOverTheMethodOfTheInheritedMixin' => [
+                'code' => '<?php
+                    final class ParentMixin
+                    {
+                        public function run(string $script): void {}
+                    }
+
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class ChildMixin implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin ParentMixin */
+                    abstract class ParentHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin ChildMixin */
+                    final class ChildHost extends ParentHost
+                    {
+                        public function runItself(): int
+                        {
+                            return $this->run(1, 2);
+                        }
+                    }
+
+                    $a = (new ChildHost())->run(1, 2);',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'ownMixinPseudoMethodOfAParentInterfaceWinsOverTheMethodOfTheInheritedMixin' => [
+                'code' => '<?php
+                    final class ParentMixin
+                    {
+                        public function run(string $script): void {}
+                    }
+
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    interface FastRunner extends Runner {}
+
+                    abstract class AbstractChildMixin implements FastRunner {}
+
+                    final class ChildMixin extends AbstractChildMixin
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin ChildMixin */
+                    final class NestedMixin {}
+
+                    /** @mixin ParentMixin */
+                    abstract class ParentHost
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin NestedMixin */
+                    final class ChildHost extends ParentHost {}
+
+                    $a = (new ChildHost())->run(1, 2);',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'interfacePseudoMethodOfAMixinUnreachableWithoutMagicCallDoesNotHideALaterMixin' => [
+                'code' => '<?php
+                    final class ParentMixin
+                    {
+                        public function run(string $script): string
+                        {
+                            return $script;
+                        }
+                    }
+
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class ChildMixin implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin ParentMixin */
+                    abstract class ParentHost {}
+
+                    /** @mixin ChildMixin */
+                    final class ChildHost extends ParentHost {}
+
+                    $a = (new ChildHost())->run("script");',
+                'assertions' => [
+                    '$a===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'firstDeclaredMixinWinsForAProperty' => [
                 'code' => '<?php
                     final class First
@@ -1389,6 +1515,40 @@ final class MixinAnnotationTest extends TestCase
                         $get = $proxy->get(...);
 
                         return $get();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInterfacePseudoMethodOfAMixin' => [
+                'code' => '<?php
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class Mixin implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Mixin */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    function read(Host $host): int
+                    {
+                        $run = $host->run(...);
+
+                        return $run(1, 2);
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -3610,6 +3770,33 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'interfacePseudoMethodOfTheMixinOfAnInterface' => [
+                'code' => '<?php
+                    /** @method int bar() */
+                    interface DeclaresBar {}
+
+                    class WithBar implements DeclaresBar
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin WithBar */
+                    interface HasBar {}
+
+                    function f(HasBar $object): int
+                    {
+                        $result = $object->bar();
+                        /** @psalm-check-type-exact $result = int */
+                        return $result;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'magicMemberOfAnInterfacesMixinWithoutMagicMethodsDoesNotHideALaterMixin' => [
                 'code' => '<?php
                     /**
@@ -4780,6 +4967,33 @@ final class MixinAnnotationTest extends TestCase
                         $router->prefix("{locale}");
                     }',
                 'error_message' => 'InaccessibleMethod',
+            ],
+            'argumentOfAnInterfacePseudoMethodOfAMixinIsChecked' => [
+                'code' => '<?php
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class Mixin implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    /** @mixin Mixin */
+                    final class Host
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    (new Host())->run("first", 2);',
+                'error_message' => 'InvalidArgument',
             ],
             'mixinMethodChargesTheCallOfTheClassUsingTheMixin' => [
                 'code' => '<?php

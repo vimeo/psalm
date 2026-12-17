@@ -10194,6 +10194,21 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'ImpurePropertyAssignment',
             ],
+            'windowsConsoleFunctionsAreImpure' => [
+                'code' => '<?php
+                    /** @psalm-pure */
+                    function install(): bool {
+                        return sapi_windows_set_ctrl_handler(null);
+                    }
+
+                    /** @psalm-pure */
+                    function interrupt(): bool {
+                        return sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    }',
+                'error_message' => 'ImpureFunctionCall',
+                'error_levels' => [],
+                'php_version' => '7.4',
+            ],
             'builtinFirstClassCallableIsImpure' => [
                 'code' => '<?php
                     /** @psalm-pure */

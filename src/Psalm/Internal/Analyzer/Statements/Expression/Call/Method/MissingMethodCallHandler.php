@@ -421,9 +421,11 @@ final class MissingMethodCallHandler
     ): void {
         $method_name_lc = $method_id->method_name;
 
-        $found_method_and_class_storage = isset($pseudo_method_class_storage->pseudo_methods[$method_name_lc])
-            ? self::findPseudoMethodAndClassStorages($codebase, $pseudo_method_class_storage, $method_name_lc)
-            : null;
+        $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
+            $codebase,
+            $pseudo_method_class_storage,
+            $method_name_lc,
+        );
 
         if ($found_method_and_class_storage) {
             $result->has_valid_method_call_type = true;
