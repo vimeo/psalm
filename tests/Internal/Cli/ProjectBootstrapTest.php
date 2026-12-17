@@ -30,6 +30,17 @@ final class ProjectBootstrapTest extends TestCase
         ProjectBootstrap::readBaselineFile($missing);
     }
 
+    public function testABaselineThatIsADirectoryThrowsWhatToDo(): void
+    {
+        $this->expectException(ProjectBootstrapException::class);
+        $this->expectExceptionMessage(
+            'Could not read the baseline: ' . __DIR__ . ' does not exist or is not readable. '
+                . 'Fix it, or create it again with --set-baseline=' . __DIR__,
+        );
+
+        ProjectBootstrap::readBaselineFile(__DIR__);
+    }
+
     public function testABaselineThatIsNotValidXmlThrowsWhatToDo(): void
     {
         $invalid = sys_get_temp_dir() . DIRECTORY_SEPARATOR . uniqid('psalm-invalid-baseline-', true) . '.xml';
