@@ -3461,8 +3461,7 @@ final class AssertionReconciler extends Reconciler
         TLiteralInt|TLiteralString|TLiteralFloat $scalar,
         array $bools_and_null,
     ): array {
-        // casting `NAN` to bool warns as of PHP 8.5
-        $scalar_is_truthy = $scalar instanceof TLiteralFloat ? $scalar->value !== 0.0 : (bool) $scalar->value;
+        $scalar_is_truthy = LiteralCast::toBool($scalar->value);
         $loosely_equal = [];
 
         foreach ($bools_and_null as $atomic_type) {
