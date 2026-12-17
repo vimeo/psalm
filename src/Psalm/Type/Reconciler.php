@@ -104,6 +104,8 @@ use Psalm\Type\Atomic\TTemplateParam;
 use ReflectionProperty;
 use UnexpectedValueException;
 
+use function array_any;
+use function array_filter;
 use function array_intersect;
 use function array_key_first;
 use function array_keys;
@@ -428,7 +430,7 @@ class Reconciler
                 && !$has_isset
                 && !$has_inverted_isset
                 && !$has_empty
-                && $key[0] === '$'
+                && str_starts_with($key, '$')
                 && strpbrk($key, '[-:') === false;
 
             if ($undefined_reads_as_null) {
@@ -1083,7 +1085,7 @@ class Reconciler
             }
 
             // a variable that was not set before is still possibly undefined where it is asserted not to be set
-            if ((!$did_type_exist && $has_inverted_isset && count($key_parts) === 1 && $key[0] === '$')
+            if ((!$did_type_exist && $has_inverted_isset && count($key_parts) === 1 && str_starts_with($key, '$'))
                 // an offset the array may not have is read from the array, which reports it
                 || $offset_possibly_unset
                 // an item derived from its array for an assertion on a nested offset may not be in the array either
@@ -1125,6 +1127,35 @@ class Reconciler
                     $existing_types[$key] = Type::combineUnionTypes($result_type, $object_offset_type, $codebase);
                 } else {
                     unset($existing_types[$key]);
+
+                    // isset() leaves the offset untracked: a check of its value narrows what a read of it gives, as
+                    // it does after the isset() (`isset($a["k"]) && is_string($a["k"])`)
+                    $value_checks = array_values(array_filter(
+                        $new_type_parts,
+                        static fn(array $assertions): bool => !array_any(
+                            $assertions,
+                            static fn(Assertion $assertion): bool => $assertion instanceof IsIsset
+                                || $assertion instanceof IsEqualIsset
+                                || $assertion instanceof ArrayKeyExists
+                                || $assertion instanceof HasStringArrayAccess,
+                        ),
+                    ));
+
+                    if ($value_checks !== [] && count($value_checks) < count($new_type_parts)) {
+                        [$existing_types, $existing_references] = self::reconcileKeyedTypes(
+                            [$key => $value_checks],
+                            [],
+                            $existing_types,
+                            $existing_references,
+                            $changed_var_ids,
+                            $referenced_var_ids,
+                            $statements_analyzer,
+                            $template_type_map,
+                            $inside_loop,
+                            null,
+                            $negated,
+                        );
+                    }
                 }
             }
 
@@ -1435,7 +1466,7 @@ class Reconciler
 
                     $base_key = array_shift($key_parts);
 
-                    if ($base_key[0] !== '$' && count($key_parts) > 2 && $key_parts[0] === '::$') {
+                    if (!str_starts_with($base_key, '$') && count($key_parts) > 2 && $key_parts[0] === '::$') {
                         $base_key .= array_shift($key_parts);
                         $base_key .= array_shift($key_parts);
                     }
@@ -1459,7 +1490,7 @@ class Reconciler
                             $array_key = (string) array_shift($key_parts);
                             array_shift($key_parts);
 
-                            if ($array_key[0] === '\'' || $array_key[0] === '"') {
+                            if (str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')) {
                                 $possibly_property_key = ExpressionIdentifier::unquoteOffset($array_key);
                                 $string_to_int = ArrayAnalyzer::getLiteralArrayKeyInt($possibly_property_key);
                                 $array_key = $string_to_int === false ? $array_key : $string_to_int;
@@ -1467,7 +1498,7 @@ class Reconciler
 
                             $new_base_key = $base_key . '[' . $array_key . ']';
 
-                            if (is_string($array_key) && $array_key[0] === '\'') {
+                            if (is_string($array_key) && str_starts_with($array_key, '\'')) {
                                 $new_types[$base_key][] = [new HasStringArrayAccess()];
                             } else {
                                 $new_types[$base_key][] = [new HasIntOrStringArrayAccess()];
@@ -1514,11 +1545,11 @@ class Reconciler
 
                     if (count($key_parts) === 4
                         && $key_parts[1] === '['
-                        && $key_parts[2][0] !== '\''
+                        && !str_starts_with($key_parts[2], '\'')
                         && !is_numeric($key_parts[2])
                         && strpos($key_parts[2], '::class') === (strlen($key_parts[2])-7)
                     ) {
-                        if ($key_parts[0][0] === '$') {
+                        if (str_starts_with($key_parts[0], '$')) {
                             if (isset($new_types[$key_parts[0]])) {
                                 $new_types[$key_parts[0]][] = [new HasArrayKey($key_parts[2])];
                             } else {
@@ -1852,7 +1883,7 @@ class Reconciler
 
         $offset = $key_parts[$key_part_count - 2];
 
-        if ($offset[0] === '\'' || $offset[0] === '"') {
+        if (str_starts_with($offset, '\'') || str_starts_with($offset, '"')) {
             $offset = ExpressionIdentifier::unquoteOffset($offset);
             $int_offset = ArrayAnalyzer::getLiteralArrayKeyInt($offset);
             $offset = $int_offset === false ? $offset : $int_offset;
@@ -2343,7 +2374,7 @@ class Reconciler
         $base_key = array_shift($key_parts);
         $key_parts_root = $base_key;
 
-        if ($base_key[0] !== '$' && count($key_parts) > 1 && $key_parts[0] === '::$') {
+        if (!str_starts_with($base_key, '$') && count($key_parts) > 1 && $key_parts[0] === '::$') {
             array_shift($key_parts);
             $fq_class_name = $base_key;
             $property_name = array_shift($key_parts);
@@ -2412,7 +2443,7 @@ class Reconciler
                     // a variable holding literals is one of those literals as a key
                     $lookup_keys = [$array_key];
 
-                    if ($array_key[0] === '$' && isset($existing_keys[$array_key])) {
+                    if (str_starts_with($array_key, '$') && isset($existing_keys[$array_key])) {
                         $literal_keys = [];
 
                         foreach ($existing_keys[$array_key]->getAtomicTypes() as $key_atomic_type) {
@@ -2581,8 +2612,8 @@ class Reconciler
                             continue;
                         } elseif (!$existing_key_type_part instanceof TKeyedArray) {
                             return Type::getMixed();
-                        } elseif ($lookup_key[0] === '$'
-                            || ($lookup_key[0] !== '\''
+                        } elseif (str_starts_with($lookup_key, '$')
+                            || (!str_starts_with($lookup_key, '\'')
                                 && ArrayAnalyzer::getLiteralArrayKeyInt($lookup_key) === false)
                         ) {
                             if ($has_empty) {
@@ -2615,7 +2646,7 @@ class Reconciler
 
                             foreach ($lookup_keys as $lookup_key) {
                                 $key_parts_key = $lookup_key;
-                                if ($lookup_key[0] === '\'' || $lookup_key[0] === '"') {
+                                if (str_starts_with($lookup_key, '\'') || str_starts_with($lookup_key, '"')) {
                                     $key_parts_key = ExpressionIdentifier::unquoteOffset($lookup_key);
                                 }
 
@@ -2818,7 +2849,7 @@ class Reconciler
                                     }
                                 } else {
                                     // `$o->{$p}` is any of the properties `$p` names
-                                    $property_names = $property_name[0] === '{'
+                                    $property_names = str_starts_with($property_name, '{')
                                         ? (isset($existing_keys[substr($property_name, 1, -1)])
                                             ? ExpressionIdentifier::getLiteralPropertyNames(
                                                 $existing_keys[substr($property_name, 1, -1)],
@@ -2919,13 +2950,15 @@ class Reconciler
             || $type->isFalsable()
             || $type->ignore_nullable_issues
             || $type->ignore_falsable_issues
-            || $array_key[0] === '$'
-            || ($array_key[0] !== '\'' && ArrayAnalyzer::getLiteralArrayKeyInt($array_key) === false)
+            || str_starts_with($array_key, '$')
+            || (!str_starts_with($array_key, '\'') && ArrayAnalyzer::getLiteralArrayKeyInt($array_key) === false)
         ) {
             return false;
         }
 
-        $property_name = $array_key[0] === '\'' || $array_key[0] === '"' ? substr($array_key, 1, -1) : $array_key;
+        $property_name = str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')
+            ? substr($array_key, 1, -1)
+            : $array_key;
 
         $atomic_types = $type->getAtomicTypes();
 
@@ -2965,7 +2998,7 @@ class Reconciler
 
         $array_key = $key_parts[count($key_parts) - 2];
 
-        if ($array_key[0] === '\'' || $array_key[0] === '"') {
+        if (str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')) {
             $offset = ExpressionIdentifier::unquoteOffset($array_key);
         } elseif (($offset = ArrayAnalyzer::getLiteralArrayKeyInt($array_key)) === false) {
             return null;
@@ -3310,7 +3343,7 @@ class Reconciler
         $key = CoalesceAnalyzer::getDisplayName($key, $code_location);
 
         $assertion_string = Clause::getAssertionDisplayString($assertion);
-        $not = $assertion_string[0] === '!';
+        $not = str_starts_with($assertion_string, '!');
 
         if ($not) {
             $assertion_string = substr($assertion_string, 1);
@@ -3433,7 +3466,7 @@ class Reconciler
                                 ? 'always ' . $described_assertion . ', so its negation can never be true'
                                 : 'never ' . $described_assertion),
                         $code_location,
-                        $old_var_type_string . ' ' . $assertion,
+                        $old_var_type_string . ' ' . $assertion_string,
                     );
                 }
 
@@ -3510,7 +3543,7 @@ class Reconciler
             return;
         }
 
-        if ($array_key[0] === '\'' || $array_key[0] === '"') {
+        if (str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')) {
             $offset = TLiteralString::make(ExpressionIdentifier::unquoteOffset($array_key));
         } elseif (preg_match('/^-?[0-9]+$/', $array_key) === 1) {
             $offset = new TLiteralInt((int) $array_key);
@@ -3740,7 +3773,7 @@ class Reconciler
             return null;
         }
 
-        if ($array_key[0] === '\'' || $array_key[0] === '"') {
+        if (str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')) {
             $offset = ExpressionIdentifier::unquoteOffset($array_key);
         } elseif (preg_match('/^-?[0-9]+$/', $array_key) === 1) {
             $offset = (int) $array_key;
@@ -3849,7 +3882,7 @@ class Reconciler
             return false;
         }
 
-        if ($array_key[0] === '\'' || $array_key[0] === '"') {
+        if (str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')) {
             $offset = ExpressionIdentifier::unquoteOffset($array_key);
         } elseif (preg_match('/^-?[0-9]+$/', $array_key) === 1) {
             $offset = (int) $array_key;
@@ -3897,8 +3930,14 @@ class Reconciler
                 continue;
             }
 
+            // an int isn't a float here, or `float|int` narrowed to `0|float` would keep the ints that aren't 0
             $properties = $shape->properties;
-            $properties[$offset] = (UnionTypeComparator::isContainedBy($codebase, $property, $result_type)
+            $properties[$offset] = (UnionTypeComparator::isContainedBy(
+                $codebase,
+                $property,
+                $result_type,
+                allow_float_int_equality: false,
+            )
                 ? $property
                 : $result_type
             )->setPossiblyUndefined($property->possibly_undefined && $result_type->possibly_undefined);
@@ -4025,7 +4064,7 @@ class Reconciler
         }
 
         $array_key_offsets = [];
-        if ($array_key[0] === '$') {
+        if (str_starts_with($array_key, '$')) {
             if (!isset($existing_types[$array_key])) {
                 return;
             }
@@ -4037,7 +4076,7 @@ class Reconciler
                 }
                 return;
             }
-        } elseif ($array_key[0] === '\'' || $array_key[0] === '"') {
+        } elseif (str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')) {
             $array_key_offsets []= ExpressionIdentifier::unquoteOffset($array_key);
         } elseif (preg_match('/^-?[0-9]+$/', $array_key) === 1) {
             $array_key_offsets []= $array_key;
@@ -4493,6 +4532,8 @@ class Reconciler
 
     /**
      * Whether the code is the one of a trait, or of an ancestor whose constructor is followed for a child
+     *
+     * @internal
      */
     protected static function isAnalysedForAnotherClass(
         StatementsAnalyzer $statements_analyzer,

@@ -36,7 +36,6 @@ use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -494,16 +493,12 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::setCommonAssertions(
+            $statements_analyzer->node_data,
+            $stmt,
+            $targets_if_true_assertions,
+            $targets_if_false_assertions,
+        );
     }
 
     /**
@@ -774,10 +769,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $removed_taints = 0;
 
         if ($context) {
-            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+            [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
         }
 
         $call_added_taints = 0;
