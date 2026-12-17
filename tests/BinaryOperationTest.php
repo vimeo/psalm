@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\PrettyPrinter\Standard;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -801,6 +807,67 @@ final class BinaryOperationTest extends TestCase
         $this->expectExceptionMessage('ImplicitToStringCast');
 
         $this->analyzeFile('somefile.php', new Context());
+    }
+
+    public function testPluginsSeeAnOperationThatIsAnOperandOfAnother(): void
+    {
+        $hook = new class implements BeforeExpressionAnalysisInterface, AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $before = [];
+
+            /** @var list<string> */
+            public static array $after = [];
+
+            #[Override]
+            public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BinaryOp) {
+                    self::$before[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BinaryOp) {
+                    self::$after[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$before = [];
+        $hook::$after = [];
+        $this->testConfig->eventDispatcher->before_expression_checks[] = $hook::class;
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $a, int $b, string $s, string $t): void {
+                    $x = ($a == $b) == ($s == $t);
+                    $y = ($a + 1) * $b;
+                    $z = $s . $t . $s;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(
+            ['($a == $b) == ($s == $t)', '$a == $b', '$s == $t', '($a + 1) * $b', '$a + 1', '$s . $t . $s', '$s . $t'],
+            $hook::$before,
+        );
+        $this->assertSame(
+            ['$a == $b', '$s == $t', '($a == $b) == ($s == $t)', '$a + 1', '($a + 1) * $b', '$s . $t', '$s . $t . $s'],
+            $hook::$after,
+        );
     }
 
     public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void

@@ -1862,6 +1862,31 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         }
     }
 
+    #[DataProvider('provideCommandsWithAMemoryLimit')]
+    public function testRepeatedMemoryLimitIsAnError(string $command): void
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../' . $command, '--memory-limit=1G', '--memory-limit=2G'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput());
+        $this->assertSame('Only one --memory-limit can be given' . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsWithAMemoryLimit(): iterable
+    {
+        yield 'psalm' => ['psalm'];
+        yield 'psalter' => ['psalter'];
+        yield 'psalm-refactor' => ['psalm-refactor'];
+    }
+
     public function testRefactorHonoursUseIniDefaults(): void
     {
         $memory_limit_file = self::$tmpDir . '/refactor-ini-defaults-memory-limit.txt';
