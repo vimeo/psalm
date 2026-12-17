@@ -622,6 +622,13 @@ final class Config
     /** @var array<string, mixed> */
     private array $predefined_constants = [];
 
+    /**
+     * The predefined constants as collected, whatever forgetPredefinedConstants() removed since
+     *
+     * @var array<string, mixed>
+     */
+    private array $collected_constants = [];
+
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 
@@ -3902,7 +3909,17 @@ final class Config
 
     public function collectPredefinedConstants(): void
     {
-        $this->predefined_constants = get_defined_constants();
+        $this->collected_constants = get_defined_constants();
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function restorePredefinedConstants(): void
+    {
+        $this->predefined_constants = $this->collected_constants;
     }
 
     /**
