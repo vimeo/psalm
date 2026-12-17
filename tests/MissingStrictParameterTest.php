@@ -52,6 +52,16 @@ final class MissingStrictParameterTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'strictPassedByNameFirst' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return in_array(strict: true, haystack: $h, needle: $n);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'arrayKeysWithoutSearchValue' => [
                 'code' => '<?php
                     /** @param list<string> $h */
@@ -69,6 +79,34 @@ final class MissingStrictParameterTest extends TestCase
                     function g(string $n, array $rest): void {
                         in_array($n, ...$rest);
                     }',
+            ],
+            'unpackedListOfUnknownLength' => [
+                'code' => '<?php
+                    /** @param non-empty-list<mixed> $args */
+                    function f(array $args): void {
+                        in_array(...$args);
+                        call_user_func_array("in_array", $args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'callUserFuncArrayWithStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return call_user_func_array("in_array", [$n, $h, true]);
+                    }',
+            ],
+            'closureOfInArrayCalledWithStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        $search = in_array(...);
+                        return $search($n, $h, true);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'unpackedLiteralArrayWithStrict' => [
                 'code' => '<?php
@@ -154,6 +192,41 @@ final class MissingStrictParameterTest extends TestCase
                         return in_array(...[$n, $h]);
                     }',
                 'error_message' => 'MissingStrictParameter',
+            ],
+            'callUserFuncWithoutStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return call_user_func("in_array", $n, $h);
+                    }',
+                'error_message' => 'MissingStrictParameter',
+            ],
+            'callUserFuncArrayWithoutStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return call_user_func_array("in_array", [$n, $h]);
+                    }',
+                'error_message' => 'MissingStrictParameter',
+            ],
+            'callUserFuncArrayOfASealedListWithoutStrict' => [
+                'code' => '<?php
+                    /** @param list{string, list<string>} $args */
+                    function f(array $args): bool {
+                        return call_user_func_array("in_array", $args);
+                    }',
+                'error_message' => 'MissingStrictParameter',
+            ],
+            'closureOfInArrayCalledWithoutStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        $search = in_array(...);
+                        return $search($n, $h);
+                    }',
+                'error_message' => 'MissingStrictParameter',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'namedArgumentsWithoutStrict' => [
                 'code' => '<?php
