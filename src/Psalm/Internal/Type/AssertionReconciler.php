@@ -468,21 +468,6 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * The type an assertion that SimpleAssertionReconciler leaves alone is refined with
-     *
-     * @psalm-pure
-     */
-    private static function getAtomicTypeOfAssertion(Assertion $assertion): Atomic
-    {
-        if ($assertion instanceof IsClassEqual) {
-            // a class name, even one that reads as a type (`numeric`, `scalar`)
-            return TNamedObject::createFromName($assertion->type);
-        }
-
-        return $assertion->getAtomicType() ?? new TMixed();
-    }
-
-    /**
      * @param   string[]            $suppressed_issues
      * @param   array<string, array<string, Union>> $template_type_map
      * @param-out Reconciler::RECONCILIATION_* $failed_reconciliation
@@ -715,14 +700,21 @@ final class AssertionReconciler extends Reconciler
                 return $simply_reconciled_type;
             }
 
-            $new_type_part = self::getAtomicTypeOfAssertion($assertion);
+            if ($assertion instanceof IsClassEqual) {
+                // a class name, even one that reads as a type (`numeric`, `scalar`)
+                $new_type_part = TNamedObject::createFromName($assertion->type);
+            } elseif ($assertion_type = $assertion->getAtomicType()) {
+                $new_type_part = $assertion_type;
+            } else {
+                $new_type_part = new TMixed();
+            }
         }
 
         if ($existing_var_type->hasMixed()) {
-            if ($assertion instanceof IsLooselyEqual) {
-                return $new_type_part instanceof Scalar
-                    ? $existing_var_type
-                    : self::getLooselyEqualNonScalarType($codebase, $new_type_part);
+            if ($assertion instanceof IsLooselyEqual
+                && $new_type_part instanceof Scalar
+            ) {
+                return $existing_var_type;
             }
 
             if ($new_type_part instanceof TNamedObject) {
@@ -1569,30 +1561,6 @@ final class AssertionReconciler extends Reconciler
         }
 
         return $new_type ?: new Union([$new_type_part]);
-    }
-
-    /**
-     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, true where it can
-     * be truthy, null and false where it is an array that can be empty
-     */
-    private static function getLooselyEqualNonScalarType(Codebase $codebase, Atomic $new_type_part): Union
-    {
-        $types = [$new_type_part];
-
-        if (SimpleAssertionReconciler::canBeStringableObject($codebase, $new_type_part)) {
-            $types[] = new TString();
-        }
-
-        if (SimpleAssertionReconciler::canBeLooselyEqualToTrue($new_type_part)) {
-            $types[] = new TTrue();
-        }
-
-        if (SimpleAssertionReconciler::getLooselyEqualJuggledAtomic(new TNull(), $new_type_part)) {
-            $types[] = new TNull();
-            $types[] = new TFalse();
-        }
-
-        return TypeCombiner::combine($types, $codebase);
     }
 
     /**
