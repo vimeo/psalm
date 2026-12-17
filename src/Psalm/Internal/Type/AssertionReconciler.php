@@ -83,6 +83,7 @@ use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumeric;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TScalar;
@@ -3766,6 +3767,21 @@ final class AssertionReconciler extends Reconciler
                     $assertion_type->value,
                     $codebase->analysis_php_version_id,
                 )) {
+                    $loosely_equal_types[$key] = $atomic_type;
+                }
+            } elseif ($atomic_type instanceof TString
+                && $assertion_type instanceof TLiteralString
+                && self::isNumericString($assertion_type->value, $codebase->analysis_php_version_id)
+            ) {
+                // two numeric strings are compared by their numbers: any numeric spelling of the literal matches
+                // (`'05'`, `' 5'`, `'5.0'`)
+                $numeric_string = new TNumericString();
+
+                if (!$atomic_type instanceof TNumericString
+                    && AtomicTypeComparator::isContainedBy($codebase, $numeric_string, $atomic_type)
+                ) {
+                    $loosely_equal_types[$numeric_string->getKey()] = $numeric_string;
+                } else {
                     $loosely_equal_types[$key] = $atomic_type;
                 }
             } elseif (($atomic_type instanceof TInt && $assertion_type instanceof TLiteralInt)

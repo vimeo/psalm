@@ -167,10 +167,36 @@ final class ValueTest extends TestCase
                     '$b_result===' => '5|float|null',
                     '$c_result===' => '0|false|null|string',
                     '$d_result===' => '5|null|string',
-                    '$e_result===' => '\'5\'|int|null',
+                    '$e_result===' => 'int|null|numeric-string',
                     '$f_result===' => 'float(5)|null|string',
                     '$g_result===' => '\'05\'|\'5abc\'|float(5)|null',
                     '$h_result===' => '\'\'|\'0.0\'|\'abc\'|0|null',
+                ],
+            ],
+            'looseEqualityWithANumericStringKeepsItsOtherSpellings' => [
+                'code' => '<?php
+                    /**
+                     * @var string $a
+                     * @var non-empty-string $b
+                     * @var lowercase-string $c
+                     * @var "05"|"x" $d
+                     * @var string|null $e
+                     */
+                    $a_result = $a == "5" ? $a : null;
+                    $b_result = $b == "5" ? $b : null;
+                    $c_result = $c == "5" ? $c : null;
+                    $d_result = $d == "5" ? $d : null;
+                    $e_result = $e == "0" ? $e : null;
+                    $not_numeric_result = $a == "abc" ? $a : null;
+                    $trailing_whitespace_result = $a == "5 " ? $a : null;',
+                'assertions' => [
+                    '$a_result===' => 'null|numeric-string',
+                    '$b_result===' => 'null|numeric-string',
+                    '$c_result===' => 'lowercase-string|null',
+                    '$d_result===' => '\'05\'|null',
+                    '$e_result===' => 'null|numeric-string',
+                    '$not_numeric_result===' => '\'abc\'|null',
+                    '$trailing_whitespace_result===' => '\'5 \'|null',
                 ],
             ],
             'looseEqualityWithALiteralKeepsOnlyNumericStringsInPhp8' => [
@@ -178,12 +204,15 @@ final class ValueTest extends TestCase
                     /**
                      * @var 1|"05"|"5abc"|"abc"|5.0 $g
                      * @var 0|1|""|"abc"|"0.0" $h
+                     * @var string $s
                      */
                     $g_result = $g == 5 ? $g : null;
-                    $h_result = $h == 0 ? $h : null;',
+                    $h_result = $h == 0 ? $h : null;
+                    $trailing_whitespace_result = $s == "5 " ? $s : null;',
                 'assertions' => [
                     '$g_result===' => '\'05\'|float(5)|null',
                     '$h_result===' => '\'0.0\'|0|null',
+                    '$trailing_whitespace_result===' => 'null|numeric-string',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
