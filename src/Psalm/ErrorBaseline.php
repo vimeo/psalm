@@ -85,7 +85,11 @@ final class ErrorBaseline
             throw new ConfigException("{$baselineFile} does not exist or is not readable");
         }
 
-        $xmlSource = $fileProvider->getContents($baselineFile);
+        try {
+            $xmlSource = $fileProvider->getContents($baselineFile);
+        } catch (RuntimeException $exception) {
+            throw new ConfigException("{$baselineFile} does not exist or is not readable", 0, $exception);
+        }
 
         if ($xmlSource === '') {
             throw new ConfigException('Baseline file is empty');

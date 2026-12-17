@@ -358,6 +358,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
         $this->assertSame(1, $process->getExitCode());
         $this->assertStringContainsString($expected, $process->getErrorOutput());
+        $this->assertStringEndsWith(PHP_EOL, $process->getErrorOutput());
         $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
     }
 
