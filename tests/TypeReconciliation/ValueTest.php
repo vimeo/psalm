@@ -142,6 +142,67 @@ final class ValueTest extends TestCase
                     '$result' => 'A|null|string',
                 ],
             ],
+            'looseEqualityWithALiteralKeepsTheOtherTypesThatCanBeEqual' => [
+                'code' => '<?php
+                    /**
+                     * @var int|string $a
+                     * @var int|float $b
+                     * @var int|string|null $c
+                     * @var int<0, 10>|string $d
+                     * @var int|string $e
+                     * @var float|string $f
+                     * @var 1|"05"|"5abc"|"abc"|5.0 $g
+                     * @var 0|1|""|"abc"|"0.0" $h
+                     */
+                    $a_result = $a == 5 ? $a : null;
+                    $b_result = $b == 5 ? $b : null;
+                    $c_result = $c == 0 ? $c : false;
+                    $d_result = $d == 5 ? $d : null;
+                    $e_result = $e == "5" ? $e : null;
+                    $f_result = $f == 5.0 ? $f : null;
+                    $g_result = $g == 5 ? $g : null;
+                    $h_result = $h == 0 ? $h : null;',
+                'assertions' => [
+                    '$a_result===' => '5|null|string',
+                    '$b_result===' => '5|float|null',
+                    '$c_result===' => '0|false|null|string',
+                    '$d_result===' => '5|null|string',
+                    '$e_result===' => '\'5\'|int|null',
+                    '$f_result===' => 'float(5)|null|string',
+                    '$g_result===' => '\'05\'|\'5abc\'|float(5)|null',
+                    '$h_result===' => '\'\'|\'0.0\'|\'abc\'|0|null',
+                ],
+            ],
+            'looseEqualityWithALiteralKeepsOnlyNumericStringsInPhp8' => [
+                'code' => '<?php
+                    /**
+                     * @var 1|"05"|"5abc"|"abc"|5.0 $g
+                     * @var 0|1|""|"abc"|"0.0" $h
+                     */
+                    $g_result = $g == 5 ? $g : null;
+                    $h_result = $h == 0 ? $h : null;',
+                'assertions' => [
+                    '$g_result===' => '\'05\'|float(5)|null',
+                    '$h_result===' => '\'0.0\'|0|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityWithAnIntKeepsAStringEqualToIt' => [
+                'code' => '<?php
+                    function f(int|string $x): string {
+                        if ($x == 5) {
+                            if ($x === "5") {
+                                return "string five";
+                            }
+                        }
+
+                        return "x";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'strictEqualityWithAStringDropsAStringableObject' => [
                 'code' => '<?php
                     final class A {
