@@ -29,6 +29,7 @@ use function trim;
  * calls with the request, whose parameters are sources in their bodies.
  *
  * @internal
+ * @psalm-capabilities read-props|write-this-props|write-refs
  */
 final class TaintSourceParams
 {

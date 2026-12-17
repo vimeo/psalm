@@ -3241,7 +3241,7 @@ final class Codebase
      * @param list<string> $except
      * @return bool false if there is no such class or interface
      * @throws InvalidArgumentException if $except holds something else than method names
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function addTaintSourceParams(string $fq_classlike_name, ?int $taints = null, array $except = []): bool
     {
@@ -3265,7 +3265,7 @@ final class Codebase
      * @param ?int $taints the taints of the sources, those of user input (see getInputTaints()) if null
      * @return bool false if there is no such method, or it can't be an action: one that is static, isn't public, is
      *              magic but `__invoke()`, or has no body that Psalm analyses
-     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function addTaintAction(string $method_id, ?int $taints = null): bool
     {
