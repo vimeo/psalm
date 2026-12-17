@@ -1418,7 +1418,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $found = array_find(callback: fn (string $v): bool => $v === "x", array: $list);
                     $key = array_find_key(callback: fn (string $v): bool => $v === "x", array: $list);',
                 'assertions' => [
-                    '$found===' => 'null|string',
+                    '$found===' => '\'x\'|null',
                     '$key===' => 'int<0, max>|null',
                 ],
                 'ignored_issues' => [],
@@ -1465,9 +1465,139 @@ final class ArrayFunctionCallTest extends TestCase
                     $fromUnion = array_find($union, fn (int|bool $v): bool => (bool) $v);',
                 'assertions' => [
                     '$account===' => 'Account|null',
-                    '$shape===' => '\'x\'|1|null',
-                    '$fromUnion===' => 'bool|int|null',
+                    '$shape===' => '\'x\'|null',
+                    '$fromUnion===' => 'int|null|true',
                 ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindNarrowsTheValueToTheTypeTheCallbackAsserts' => [
+                'code' => '<?php
+                    class S {}
+                    class N extends S {}
+
+                    /** @param S[] $stmts */
+                    function find(array $stmts): ?N {
+                        return array_find($stmts, static fn (S $s) => $s instanceof N);
+                    }
+
+                    /** @var list<S> $list */
+                    $list = [];
+                    $arrow = array_find($list, fn (S $s): bool => $s instanceof N);
+                    $closure = array_find($list, function (S $s): bool { return $s instanceof N; });
+                    $withKey = array_find($list, fn (S $s, int $k): bool => $k > 1 && $s instanceof N);
+                    $named = array_find(callback: fn (S $s): bool => $s instanceof N, array: $list);
+                    $either = array_find($list, fn (S $s, int $k): bool => $k > 1 || $s instanceof N);
+
+                    /** @var array<string, int|string|null> $scalars */
+                    $scalars = [];
+                    $int = array_find($scalars, fn ($v): bool => is_int($v));
+                    $notNull = array_find($scalars, fn ($v): bool => $v !== null);
+                    $shape = array_find(["a" => 1, "b" => "x"], fn (int|string $v): bool => is_string($v));',
+                'assertions' => [
+                    '$arrow===' => 'N|null',
+                    '$closure===' => 'N|null',
+                    '$withKey===' => 'N|null',
+                    '$named===' => 'N|null',
+                    '$either===' => 'S|null',
+                    '$int===' => 'int|null',
+                    '$notNull===' => 'int|null|string',
+                    '$shape===' => '\'x\'|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindNarrowsTheValueWithANamedPredicate' => [
+                'code' => '<?php
+                    class S {}
+                    class N extends S {}
+
+                    /** @psalm-assert-if-true N $s */
+                    function isN(S $s): bool {
+                        return $s instanceof N;
+                    }
+
+                    /** @psalm-assert-if-true N $s */
+                    function isNAfter(S $s, int $k): bool {
+                        return $k > 1 && $s instanceof N;
+                    }
+
+                    class Checker {
+                        /** @psalm-assert-if-true N $s */
+                        public static function isN(S $s): bool {
+                            return $s instanceof N;
+                        }
+                    }
+
+                    /** @var list<S> $list */
+                    $list = [];
+                    $string = array_find($list, "isNAfter");
+                    $firstClass = array_find($list, isN(...));
+                    $takesTheKey = array_find($list, isNAfter(...));
+                    $method = array_find($list, Checker::isN(...));
+                    $key = array_find_key($list, isN(...));',
+                'assertions' => [
+                    '$string===' => 'N|null',
+                    '$firstClass===' => 'N|null',
+                    '$takesTheKey===' => 'N|null',
+                    '$method===' => 'N|null',
+                    '$key===' => 'int<0, max>|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeyNarrowsTheKeyToTheTypeTheCallbackAsserts' => [
+                'code' => '<?php
+                    /** @var array<int|string, int|null> $map */
+                    $map = [];
+                    $byKey = array_find_key($map, fn (?int $v, int|string $k): bool => is_string($k));
+                    $byValue = array_find_key($map, fn (?int $v): bool => is_int($v));
+                    $valueByKey = array_find($map, fn (?int $v, int|string $k): bool => is_string($k));',
+                'assertions' => [
+                    '$byKey===' => 'null|string',
+                    '$byValue===' => 'int|null|string',
+                    '$valueByKey===' => 'int|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindIsNullWhenNoValueSatisfiesTheCallback' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true string $value */
+                    function isString(mixed $value): bool {
+                        return is_string($value);
+                    }
+
+                    /** @var list<int> $list */
+                    $list = [];
+                    $none = array_find($list, isString(...));
+                    $empty = array_find([], fn (int $v): bool => $v > 1);',
+                'assertions' => [
+                    '$none===' => 'null',
+                    '$empty===' => 'null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'arrayFindKeepsTheValueTypeWhenTheCallbackAssertsNothing' => [
+                'code' => '<?php
+                    /**
+                     * @param list<string> $list
+                     * @param callable(string, int): bool $callable
+                     * @param Closure(string, int): bool $closure
+                     */
+                    function find(array $list, callable $callable, Closure $closure): void {
+                        $byCallable = array_find($list, $callable);
+                        /** @psalm-check-type-exact $byCallable = string|null */
+                        $byClosure = array_find($list, $closure);
+                        /** @psalm-check-type-exact $byClosure = string|null */
+                        $byStatements = array_find($list, function (string $v): bool {
+                            $length = strlen($v);
+                            return $length > 1;
+                        });
+                        /** @psalm-check-type-exact $byStatements = string|null */
+                    }',
+                'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],

@@ -404,7 +404,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
      * The type narrowed to the values for which the callback, given them at the parameter offset, can return true;
      * impossible or redundant conditions are reported only when asked
      */
-    private static function narrowByPredicate(
+    public static function narrowByPredicate(
         StatementsAnalyzer $statements_source,
         Context $context,
         PhpParser\Node\Arg $function_call_arg,
