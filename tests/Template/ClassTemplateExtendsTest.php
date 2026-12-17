@@ -12,6 +12,7 @@ use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function implode;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -315,6 +316,27 @@ final class ClassTemplateExtendsTest extends TestCase
 
     public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblockNamesAnotherConstantsWildcard(): void
     {
+        $this->assertStubConstantChainInfersTheStatuses(
+            '/** @var Http::STATUS_* */
+                    public const DEFAULT_STATUS = 200;',
+            'DEFAULT_STATUS',
+        );
+    }
+
+    public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblocksNameEachOtherForManyHops(): void
+    {
+        $constants = [];
+
+        for ($hop = 0; $hop < 9; $hop++) {
+            $constants[] = '/** @var Http::' . ($hop === 8 ? 'STATUS_*' : 'K' . ($hop + 1)) . ' */
+                    public const K' . $hop . ' = 200;';
+        }
+
+        $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0');
+    }
+
+    private function assertStubConstantChainInfersTheStatuses(string $constants, string $constant): void
+    {
         $this->project_analyzer->setPhpVersion('8.3', 'tests');
         $this->testConfig->throw_exception = false;
         $this->addStubFile(
@@ -324,8 +346,7 @@ final class ClassTemplateExtendsTest extends TestCase
                     public const int STATUS_OK = 200;
                     public const int STATUS_NOT_FOUND = 404;
 
-                    /** @var Http::STATUS_* */
-                    public const DEFAULT_STATUS = 200;
+                    ' . $constants . '
                 }',
         );
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -346,7 +367,7 @@ final class ClassTemplateExtendsTest extends TestCase
 
                 /**
                  * @template T
-                 * @extends Response<Http::DEFAULT_STATUS>
+                 * @extends Response<Http::' . $constant . '>
                  */
                 final class DataResponse extends Response {}
 

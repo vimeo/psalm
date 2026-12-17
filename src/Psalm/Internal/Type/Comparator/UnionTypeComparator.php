@@ -1798,9 +1798,10 @@ final class UnionTypeComparator
                 || ConstFetchAnalyzer::isConstantType($codebase, $atomic_type)
             ) {
                 $compared_type = $input_type;
+                $seen_ids = [];
 
-                // a constant can stand for another one, e.g. by its docblock; the depth stops a cycle
-                for ($depth = 0; $depth < 8; $depth++) {
+                // a constant can stand for another one, e.g. by its docblock; a cycle of them stops at its repeat
+                do {
                     /** @var non-empty-list<Atomic> $parts a union has a part, and so has what it stands for */
                     $parts = self::withDependentGetClassesOfUnionsSplit(self::getTypeParts($codebase, $compared_type));
 
@@ -1809,7 +1810,10 @@ final class UnionTypeComparator
                     }
 
                     $compared_type = $input_type->setTypes(TypeCombiner::combine($parts, $codebase)->getAtomicTypes());
-                }
+                    $id = $compared_type->getId();
+                    $is_repeat = isset($seen_ids[$id]);
+                    $seen_ids[$id] = true;
+                } while (!$is_repeat);
 
                 return $compared_type;
             }
