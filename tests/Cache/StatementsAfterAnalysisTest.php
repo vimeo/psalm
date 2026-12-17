@@ -176,6 +176,8 @@ final class StatementsAfterAnalysisTest extends TestCase
 
         self::assertNotNull($first);
         self::assertNotNull($second);
+        self::assertNotNull($first[0]);
+        self::assertNotNull($second[0]);
         self::assertSame($first[0][0], $second[0][0]);
         self::assertSame(self::ISSUES, $issues);
     }

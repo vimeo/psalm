@@ -22153,6 +22153,24 @@ final class TaintTest extends TestCase
                     echo call_user_func([$o, (string) $_GET["m"]]);',
                 'error_message' => 'TaintedCallable',
             ],
+            'dynamicMethodNameBuiltFromUcfirstOfATaintedInputIsTaintedCallable' => [
+                'code' => '<?php // --taint-analysis
+                    final class Grammar
+                    {
+                        public function compileIndex(): string
+                        {
+                            return "index";
+                        }
+
+                        public function compile(string $name): string
+                        {
+                            return $this->{"compile" . ucfirst($name)}();
+                        }
+                    }
+
+                    echo (new Grammar())->compile((string) $_GET["name"]);',
+                'error_message' => 'TaintedCallable',
+            ],
             'taintOfAnArrayBoundByReferenceToAPropertyAHelperOfACallWritesItemsOf' => [
                 'code' => '<?php
                     final class Core {
