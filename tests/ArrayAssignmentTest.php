@@ -794,6 +794,116 @@ final class ArrayAssignmentTest extends TestCase
                         /** @psalm-check-type-exact $l = non-empty-array<int<0, 1>, "x"|int> */;
                     }',
             ],
+            'valueIsKeptWhereTheOffsetIsAPropertyAnInterfaceCannotHave' => [
+                'code' => '<?php
+                    interface Translation {
+                        public function save(): void;
+                    }
+
+                    /** @var Translation $t */
+                    $t = $_GET["x"];
+                    $byId = [];
+                    $byId[$t->id] = $t;
+
+                    foreach ($byId as $translation) {
+                        $translation->save();
+                    }',
+                'assertions' => [
+                    '$byId===' => 'non-empty-array<array-key, Translation>',
+                ],
+                'ignored_issues' => ['NoInterfaceProperties', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'valueIsKeptWhereTheOffsetIsACallOfAMethodAnInterfaceDoesNotHave' => [
+                'code' => '<?php
+                    interface Translation {
+                        public function save(): void;
+                    }
+
+                    /** @param list<Translation> $ts */
+                    function f(array $ts): void {
+                        $a = [];
+                        foreach ($ts as $t) {
+                            $a[$t->missing()] = $t;
+                        }
+
+                        foreach ($a as $x) {
+                            $x->save();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedInterfaceMethod', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'valueIsKeptWhereTheOffsetIsAStaticPropertyThatDoesNotExist' => [
+                'code' => '<?php
+                    interface Translation {
+                        public function save(): void;
+                    }
+
+                    final class Holder {}
+
+                    /** @param list<Translation> $ts */
+                    function f(array $ts): void {
+                        $b = [];
+                        foreach ($ts as $t) {
+                            $b[Holder::$missing] = $t;
+                        }
+
+                        foreach ($b as $x) {
+                            $x->save();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['UndefinedPropertyFetch', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'valueIsKeptWhereTheNestedOffsetIsAPropertyAnInterfaceCannotHave' => [
+                'code' => '<?php
+                    interface Translation {
+                        public function save(): void;
+                    }
+
+                    /** @param list<Translation> $ts */
+                    function f(array $ts): void {
+                        $byId = [];
+                        foreach ($ts as $t) {
+                            $byId[$t->id][] = $t;
+                        }
+
+                        foreach ($byId as $group) {
+                            foreach ($group as $x) {
+                                $x->save();
+                            }
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NoInterfaceProperties', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'valueIsKeptWhereTheOffsetIsAPropertyOfANonObject' => [
+                'code' => '<?php
+                    /** @var string $s */
+                    $s = $_GET["x"];
+                    $byId = [];
+                    $byId[$s->id] = 1;',
+                'assertions' => [
+                    '$byId===' => 'non-empty-array<array-key, 1>',
+                ],
+                'ignored_issues' => ['InvalidPropertyFetch', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
+            'valueIsKeptWhereTheOffsetIsAPropertyOfNull' => [
+                'code' => '<?php
+                    $n = null;
+                    $byId = [];
+                    $byId[$n->id] = 1;',
+                'assertions' => [
+                    '$byId===' => 'non-empty-array<array-key, 1>',
+                ],
+                'ignored_issues' => ['NullPropertyFetch', 'MixedArrayOffset'],
+                'php_version' => '8.1',
+            ],
             'writeUnderAnExistingOffsetOfAListKeepsItNonEmpty' => [
                 'code' => '<?php
                     /** @param list<int> $l */
