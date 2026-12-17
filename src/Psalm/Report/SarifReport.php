@@ -158,7 +158,7 @@ final class SarifReport extends Report
                 ],
             ];
 
-            if ($issue_data->taint_trace != null) {
+            if ($issue_data->taint_trace !== null && $issue_data->taint_trace !== []) {
                 $jsonEntry['codeFlows'] = [
                     [
                         'message' => [

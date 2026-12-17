@@ -3117,6 +3117,7 @@ final class TypeCombiner
         TKeyedArray $b,
         ?Codebase $codebase,
     ): ?TKeyedArray {
+        /** @psalm-suppress LooseEqualityComparison null and [] both mean no class-string key, in any order */
         if ($a->is_list !== $b->is_list || $a->class_strings != $b->class_strings) {
             return null;
         }

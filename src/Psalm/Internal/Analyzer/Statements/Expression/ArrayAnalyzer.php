@@ -442,6 +442,16 @@ final class ArrayAnalyzer
     }
 
     /**
+     * The type to compare with another one: the int a string key may be only matters to a value that is no string
+     *
+     * @psalm-pure
+     */
+    public static function addHiddenIntKeyComparedWith(Union $type, ?Union $other_type): Union
+    {
+        return $other_type?->hasInt() && !$other_type->hasString() ? self::addHiddenIntKey($type) : $type;
+    }
+
+    /**
      * @psalm-pure
      */
     private static function mayHideIntKey(Union $key_type): bool

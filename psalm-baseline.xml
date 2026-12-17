@@ -1335,13 +1335,6 @@
       <code><![CDATA[self::$code_migrations]]></code>
       <code><![CDATA[self::$code_migrations]]></code>
       <code><![CDATA[self::$code_migrations]]></code>
-      <code><![CDATA[self::$code_migrations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
-      <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
       <code><![CDATA[self::$file_manipulations]]></code>
@@ -3022,9 +3015,6 @@
     </PropertyTypeCoercion>
   </file>
   <file src="src/Psalm/Type/Reconciler.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$assertion]]></code>
-    </ImplicitToStringCast>
     <ImpureStaticProperty>
       <code><![CDATA[self::$broken_paths]]></code>
       <code><![CDATA[self::$broken_paths]]></code>

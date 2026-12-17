@@ -426,7 +426,7 @@ final class Psalter
         }
 
         $codeowners_file = file_get_contents($codeowners_file_path);
-        assert($codeowners_file != false);
+        assert($codeowners_file !== false);
 
         $codeowner_lines = array_map(
             static function (string $line): array {
@@ -496,7 +496,7 @@ final class Psalter
                 exit(1);
             }
 
-            if ($desired_codeowner[0] !== '@') {
+            if (!str_starts_with($desired_codeowner, '@')) {
                 fwrite(STDERR, '--codeowner option must start with @' . PHP_EOL);
                 exit(1);
             }

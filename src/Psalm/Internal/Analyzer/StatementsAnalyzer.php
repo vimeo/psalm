@@ -71,6 +71,7 @@ use Psalm\Issue\UnusedForeachValue;
 use Psalm\Issue\UnusedVariable;
 use Psalm\IssueBuffer;
 use Psalm\NodeTypeProvider;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterStatementAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeStatementAnalysisEvent;
 use Psalm\Storage\Capabilities;
@@ -352,6 +353,24 @@ final class StatementsAnalyzer extends SourceAnalyzer
         }
         return $this->taint_flow_graph;
     }
+
+    /**
+     * The taints the handlers add to and remove from $expr: none without a taint graph, the only one reading them
+     *
+     * @return array{int, int} added, removed
+     */
+    public function getHandlerTaints(PhpParser\Node\Expr $expr, Context $context): array
+    {
+        if (!$this->taint_flow_graph) {
+            return [0, 0];
+        }
+
+        $event_dispatcher = $this->codebase->config->eventDispatcher;
+        $event = new AddRemoveTaintsEvent($expr, $context, $this, $this->codebase);
+
+        return [$event_dispatcher->dispatchAddTaints($event), $event_dispatcher->dispatchRemoveTaints($event)];
+    }
+
     /**
      * Checks an array of statements for validity
      *
@@ -1730,6 +1749,29 @@ final class StatementsAnalyzer extends SourceAnalyzer
     public function getCodebase(): Codebase
     {
         return $this->codebase;
+    }
+
+    /**
+     * Whether this analysis takes part with every other analysis of its code in deciding on a change to it: a trait
+     * is analysed for each class using it, and an analysis of part of the project may leave some of them out
+     */
+    public function isEveryAnalysisOfItsCode(): bool
+    {
+        return !$this->codebase->analyzer->analyzes_part_of_the_project || !$this->isInTrait();
+    }
+
+    /**
+     * Whether the code is in a trait, which is analysed for each class using it, possibly in another process
+     */
+    public function isInTrait(): bool
+    {
+        $source = $this->source;
+
+        while (!$source instanceof ClassLikeAnalyzer && !$source instanceof FileAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        return $source instanceof TraitAnalyzer;
     }
 
     /**

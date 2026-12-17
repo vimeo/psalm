@@ -37,7 +37,6 @@ use Psalm\Issue\RedundantCondition;
 use Psalm\Issue\RedundantConditionGivenDocblockType;
 use Psalm\Issue\TypeDoesNotContainType;
 use Psalm\IssueBuffer;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Atomic\Scalar;
@@ -271,6 +270,12 @@ final class BinaryOpAnalyzer
 
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+            ) {
+                LooseEqualityAnalyzer::analyze($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
+            }
+
             if (!$statements_analyzer->getCodebase()->config->allow_string_standin_for_class
                 && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
@@ -498,6 +503,7 @@ final class BinaryOpAnalyzer
             }
         }
 
+        /** @psalm-suppress LooseEqualityComparison evaluates the == of the code analysed */
         return match (true) {
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal => $left == $right,
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual => $left != $right,
@@ -1015,11 +1021,7 @@ final class BinaryOpAnalyzer
             $new_parent_node->id => $new_parent_node,
         ]);
 
-        $codebase = $statements_analyzer->getCodebase();
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$graph instanceof VariableUseGraph) {

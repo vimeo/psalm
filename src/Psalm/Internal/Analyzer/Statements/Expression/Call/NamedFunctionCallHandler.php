@@ -919,7 +919,7 @@ final class NamedFunctionCallHandler
                 || strpos($var_id, '[')
                 || strpos($var_id, '>')
                 || ExpressionIdentifier::isFunctionCallId($var_id)
-                || $var_id[0] === '#'
+                || str_starts_with($var_id, '#')
             ) {
                 continue;
             }

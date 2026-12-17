@@ -33,6 +33,7 @@ use Psalm\Issue\InvalidNullableReturnType;
 use Psalm\Issue\InvalidReturnType;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\LessSpecificReturnType;
+use Psalm\Issue\LooseEqualityComparison;
 use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\MismatchingDocblockReturnType;
 use Psalm\Issue\MissingClosureReturnType;
@@ -181,6 +182,7 @@ final class ProjectAnalyzer
         InvalidReturnType::class,
         LegacySyntax::class,
         LessSpecificReturnType::class,
+        LooseEqualityComparison::class,
         MismatchingDocblockParamType::class,
         MismatchingDocblockReturnType::class,
         MissingClosureReturnType::class,
@@ -495,6 +497,10 @@ final class ProjectAnalyzer
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
+
+        // in diff mode, the files that didn't change keep their results instead of being analysed
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
@@ -793,8 +799,8 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            if ($source_parts[1][0] === '$') {
-                if ($destination_parts[1][0] !== '$') {
+            if (str_starts_with($source_parts[1], '$')) {
+                if (!str_starts_with($destination_parts[1], '$')) {
                     throw new RefactorException(
                         'Destination property must be of the form Foo::$bar',
                     );
@@ -1216,6 +1222,8 @@ final class ProjectAnalyzer
      */
     public function checkPaths(array $paths_to_check): void
     {
+        $this->codebase->analyzer->analyzes_part_of_the_project = true;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
