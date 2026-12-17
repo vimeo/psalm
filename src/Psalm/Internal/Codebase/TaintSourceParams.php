@@ -81,7 +81,7 @@ final class TaintSourceParams
     private ?array $actions = null;
 
     /**
-     * The text of a tag, with its continuation lines up to a blank line
+     * The text of a tag, with its continuation lines up to a blank line: the line of the tag may have nothing more
      *
      * @psalm-pure
      */
@@ -89,11 +89,15 @@ final class TaintSourceParams
     {
         $words = [];
 
-        foreach (explode("\n", trim($tag)) as $offset => $line) {
+        foreach (explode("\n", $tag) as $offset => $line) {
             // the `*` starting a line of the docblock, which the first line of the tag doesn't have
             $line = trim($offset === 0 ? $line : (string) preg_replace('/^\s*\*/', '', $line));
 
             if ($line === '') {
+                if ($offset === 0) {
+                    continue;
+                }
+
                 break;
             }
 
@@ -101,6 +105,16 @@ final class TaintSourceParams
         }
 
         return implode(' ', $words);
+    }
+
+    /**
+     * Whether $taint can name a taint: a word, or a complement of words (`~header`, `~(header|cookie)`)
+     *
+     * @psalm-pure
+     */
+    public static function isTaintName(string $taint): bool
+    {
+        return preg_match('/^(?:[\w-]+|~[\w-]+|~\([\w-]+(?:\|[\w-]+)*\))$/D', $taint) === 1;
     }
 
     /**

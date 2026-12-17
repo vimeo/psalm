@@ -1763,7 +1763,7 @@ final class ClassLikeNodeScanner
             // `input except callAction, middleware`: the taint, `except` and the list
             $parts = preg_split('/\s+/', $tag, 3, PREG_SPLIT_NO_EMPTY);
 
-            if ($parts === false || $parts === [] || $parts[0][0] === '(') {
+            if ($parts === false || $parts === [] || !TaintSourceParams::isTaintName($parts[0])) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     '@psalm-taint-source-params expects a taint in docblock for ' . $storage->name,
                     $location,

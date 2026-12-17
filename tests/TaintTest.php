@@ -2957,7 +2957,18 @@ final class TaintTest extends TestCase
         );
     }
 
-    public function testTheExceptListOfAnInvalidTaintSourceParamsTagLeavesOutNoMethod(): void
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function providerInvalidTaintsOfTaintSourceParams(): iterable
+    {
+        yield 'no taint' => ['none'];
+        yield 'no word' => ['*none'];
+    }
+
+    #[DataProvider('providerInvalidTaintsOfTaintSourceParams')]
+    public function testTheExceptListOfAnInvalidTaintSourceParamsTagLeavesOutNoMethod(string $taint): void
     {
         $this->testConfig->throw_exception = false;
         $file_path = self::$src_dir_path . 'somefile.php';
@@ -2967,7 +2978,7 @@ final class TaintTest extends TestCase
 
             /**
              * @psalm-taint-source-params tracking_id
-             * @psalm-taint-source-params none except show
+             * @psalm-taint-source-params ' . $taint . ' except show
              */
             abstract class Controller {}
 
@@ -38091,6 +38102,24 @@ final class TaintTest extends TestCase
                     /**
                      * @psalm-taint-source-params tracking_id except callAction,
                      *     middleware
+                     */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function show(string $slug): void {
+                            track($slug);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $slug (',
+            ],
+            'taintSourceParamsReadATagWhoseTaintIsOnTheNextLine' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @psalm-taint-source-params
+                     *     tracking_id except middleware
                      */
                     abstract class Controller {}
 
