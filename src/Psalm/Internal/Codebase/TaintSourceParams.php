@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
@@ -175,11 +176,15 @@ final class TaintSourceParams
         $appearing_class = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name);
         $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
 
+        // the body is analysed for the class it appears in, also when a trait of a dependency declares it, but not
+        // for a class that only takes a trait method under an alias, as it declares a method of the original name
         if ($method->is_static
             || $method->abstract
             || $declaring_class->is_interface
-            || $method->location === null
-            || !$codebase->config->isInProjectDirs($method->location->file_path)
+            || $appearing_class->location === null
+            || !$codebase->config->isInProjectDirs($appearing_class->location->file_path)
+            || strtolower(FunctionLikeAnalyzer::getBodyMethodId($codebase, $method_id)->fq_class_name)
+                !== strtolower($appearing_class->name)
             || !self::isActionName($appearing_method_id->method_name)
             || ($declaring_class->is_trait
                 ? $appearing_class->trait_visibility_map[$appearing_method_id->method_name] ?? $method->visibility

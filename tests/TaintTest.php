@@ -2809,7 +2809,36 @@ final class TaintTest extends TestCase
             function stamp(DateTime $date): string {
                 return $date->format("c");
             }
+
+            final class Shadowed {
+                use ReadsBody { body as public action; }
+
+                public function body(string $text): void {}
+            }
+
+            final class DB {
+                /** @psalm-taint-sink sql $query */
+                public static function select(string $query): void {}
+            }
+
+            final class Programmatic {
+                use Framework\\Shows;
+            }
         ');
+        // a trait of a dependency, whose body Psalm analyses for the project class using it
+        $this->addFile(
+            (string) getcwd() . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'framework'
+                . DIRECTORY_SEPARATOR . 'Shows.php',
+            '<?php
+                namespace Framework;
+
+                trait Shows {
+                    public function show(string $text): void {
+                        \\DB::select($text);
+                    }
+                }
+            ',
+        );
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
         $this->project_analyzer->trackTaintedInputs();
 
@@ -2836,6 +2865,8 @@ final class TaintTest extends TestCase
                     'DateTime::format' => $codebase->addTaintAction('DateTime::format'),
                     'Aliased::body' => $codebase->addTaintAction('Aliased::body'),
                     'Aliased::action' => $codebase->addTaintAction('Aliased::action'),
+                    'Shadowed::action' => $codebase->addTaintAction('Shadowed::action'),
+                    'Programmatic::show' => $codebase->addTaintAction('Programmatic::show'),
                 ];
             }
         };
@@ -2864,6 +2895,8 @@ final class TaintTest extends TestCase
                 'DateTime::format' => false,
                 'Aliased::body' => false,
                 'Aliased::action' => true,
+                'Shadowed::action' => false,
+                'Programmatic::show' => true,
             ],
             $handler::$added,
         );
@@ -2875,6 +2908,7 @@ final class TaintTest extends TestCase
                 [16, 'TaintedTextWithQuotes'],
                 [38, 'TaintedHtml'],
                 [38, 'TaintedTextWithQuotes'],
+                [58, 'TaintedSql'],
             ],
             array_map(
                 static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
