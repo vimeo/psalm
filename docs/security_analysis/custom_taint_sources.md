@@ -219,7 +219,7 @@ function show(Comment $comment): void {
 A framework calls the public methods of its controllers with the values of a request. On a class or an interface,
 `@psalm-taint-source-params <taint-type>` makes the parameters of these methods, the actions, sources in their bodies
 in every class extending or implementing it. An action is public and not static, `__invoke()` included, and no other
-magic method is one. The methods that the class-like with the annotation declares or inherits from its own parents
+magic method of PHP is one: a method like `__search()` is an ordinary method. The methods that the class-like with the annotation declares or inherits from its own parents
 and interfaces are the framework's: they and their overrides aren't actions, but an implementation of one of their
 abstract or interface methods is. A private method of these class-likes doesn't count, as a subclass can't override
 it.
@@ -321,15 +321,21 @@ final class Counter extends Component {
 }
 ```
 
-For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs).
+For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). The
+annotation of the stub replaces the one of the class of the dependency.
 
 Psalm decides it for the class it analyses a body for. A class between the class-like with the annotation and the
 controller has actions too. A method that a class inherits from a parent that doesn't extend or implement the
-class-like with the annotation isn't an action: Psalm analyses its body for that parent only. A method of a trait
-follows the rule in each class using the trait, under the name and with the visibility the class gives it: with
-`use Reads { body as public read; }`, `read()` is an action, and an `except` list names it `read`. Psalm analyses a
-trait method in each class using the trait, but the taint graph nodes of its body are shared: if the method is an
-action in one of them, the sources it gets there reach the sinks of the body for all of them.
+class-like with the annotation isn't an action: Psalm analyses its body for that parent only. If a class extends or
+implements two class-likes with the annotation, a method that one of them declares with a body only loses the taints
+of that one, but an `except` list of either leaves the method out of both.
+
+A method of a trait follows the rule in each class using the trait, under the name and with the visibility the class
+gives it. If `body()` is protected in the trait `Reads` and the class doesn't declare a `body()` of its own,
+`use Reads { body as public read; }` makes `read()` an action, and an `except` list names it `read`. A public `body()`
+is an action under its own name too. Psalm analyses a trait method in each class using the trait, but the taint graph
+nodes of its body are shared: if the method is an action in one of them, the sources it gets there reach the sinks of
+the body for all of them.
 
 #### Actions declared by a plugin
 

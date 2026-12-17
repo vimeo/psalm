@@ -101,7 +101,13 @@ final class Signup {
 function handle(string $body): void {} // $body is a source inside handle(), not at its callers
 
 /** @psalm-taint-source-params input except callAction, middleware */
-abstract class Controller {} // the parameters of the public methods of its subclasses are sources in their bodies
+abstract class Controller {}
+
+final class PostController extends Controller {
+    public function show(string $slug): void {} // $slug is a source inside show()
+}
+// not in static methods, magic methods but __invoke(), the methods Controller declares or `except` names,
+// nor in parameters typed with a class (Request $request)
 
 /** @psalm-taint-source pii */
 function email(): string {}
