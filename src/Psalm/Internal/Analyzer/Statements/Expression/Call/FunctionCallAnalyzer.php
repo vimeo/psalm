@@ -268,7 +268,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            if ($original_function_id === 'call_user_func') {
+            $calls_builtin_caller = ($original_function_id === 'call_user_func'
+                    || $original_function_id === 'call_user_func_array')
+                && self::callsGlobalFunction($statements_analyzer, $function_name, $original_function_id);
+
+            if ($calls_builtin_caller && $original_function_id === 'call_user_func') {
                 $other_args = array_slice($args, 1);
 
                 $function_name = $args[0]->value;
@@ -280,7 +284,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($original_function_id === 'call_user_func_array' && isset($args[1])) {
+            if ($calls_builtin_caller && $original_function_id === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
                 $list = $args[1]->value;
@@ -4018,6 +4022,27 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Whether the name calls the global function, resolved as handleNamedFunction() resolves it: not a function of
+     * the namespace or one `use function` imports under that name
+     */
+    private static function callsGlobalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+        string $global_function_id,
+    ): bool {
+        $functions = $statements_analyzer->getCodebase()->functions;
+        $function_id = strtolower(
+            $function_name->isFullyQualified()
+                ? $function_name->toString()
+                : $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
+        );
+
+        return $function_id === $global_function_id
+            || (self::canBeGlobalFunction($statements_analyzer, $function_name)
+                && !$functions->functionExists($statements_analyzer, $function_id));
     }
 
     /**
