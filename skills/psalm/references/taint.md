@@ -106,8 +106,9 @@ abstract class Controller {}
 final class PostController extends Controller {
     public function show(string $slug): void {} // $slug is a source inside show()
 }
-// not in static methods, magic methods but __invoke(), the methods Controller declares or `except` names,
-// nor in parameters typed with a class (Request $request)
+// not in static methods, magic methods but __invoke(), the methods `except` names, overrides of the
+// non-private methods with a body Controller declares or inherits (implementations of its abstract and
+// interface methods are actions), nor in parameters typed with a class (Request $request)
 
 /** @psalm-taint-source pii */
 function email(): string {}

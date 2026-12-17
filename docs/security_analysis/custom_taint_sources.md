@@ -322,7 +322,8 @@ final class Counter extends Component {
 ```
 
 For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). The
-annotation of the stub replaces the one of the class of the dependency.
+annotation of the stub replaces the one of the class of the dependency. With `useDocblockTypes="false"`, Psalm reads
+neither this annotation nor the taint annotations of functions and methods.
 
 Psalm decides it for the class it analyses a body for. A class between the class-like with the annotation and the
 controller has actions too. A method that a class inherits from a parent that doesn't extend or implement the
@@ -370,10 +371,15 @@ final class ControllerActions implements AfterCodebasePopulatedInterface
 Their second argument is the taints, those of user input (`Codebase::getInputTaints()`) if null. Both return false if
 there is no such class, interface or method. `addTaintAction()` also returns false for a method that can't be an
 action: a static, non-public or magic method other than `__invoke()`, or one without a body Psalm analyses for that
-class, like a method of a class of a dependency. It takes the name a class gives a method of a trait. The `except`
-lists of the class-likes above a method don't leave out a method `addTaintAction()` makes an action, but
-`@psalm-taint-source-params none` on the method does. In the long-running modes (the language server, the MCP
-server), plugins register them once, at startup.
+class, like a method of a class of a dependency or of a trait. Name the method of the class using the trait instead,
+with the name the class gives it. The `except` lists of the class-likes above a method don't leave out a method
+`addTaintAction()` makes an action, but `@psalm-taint-source-params none` on the method does.
+
+For a method a class inherits, like `ChildPing::ping()` declared by `BasePing`, `addTaintAction()` returns true and
+makes the body `BasePing` has an action: Psalm analyses that body once, for `BasePing`, so its parameters are sources
+for every class inheriting it. In the long-running modes (the language server, the MCP server), plugins register their
+actions once, at startup, and Psalm looks each method up again after a change: a method that moves to another class
+stays an action, and one whose class or parents are gone is no action until they are back.
 
 ### Class constants
 
