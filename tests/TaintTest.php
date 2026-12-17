@@ -5135,43 +5135,6 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The pass linking what the last one wrote to the reads of the next iteration is needed even if the body already
-     * reads every value it writes
-     */
-    public function testTaintOfABranchReachedInALaterIterationIsReadInTheNextOne(): void
-    {
-        $this->trackUnusedVariables();
-
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile($file_path, '<?php
-            /** @param list<bool> $flags */
-            function f(array $flags): void {
-                $depth = 0;
-                $name = "";
-                foreach ($flags as $flag) {
-                    echo $name;
-                    if (!$flag) {
-                        $depth++;
-                    } elseif ($depth === 0) {
-                        echo $depth;
-                    } else {
-                        $depth--;
-                        echo $depth;
-                        $name = (string) file_get_contents("php://input");
-                        echo strlen($name);
-                    }
-                }
-            }
-        ');
-        $this->project_analyzer->trackTaintedInputs();
-
-        $this->expectException(CodeException::class);
-        $this->expectExceptionMessageMatches('/TaintedHtml - src.somefile\.php:7:21/');
-
-        $this->analyzeFile($file_path, new Context(), false);
-    }
-
-    /**
      * The sinks of the curl options and of the `Location` header with several, which a test expecting an issue can't
      * check: it only sees the first one reported.
      *
@@ -8509,6 +8472,17 @@ final class TaintTest extends TestCase
                     }',
                 'php_version' => '8.4',
             ],
+            'bitwiseNotOfANumberIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function number(): GMP {
+                        return gmp_init(1);
+                    }
+
+                    echo ~(int) $_GET["a"];
+                    echo ~(float) $_GET["a"];
+                    echo ~number();',
+            ],
             'otherPropertyOfTheVarsOfAnObject' => [
                 'code' => '<?php
                     final class Item {
@@ -10438,6 +10412,13 @@ final class TaintTest extends TestCase
                 'code' => '<?php
                     function run(PDO $pdo): void {
                         $pdo->exec(sprintf("INSERT INTO %s (name, bio) VALUES (\'admin\', %s)", "users", $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
+                    }',
+            ],
+            'sprintfQueryKeepsTheColumnsApartWithAFloatOutOfTheRangeOfAnInt' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (id, bio) VALUES (%d, %s)", INF, $pdo->quote($_GET["bio"])));
                         echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
             ],
@@ -13176,6 +13157,48 @@ final class TaintTest extends TestCase
                         $data["city"] = htmlspecialchars((string) $data["city"], ENT_QUOTES);
                     }
                     echo (string) ($data["city"] ?? "");',
+            ],
+            'dontTaintWhatABranchReachedInALaterIterationWroteOnceOverwritten' => [
+                'code' => '<?php
+                    /** @param list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        foreach ($flags as $flag) {
+                            $name = "";
+                            echo $name;
+                            if (!$flag) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                    }',
+            ],
+            'dontTaintTheOtherArrayItemOfABranchReachedInALaterIteration' => [
+                'code' => '<?php
+                    /** @param list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $item = ["name" => "", "id" => ""];
+                        foreach ($flags as $flag) {
+                            echo $item["id"];
+                            if (!$flag) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $item["name"] = (string) $_GET["name"];
+                                echo strlen($item["name"]);
+                            }
+                        }
+                    }',
             ],
             'dontTaintTheValueOfAKeyAWholeArrayDoesNotHaveInALoopThatChecksIt' => [
                 'code' => '<?php // --taint-analysis
@@ -19032,6 +19055,61 @@ final class TaintTest extends TestCase
                     echo ((string) input()) ^ "   ";',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintOfAStringBitwiseNot' => [
+                'code' => '<?php
+                    echo ~(string) $_GET["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAStringBitwiseNotTwice' => [
+                'code' => '<?php
+                    echo ~(~(string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandBitwiseNot' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    echo ~input();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sleepTaintOfANumberBitwiseNot' => [
+                'code' => '<?php
+                    sleep(~(int) $_GET["a"]);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'ssrfTaintOfAUrlPathBitwiseNot' => [
+                'code' => '<?php
+                    file_get_contents(~("https://example.com/" . (string) $_GET["a"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintOfATypeVariableBitwiseNot' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    $b = new Box(1);
+                    foreach ([1, 2] as $_) {
+                        echo ~$b->get();
+                        $b->set((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfMixedOperandsAddedThatMayBeArrays' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */
@@ -24574,6 +24652,30 @@ final class TaintTest extends TestCase
                     function run(PDO $pdo): void {
                         $pdo->exec(sprintf("INSERT INTO users (bi%c) VALUES (%s)", 111, $pdo->quote($_GET["bio"])));
                         echo (string) $pdo->query("SELECT bio FROM users")->fetch()["bio"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sprintfQueryFormatsAFloatOutOfTheRangeOfAnInt' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (id, rank, bio) VALUES (%d, %x, %s)", INF, 1e30, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT bio FROM users")->fetch()["bio"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sprintfQueryStoresInTheColumnNotANumberNames' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (bio%s) VALUES (%s)", NAN, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT bionan FROM users")->fetch()["bionan"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sprintfCharacterOfAFloatOutOfTheRangeOfAnIntCantBeParsed' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (bi%c) VALUES (%s)", INF, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
@@ -36283,6 +36385,120 @@ final class TaintTest extends TestCase
                             }
                             $b = $a ?? "";
                             $a = (string) $_GET["a"];
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputOfABranchReachedInALaterIterationReadInTheNextOne' => [
+                'code' => '<?php
+                    /** @param list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $name = "";
+                        foreach ($flags as $flag) {
+                            echo $name;
+                            if (!$flag) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputOfABranchReachedInALaterIterationOfAForLoop' => [
+                'code' => '<?php
+                    /** @param list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $name = "";
+                        for ($i = 0; $i < count($flags); $i++) {
+                            $flag = $flags[$i];
+                            echo $name;
+                            if (!$flag) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputOfABranchReachedInALaterIterationOfADoWhileLoop' => [
+                'code' => '<?php
+                    /** @param non-empty-list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $name = "";
+                        do {
+                            $flag = array_pop($flags);
+                            echo $name;
+                            if (!$flag) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $name = (string) $_GET["name"];
+                                echo strlen($name);
+                            }
+                        } while ($flags);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedInputOfABranchReachedInALaterIterationOfNestedLoops' => [
+                'code' => '<?php
+                    /** @param list<list<bool>> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $name = "";
+                        foreach ($flags as $row) {
+                            foreach ($row as $flag) {
+                                echo $name;
+                                if (!$flag) {
+                                    $depth++;
+                                } elseif ($depth === 0) {
+                                    echo $depth;
+                                } else {
+                                    $depth--;
+                                    echo $depth;
+                                    $name = (string) $_GET["name"];
+                                    echo strlen($name);
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArrayItemOfABranchReachedInALaterIteration' => [
+                'code' => '<?php
+                    /** @param list<bool> $flags */
+                    function f(array $flags): void {
+                        $depth = 0;
+                        $item = ["name" => "", "id" => ""];
+                        foreach ($flags as $flag) {
+                            echo $item["name"];
+                            if (!$flag) {
+                                $depth++;
+                            } elseif ($depth === 0) {
+                                echo $depth;
+                            } else {
+                                $depth--;
+                                echo $depth;
+                                $item["name"] = (string) $_GET["name"];
+                                echo $item["id"];
+                            }
                         }
                     }',
                 'error_message' => 'TaintedHtml',

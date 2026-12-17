@@ -10,6 +10,7 @@ use PHPUnit\Framework\TestCase;
 use Symfony\Component\Process\Process;
 
 use function assert;
+use function chmod;
 use function closedir;
 use function copy;
 use function file_exists;
@@ -171,6 +172,10 @@ abstract class PsalmEndToEndTestCase extends TestCase
                 if (is_dir($full)) {
                     self::recursiveRemoveDirectory($full);
                 } else {
+                    if (DIRECTORY_SEPARATOR === '\\') {
+                        // git makes its objects read-only, which Windows refuses to delete
+                        chmod($full, 0666);
+                    }
                     unlink($full);
                 }
             }
