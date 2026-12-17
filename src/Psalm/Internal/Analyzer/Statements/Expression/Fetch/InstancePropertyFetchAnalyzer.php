@@ -162,8 +162,8 @@ final class InstancePropertyFetchAnalyzer
         $removed_taints = 0;
 
         // the plugins see a read of a property by name once each time it is analysed, whatever the types of the object;
-        // DynamicPropertyTaints dispatches a read by a computed name, StaticPropertyFetchAnalyzer one of
-        // `$object::$property`
+        // DynamicPropertyTaints dispatches a read by a computed name, StaticPropertyFetchAnalyzer the class parts of
+        // `$object::$property`, and its parts of no class are not dispatched
         if ($statements_analyzer->data_flow_graph
             && !$is_static_access
             && $prop_names !== []
@@ -481,7 +481,10 @@ final class InstancePropertyFetchAnalyzer
             $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed();
         }
 
-        if (!$in_assignment && ($stmt_type = $statements_analyzer->node_data->getType($stmt))) {
+        if (!$in_assignment
+            && ($added_taints !== 0 || $removed_taints !== 0)
+            && ($stmt_type = $statements_analyzer->node_data->getType($stmt))
+        ) {
             $statements_analyzer->node_data->setType($stmt, AtomicPropertyFetchAnalyzer::addDynamicReadTaints(
                 $statements_analyzer,
                 $stmt,

@@ -3299,6 +3299,7 @@ final class TaintTest extends TestCase
                 }
             }
         };
+        $handler::$calls = [];
 
         $codebase = $this->project_analyzer->getCodebase();
         $socket = new PluginRegistrationSocket($codebase->config, $codebase);
