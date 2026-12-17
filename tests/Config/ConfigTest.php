@@ -5024,6 +5024,40 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testUnsuppressibleLooseEqualityComparisonIsReportedWhateverItsHandler(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <issueHandlers>
+                        <LooseEqualityComparison errorLevel="suppress" />
+                    </issueHandlers>
+                    <unsuppressibleIssues>
+                        <issue name="LooseEqualityComparison" />
+                    </unsuppressibleIssues>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $a): bool { return $a == 1; }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testInferPropertyTypesFromConstructorIsRead(): void
     {
         $cfg = Config::loadFromXML(

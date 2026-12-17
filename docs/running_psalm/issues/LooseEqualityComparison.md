@@ -62,7 +62,11 @@ they give the same result for every value of the compared types. It leaves the r
 Psalter trusts the types Psalm infers, docblock types included. An array offset read in the comparison itself counts
 as possibly null unless the type of the array has that key, but a value read from an offset earlier (`[$a, $b] = $ints;`)
 has the type Psalm gives it. Fix `PossiblyUndefinedArrayOffset` first (see
-[`ensureArrayIntOffsetsExist`](../configuration.md#ensurearrayintoffsetsexist)).
+[`ensureArrayIntOffsetsExist`](../configuration.md#ensurearrayintoffsetsexist) and
+[`ensureArrayStringOffsetsExist`](../configuration.md#ensurearraystringoffsetsexist) for keyed destructuring).
+
+Psalter with exactly one path doesn't change the code of a trait: a class using it may be outside the path. Run it
+without a path to fix traits.
 
 ```php
 <?php

@@ -8,7 +8,6 @@ use PhpParser;
 use PhpToken;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
-use Psalm\Config;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -89,10 +88,7 @@ final class LooseEqualityAnalyzer
         $file_path = $statements_analyzer->getFilePath();
         $is_fixing = $codebase->alter_code && isset($codebase->issues_to_fix['LooseEqualityComparison']);
 
-        if (!$is_fixing
-            && $codebase->config->getReportingLevelForFile('LooseEqualityComparison', $file_path)
-                === Config::REPORT_SUPPRESS
-        ) {
+        if (!$is_fixing && !$codebase->config->reportIssueInFile('LooseEqualityComparison', $file_path)) {
             return;
         }
 

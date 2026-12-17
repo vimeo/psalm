@@ -179,6 +179,43 @@ final class RedundantCastManipulationTest extends FileManipulationTestCase
                 'issues_to_fix' => ['RedundantCast'],
                 'safe_types' => true,
             ],
+            'keepCastsOfOtherKindsALaterLoopPassNeeds' => [
+                'input' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $f = 1.5;
+                        $b = true;
+                        $o = new stdClass();
+                        $a = [];
+                        foreach ($xs as $v) {
+                            var_dump((float) $f, (bool) $b, (object) $o, (array) $a);
+                            $f = $v;
+                            $b = $v;
+                            $o = $v;
+                            $a = $v;
+                        }
+                    }
+                ',
+                'output' => '<?php
+                    /** @param list<int> $xs */
+                    function f(array $xs): void {
+                        $f = 1.5;
+                        $b = true;
+                        $o = new stdClass();
+                        $a = [];
+                        foreach ($xs as $v) {
+                            var_dump((float) $f, (bool) $b, (object) $o, (array) $a);
+                            $f = $v;
+                            $b = $v;
+                            $o = $v;
+                            $a = $v;
+                        }
+                    }
+                ',
+                'php_version' => '8.0',
+                'issues_to_fix' => ['RedundantCast'],
+                'safe_types' => true,
+            ],
             'RemoveRedundantCastGivenDocblockType' => [
                 'input' => '<?php
                     /** @param int $test */
