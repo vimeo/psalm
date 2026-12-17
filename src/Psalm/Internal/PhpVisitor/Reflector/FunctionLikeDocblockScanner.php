@@ -474,9 +474,7 @@ final class FunctionLikeDocblockScanner
         FunctionLikeStorage $storage,
     ): void {
         foreach ($storage->purity_from_templates as $purity_template) {
-            // one naming an imported type alias is applied by the populator, unless it excludes capabilities
             if (isset($classlike_storage->template_lower_bounds[$purity_template])
-                && !isset($classlike_storage->template_lower_bound_aliases[$purity_template])
                 && !isset($storage->template_types[$purity_template])
             ) {
                 $storage->capabilities |= $classlike_storage->template_lower_bounds[$purity_template];

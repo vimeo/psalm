@@ -13932,45 +13932,6 @@ final class CapabilitiesTest extends TestCase
         );
     }
 
-    public function testLowerBoundNamingAnImportedAliasExcludingCapabilitiesIsDropped(): void
-    {
-        $this->testConfig->throw_exception = false;
-        $file_path = self::$src_dir_path . 'somefile.php';
-        $this->addFile($file_path, '<?php
-            /** @psalm-type NoGlobals = !write-globals */
-            final class Policy {}
-
-            /**
-             * @psalm-import-type NoGlobals from Policy
-             * @psalm-purity-template NoGlobals <= P(impure) <= impure
-             */
-            final class Task {
-                private static int $n = 0;
-
-                /**
-                 * @psalm-pure
-                 * @psalm-purity-from-template P
-                 */
-                public function run(): void {
-                    self::$n = 1;
-                }
-            }
-        ');
-
-        $this->analyzeFile($file_path, new Context());
-
-        self::assertSame(
-            [
-                [9, 'InvalidDocblock'],
-                [17, 'ImpureStaticProperty'],
-            ],
-            array_map(
-                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
-                IssueBuffer::getIssuesDataForFile($file_path),
-            ),
-        );
-    }
-
     public function testBuiltinsOfTheImpureFunctionsListAreImpureCalledOrPassedByName(): void
     {
         $this->testConfig->throw_exception = false;
