@@ -3437,7 +3437,7 @@ final class BinaryOperationTest extends TestCase
                         $g = $n / ($b ? 0 : 2);
                         /** @psalm-check-type-exact $a = float|int */;
                         /** @psalm-check-type-exact $c = int<-2, 2> */;
-                        /** @psalm-check-type-exact $d = float|int */;
+                        /** @psalm-check-type-exact $d = float */;
                         /** @psalm-check-type-exact $e = int<-2, 2> */;
                         /** @psalm-check-type-exact $g = float|int */;
                     }',
