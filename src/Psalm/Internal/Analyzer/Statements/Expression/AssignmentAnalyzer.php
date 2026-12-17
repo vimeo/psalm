@@ -104,7 +104,6 @@ use Psalm\Node\Expr\BinaryOp\VirtualShiftLeft;
 use Psalm\Node\Expr\BinaryOp\VirtualShiftRight;
 use Psalm\Node\Expr\VirtualArrayDimFetch;
 use Psalm\Node\Expr\VirtualAssign;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\IsNotType;
 use Psalm\Storage\Assertion\IsType;
@@ -3494,10 +3493,8 @@ final class AssignmentAnalyzer
         } elseif (!$graph = $statements_analyzer->getDataFlowGraphWithSuppressed()) {
             $var_type = $var_type->setParentNodes([]);
         } else {
-            $event = new AddRemoveTaintsEvent($var, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints |= $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+            [$added_taints, $handler_removed_taints] = $statements_analyzer->getHandlerTaints($var, $context);
+            $removed_taints |= $handler_removed_taints;
 
             self::taintAssignment(
                 $var_type,
@@ -4637,10 +4634,8 @@ final class AssignmentAnalyzer
         } else {
             $var_location = new CodeLocation($statements_analyzer->getSource(), $assign_var);
 
-            $event = new AddRemoveTaintsEvent($assign_var, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints |= $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+            [$added_taints, $handler_removed_taints] = $statements_analyzer->getHandlerTaints($assign_var, $context);
+            $removed_taints |= $handler_removed_taints;
 
             self::taintAssignment(
                 $context->vars_in_scope[$var_id],

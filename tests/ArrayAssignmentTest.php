@@ -2412,6 +2412,21 @@ final class ArrayAssignmentTest extends TestCase
                         }
                     }',
             ],
+            'stringKeyMayBeIdenticalToANullableInt' => [
+                'code' => '<?php
+                    function takesInt(int $i): void {
+                        echo $i;
+                    }
+
+                    /** @param array<string, int> $a */
+                    function left(array $a, ?int $i): void {
+                        foreach ($a as $k => $_) {
+                            if ($k === $i) {
+                                takesInt($k);
+                            }
+                        }
+                    }',
+            ],
             'stringKeyStaysAStringAfterACheck' => [
                 'code' => '<?php
                     function takesString(string $s): void {

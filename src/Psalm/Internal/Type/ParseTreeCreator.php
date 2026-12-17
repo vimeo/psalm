@@ -33,6 +33,7 @@ use function count;
 use function in_array;
 use function preg_match;
 use function str_contains;
+use function str_starts_with;
 use function strlen;
 use function strtolower;
 use function substr;
@@ -444,7 +445,7 @@ final class ParseTreeCreator
         // the `=` or `...` written right after the type has already made the param: `int= $name`
         if ($this->current_leaf instanceof CallableParamTree
             && $this->current_leaf->name === null
-            && $current_token[0][0] === '$'
+            && str_starts_with($current_token[0], '$')
         ) {
             if (!self::isParamName($current_token[0])) {
                 throw new TypeParseTreeException('Invalid callable parameter name');
@@ -1545,13 +1546,13 @@ final class ParseTreeCreator
         $token_after_next = $this->t + 2 < $this->type_token_count ? $this->type_tokens[$this->t + 2] : null;
 
         $named_param = $next_token !== null
-            && ($next_token[0][0] === '$'
+            && (str_starts_with($next_token[0], '$')
                 // `m(string & $x)` is rejected as the param it looks like
                 || ($next_token[0] === ' ' && ($current_parent instanceof MethodTree
                     || ($token_after_next !== null
-                        && ($token_after_next[0][0] === '$' || $token_after_next[0] === '...'))))
+                        && (str_starts_with($token_after_next[0], '$') || $token_after_next[0] === '...'))))
                 || ($next_token[0] === '...' && ($current_parent instanceof MethodTree
-                    || ($token_after_next !== null && $token_after_next[0][0] === '$'))));
+                    || ($token_after_next !== null && str_starts_with($token_after_next[0], '$')))));
 
         // no type follows `&`, so it is not an intersection: `callable(int&)`, `callable(int&...)`,
         // `callable(int&= $x)`
@@ -1627,7 +1628,7 @@ final class ParseTreeCreator
                 array_pop($current_parent->children);
             }
 
-            if ($type_token[0] === 'as' || $type_token[0] == 'of') {
+            if ($type_token[0] === 'as' || $type_token[0] === 'of') {
                 $next_token = $this->t + 1 < $this->type_token_count ? $this->type_tokens[$this->t + 1] : null;
 
                 if (!$this->current_leaf instanceof Value
@@ -1689,14 +1690,14 @@ final class ParseTreeCreator
             );
         }
 
-        if ($this->current_leaf instanceof MethodTree && $type_token[0][0] === '$') {
+        if ($this->current_leaf instanceof MethodTree && str_starts_with($type_token[0], '$')) {
             $this->createMethodParam($type_token, $this->current_leaf);
             return;
         }
 
         // a param without a type: `callable($x)`, `callable(int, $x)`, but not `callable($x is int ? A : B)`,
         // where `$x` is a type, as isCallableParamName() reads it
-        if ($type_token[0][0] === '$'
+        if (str_starts_with($type_token[0], '$')
             && $type_token[0] !== '$this'
             && $this->startsCallableParam()
             && self::isParamName($type_token[0])
@@ -1707,7 +1708,7 @@ final class ParseTreeCreator
         }
 
         // the name of a param that `=` or `...` has just made, with no space: `int=$name`, `...$name`
-        if ($type_token[0][0] === '$'
+        if (str_starts_with($type_token[0], '$')
             && $this->current_leaf instanceof CallableParamTree
             && $this->current_leaf->name === null
             && ($this->current_leaf->children !== []
@@ -1817,7 +1818,7 @@ final class ParseTreeCreator
                     );
                     $new_leaf->offset_start = $type_token[1];
                     $new_leaf->offset_end = $type_token[1] + strlen($type_token[0]);
-                } elseif ($type_token[0][0] !== '\\'
+                } elseif (!str_starts_with($type_token[0], '\\')
                     && $this->current_leaf instanceof Root
                 ) {
                     $new_leaf = new MethodTree(

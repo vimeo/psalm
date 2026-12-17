@@ -316,13 +316,13 @@ final class ClassLikes
     {
         $matching_classes = [];
 
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
         } else {
@@ -2102,7 +2102,7 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassLikeReference(
         string $fq_class_name,
@@ -2143,7 +2143,7 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassDefinedDocblockType(
         Union $type,

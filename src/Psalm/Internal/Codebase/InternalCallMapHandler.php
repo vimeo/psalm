@@ -363,7 +363,7 @@ final class InternalCallMapHandler
                 $optional = false;
                 $variadic = false;
 
-                if ($arg_name[0] === '&') {
+                if (str_starts_with($arg_name, '&')) {
                     $arg_name = substr($arg_name, 1);
                     $by_reference = true;
                 }

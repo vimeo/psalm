@@ -276,6 +276,18 @@ final class Config
     private array $universal_object_crates;
 
     /**
+     * The classes and interfaces whose instances `==` compares by value, where `===` compares the instances
+     *
+     * @var list<lowercase-string>
+     */
+    private array $classes_compared_by_value = [
+        'datetimeinterface',
+        'datetimezone',
+        'gmp',
+        'bcmath\number',
+    ];
+
+    /**
      * @var static|null
      */
     private static $instance;
@@ -507,6 +519,8 @@ final class Config
     public bool $ensure_array_string_offsets_exist = false;
 
     public bool $ensure_array_int_offsets_exist = false;
+
+    public bool $ensure_string_offsets_exist = false;
 
     public bool $strict_optional_callable_params = false;
 
@@ -1495,6 +1509,7 @@ final class Config
             'includePhpVersionsInErrorBaseline' => 'include_php_versions_in_error_baseline',
             'ensureArrayStringOffsetsExist' => 'ensure_array_string_offsets_exist',
             'ensureArrayIntOffsetsExist' => 'ensure_array_int_offsets_exist',
+            'ensureStringOffsetsExist' => 'ensure_string_offsets_exist',
             'strictOptionalCallableParams' => 'strict_optional_callable_params',
             'ensureOverrideAttribute' => 'ensure_override_attribute',
             'suggestPurityAnnotations' => 'suggest_purity_annotations',
@@ -1595,7 +1610,7 @@ final class Config
 
             if (!file_exists($autoloader_path)) {
                 // in here for legacy reasons where people put absolute paths but psalm resolved it relative
-                if ($autoloader[0] === '/') {
+                if (str_starts_with($autoloader, '/')) {
                     $autoloader_path = $autoloader;
                 }
 
@@ -1884,6 +1899,12 @@ final class Config
             foreach ($config_xml->universalObjectCrates->class as $universal_object_crate) {
                 $classString = (string) $universal_object_crate['name'];
                 $config->addUniversalObjectCrate($classString);
+            }
+        }
+
+        if (isset($config_xml->classesComparedByValue->class)) {
+            foreach ($config_xml->classesComparedByValue->class as $class_compared_by_value) {
+                $config->addClassComparedByValue((string) $class_compared_by_value['name']);
             }
         }
 
@@ -3066,7 +3087,7 @@ final class Config
             return null;
         }
 
-        if ($issue_type === 'PossiblyUndefinedArrayOffset') {
+        if ($issue_type === 'PossiblyUndefinedArrayOffset' || $issue_type === 'PossiblyUndefinedStringOffset') {
             return null;
         }
 
@@ -4771,6 +4792,26 @@ final class Config
     public function getUniversalObjectCrates(): array
     {
         return $this->universal_object_crates;
+    }
+
+    /**
+     * Unlike a universal object crate, the class doesn't have to be loadable: an extension or an autoloader the
+     * project's code needs may be missing in the process running Psalm
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addClassComparedByValue(string $class): void
+    {
+        $this->classes_compared_by_value[] = strtolower(ltrim($class, '\\'));
+    }
+
+    /**
+     * @return list<lowercase-string>
+     * @psalm-mutation-free
+     */
+    public function getClassesComparedByValue(): array
+    {
+        return $this->classes_compared_by_value;
     }
 
     /**

@@ -474,7 +474,7 @@ final class FormulaGenerator
                     foreach ($assertions as $var => $anded_types) {
                         $redefined = false;
 
-                        if ($var[0] === '=') {
+                        if (str_starts_with($var, '=')) {
                             $var = substr($var, 1);
                             $redefined = true;
                         }
@@ -1713,7 +1713,7 @@ final class FormulaGenerator
             foreach ($assertions as $var => $anded_types) {
                 $redefined = false;
 
-                if ($var[0] === '=') {
+                if (str_starts_with($var, '=')) {
                     $var = substr($var, 1);
                     $redefined = true;
                 }

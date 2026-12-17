@@ -338,7 +338,7 @@ final class Union implements TypeNode
     {
         $from_try ??= $this->possibly_undefined_from_try;
         if ($this->possibly_undefined === $possibly_undefined
-            && $this->possibly_undefined_from_try == $from_try
+            && $this->possibly_undefined_from_try === $from_try
         ) {
             return $this;
         }

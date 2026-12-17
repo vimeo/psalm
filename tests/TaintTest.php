@@ -344,6 +344,27 @@ final class TaintTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
     }
 
+    public function testAPregReplacePatternThatIsALoneBracketDoesNotCrash(): void
+    {
+        $this->project_analyzer->trackTaintedInputs();
+        foreach (self::IGNORE as $issue_name) {
+            Config::getInstance()->setCustomErrorLevel($issue_name, Config::REPORT_SUPPRESS);
+        }
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                echo (string) preg_replace("/[/", "", (string) $_GET["x"]);',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/\bTaintedHtml\b/');
+
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, new Context(), false));
+    }
+
     /**
      * A reference assignment used as an expression must retain the taint of the returned value.
      */

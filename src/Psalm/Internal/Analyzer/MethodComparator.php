@@ -1770,7 +1770,7 @@ final class MethodComparator
                         ),
                         $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                     );
-                } elseif ($guide_class_name == $implementer_called_class_name) {
+                } elseif ($guide_class_name === $implementer_called_class_name) {
                     IssueBuffer::maybeAdd(
                         new MismatchingDocblockParamType(
                             'Argument ' . ($i + 1) . ' of ' . $cased_implementer_method_id
@@ -2199,7 +2199,7 @@ final class MethodComparator
                     ),
                     $suppressed_issues + $implementer_classlike_storage->suppressed_issues,
                 );
-            } elseif ($guide_class_name == $implementer_called_class_name) {
+            } elseif ($guide_class_name === $implementer_called_class_name) {
                 IssueBuffer::maybeAdd(
                     new MismatchingDocblockReturnType(
                         'The inherited return type \'' . $guide_method_storage_return_type->getId()

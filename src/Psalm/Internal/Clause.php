@@ -243,7 +243,8 @@ final class Clause implements Stringable
                     && ($comparand === $var_id
                         || str_starts_with($comparand, $var_id . '[')
                         || str_starts_with($comparand, $var_id . '->')
-                        || ($comparand[0] === '#' && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
+                        || (str_starts_with($comparand, '#')
+                            && ExpressionIdentifier::dependsOnVar($comparand, $var_id)))
                 ) {
                     return true;
                 }
@@ -290,7 +291,7 @@ final class Clause implements Stringable
         $clause_strings = [];
 
         foreach ($this->possibilities as $var_id => $values) {
-            if ($var_id[0] === '*') {
+            if (str_starts_with($var_id, '*')) {
                 $var_id = '<expr>';
             }
 
@@ -309,12 +310,12 @@ final class Clause implements Stringable
 
                 $negate = false;
 
-                if ($value[0] === '!') {
+                if (str_starts_with($value, '!')) {
                     $negate = true;
                     $value  = substr($value, 1);
                 }
 
-                if ($value[0] === '=') {
+                if (str_starts_with($value, '=')) {
                     $value = substr($value, 1);
                 }
 

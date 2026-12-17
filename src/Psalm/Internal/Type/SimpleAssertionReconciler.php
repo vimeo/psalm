@@ -2309,9 +2309,7 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
-        if ($existing_var_type->hasInt() && !$existing_var_type->hasString()) {
-            $new_var_type = ArrayAnalyzer::addHiddenIntKey($new_var_type);
-        }
+        $new_var_type = ArrayAnalyzer::addHiddenIntKeyComparedWith($new_var_type, $existing_var_type);
 
         $intersection = Type::intersectUnionTypes(
             $new_var_type,

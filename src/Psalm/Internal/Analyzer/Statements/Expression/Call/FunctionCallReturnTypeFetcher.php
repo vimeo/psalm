@@ -58,7 +58,6 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -2650,10 +2649,7 @@ final class FunctionCallReturnTypeFetcher
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
         $codebase = $statements_analyzer->getCodebase();
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $node_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
@@ -2722,17 +2718,17 @@ final class FunctionCallReturnTypeFetcher
                     $first_arg_value = $first_stmt_type->getSingleStringLiteral()->value;
                     $second_arg_value = $second_stmt_type->getSingleStringLiteral()->value;
 
+                    $delimiter = substr($first_arg_value, 0, 1);
                     $pattern = substr($first_arg_value, 1, -1);
                     if (strlen(trim($pattern)) > 0) {
                         $pattern = trim($pattern);
-                        if ($pattern[0] === '['
-                            && $pattern[1] === '^'
+                        if (str_starts_with($pattern, '[^')
                             && str_ends_with($pattern, ']')
                         ) {
                             $pattern = substr($pattern, 2, -1);
 
                             // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
-                            if (self::simpleExclusion($pattern, $first_arg_value[0])
+                            if (self::simpleExclusion($pattern, $delimiter)
                                 && strspn($second_arg_value, self::SIMPLE_REPLACEMENT_CHARACTERS)
                                     === strlen($second_arg_value)
                             ) {
@@ -2741,8 +2737,8 @@ final class FunctionCallReturnTypeFetcher
                                 $removed_taints |= TaintKind::INPUT_SQL;
                                 // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
                                 $removed_taints |= PatternCharacters::getTaintsRemoved(
-                                    $first_arg_value[0] . '^[' . $pattern
-                                        . preg_quote($second_arg_value, $first_arg_value[0])
+                                    $delimiter . '^[' . $pattern
+                                        . preg_quote($second_arg_value, $delimiter)
                                         . ']*\\z' . substr($first_arg_value, -1),
                                 ) & TaintKind::INPUT_SQL_UNQUOTED;
                             }
