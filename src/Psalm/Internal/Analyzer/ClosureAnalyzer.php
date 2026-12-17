@@ -815,6 +815,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
                 $use_context,
                 $context->self,
                 $statements_analyzer->getParentFQCLN(),
+                false,
             );
         }
 

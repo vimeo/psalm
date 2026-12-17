@@ -16,9 +16,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\DocComment;
 use Psalm\Exception\CircularReferenceException;
-use Psalm\Exception\DocblockParseException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -471,7 +469,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $class_context,
             $this->fq_class_name,
             $this->parent_fq_class_name,
-            $class->stmts,
         );
 
         // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
@@ -1004,13 +1001,16 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $ids;
     }
 
+    /**
+     * @param bool $check_declarations false when the analysis of the class has checked them already
+     */
     public static function addContextProperties(
         StatementsSource $statements_source,
         ClassLikeStorage $storage,
         Context $class_context,
         string $fq_class_name,
         ?string $parent_fq_class_name,
-        array $stmts = [],
+        bool $check_declarations = true,
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1085,7 +1085,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 }
             }
 
-            if (isset($storage->overridden_property_ids[$property_name])) {
+            if ($check_declarations && isset($storage->overridden_property_ids[$property_name])) {
                 foreach ($storage->overridden_property_ids[$property_name] as $overridden_property_id) {
                     [$guide_class_name] = explode('::$', $overridden_property_id);
                     $guide_class_storage = $codebase->classlike_storage_provider->get($guide_class_name);
@@ -1407,28 +1407,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && ($property_storage->inherited_type
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
-            if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
-                $stmt = array_filter(
-                    $stmts,
-                    static fn($stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Property
-                        && isset($stmt->props[0]->name->name)
-                        && $stmt->props[0]->name->name === $property_name,
-                );
-
-                $suppressed = [];
-                if (count($stmt) > 0) {
-                    $stmt = array_pop($stmt);
-
-                    $docComment = $stmt->getDocComment();
-                    if ($docComment) {
-                        try {
-                            $docBlock = DocComment::parsePreservingLength($docComment);
-                            $suppressed = $docBlock->tags['psalm-suppress'] ?? [];
-                        } catch (DocblockParseException) {
-                            // do nothing to keep original behavior
-                        }
-                    }
-                }
+            if ($check_declarations
+                && $property_type_location
+                && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)
+            ) {
+                $suppressed_issues = $storage->suppressed_issues
+                    + $statements_source->getSuppressedIssues()
+                    + $property_storage->suppressed_issues;
 
                 if (!$property_storage->inherited_type) {
                     // expanding the type below replaces the class constants of an intersection; a property of a
@@ -1439,14 +1424,14 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $property_type,
                             $statements_source,
                             $property_type_location,
-                            $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                            $suppressed_issues,
                         );
                     }
 
                     (new TypeChecker(
                         $statements_source,
                         $property_type_location,
-                        $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                        $suppressed_issues,
                         [],
                         false,
                         false,
@@ -1488,6 +1473,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     '\', should be \'' . $signature_type->getId() . '\'',
                                 $property_type_location,
                             ),
+                            $suppressed_issues,
                         );
                     }
 
@@ -1504,7 +1490,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             (new Union($signature_classes))->check(
                                 $statements_source,
                                 $property_storage->signature_type_location,
-                                $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                                $suppressed_issues,
                                 [],
                                 false,
                             );
