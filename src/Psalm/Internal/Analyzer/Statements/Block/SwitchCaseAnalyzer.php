@@ -421,24 +421,14 @@ final class SwitchCaseAnalyzer
             && $switch_var_id !== null
             && isset($case_context->vars_in_scope[$switch_var_id])
         ) {
-            if ($case_context->vars_in_scope[$switch_var_id]->isNever()
-                && self::hasOnlyStrictLabels($fall_through_if->cond)
-            ) {
-                // the group is already reported as impossible: its labels compared again would be reported as never
-                while (($first_stmt = $case_stmts[0] ?? null) instanceof VirtualIf
-                    && $first_stmt->getAttribute('switchFallthrough')
-                ) {
-                    $case_stmts = [...$first_stmt->stmts, ...array_slice($case_stmts, 1)];
-                }
-            } else {
-                self::simplifyFallThroughConditions(
-                    $statements_analyzer,
-                    $fall_through_if,
-                    $last_label_expr,
-                    $switch_var_id,
-                    $case_context->vars_in_scope[$switch_var_id],
-                );
-            }
+            $case_stmts = self::simplifyFallThroughStatements(
+                $statements_analyzer,
+                $case_stmts,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $case_context->vars_in_scope[$switch_var_id],
+            );
         }
 
         return self::analyzeCaseStatements(
@@ -1466,6 +1456,40 @@ final class SwitchCaseAnalyzer
             ],
             $call_attributes,
         );
+    }
+
+    /**
+     * @param array<PhpParser\Node\Stmt> $case_stmts
+     * @return array<PhpParser\Node\Stmt>
+     */
+    private static function simplifyFallThroughStatements(
+        StatementsAnalyzer $statements_analyzer,
+        array $case_stmts,
+        VirtualIf $fall_through_if,
+        PhpParser\Node\Expr\BinaryOp\Identical $last_label_expr,
+        string $switch_var_id,
+        Type\Union $var_type,
+    ): array {
+        if (!$var_type->isNever() || !self::hasOnlyStrictLabels($fall_through_if->cond)) {
+            self::simplifyFallThroughConditions(
+                $statements_analyzer,
+                $fall_through_if,
+                $last_label_expr,
+                $switch_var_id,
+                $var_type,
+            );
+
+            return $case_stmts;
+        }
+
+        // the group is already reported as impossible: its labels compared again would be reported as never
+        while (($first_stmt = $case_stmts[0] ?? null) instanceof VirtualIf
+            && $first_stmt->getAttribute('switchFallthrough')
+        ) {
+            $case_stmts = [...$first_stmt->stmts, ...array_slice($case_stmts, 1)];
+        }
+
+        return $case_stmts;
     }
 
     /**
