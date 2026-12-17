@@ -6,11 +6,15 @@ namespace Psalm\Internal\Type;
 
 use Psalm\Codebase;
 use Psalm\Type;
+use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TDependentGetClass;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function array_replace_recursive;
+use function count;
 use function str_starts_with;
 
 /**
@@ -93,6 +97,16 @@ final class TemplateResult
      * @var array<string, array<string, Union>>
      */
     public array $star_input_bounds = [];
+
+    /**
+     * The templates bound by a class-string that doesn't name one class (`class-string<Node>` of a class that isn't
+     * final, `class-string<T>`, `A::class|B::class`, a `string`): the class is some unknown one within the bound
+     * (template name => defining class => true). The class of a variable (`get_class($node)`) is known for that
+     * variable: its id is kept instead of `true`.
+     *
+     * @var array<string, array<string, true|string>>
+     */
+    public array $unknown_class_bindings = [];
 
     /**
      * Whether the types are replaced as inputs: a template bound to a `*` is `never` there, as no value is known to
@@ -194,6 +208,24 @@ final class TemplateResult
     {
         $this->star_bindings = array_replace_recursive($this->star_bindings, $star_templates);
         $this->star_input_bounds = array_replace_recursive($this->star_input_bounds, $input_bounds);
+    }
+
+    /**
+     * Marks the template of a class-string parameter as bound to an unknown class
+     *
+     * @param list<Atomic> $class_strings the types of the argument
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public function markUnknownClassBinding(TTemplateParamClass $template, array $class_strings): void
+    {
+        $class = count($class_strings) === 1 && $class_strings[0] instanceof TDependentGetClass
+            ? $class_strings[0]->typeof
+            : true;
+
+        $bound_class = $this->unknown_class_bindings[$template->param_name][$template->defining_class] ?? $class;
+
+        $this->unknown_class_bindings[$template->param_name][$template->defining_class]
+            = $bound_class === $class ? $class : true;
     }
 
     /**
