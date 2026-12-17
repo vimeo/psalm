@@ -3928,8 +3928,14 @@ class Reconciler
                 continue;
             }
 
+            // an int isn't a float here, or `float|int` narrowed to `0|float` would keep the ints that aren't 0
             $properties = $shape->properties;
-            $properties[$offset] = (UnionTypeComparator::isContainedBy($codebase, $property, $result_type)
+            $properties[$offset] = (UnionTypeComparator::isContainedBy(
+                $codebase,
+                $property,
+                $result_type,
+                allow_float_int_equality: false,
+            )
                 ? $property
                 : $result_type
             )->setPossiblyUndefined($property->possibly_undefined && $result_type->possibly_undefined);
