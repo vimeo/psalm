@@ -668,7 +668,7 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'php_version' => '8.0',
                 ...$fix,
             ],
-            'switchAndValueComparedObjects' => [
+            'switchAndObjectsComparedByValue' => [
                 'input' => '<?php
                     function f(int $a, DateTimeImmutable $d, DateTimeImmutable $e): int {
                         switch ($a) {

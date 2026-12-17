@@ -23,7 +23,7 @@
             <xs:element name="ignoreExceptions" type="ExceptionsType" minOccurs="0" maxOccurs="1" />
             <xs:element name="globals" type="GlobalsType" minOccurs="0" maxOccurs="1" />
             <xs:element name="universalObjectCrates" type="UniversalObjectCratesType" minOccurs="0" maxOccurs="1" />
-            <xs:element name="valueComparedClasses" type="ValueComparedClassesType" minOccurs="0" maxOccurs="1" />
+            <xs:element name="classesComparedByValue" type="ClassesComparedByValueType" minOccurs="0" maxOccurs="1" />
             <xs:element name="enableExtensions" type="ExtensionsType" minOccurs="0" maxOccurs="1" />
             <xs:element name="disableExtensions" type="ExtensionsType" minOccurs="0" maxOccurs="1" />
         </xs:choice>
@@ -194,7 +194,7 @@
         <xs:anyAttribute processContents="skip" />
     </xs:complexType>
 
-    <xs:complexType name="ValueComparedClassesType">
+    <xs:complexType name="ClassesComparedByValueType">
         <xs:sequence>
             <xs:element name="class" maxOccurs="unbounded" type="NameAttributeType" />
         </xs:sequence>

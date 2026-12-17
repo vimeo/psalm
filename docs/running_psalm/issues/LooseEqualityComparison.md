@@ -46,17 +46,17 @@ function f(DateTimeImmutable $a, ?DateTimeImmutable $b, int $i): void {
 }
 ```
 
-List your own classes and interfaces in [`<valueComparedClasses>`](../configuration.md#valuecomparedclasses). For other
-objects the message says so:
+List your own classes and interfaces in
+[`<classesComparedByValue>`](../configuration.md#classescomparedbyvalue). For other objects the message says so:
 
 ```
-== compares the properties of the objects: use ===, or list their class in <valueComparedClasses>
+== compares the properties of the objects: use ===, or list their class in <classesComparedByValue>
 ```
 
 ```xml
-<valueComparedClasses>
+<classesComparedByValue>
   <class name="Money\Money" />
-</valueComparedClasses>
+</classesComparedByValue>
 ```
 
 ```php

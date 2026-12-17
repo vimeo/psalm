@@ -54,7 +54,7 @@ final class LooseEqualityAnalyzer
     private const OBJECT = 64;
     private const ENUM = 128;
     /** An object of a class whose instances `==` compares by value */
-    private const VALUE_OBJECT = 256;
+    private const OBJECT_COMPARED_BY_VALUE = 256;
     private const OTHER = 512;
 
     /**
@@ -65,13 +65,13 @@ final class LooseEqualityAnalyzer
     private const STRICT_WITH = [
         self::INT => self::INT,
         self::BOOL => self::BOOL,
-        self::NULL => self::NULL | self::WORD | self::OBJECT | self::ENUM | self::VALUE_OBJECT,
+        self::NULL => self::NULL | self::WORD | self::OBJECT | self::ENUM | self::OBJECT_COMPARED_BY_VALUE,
         self::WORD => self::WORD | self::EMPTY_STRING | self::STRING | self::NULL,
         self::EMPTY_STRING => self::WORD | self::EMPTY_STRING | self::STRING,
         self::STRING => self::WORD | self::EMPTY_STRING,
         self::OBJECT => self::NULL,
         self::ENUM => self::ENUM | self::NULL,
-        self::VALUE_OBJECT => self::NULL,
+        self::OBJECT_COMPARED_BY_VALUE => self::NULL,
         self::OTHER => 0,
     ];
 
@@ -95,9 +95,9 @@ final class LooseEqualityAnalyzer
 
         $left_kinds = self::getOperandKinds($statements_analyzer, $stmt->left, $left_type);
         $right_kinds = self::getOperandKinds($statements_analyzer, $stmt->right, $right_type);
-        $is_compared_by_value = ($left_kinds & self::VALUE_OBJECT)
-            && ($right_kinds & self::VALUE_OBJECT)
-            && (($left_kinds | $right_kinds) & ~(self::VALUE_OBJECT | self::NULL)) === 0;
+        $is_compared_by_value = ($left_kinds & self::OBJECT_COMPARED_BY_VALUE)
+            && ($right_kinds & self::OBJECT_COMPARED_BY_VALUE)
+            && (($left_kinds | $right_kinds) & ~(self::OBJECT_COMPARED_BY_VALUE | self::NULL)) === 0;
 
         if ($is_compared_by_value && !$is_fixing) {
             return;
@@ -138,7 +138,7 @@ final class LooseEqualityAnalyzer
         }
 
         $sigil = $operator[1] ?? $stmt->getOperatorSigil();
-        $objects = self::OBJECT | self::VALUE_OBJECT;
+        $objects = self::OBJECT | self::OBJECT_COMPARED_BY_VALUE;
 
         // the classes using a trait may give its operands other kinds, and their reports are merged in any order
         $issue = new LooseEqualityComparison(
@@ -148,7 +148,7 @@ final class LooseEqualityAnalyzer
                 && !$statements_analyzer->isInTrait()
                 ? $sigil . ' compares the properties of the objects: use '
                     . ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal ? '===' : '!==')
-                    . ', or list their class in <valueComparedClasses>'
+                    . ', or list their class in <classesComparedByValue>'
                 : $sigil . ' compares its operands after type juggling',
             new CodeLocation($statements_analyzer, $stmt),
         );
@@ -241,11 +241,11 @@ final class LooseEqualityAnalyzer
             }
 
             $class_name_lc = strtolower($intersected_type->value);
-            $value_compared_classes = $codebase->config->getValueComparedClasses();
+            $classes_compared_by_value = $codebase->config->getClassesComparedByValue();
 
             // a class the config lists may be one Psalm doesn't know, of an extension or a library it doesn't scan
-            if (in_array($class_name_lc, $value_compared_classes, true)) {
-                return self::VALUE_OBJECT;
+            if (in_array($class_name_lc, $classes_compared_by_value, true)) {
+                return self::OBJECT_COMPARED_BY_VALUE;
             }
 
             if (!$codebase->classlike_storage_provider->has($class_name_lc)) {
@@ -254,12 +254,12 @@ final class LooseEqualityAnalyzer
 
             $storage = $codebase->classlike_storage_provider->get($class_name_lc);
 
-            foreach ($value_compared_classes as $value_compared_class) {
-                if (isset($storage->parent_classes[$value_compared_class])
-                    || isset($storage->class_implements[$value_compared_class])
-                    || isset($storage->parent_interfaces[$value_compared_class])
+            foreach ($classes_compared_by_value as $class_compared_by_value) {
+                if (isset($storage->parent_classes[$class_compared_by_value])
+                    || isset($storage->class_implements[$class_compared_by_value])
+                    || isset($storage->parent_interfaces[$class_compared_by_value])
                 ) {
-                    return self::VALUE_OBJECT;
+                    return self::OBJECT_COMPARED_BY_VALUE;
                 }
             }
 

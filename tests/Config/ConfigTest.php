@@ -4985,7 +4985,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
-    public function testValueComparedClassesAreComparedWithoutAnIssue(): void
+    public function testClassesComparedByValueAreComparedWithoutAnIssue(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -4995,10 +4995,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     <projectFiles>
                         <directory name="src" />
                     </projectFiles>
-                    <valueComparedClasses>
+                    <classesComparedByValue>
                         <class name="\App\Money" />
                         <class name="App\NotAutoloadable" />
-                    </valueComparedClasses>
+                    </classesComparedByValue>
                     <issueHandlers>
                         <LooseEqualityComparison errorLevel="error" />
                     </issueHandlers>

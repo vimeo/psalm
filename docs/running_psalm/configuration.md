@@ -991,13 +991,13 @@ Optional. Do you use mock classes in your tests? If you want Psalm to ignore the
 #### &lt;universalObjectCrates&gt;
 Optional. Do you have objects with properties that cannot be determined statically? If you want Psalm to treat all properties on a given classlike as mixed, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`. By default, `stdClass` and `SimpleXMLElement` are configured to be universal object crates.
 
-#### &lt;valueComparedClasses&gt;
+#### &lt;classesComparedByValue&gt;
 Optional. PHP's `==` compares every pair of objects of the same class by value, where `===` checks whether both are the same object. List the classes and interfaces whose comparison by value is intended: [LooseEqualityComparison](issues/LooseEqualityComparison.md) isn't reported for `==` between two objects of them, their subclasses or their implementations. `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always in the list. The classes don't have to be loadable when Psalm reads the config, and a class Psalm doesn't know (of an extension or a library it doesn't scan) counts by its name alone.
 
 ```xml
-<valueComparedClasses>
+<classesComparedByValue>
   <class name="Money\Money" />
-</valueComparedClasses>
+</classesComparedByValue>
 ```
 
 #### &lt;stubs&gt;

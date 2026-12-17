@@ -113,7 +113,7 @@ Fix in this order and rerun the preview between the steps: each step removes iss
 7. `LooseEqualityComparison` (level 1): Psalter has replaced the `==`, `!=` and `<>` whose result can't change.
    Replace the others with `===`/`!==` where the code means it; where it relies on `==` (numeric strings, arrays in
    another key order, objects compared by value), keep it with `@psalm-suppress LooseEqualityComparison` and say why.
-   List classes compared by value in `<valueComparedClasses>` (see config.md).
+   List classes compared by value in `<classesComparedByValue>` (see config.md).
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 

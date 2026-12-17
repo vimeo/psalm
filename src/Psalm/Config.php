@@ -280,7 +280,7 @@ final class Config
      *
      * @var list<lowercase-string>
      */
-    private array $value_compared_classes = [
+    private array $classes_compared_by_value = [
         'datetimeinterface',
         'datetimezone',
         'gmp',
@@ -1899,9 +1899,9 @@ final class Config
             }
         }
 
-        if (isset($config_xml->valueComparedClasses->class)) {
-            foreach ($config_xml->valueComparedClasses->class as $value_compared_class) {
-                $config->addValueComparedClass((string) $value_compared_class['name']);
+        if (isset($config_xml->classesComparedByValue->class)) {
+            foreach ($config_xml->classesComparedByValue->class as $class_compared_by_value) {
+                $config->addClassComparedByValue((string) $class_compared_by_value['name']);
             }
         }
 
@@ -4797,18 +4797,18 @@ final class Config
      *
      * @psalm-external-mutation-free
      */
-    public function addValueComparedClass(string $class): void
+    public function addClassComparedByValue(string $class): void
     {
-        $this->value_compared_classes[] = strtolower(ltrim($class, '\\'));
+        $this->classes_compared_by_value[] = strtolower(ltrim($class, '\\'));
     }
 
     /**
      * @return list<lowercase-string>
      * @psalm-mutation-free
      */
-    public function getValueComparedClasses(): array
+    public function getClassesComparedByValue(): array
     {
-        return $this->value_compared_classes;
+        return $this->classes_compared_by_value;
     }
 
     /**

@@ -26,9 +26,9 @@ final class LooseEqualityComparisonTest extends TestCase
     {
         $config = parent::makeConfig();
         $config->setCustomErrorLevel('LooseEqualityComparison', Config::REPORT_ERROR);
-        $config->addValueComparedClass('Money');
-        $config->addValueComparedClass('\Amount');
-        $config->addValueComparedClass('Vendor\MONEY');
+        $config->addClassComparedByValue('Money');
+        $config->addClassComparedByValue('\Amount');
+        $config->addClassComparedByValue('Vendor\MONEY');
 
         return $config;
     }
@@ -239,7 +239,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         return 0;
                     }',
             ],
-            'nativeValueComparedObjects' => [
+            'nativeObjectsComparedByValue' => [
                 'code' => '<?php
                     function f(
                         DateTimeImmutable $a,
@@ -260,7 +260,7 @@ final class LooseEqualityComparisonTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
-            'valueComparedUnionsNullablesSubclassesAndStatic' => [
+            'comparedByValueUnionsNullablesSubclassesAndStatic' => [
                 'code' => '<?php
                     class MyDate extends DateTimeImmutable {
                         public function same(self $other): bool {
@@ -279,7 +279,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a == $b || $b == $c || $t != $m || $m->me() == $m;
                     }',
             ],
-            'valueComparedTemplateAndIntersection' => [
+            'comparedByValueTemplateAndIntersection' => [
                 'code' => '<?php
                     interface Tagged {}
                     /**
@@ -293,7 +293,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         return [$a == $b, $c == $a, $d == $c];
                     }',
             ],
-            'configuredValueComparedClassAndInterface' => [
+            'configuredClassComparedByValueAndInterface' => [
                 'code' => '<?php
                     class Money {
                         public int $amount = 0;
@@ -399,23 +399,23 @@ final class LooseEqualityComparisonTest extends TestCase
                     }',
                 'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:32'
                     . ' - <> compares the properties of the objects: use !==, or list their class in'
-                    . ' <valueComparedClasses',
+                    . ' <classesComparedByValue',
             ],
-            'valueComparedObjectAndNull' => [
+            'objectComparedByValueAndNull' => [
                 'code' => '<?php
                     function f(?DateTimeImmutable $a): bool {
                         return $a == null;
                     }',
                 'error_message' => 'LooseEqualityComparison',
             ],
-            'valueComparedObjectAndString' => [
+            'objectComparedByValueAndString' => [
                 'code' => '<?php
                     function f(DateTimeImmutable $a): bool {
                         return $a == "2020-01-01";
                     }',
                 'error_message' => 'LooseEqualityComparison',
             ],
-            'valueComparedObjectAndMixed' => [
+            'objectComparedByValueAndMixed' => [
                 'code' => '<?php
                     /** @param mixed $b */
                     function f(DateTimeImmutable $a, $b): bool {
@@ -423,14 +423,14 @@ final class LooseEqualityComparisonTest extends TestCase
                     }',
                 'error_message' => 'LooseEqualityComparison',
             ],
-            'valueComparedObjectAndOtherObject' => [
+            'objectComparedByValueAndOtherObject' => [
                 'code' => '<?php
                     function f(DateTimeImmutable $a, stdClass $b): bool {
                         return $a == $b;
                     }',
                 'error_message' => 'LooseEqualityComparison',
             ],
-            'valueComparedObjectAndUnionWithOtherObject' => [
+            'objectComparedByValueAndUnionWithOtherObject' => [
                 'code' => '<?php
                     /** @param DateTimeImmutable|stdClass $b */
                     function f(DateTimeImmutable $a, $b): bool {
@@ -457,7 +457,7 @@ final class LooseEqualityComparisonTest extends TestCase
                     }',
                 'error_message' => 'LooseEqualityComparison',
             ],
-            'classNotConfiguredAsValueCompared' => [
+            'classNotConfiguredAsComparedByValue' => [
                 'code' => '<?php
                     final class Point {
                         public int $x = 0;
@@ -467,7 +467,7 @@ final class LooseEqualityComparisonTest extends TestCase
                     }',
                 'error_message' => 'LooseEqualityComparison',
             ],
-            'templateNotBoundToAValueComparedClass' => [
+            'templateNotBoundToAClassComparedByValue' => [
                 'code' => '<?php
                     /**
                      * @template T of object
