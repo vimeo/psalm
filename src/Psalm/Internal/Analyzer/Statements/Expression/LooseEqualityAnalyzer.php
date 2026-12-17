@@ -8,6 +8,7 @@ use PhpParser;
 use PhpToken;
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Config;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -15,8 +16,6 @@ use Psalm\Issue\LooseEqualityComparison;
 use Psalm\IssueBuffer;
 use Psalm\Node\VirtualNode;
 use Psalm\Type\Atomic\TBool;
-use Psalm\Type\Atomic\TClassString;
-use Psalm\Type\Atomic\TEnumCase;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralString;
@@ -48,7 +47,7 @@ final class LooseEqualityAnalyzer
     private const INT = 1;
     private const BOOL = 2;
     private const NULL = 4;
-    /** A literal string that is neither empty nor numeric, or a class-string */
+    /** A literal string that is neither empty nor numeric */
     private const WORD = 8;
     private const EMPTY_STRING = 16;
     private const STRING = 32;
@@ -87,24 +86,32 @@ final class LooseEqualityAnalyzer
         }
 
         $codebase = $statements_analyzer->getCodebase();
-        $left_kinds = self::getOperandKinds($statements_analyzer, $stmt->left, $left_type);
-        $right_kinds = self::getOperandKinds($statements_analyzer, $stmt->right, $right_type);
+        $file_path = $statements_analyzer->getFilePath();
+        $is_fixing = $codebase->alter_code && isset($codebase->issues_to_fix['LooseEqualityComparison']);
 
-        if (($left_kinds & self::VALUE_OBJECT)
-            && ($right_kinds & self::VALUE_OBJECT)
-            && (($left_kinds | $right_kinds) & ~(self::VALUE_OBJECT | self::NULL)) === 0
+        if (!$is_fixing
+            && $codebase->config->getReportingLevelForFile('LooseEqualityComparison', $file_path)
+                === Config::REPORT_SUPPRESS
         ) {
             return;
         }
 
-        $is_strict = self::compareStrictly(
+        $left_kinds = self::getOperandKinds($statements_analyzer, $stmt->left, $left_type);
+        $right_kinds = self::getOperandKinds($statements_analyzer, $stmt->right, $right_type);
+        $is_compared_by_value = ($left_kinds & self::VALUE_OBJECT)
+            && ($right_kinds & self::VALUE_OBJECT)
+            && (($left_kinds | $right_kinds) & ~(self::VALUE_OBJECT | self::NULL)) === 0;
+
+        if ($is_compared_by_value && !$is_fixing) {
+            return;
+        }
+
+        $is_strict = !$is_compared_by_value && self::compareStrictly(
             $left_kinds,
             $right_kinds,
             $codebase->analysis_php_version_id >= 8_00_00,
         );
-        $file_path = $statements_analyzer->getFilePath();
         $suppressed_issues = $statements_analyzer->getSuppressedIssues();
-        $is_fixing = $codebase->alter_code && isset($codebase->issues_to_fix['LooseEqualityComparison']);
 
         // the parser doesn't tell `<>` from `!=`
         $operator = $is_fixing || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
@@ -118,12 +125,19 @@ final class LooseEqualityAnalyzer
                 $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal ? '===' : '!==',
             );
 
-            // an analysis that suppresses the issue still keeps the others from replacing an operator it needs
+            // an analysis that suppresses the issue, or doesn't report it, still keeps the others from replacing an
+            // operator it needs
             if (!$is_strict) {
                 FileManipulationBuffer::veto($file_path, $replacement);
-            } elseif ($codebase->shouldFixIssueType('LooseEqualityComparison', $file_path, $suppressed_issues)) {
+            } elseif ($codebase->shouldFixIssueType('LooseEqualityComparison', $file_path, $suppressed_issues)
+                && $statements_analyzer->isEveryAnalysisOfItsCode()
+            ) {
                 FileManipulationBuffer::add($file_path, [$replacement]);
             }
+        }
+
+        if ($is_compared_by_value) {
+            return;
         }
 
         IssueBuffer::maybeAdd(
@@ -195,9 +209,7 @@ final class LooseEqualityAnalyzer
                     ? self::EMPTY_STRING
                     // a numeric string followed by whitespace is numeric since PHP 8.0
                     : (is_numeric(rtrim($atomic_type->value, " \t\n\r\v\f")) ? self::STRING : self::WORD),
-                $atomic_type instanceof TClassString => self::WORD,
                 $atomic_type instanceof TString => self::STRING,
-                $atomic_type instanceof TEnumCase => self::ENUM,
                 $atomic_type instanceof TNamedObject => self::getObjectKind($codebase, $atomic_type),
                 $atomic_type instanceof TObject => self::OBJECT,
                 $atomic_type instanceof TTemplateParam => self::getKinds($codebase, $atomic_type->as),

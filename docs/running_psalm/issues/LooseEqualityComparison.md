@@ -59,6 +59,11 @@ function f(DateTimeImmutable $a, ?DateTimeImmutable $b, int $i): void {
 `vendor/bin/psalter --issues=LooseEqualityComparison` replaces `==` with `===`, and `!=` and `<>` with `!==`, when
 they give the same result for every value of the compared types. It leaves the rest of the code as it is.
 
+Psalter trusts the types Psalm infers, docblock types included. An array offset read in the comparison itself counts
+as possibly null unless the type of the array has that key, but a value read from an offset earlier (`[$a, $b] = $ints;`)
+has the type Psalm gives it. Fix `PossiblyUndefinedArrayOffset` first (see
+[`ensureArrayIntOffsetsExist`](../configuration.md#ensurearrayintoffsetsexist)).
+
 ```php
 <?php
 

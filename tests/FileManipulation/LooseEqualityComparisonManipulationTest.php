@@ -89,7 +89,7 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                         if ($s == "abc") {}
                         if ("" != $s) {}
                         if ($n == "abc") {}
-                        if ($c === Foo::class) {}
+                        if ($c == Foo::class) {}
                     }',
                 'php_version' => '7.4',
                 ...$fix,
@@ -160,8 +160,8 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                         if ($o === null) {}
                         if (null !== $d) {}
                         if ($fn === null) {}
-                        if ($c === get_class($any)) {}
-                        if ($c === $s) {}
+                        if ($c == get_class($any)) {}
+                        if ($c == $s) {}
                     }',
                 'php_version' => '8.0',
                 ...$fix,
@@ -472,6 +472,86 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                 'php_version' => '8.0',
                 ...$fix,
             ],
+            'traitComparingIntsForOneClassAndDatesForAnother' => [
+                'input' => '<?php
+                    trait T {
+                        public function same(): bool {
+                            return $this->left == $this->right;
+                        }
+                    }
+                    final class A {
+                        use T;
+                        public int $left = 1;
+                        public int $right = 1;
+                    }
+                    final class B {
+                        use T;
+                        public function __construct(
+                            public DateTimeImmutable $left,
+                            public DateTimeImmutable $right,
+                        ) {}
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function same(): bool {
+                            return $this->left == $this->right;
+                        }
+                    }
+                    final class A {
+                        use T;
+                        public int $left = 1;
+                        public int $right = 1;
+                    }
+                    final class B {
+                        use T;
+                        public function __construct(
+                            public DateTimeImmutable $left,
+                            public DateTimeImmutable $right,
+                        ) {}
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'traitComparingDatesForOneClassAndIntsForAnother' => [
+                'input' => '<?php
+                    trait T {
+                        public function same(): bool {
+                            return $this->left == $this->right;
+                        }
+                    }
+                    final class B {
+                        use T;
+                        public function __construct(
+                            public DateTimeImmutable $left,
+                            public DateTimeImmutable $right,
+                        ) {}
+                    }
+                    final class A {
+                        use T;
+                        public int $left = 1;
+                        public int $right = 1;
+                    }',
+                'output' => '<?php
+                    trait T {
+                        public function same(): bool {
+                            return $this->left == $this->right;
+                        }
+                    }
+                    final class B {
+                        use T;
+                        public function __construct(
+                            public DateTimeImmutable $left,
+                            public DateTimeImmutable $right,
+                        ) {}
+                    }
+                    final class A {
+                        use T;
+                        public int $left = 1;
+                        public int $right = 1;
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
             'methodAnalysedAgainForThePropertiesItInitializes' => [
                 'input' => '<?php
                     final class A {
@@ -508,6 +588,34 @@ final class LooseEqualityComparisonManipulationTest extends FileManipulationTest
                                 $this->s = "";
                             }
                         }
+                    }',
+                'php_version' => '8.0',
+                ...$fix,
+            ],
+            'assignedInATry' => [
+                'input' => '<?php
+                    function g(): int {
+                        return 1;
+                    }
+                    function f(): void {
+                        try {
+                            $x = g();
+                        } catch (Exception $e) {
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        if ($x == 0) {}
+                    }',
+                'output' => '<?php
+                    function g(): int {
+                        return 1;
+                    }
+                    function f(): void {
+                        try {
+                            $x = g();
+                        } catch (Exception $e) {
+                        }
+                        /** @psalm-suppress PossiblyUndefinedVariable */
+                        if ($x == 0) {}
                     }',
                 'php_version' => '8.0',
                 ...$fix,

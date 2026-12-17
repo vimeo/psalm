@@ -284,6 +284,20 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a == $b && $c != $d;
                     }',
             ],
+            'enumCasesOfAConfiguredInterface' => [
+                'code' => '<?php
+                    interface Amount {}
+                    enum Answer implements Amount {
+                        case Yes;
+                        case No;
+                    }
+                    function f(Answer $a, Answer $b): bool {
+                        return $a == $b || $a == Answer::Yes;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'suppressedByDocblock' => [
                 'code' => '<?php
                     function f(int $a, string $b): bool {
