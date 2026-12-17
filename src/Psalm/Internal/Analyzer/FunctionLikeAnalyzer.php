@@ -180,9 +180,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     private ?Union $local_return_type = null;
 
     /**
-     * The properties an element is unset in: by the variable each is, its id, declared type and the last such unset()
+     * The arrays held by properties that an unset() left with a value their type does not allow: by variable, the
+     * property, the declared type, and the unset() and the issues suppressed there
      *
-     * @var array<string, array{string, Union, CodeLocation}>
+     * @var array<string, array{string, Union, CodeLocation, array<string>}>
      */
     private array $property_unsets = [];
 
@@ -3484,15 +3485,18 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @param string $property_id the property $var_id is
+     * @param string $var_id the property, or the array it holds, an element is removed from
+     * @param array<string> $suppressed_issues
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function recordPropertyUnset(
         string $var_id,
         string $property_id,
         Union $declared_type,
         CodeLocation $location,
+        array $suppressed_issues,
     ): void {
-        $this->property_unsets[$var_id] = [$property_id, $declared_type, $location];
+        $this->property_unsets[$var_id] = [$property_id, $declared_type, $location, $suppressed_issues];
     }
 
     /**
@@ -3501,7 +3505,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
      */
     public function examineUnsetProperties(StatementsAnalyzer $statements_analyzer, Context $context): void
     {
-        foreach ($this->property_unsets as $var_id => [$property_id, $declared_type, $location]) {
+        foreach ($this->property_unsets as $var_id => [$property_id, $declared_type, $location, $suppressed_issues]) {
             $type = $context->vars_in_scope[$var_id] ?? null;
 
             // a property not in scope may have been written by a call since
@@ -3519,6 +3523,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $comparison,
             );
 
+            $added_suppressions = array_diff_key($suppressed_issues, $statements_analyzer->getSuppressedIssues());
+            $statements_analyzer->addSuppressedIssues($added_suppressions);
+
             (new PropertyTypeMismatchReporter(
                 $statements_analyzer,
                 $type,
@@ -3528,6 +3535,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $property_id,
                 $context->strict_types,
             ))->reportComparison($fits, $comparison);
+
+            $statements_analyzer->removeSuppressedIssues($added_suppressions);
         }
     }
 

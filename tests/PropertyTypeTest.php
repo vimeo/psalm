@@ -5700,6 +5700,12 @@ final class PropertyTypeTest extends TestCase
                                 unset($this->types[$key]);
                             }
                         }
+
+                        public function removeTwo(string $key, string $other): void {
+                            if (count($this->types) >= 3) {
+                                unset($this->types[$key], $this->types[$other]);
+                            }
+                        }
                     }',
             ],
             'listPropertyReindexedAfterUnset' => [
@@ -5722,6 +5728,87 @@ final class PropertyTypeTest extends TestCase
 
                         public function remove(): void {
                             unset($this->types["b"]);
+                        }
+                    }',
+            ],
+            'emptiedArrayNestedInAPropertyIsRemoved' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array<string, non-empty-array<int, string>> */
+                        public array $types = [];
+
+                        public function remove(string $group, int $key): void {
+                            unset($this->types[$group][$key]);
+                            if (!$this->types[$group]) {
+                                unset($this->types[$group]);
+                            }
+                        }
+
+                        public function removeCounted(string $group, int $key): void {
+                            unset($this->types[$group][$key]);
+                            if (count($this->types[$group]) === 0) {
+                                unset($this->types[$group]);
+                            }
+                        }
+
+                        public function removeInAll(int $key): void {
+                            foreach ($this->types as $group => $_) {
+                                unset($this->types[$group][$key]);
+                                if ($this->types[$group] === []) {
+                                    unset($this->types[$group]);
+                                    return;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'unsetThatMayEmptyAPropertyIsSuppressedWhereItIs' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): void {
+                            /** @psalm-suppress PropertyTypeCoercion */
+                            unset($this->types[$key]);
+                        }
+
+                        public function removeAndReturn(string $key): int {
+                            /** @psalm-suppress PropertyTypeCoercion */
+                            unset($this->types[$key]);
+                            return 1;
+                        }
+                    }',
+            ],
+            'unsetOfAPropertyThatAlreadyHeldAWrongValueIsNotReported' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array<string, int> */
+                        public array $types = [];
+
+                        public function load(string $json): void {
+                            /** @psalm-suppress MixedPropertyTypeCoercion */
+                            $this->types = (array) json_decode($json, true);
+                            unset($this->types["version"]);
+                        }
+                    }',
+            ],
+            'unsetOfTheLastElementOfAListPropertyKeepsItAList' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function removeLast(): void {
+                            if ($this->types) {
+                                unset($this->types[count($this->types) - 1]);
+                            }
+                        }
+
+                        public function removeLastKey(): void {
+                            if ($this->types) {
+                                unset($this->types[array_key_last($this->types)]);
+                            }
                         }
                     }',
             ],
@@ -11423,6 +11510,35 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39',
+            ],
+            'unsetInALoopMayEmptyAPropertyOfThreeElements' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        /** @param list<string> $keys */
+                        public function removeAll(array $keys): void {
+                            if (count($this->types) >= 3) {
+                                foreach ($keys as $key) {
+                                    unset($this->types[$key]);
+                                }
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:43',
+            ],
+            'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-list<int> */
+                        public array $types = [1];
+
+                        public function removeLast(): void {
+                            unset($this->types[count($this->types) - 1]);
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
             ],
             'unsetMayEmptyANonEmptyArrayPropertyInAClosure' => [
                 'code' => '<?php
