@@ -5805,6 +5805,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
             ],
+            'arrayChangeKeyCaseKeepsTheNumericOfTheKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<lowercase-string&numeric-string, int> $numeric
+                     * @param array<lowercase-string&non-falsy-string&numeric-string, int> $non_falsy_numeric
+                     */
+                    function f(array $numeric, array $non_falsy_numeric): void {
+                        $a = array_change_key_case($numeric, CASE_UPPER);
+                        $b = array_change_key_case($non_falsy_numeric, CASE_UPPER);
+                        /** @psalm-check-type-exact $a = array<int|numeric-string, int> */;
+                        /** @psalm-check-type-exact $b = array<int|non-falsy-string&numeric-string, int> */;
+                    }',
+            ],
             'arrayChangeKeyCaseChangesTheCaseOfLiteralKeys' => [
                 'code' => '<?php
                     /** @param array{Foo: int, 3: string} $shape */

@@ -20,7 +20,9 @@ use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
+use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Union;
 
@@ -151,14 +153,26 @@ final class ArrayChangeKeyCaseReturnTypeProvider implements FunctionReturnTypePr
                 || $atomic instanceof TNonFalsyLowercaseNumericString
             ) {
                 $builder->removeType($key);
-                $builder->addType(
-                    $atomic instanceof TNonFalsyString
-                        ? new TNonFalsyString()
-                        : ($atomic instanceof TNonEmptyString ? new TNonEmptyString() : new TString()),
-                );
+                $builder->addType(self::getStringWithAnyCase($atomic));
             }
         }
 
         return $builder->freeze();
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getStringWithAnyCase(TString $atomic): TString
+    {
+        if ($atomic instanceof TNumericString) {
+            return $atomic instanceof TNonFalsyNumericString ? new TNonFalsyNumericString() : new TNumericString();
+        }
+
+        if ($atomic instanceof TNonFalsyString) {
+            return new TNonFalsyString();
+        }
+
+        return $atomic instanceof TNonEmptyString ? new TNonEmptyString() : new TString();
     }
 }
