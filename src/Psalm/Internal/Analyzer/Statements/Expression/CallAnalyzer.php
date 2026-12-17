@@ -2038,7 +2038,7 @@ abstract class CallAnalyzer
             foreach ($possibilities->rule as $rule) {
                 if (($rule instanceof IsType || $rule instanceof IsNotType)
                     && $rule->comparand === null
-                    && self::namesUnknownClass($rule->type, $template_result)
+                    && self::namesUnknownClass($rule->type, $template_result, $possibilities->var_id, $stmt)
                 ) {
                     $rules[] = $rule instanceof IsType
                         ? new IsType($rule->type, $call_id)
@@ -2055,21 +2055,56 @@ abstract class CallAnalyzer
     }
 
     /**
-     * @psalm-capabilities read-props
+     * @param int|string $var_id what the type is asserted on: the class of that variable is known for it
      */
-    private static function namesUnknownClass(Atomic $type, TemplateResult $template_result): bool
-    {
+    private static function namesUnknownClass(
+        Atomic $type,
+        TemplateResult $template_result,
+        int|string $var_id,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): bool {
         // a template bounded by a marked one may still be known: `U` of `@template U of T` bound by an argument
         $collector = new TemplateTypeCollector(true, false);
         $collector->traverseArray([$type]);
 
         foreach ($collector->getTemplateTypes() as $template) {
-            if (isset($template_result->unknown_class_bindings[$template->param_name][$template->defining_class])) {
+            $unknown_class = $template_result->unknown_class_bindings[$template->param_name][$template->defining_class]
+                ?? null;
+
+            if ($unknown_class === true
+                || ($unknown_class !== null && $unknown_class !== self::getAssertedVarId($var_id, $stmt))
+            ) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * The variable a call asserts something on: the object it is called on, or a positional argument
+     */
+    private static function getAssertedVarId(int|string $var_id, PhpParser\Node\Expr\CallLike $stmt): ?string
+    {
+        if ($var_id === '$this') {
+            return $stmt instanceof PhpParser\Node\Expr\MethodCall
+                ? ExpressionIdentifier::getExtendedVarId($stmt->var, null)
+                : null;
+        }
+
+        if (!is_int($var_id) || $stmt->isFirstClassCallable()) {
+            return null;
+        }
+
+        $args = $stmt->getArgs();
+
+        foreach ($args as $arg) {
+            if ($arg->name !== null || $arg->unpack) {
+                return null;
+            }
+        }
+
+        return isset($args[$var_id]) ? ExpressionIdentifier::getExtendedVarId($args[$var_id]->value, null) : null;
     }
 
     /**

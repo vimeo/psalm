@@ -3565,6 +3565,7 @@ final class AssertAnnotationTest extends TestCase
             'assertIfFalseOfATemplateOfAClassStringOfAFunctionIsACheck' => [
                 'code' => '<?php
                     interface Node {}
+                    interface Branch extends Node {}
 
                     /**
                      * @template T of Node
@@ -3575,18 +3576,19 @@ final class AssertAnnotationTest extends TestCase
                         return !$node instanceof $class;
                     }
 
-                    /** @param class-string<Node> $type */
+                    /** @param class-string<Branch> $type */
                     function f(Node $node, string $type): void {
                         if (isNotA($node, $type)) {
                             /** @psalm-check-type-exact $node = Node */;
                         } else {
-                            echo "matched";
+                            /** @psalm-check-type-exact $node = Branch */;
                         }
                     }',
             ],
             'negatedAssertIfTrueOfATemplateOfAClassStringOfAStaticCallIsACheck' => [
                 'code' => '<?php
                     interface Node {}
+                    interface Branch extends Node {}
 
                     final class Checker {
                         /**
@@ -3599,12 +3601,12 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }
 
-                    /** @param class-string<Node> $type */
+                    /** @param class-string<Branch> $type */
                     function f(Node $node, string $type): void {
                         if (Checker::isNot($node, $type)) {
                             /** @psalm-check-type-exact $node = Node */;
                         } else {
-                            echo "matched";
+                            /** @psalm-check-type-exact $node = Branch */;
                         }
                     }',
             ],
@@ -9099,6 +9101,44 @@ final class AssertAnnotationTest extends TestCase
 
                     function f(ISharedStorage $storage): void {
                         if ($storage->instanceOfStorage(ISharedStorage::class)) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'assertIfTrueOfATemplateOfTheClassOfTheSameObjectIsRedundant' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-true T $node
+                     */
+                    function isA(Node $node, string $class): bool {
+                        return $node instanceof $class;
+                    }
+
+                    function f(Node $node): void {
+                        if (isA($node, get_class($node))) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'assertIfTrueThisOfATemplateOfTheClassOfTheSameObjectIsRedundant' => [
+                'code' => '<?php
+                    interface Node {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function is(string $class): bool;
+                    }
+
+                    function f(Node $node): void {
+                        if ($node->is(get_class($node))) {
                             echo "matched";
                         }
                     }',
