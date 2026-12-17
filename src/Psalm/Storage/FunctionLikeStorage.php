@@ -143,6 +143,11 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public array $template_defaults = [];
 
     /**
+     * Whether `$template_types` was inferred for a closure from a generic callable expectation.
+     */
+    public bool $template_types_inferred = false;
+
+    /**
      * Where each template default is, for the issues about it.
      *
      * @var array<string, CodeLocation>
