@@ -863,7 +863,7 @@ final class LoopAnalyzer
 
                 if ($i + 1 === $max_passes
                     && !$data_flow_pass_added
-                    && $codebase->find_unused_variables
+                    && $statements_analyzer->data_flow_graph
                     && self::hasNewParentNodes($vars_at_pass_start, $continue_context->vars_in_scope)
                 ) {
                     ++$max_passes;

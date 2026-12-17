@@ -139,6 +139,9 @@ final class ProjectAnalyzer
 
     public bool $show_diff = false;
 
+    /**
+     * Whether the run analysed every project file. A diff run and a run of some paths do not.
+     */
     public bool $full_run = false;
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
@@ -509,8 +512,6 @@ final class ProjectAnalyzer
         $diff_files = null;
         $deleted_files = null;
 
-        $this->full_run = true;
-
         // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
         // Analyzer::analyzeFiles()) read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
@@ -542,6 +543,8 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            $this->full_run = true;
+
             $this->preloadForAnalysisWorkers(count($project_files));
 
             Perf\Collector::step('stubs.preloaded');
@@ -1173,10 +1176,11 @@ final class ProjectAnalyzer
         $diff_files = [];
 
         foreach ($this->initProjectFiles() as $file_path) {
-            if ($this->parser_cache_provider->hasChanged(
-                $file_path,
-                $this->file_provider->getContents($file_path),
-            )) {
+            // the previous run did not have a file added since, or added again after its deletion, and the parser cache
+            // may hold no statements of a file, or those of contents the previous run did not see
+            if (!$this->file_reference_provider->hasFile($file_path)
+                || $this->parser_cache_provider->getHash($file_path) !== $this->file_provider->getContents($file_path)
+            ) {
                 $diff_files[] = $file_path;
             }
         }

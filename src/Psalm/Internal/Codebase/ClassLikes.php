@@ -3325,19 +3325,25 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                $resolved_from_calculation = false;
-                $resolved_atomic = ConstantTypeResolver::resolve(
+                $resolved_type = ConstantTypeResolver::resolveUnion(
                     $this,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                    $resolved_from_calculation,
                 );
+
+                $resolved_atomics = [];
+                foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
+                    $resolved_atomics[] = $this->convertIntForFloatConstant(
+                        $resolved_atomic,
+                        $constant_storage->signature_type,
+                    );
+                }
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
-                    [$this->convertIntForFloatConstant($resolved_atomic, $constant_storage->signature_type)],
-                    ['from_calculation' => $resolved_from_calculation],
+                    $resolved_atomics,
+                    ['from_calculation' => $resolved_type->from_calculation],
                 );
 
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {

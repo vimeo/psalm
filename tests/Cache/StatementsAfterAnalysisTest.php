@@ -206,7 +206,6 @@ final class StatementsAfterAnalysisTest extends TestCase
 
         $parser_cache = new ParserCacheProvider(
             $config,
-            '',
             $cache_directory !== null ? CacheMode::Persistent : CacheMode::Memory,
         );
         $providers = new Providers(

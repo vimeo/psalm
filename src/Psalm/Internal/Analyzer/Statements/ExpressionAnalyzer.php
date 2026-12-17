@@ -574,11 +574,14 @@ final class ExpressionAnalyzer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
+            /** @var int $nesting */
+            $nesting = $stmt->getAttribute(BinaryOpAnalyzer::NESTING_ATTRIBUTE, 0);
+
             return BinaryOpAnalyzer::analyze(
                 $statements_analyzer,
                 $stmt,
                 $context,
-                0,
+                $nesting,
                 $from_stmt !== null,
             );
         }

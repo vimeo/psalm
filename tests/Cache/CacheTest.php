@@ -23,19 +23,27 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Progress\VoidProgress;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use ReflectionProperty;
 use RuntimeException;
+use UnexpectedValueException;
 
 use function array_diff;
+use function array_filter;
+use function array_keys;
 use function array_values;
 use function chmod;
+use function clearstatcache;
+use function dirname;
 use function explode;
 use function fclose;
 use function file_get_contents;
 use function file_put_contents;
+use function filemtime;
 use function filesize;
 use function fopen;
 use function ftruncate;
@@ -63,9 +71,11 @@ use function set_error_handler;
 use function sort;
 use function str_repeat;
 use function str_replace;
+use function str_starts_with;
 use function strlen;
 use function substr;
 use function sys_get_temp_dir;
+use function touch;
 use function uniqid;
 use function unlink;
 
@@ -147,7 +157,7 @@ final class CacheTest extends TestCase
 
     private function newParserCacheProvider(): ParserCacheProvider
     {
-        return new ParserCacheProvider($this->newConfig(), '');
+        return new ParserCacheProvider($this->newConfig());
     }
 
     /** The directory of the cache: <cache directory>/<subdir>/<config hash> */
@@ -228,7 +238,9 @@ final class CacheTest extends TestCase
      *     issues?: array<string, list<string>>,
      *     type_coverage?: array{int, int},
      *     cached_issue_files?: list<string>,
+     *     analyzed_files?: list<string>,
      *     is_diff?: bool,
+     *     new_parser_cache?: bool,
      * }> $interactions
      * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
      */
@@ -251,14 +263,17 @@ final class CacheTest extends TestCase
         $config->setIncludeCollector(new IncludeCollector());
 
         $file_provider = new FakeFileProvider();
+        $file_storage_cache = new FileStorageCacheProvider($config, '', CacheMode::Memory);
+        $classlike_storage_cache = new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory);
         $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
+        $project_cache = new ProjectCacheProvider();
         $providers = new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
-            new FileStorageCacheProvider($config, '', CacheMode::Memory),
-            new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
+            $file_storage_cache,
+            $classlike_storage_cache,
             $reference_cache,
-            new ProjectCacheProvider(),
+            $project_cache,
         );
 
         foreach ($interactions as $interaction) {
@@ -269,6 +284,18 @@ final class CacheTest extends TestCase
                 } else {
                     $file_provider->registerFile($file_path, $file_contents);
                 }
+            }
+
+            // like `--no-file-cache`: the other caches still hold what the previous runs wrote
+            if ($interaction['new_parser_cache'] ?? false) {
+                $providers = new Providers(
+                    $file_provider,
+                    new ParserCacheProvider($config, CacheMode::Memory),
+                    $file_storage_cache,
+                    $classlike_storage_cache,
+                    $reference_cache,
+                    $project_cache,
+                );
             }
 
             RuntimeCaches::clearAll();
@@ -297,6 +324,19 @@ final class CacheTest extends TestCase
                 }
                 sort($cached_issue_files);
                 self::assertSame($interaction['cached_issue_files'], $cached_issue_files);
+            }
+
+            if (isset($interaction['analyzed_files'])) {
+                $analyzed_files = [];
+                $base_dir = $config->base_dir . DIRECTORY_SEPARATOR;
+                // the stubs are deep scanned too
+                foreach ($project_analyzer->getCodebase()->scanner->getScannedFiles() as $file_path => $deep) {
+                    if ($deep && str_starts_with($file_path, $base_dir)) {
+                        $analyzed_files[] = str_replace(DIRECTORY_SEPARATOR, '/', substr($file_path, strlen($base_dir)));
+                    }
+                }
+                sort($analyzed_files);
+                self::assertSame($interaction['analyzed_files'], $analyzed_files);
             }
         }
     }
@@ -528,7 +568,7 @@ final class CacheTest extends TestCase
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
         $file_provider = new FakeFileProvider();
         $file_provider->registerFile($file_path, '<?php function f(): float { return 0.1; }');
-        $parser_cache_provider = new class ($config, '', CacheMode::Memory) extends ParserCacheProvider {
+        $parser_cache_provider = new class ($config, CacheMode::Memory) extends ParserCacheProvider {
             /** @var list<string> */
             public array $unpacked = [];
 
@@ -620,9 +660,114 @@ final class CacheTest extends TestCase
         self::assertNull($provider->loadLibraryStubIndex('/stubs', 'hash of other stubs'));
         self::assertNull($provider->loadLibraryStubIndex('/other/stubs', 'hash of the stubs'));
         self::assertNull(
-            (new ParserCacheProvider($this->newConfig(), '', CacheMode::Memory))
+            (new ParserCacheProvider($this->newConfig(), CacheMode::Memory))
                 ->loadLibraryStubIndex('/stubs', 'hash of the stubs'),
         );
+    }
+
+    /** The parser cache is not keyed by composer.lock, which also changes when the PHP version of the project does */
+    public function testStatementsAreKeyedByTheAnalysedPhpVersion(): void
+    {
+        $config = $this->newConfig();
+        $config->analysis_php_version = '8.4';
+        (new ParserCacheProvider($config))->saveStatementsToCache(self::KEY, 'hash', [], []);
+
+        self::assertNotNull((new ParserCacheProvider($config))->loadStatementsFromCache(self::KEY, 'hash'));
+
+        $config->analysis_php_version = '7.4';
+        self::assertNull((new ParserCacheProvider($config))->loadStatementsFromCache(self::KEY, 'hash'));
+    }
+
+    /** A storage can hold what a file of another package declares */
+    public function testStoragesAreNotReadAfterTheLockFileChanges(): void
+    {
+        $this->writeToEachCache();
+
+        self::assertNull(
+            (new FileStorageCacheProvider($this->newConfig(), 'another lock'))
+                ->getLatestFromCache(self::KEY, 'contents'),
+        );
+    }
+
+    /** A new checkout or copy of the same Psalm has other mtimes */
+    #[DataProvider('providerFilesOfPsalmThatKeyACache')]
+    public function testCacheIsReadAfterAFileOfPsalmIsTouched(string $file, string $cache): void
+    {
+        $this->writeToEachCache();
+        self::assertContains($cache, $this->readableCaches());
+
+        $path = dirname(__DIR__, 2) . '/src/Psalm/' . $file;
+        $mtime = filemtime($path);
+        self::assertNotFalse($mtime);
+        try {
+            self::assertTrue(touch($path, $mtime - 10));
+            clearstatcache();
+
+            self::assertContains($cache, $this->readableCaches());
+        } finally {
+            touch($path, $mtime);
+            clearstatcache();
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerFilesOfPsalmThatKeyACache(): iterable
+    {
+        yield 'statements' => ['Internal/Provider/StatementsProvider.php', 'statements'];
+        yield 'libraryStubs' => ['Config.php', 'library stubs'];
+        yield 'fileStorage' => ['Storage/FileStorage.php', 'file storage'];
+        yield 'classLikeStorage' => ['Storage/ClassLikeStorage.php', 'class-like storage'];
+    }
+
+    private function writeToEachCache(): void
+    {
+        $config = $this->newConfig();
+        $this->newParserCacheProvider()->saveStatementsToCache(self::KEY, 'hash', [], []);
+        $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash', []);
+        (new FileStorageCacheProvider($config, ''))->writeToCache(new FileStorage(self::KEY), 'contents');
+        (new ClassLikeStorageCacheProvider($config, ''))
+            ->writeToCache(new ClassLikeStorage('A'), self::KEY, 'contents');
+    }
+
+    /** @return list<string> the caches that new providers read what writeToEachCache() wrote from */
+    private function readableCaches(): array
+    {
+        $config = $this->newConfig();
+
+        return array_keys(array_filter([
+            'statements' => $this->newParserCacheProvider()->loadStatementsFromCache(self::KEY, 'hash') !== null,
+            'library stubs' => $this->newParserCacheProvider()->loadLibraryStubIndex('/stubs', 'hash') !== null,
+            'file storage' => (new FileStorageCacheProvider($config, ''))
+                ->getLatestFromCache(self::KEY, 'contents') !== null,
+            'class-like storage' => (new ClassLikeStorageCacheProvider($config, ''))
+                ->getLatestFromCache('a', self::KEY, 'contents') !== null,
+        ]));
+    }
+
+    public function testHashFilesSeesAChangeThatKeepsTheMtime(): void
+    {
+        mkdir($this->cache_directory, 0777, true);
+        $path = $this->cache_directory . '/Source.php';
+        file_put_contents($path, '<?php // 1');
+        touch($path, 1_000_000_000);
+        $before = Cache::hashFiles([$path]);
+
+        file_put_contents($path, '<?php // 2');
+        touch($path, 1_000_000_000);
+        clearstatcache();
+
+        self::assertNotSame($before, Cache::hashFiles([$path]));
+    }
+
+    public function testHashFilesRejectsAFileItCannotRead(): void
+    {
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('Missing.php must be readable');
+
+        Cache::hashFiles([$this->cache_directory . '/Missing.php']);
     }
 
     public function testMissesRaiseNoWarning(): void
@@ -1196,7 +1341,9 @@ final class CacheTest extends TestCase
      *         issues?: array<string, list<string>>,
      *         type_coverage?: array{int, int},
      *         cached_issue_files?: list<string>,
+     *         analyzed_files?: list<string>,
      *         is_diff?: bool,
+     *         new_parser_cache?: bool,
      *     }>,
      *     1?: bool,
      * }>
@@ -1525,9 +1672,79 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        $renamed_file_interactions = [
+            [
+                'files' => ['src/A.php' => $typed, 'src/Untyped.php' => $untyped],
+                'issues' => ['src/Untyped.php' => $mixed_argument],
+                'type_coverage' => [1, 2],
+            ],
+            [
+                'files' => ['src/Untyped.php' => null, 'src/Renamed.php' => $untyped],
+                'issues' => ['src/Renamed.php' => $mixed_argument],
+                'type_coverage' => [1, 2],
+            ],
+            [
+                'files' => [],
+                'issues' => ['src/Renamed.php' => $mixed_argument],
+                'type_coverage' => [1, 2],
+            ],
+        ];
+
         yield 'deletedFileIsNotCountedInTheTypeCoverage' => [$deleted_file_interactions, false];
 
         yield 'deletedFileIsNotCountedInTheTypeCoverageOfADiffRun' => [$deleted_file_interactions];
+
+        yield 'addedFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $typed],
+                    'type_coverage' => [0, 2],
+                ],
+                [
+                    'files' => ['src/Untyped.php' => $untyped],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'type_coverage' => [1, 2],
+                    'analyzed_files' => ['src/Untyped.php'],
+                ],
+                [
+                    'files' => [],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'type_coverage' => [1, 2],
+                    'analyzed_files' => [],
+                ],
+            ],
+        ];
+
+        // the parser cache still holds the statements of the deleted file, parsed from the same contents
+        yield 'fileAddedAgainAfterItsDeletionIsAnalysedInADiffRun' => [
+            [
+                ...$deleted_file_interactions,
+                [
+                    'files' => ['src/Untyped.php' => $untyped],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                    'type_coverage' => [1, 2],
+                    'analyzed_files' => ['src/Untyped.php'],
+                ],
+            ],
+        ];
+
+        yield 'changedFileIsAnalysedInADiffRunWithoutTheParserCacheOfThePreviousRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $typed, 'src/Untyped.php' => $untyped],
+                    'issues' => ['src/Untyped.php' => $mixed_argument],
+                ],
+                [
+                    'files' => ['src/A.php' => str_replace('function untyped', 'function alsoUntyped', $untyped)],
+                    'issues' => ['src/A.php' => $mixed_argument, 'src/Untyped.php' => $mixed_argument],
+                    // no file can be compared with the previous run
+                    'analyzed_files' => ['src/A.php', 'src/Untyped.php'],
+                    'new_parser_cache' => true,
+                ],
+            ],
+        ];
+
+        yield 'renamedFileIsCountedOnceInTheTypeCoverageOfADiffRun' => [$renamed_file_interactions];
 
         yield 'deletedFileIssuesAreNotCachedAgainWithoutDiff' => [
             [
@@ -1563,25 +1780,6 @@ final class CacheTest extends TestCase
             ],
         ];
 
-        yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [
-            [
-                [
-                    'files' => ['src/A.php' => $typed, 'src/Untyped.php' => $untyped],
-                    'issues' => ['src/Untyped.php' => $mixed_argument],
-                    'type_coverage' => [1, 2],
-                ],
-                [
-                    'files' => ['src/Untyped.php' => null, 'src/Renamed.php' => $untyped],
-                    'issues' => ['src/Renamed.php' => $mixed_argument],
-                    'type_coverage' => [1, 2],
-                ],
-                [
-                    'files' => [],
-                    'issues' => ['src/Renamed.php' => $mixed_argument],
-                    'type_coverage' => [1, 2],
-                ],
-            ],
-            false,
-        ];
+        yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [$renamed_file_interactions, false];
     }
 }
