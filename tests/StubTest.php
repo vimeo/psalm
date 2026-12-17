@@ -14,18 +14,21 @@ use Psalm\Exception\CodeException;
 use Psalm\Exception\ConfigException;
 use Psalm\Exception\InvalidClasslikeOverrideException;
 use Psalm\Exception\InvalidMethodOverrideException;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
+use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_map;
 use function array_values;
 use function assert;
 use function dirname;
@@ -3143,27 +3146,27 @@ final class StubTest extends DeferredAnalyzerTestCase
      */
     public function testTaintSourceParamsOfAStubbedControllerReplaceThoseOfTheDependency(): void
     {
-        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
-            TestConfig::loadFromXML(
-                dirname(__DIR__),
-                '<?xml version="1.0"?>
-                <psalm
-                    errorLevel="1"
-                >
-                    <projectFiles>
-                        <directory name="src" />
-                    </projectFiles>
+        $config = TestConfig::loadFromXML(
+            dirname(__DIR__),
+            '<?xml version="1.0"?>
+            <psalm
+                errorLevel="1"
+            >
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
 
-                    <extraFiles>
-                        <directory name="tests/fixtures/TaintSourceParamsDependency" />
-                    </extraFiles>
+                <extraFiles>
+                    <directory name="tests/fixtures/TaintSourceParamsDependency" />
+                </extraFiles>
 
-                    <stubs>
-                        <file name="tests/fixtures/stubs/taint_source_params.phpstub" />
-                    </stubs>
-                </psalm>',
-            ),
+                <stubs>
+                    <file name="tests/fixtures/stubs/taint_source_params.phpstub" />
+                </stubs>
+            </psalm>',
         );
+        $config->throw_exception = false;
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig($config);
 
         $this->project_analyzer->trackTaintedInputs();
         // as the CLI does, the files of the dependency are scanned before the stubs
@@ -3177,23 +3180,37 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->addFile(
             $file_path,
             '<?php
+                /** @psalm-taint-sink sql $query */
+                function query(string $query): void {}
+
                 final class PostController extends Framework\Controller {
                     public function callAction(string $method, array $parameters): void {
                         echo $method;
+                        query($method);
                     }
 
                     public function middleware(string $name): void {
                         echo $name;
+                        query($name);
                     }
 
                     public function show(string $slug): void {
                         echo $slug;
+                        query($slug);
                     }
                 }',
         );
 
-        $this->expectExceptionMessage('TaintedHtml - src/somefile.php:12:25 - Detected tainted HTML in path: $slug (');
-        $this->analyzeFile($file_path, new Context());
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // the stub's `html except middleware`, not the dependency's `sql except show`
+        self::assertSame(
+            [[17, 'TaintedHtml']],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
     }
 
     /**
