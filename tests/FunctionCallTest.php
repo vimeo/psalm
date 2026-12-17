@@ -7171,6 +7171,23 @@ final class FunctionCallTest extends TestCase
                     '$b===' => 'float',
                     '$c===' => 'float(2)',
                 ],
+                'ignored_issues' => ['InvalidArgument'],
+            ],
+            'roundWithEachRoundingMode' => [
+                'code' => '<?php
+                    /** @param int<1, 4> $mode */
+                    function f(float $f, int $mode): float {
+                        return round($f, 0, $mode)
+                            + round($f, 0, PHP_ROUND_HALF_UP)
+                            + round($f, 0, PHP_ROUND_HALF_DOWN)
+                            + round($f, 0, PHP_ROUND_HALF_EVEN)
+                            + round($f, 0, PHP_ROUND_HALF_ODD)
+                            + round($f, 0, RoundingMode::TowardsZero);
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'randWithAUnionOfIntLiteralsAsMinimum' => [
                 'code' => '<?php
@@ -8477,6 +8494,34 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'roundWithAModeThatIsNotARoundingMode' => [
+                'code' => '<?php
+                    function f(float $f): float {
+                        return round($f, 0, 99);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:45',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'roundWithModeZeroBeforePhp84' => [
+                'code' => '<?php
+                    function f(float $f): float {
+                        return round($f, 0, 0);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'roundWithAnyNonNegativeMode' => [
+                'code' => '<?php
+                    /** @param positive-int|0 $mode */
+                    function f(float $f, int $mode): float {
+                        return round($f, 0, $mode);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'strReplaceSubjectOfAnObjectIsInvalidArgument' => [
                 'code' => '<?php
