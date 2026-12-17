@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -177,6 +178,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     protected ?array $return_vars_possibly_in_scope = [];
 
     private ?Union $local_return_type = null;
+
+    /**
+     * The properties an element is unset in: by the variable each is, its id, declared type and the last such unset()
+     *
+     * @var array<string, array{string, Union, CodeLocation}>
+     */
+    private array $property_unsets = [];
 
     /**
      * @var array<string, bool>
@@ -1121,6 +1129,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a method without a body (abstract, interface) assigns nothing to its by-reference parameters
         if ($final_actions !== [ScopeAnalyzer::ACTION_END] && $this->function->getStmts() !== null) {
             $this->examineParamTypes($statements_analyzer, $context, $codebase);
+            $this->examineUnsetProperties($statements_analyzer, $context);
         }
 
         foreach ($params as $function_param) {
@@ -3471,6 +3480,54 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * @param string $property_id the property $var_id is
+     */
+    public function recordPropertyUnset(
+        string $var_id,
+        string $property_id,
+        Union $declared_type,
+        CodeLocation $location,
+    ): void {
+        $this->property_unsets[$var_id] = [$property_id, $declared_type, $location];
+    }
+
+    /**
+     * Reports the properties an unset() of an element left, where the function-like returns with $context, with a
+     * value their type does not allow
+     */
+    public function examineUnsetProperties(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        foreach ($this->property_unsets as $var_id => [$property_id, $declared_type, $location]) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            // a property not in scope may have been written by a call since
+            if ($type === null || $type->hasMixed()) {
+                continue;
+            }
+
+            $comparison = new TypeComparisonResult();
+            $fits = UnionTypeComparator::isContainedBy(
+                $this->codebase,
+                $type,
+                $declared_type,
+                true,
+                true,
+                $comparison,
+            );
+
+            (new PropertyTypeMismatchReporter(
+                $statements_analyzer,
+                $type,
+                $declared_type,
+                $location,
+                $var_id,
+                $property_id,
+                $context->strict_types,
+            ))->reportComparison($fits, $comparison);
         }
     }
 
