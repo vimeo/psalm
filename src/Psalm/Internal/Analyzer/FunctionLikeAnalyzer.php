@@ -33,6 +33,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFet
 use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
@@ -177,6 +178,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     protected ?array $return_vars_possibly_in_scope = [];
 
     private ?Union $local_return_type = null;
+
+    /**
+     * The arrays held by properties that an unset() left with a value their type does not allow: by variable, the
+     * property, the declared type, and the unset() and the issues suppressed there
+     *
+     * @var array<string, array{string, Union, CodeLocation, array<string>}>
+     */
+    private array $property_unsets = [];
 
     /**
      * @var array<string, bool>
@@ -1121,6 +1130,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a method without a body (abstract, interface) assigns nothing to its by-reference parameters
         if ($final_actions !== [ScopeAnalyzer::ACTION_END] && $this->function->getStmts() !== null) {
             $this->examineParamTypes($statements_analyzer, $context, $codebase);
+            $this->examineUnsetProperties($statements_analyzer, $context);
         }
 
         foreach ($params as $function_param) {
@@ -3451,6 +3461,70 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * @param string $var_id the property, or the array it holds, an element is removed from
+     * @param array<string> $suppressed_issues
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function recordPropertyUnset(
+        string $var_id,
+        string $property_id,
+        Union $declared_type,
+        CodeLocation $location,
+        array $suppressed_issues,
+    ): void {
+        $this->property_unsets[$var_id] = [$property_id, $declared_type, $location, $suppressed_issues];
+    }
+
+    /**
+     * @psalm-capabilities write-this-props
+     */
+    public function forgetPropertyUnset(string $var_id): void
+    {
+        unset($this->property_unsets[$var_id]);
+    }
+
+    /**
+     * Reports the properties an unset() of an element left, where the function-like returns with $context, with a
+     * value their type does not allow
+     */
+    public function examineUnsetProperties(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        foreach ($this->property_unsets as $var_id => [$property_id, $declared_type, $location, $suppressed_issues]) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            // a property not in scope may have been written by a call since
+            if ($type === null || $type->hasMixed()) {
+                continue;
+            }
+
+            $comparison = new TypeComparisonResult();
+            $fits = UnionTypeComparator::isContainedBy(
+                $this->codebase,
+                $type,
+                $declared_type,
+                true,
+                true,
+                $comparison,
+            );
+
+            $added_suppressions = array_diff_key($suppressed_issues, $statements_analyzer->getSuppressedIssues());
+            $statements_analyzer->addSuppressedIssues($added_suppressions);
+
+            (new PropertyTypeMismatchReporter(
+                $statements_analyzer,
+                $type,
+                $declared_type,
+                $location,
+                $var_id,
+                $property_id,
+                $context->strict_types,
+            ))->reportComparison($fits, $comparison);
+
+            $statements_analyzer->removeSuppressedIssues($added_suppressions);
         }
     }
 

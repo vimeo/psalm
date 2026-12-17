@@ -180,7 +180,7 @@ final class StatementsProviderTest extends TestCase
             . str_replace('/', DIRECTORY_SEPARATOR, $relative_path);
         $contents = '<?php class Acme {}';
         $this->files->registerFile($file_path, $contents);
-        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
         $provider = new StatementsProvider($this->files, $cache);
 
         $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
@@ -226,7 +226,7 @@ final class StatementsProviderTest extends TestCase
             $this->assertSame($relative_path, $this->testConfig->shortenFileName($file_path));
             $this->assertFalse($this->testConfig->isInProjectDirs($file_path));
 
-            $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+            $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
             $provider = new StatementsProvider(new FileProvider(), $cache);
             $stmts = $provider->getStatementsForFile($file_path, self::PHP_VERSION_ID, false);
 
@@ -243,7 +243,7 @@ final class StatementsProviderTest extends TestCase
         $file_path = self::$src_dir_path . 'vendor' . DIRECTORY_SEPARATOR . 'Acme.php';
         $contents = '<?php class Acme {}';
         $this->files->registerFile($file_path, $contents);
-        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
         $provider = new StatementsProvider($this->files, $cache);
 
         $this->assertTrue($this->testConfig->isInProjectDirs($file_path));
@@ -258,7 +258,7 @@ final class StatementsProviderTest extends TestCase
     {
         $file_path = self::vendorFilePath();
         $contents = $this->files->getContents($file_path);
-        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->statements_provider = new StatementsProvider($this->files, $cache);
         if ($is_stub_file) {
@@ -284,7 +284,7 @@ final class StatementsProviderTest extends TestCase
         $file_path = self::vendorFilePath();
         $contents = '<?php class Acme { public function f(): void {} }';
         $this->file_provider->registerFile($file_path, $contents);
-        $cache = new ParserCacheProvider($this->testConfig, '', CacheMode::Memory);
+        $cache = new ParserCacheProvider($this->testConfig, CacheMode::Memory);
         $codebase = $this->project_analyzer->getCodebase();
         $codebase->statements_provider = new StatementsProvider($this->file_provider, $cache);
         $codebase->language_server = $language_server;

@@ -17,7 +17,7 @@ use const PHP_INT_MIN;
  * Converts literal scalar values the way PHP does, without triggering PHP's diagnostics.
  *
  * PHP 8.5 warns when a non-finite or out of range float is converted to int (explicitly, or implicitly by
- * `%`, bitwise operators and array offsets), and when NAN is coerced to string. PHP 8.5.0 and 8.5.1 also warn
+ * `%`, bitwise operators and array offsets), and when NAN is coerced to string or bool. PHP 8.5.0 and 8.5.1 also warn
  * when a string that parses as such a float is converted to int. Psalm's error handler turns such warnings
  * into fatal errors, so literal folding must never perform these conversions natively.
  *
@@ -61,6 +61,16 @@ final class LiteralCast
     {
         // (float) PHP_INT_MAX rounds up to 2^63, which is itself out of range; NAN fails both comparisons
         return $value >= (float) PHP_INT_MIN && $value < (float) PHP_INT_MAX;
+    }
+
+    /**
+     * Returns the bool PHP would produce.
+     *
+     * @psalm-pure
+     */
+    public static function toBool(int|float|string $value): bool
+    {
+        return is_float($value) ? $value !== 0.0 : (bool) $value;
     }
 
     /**
