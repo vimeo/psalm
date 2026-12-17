@@ -775,6 +775,21 @@ final class ClassLikes
     }
 
     /**
+     * Forgets the class_alias() of a file that is scanned again or deleted, unless another file gave the name to
+     * another class since.
+     *
+     * @psalm-external-mutation-free
+     */
+    public function removeClassAlias(string $fq_class_name, string $alias_name): void
+    {
+        $alias_name_lc = strtolower($alias_name);
+
+        if (($this->classlike_aliases_map[$alias_name_lc] ?? null) === $fq_class_name) {
+            unset($this->classlike_aliases_map[$alias_name_lc], $this->existing_classlike_aliases[$alias_name]);
+        }
+    }
+
+    /**
      * @param lowercase-string $fq_class_name_lc
      * @psalm-external-mutation-free
      */

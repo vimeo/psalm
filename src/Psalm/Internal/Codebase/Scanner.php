@@ -174,6 +174,13 @@ final class Scanner
     private array $vanished_files = [];
 
     /**
+     * The files that are scanned again whatever the cache has for their contents
+     *
+     * @var array<string, true>
+     */
+    private array $files_to_scan_afresh = [];
+
+    /**
      * The deep-scanned files whose classes queueFilesOfInheritedMethods() went through => true
      *
      * @var array<string, true>
@@ -289,11 +296,18 @@ final class Scanner
     }
 
     /**
+     * @param bool $scan_afresh whether the next scan of the file reads it again instead of taking its storage from
+     *                          the cache: with the same contents, a class in it may no longer extend the same class,
+     *                          which the storage tells where a class_alias() gave the name it extends
      * @psalm-external-mutation-free
      */
-    public function removeFile(string $file_path): void
+    public function removeFile(string $file_path, bool $scan_afresh = false): void
     {
         unset($this->scanned_files[$file_path], $this->scanned_file_hashes[$file_path]);
+
+        if ($scan_afresh) {
+            $this->files_to_scan_afresh[$file_path] = true;
+        }
     }
 
     /**
@@ -776,7 +790,9 @@ final class Scanner
 
         $file_contents = $this->file_provider->getContents($file_path);
 
-        $from_cache = $this->file_storage_provider->has($file_path, $file_contents);
+        $from_cache = !isset($this->files_to_scan_afresh[$file_path])
+            && $this->file_storage_provider->has($file_path, $file_contents);
+        unset($this->files_to_scan_afresh[$file_path]);
 
         if (Perf\Collector::$enabled) {
             Perf\Collector::setScan($from_cache ? 'reused' : 'cold', strlen($file_contents));
