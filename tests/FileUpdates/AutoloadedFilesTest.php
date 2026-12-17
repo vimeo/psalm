@@ -212,6 +212,16 @@ final class AutoloadedFilesTest extends TestCase
             'AUTOLOADED_TWICE',
             $invalid_return,
         ];
+        // like after a restart, the last declaration counts, whichever file changed
+        yield 'constantThatTwoAutoloadedFilesDeclareDifferently' => [
+            [
+                'helpers.php' => 'defined("AUTOLOADED_DIFFERS") || define("AUTOLOADED_DIFFERS", "a");',
+                'helpers2.php' => 'defined("AUTOLOADED_DIFFERS") || define("AUTOLOADED_DIFFERS", 1);',
+            ],
+            [['helpers.php' => 'defined("AUTOLOADED_DIFFERS") || define("AUTOLOADED_DIFFERS", "b");']],
+            'AUTOLOADED_DIFFERS',
+            [],
+        ];
         yield 'polyfillOfANativeFunction' => [
             ['helpers.php' => 'if (uniqid() === "") { '
                 . 'function similar_text(string $a, string $b): string { return $a; } }'],
