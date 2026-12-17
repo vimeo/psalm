@@ -277,17 +277,6 @@ final class UnsetAnalyzer
             return;
         }
 
-        $array_type = $old_type->getAtomicTypes()['array'] ?? null;
-
-        // the type of the array in the context does not say that it keeps an element of several, or stays a list
-        if (($array_type instanceof TNonEmptyArray && max($array_type->count ?? 1, $array_type->min_count ?? 1) > 1)
-            || self::isLastKeyOf($statements_analyzer, $key, $array_var_id)
-        ) {
-            $source->forgetPropertyUnset($array_var_id);
-
-            return;
-        }
-
         $property_ids = [];
         $declared_type = AssignmentAnalyzer::getReferencedPropertyType(
             $statements_analyzer,
@@ -302,9 +291,18 @@ final class UnsetAnalyzer
 
         $codebase = $statements_analyzer->getCodebase();
 
-        if (UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)
-            && !UnionTypeComparator::isContainedBy($codebase, $new_type, $declared_type, true, true)
+        if (!UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)) {
+            return;
+        }
+
+        $array_type = $old_type->getAtomicTypes()['array'] ?? null;
+
+        // the type of the array in the context does not say that it keeps an element of several, or stays a list
+        if (($array_type instanceof TNonEmptyArray && max($array_type->count ?? 1, $array_type->min_count ?? 1) > 1)
+            || self::isLastKeyOf($statements_analyzer, $key, $array_var_id)
         ) {
+            $source->forgetPropertyUnset($array_var_id);
+        } elseif (!UnionTypeComparator::isContainedBy($codebase, $new_type, $declared_type, true, true)) {
             $source->recordPropertyUnset(
                 $array_var_id,
                 $property_ids[0],
