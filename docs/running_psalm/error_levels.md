@@ -118,6 +118,7 @@ These issues have very low false-positive rates and indicate definite problems. 
 
 At the default level (2), these are reported as info. Set `errorLevel="1"` to treat them as errors.
 
+ - [DynamicPropertyAssignment](issues/DynamicPropertyAssignment.md)
  - [ImmutableDependency](issues/ImmutableDependency.md)
  - [IncompatibleTypeParameters](issues/IncompatibleTypeParameters.md)
  - [IntMaskComparison](issues/IntMaskComparison.md)
@@ -376,6 +377,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedEval](issues/TaintedEval.md)
  - [TaintedExtract](issues/TaintedExtract.md)
  - [TaintedFile](issues/TaintedFile.md)
+ - [TaintedHardcodedSecret](issues/TaintedHardcodedSecret.md)
  - [TaintedHeader](issues/TaintedHeader.md)
  - [TaintedHtml](issues/TaintedHtml.md)
  - [TaintedHtmlAttribute](issues/TaintedHtmlAttribute.md)
@@ -384,6 +386,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedLdap](issues/TaintedLdap.md)
  - [TaintedLlmPrompt](issues/TaintedLlmPrompt.md)
  - [TaintedNosql](issues/TaintedNosql.md)
+ - [TaintedPii](issues/TaintedPii.md)
  - [TaintedRedirect](issues/TaintedRedirect.md)
  - [TaintedSSRF](issues/TaintedSSRF.md)
  - [TaintedShell](issues/TaintedShell.md)

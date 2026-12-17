@@ -81,7 +81,17 @@ final class MissingMethodCallHandler
         if ($resolved_storage->return_type !== null) {
             $resolved_storage->return_type = $resolve_return_type
                 ? $expand($resolved_storage->return_type)
-                : self::expandConditionsOfReturnType($resolved_storage->return_type, $expand);
+                : self::expandConditionsOfReturnType(
+                    $resolved_storage->return_type,
+                    $expand,
+                    static fn(Union $condition): bool => TypeExpander::hasLateStaticConstant(
+                        $codebase,
+                        $condition,
+                        $defining_class_storage->name,
+                        $static_type,
+                        $final,
+                    ),
+                );
         }
 
         if ($resolved_storage->template_types !== null) {
@@ -99,20 +109,27 @@ final class MissingMethodCallHandler
      *
      * @psalm-capabilities read-props
      * @param Closure[_](Union): Union $expand
+     * @param Closure[_](Union): bool $is_widened whether $expand widens the condition
      */
-    private static function expandConditionsOfReturnType(Union $type, Closure $expand): Union
+    private static function expandConditionsOfReturnType(Union $type, Closure $expand, Closure $is_widened): Union
     {
         $atomics = [];
 
         foreach ($type->getAtomicTypes() as $atomic) {
-            $atomics[] = $atomic instanceof TConditional
-                ? $atomic->setTypes(
+            if ($atomic instanceof TConditional) {
+                if ($is_widened($atomic->conditional_type)) {
+                    $atomic = $atomic->setIsConditionWidened();
+                }
+
+                $atomic = $atomic->setTypes(
                     $expand($atomic->as_type),
                     $expand($atomic->conditional_type),
-                    self::expandConditionsOfReturnType($atomic->if_type, $expand),
-                    self::expandConditionsOfReturnType($atomic->else_type, $expand),
-                )
-                : $atomic;
+                    self::expandConditionsOfReturnType($atomic->if_type, $expand, $is_widened),
+                    self::expandConditionsOfReturnType($atomic->else_type, $expand, $is_widened),
+                );
+            }
+
+            $atomics[] = $atomic;
         }
 
         return $type->setTypes($atomics);
@@ -404,9 +421,11 @@ final class MissingMethodCallHandler
     ): void {
         $method_name_lc = $method_id->method_name;
 
-        $found_method_and_class_storage = isset($pseudo_method_class_storage->pseudo_methods[$method_name_lc])
-            ? self::findPseudoMethodAndClassStorages($codebase, $pseudo_method_class_storage, $method_name_lc)
-            : null;
+        $found_method_and_class_storage = self::findPseudoMethodAndClassStorages(
+            $codebase,
+            $pseudo_method_class_storage,
+            $method_name_lc,
+        );
 
         if ($found_method_and_class_storage) {
             $result->has_valid_method_call_type = true;

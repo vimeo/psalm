@@ -56,11 +56,13 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_values;
 use function basename;
 use function chmod;
 use function class_exists;
@@ -95,6 +97,7 @@ use function set_exception_handler;
 use function sort;
 use function sprintf;
 use function str_replace;
+use function str_starts_with;
 use function substr;
 use function symlink;
 use function sys_get_temp_dir;
@@ -3699,6 +3702,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     {
         return [
             'the name of a built-in taint' => ['<taint name="html" />', 'has the name of a built-in taint'],
+            'pii added to an alias' => [
+                '<taint name="pii"><alias name="input" /></taint>',
+                'has the name of a built-in taint',
+            ],
             'no taint' => ['<taint name="none" />', 'can\'t be named "none"'],
             'not a word' => ['<taint name="~html" />', 'Invalid custom taint name'],
             'declared twice' => ['<taint name="a" /><taint name="a" />', 'is declared twice'],
@@ -3726,6 +3733,38 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     <taints>' . $taints . '</taints>
                 </taintAnalysis>
             </psalm>',
+        );
+    }
+
+    public function testCustomTaintsOfTheConfigThatBecameBuiltInGiveWarnings(): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <taintAnalysis>
+                    <taints>
+                        <taint name="pii" />
+                        <taint name="log" />
+                        <taint name="tenant_id" />
+                    </taints>
+                </taintAnalysis>
+            </psalm>',
+        );
+
+        $this->assertSame(['tenant_id' => []], $config->custom_taints);
+        $this->assertSame(
+            [
+                'The taint "pii" is built-in: remove its declaration from <taintAnalysis><taints> in the config',
+                'The taint "log" is built-in: remove its declaration from <taintAnalysis><taints> in the config',
+            ],
+            array_values(array_filter(
+                $config->config_warnings,
+                static fn(string $warning): bool => str_starts_with($warning, 'The taint '),
+            )),
         );
     }
 
@@ -5381,6 +5420,93 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $this->assertFalse($config->isSuppressible('TaintedInput'));
         $this->assertFalse($config->isSuppressible('TaintedSql'));
         $this->assertTrue($config->isSuppressible('InvalidArgument'));
+    }
+
+    public function testUnsuppressibleIssuesTheBaselineCanHold(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm errorLevel="8">
+                <issueHandlers>
+                    <WeakHash errorLevel="suppress" />
+                </issueHandlers>
+                <unsuppressibleIssues>
+                    <issue name="SecurityIssue" allowBaseline="true" />
+                    <issue name="PossiblyNullReference" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+
+        $this->assertSame(
+            Config::REPORT_ERROR,
+            $config->getReportingLevelForIssue(
+                new WeakHash(
+                    'md5 is a weak hash',
+                    new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+        $this->assertFalse($config->isSuppressible('WeakHash'));
+        $this->assertFalse($config->isSuppressible('TaintedInput'));
+        $this->assertTrue($config->isBaselinable('WeakHash'));
+        $this->assertTrue($config->isBaselinable('TaintedSql'));
+        $this->assertFalse($config->isSuppressible('PossiblyNullReference'));
+        $this->assertFalse($config->isBaselinable('PossiblyNullReference'));
+        $this->assertTrue($config->isSuppressible('InvalidArgument'));
+        $this->assertTrue($config->isBaselinable('InvalidArgument'));
+    }
+
+    public function testUnsuppressibleIssuesTheBaselineCantHoldOnly(): void
+    {
+        $config = Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm errorLevel="8">
+                <issueHandlers>
+                    <WeakHash errorLevel="suppress" />
+                </issueHandlers>
+                <unsuppressibleIssues>
+                    <issue name="SecurityIssue" allowSuppressions="true" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
+
+        $this->assertSame(
+            Config::REPORT_SUPPRESS,
+            $config->getReportingLevelForIssue(
+                new WeakHash(
+                    'md5 is a weak hash',
+                    new Raw('aaa', 'aaa.php', 'aaa.php', 1, 2),
+                ),
+            ),
+        );
+        $this->assertTrue($config->isSuppressible('WeakHash'));
+        $this->assertFalse($config->isBaselinable('WeakHash'));
+        $this->assertFalse($config->isBaselinable('TaintedInput'));
+        $this->assertTrue($config->isBaselinable('InvalidArgument'));
+    }
+
+    public function testAnUnsuppressibleIssueCantAllowBothSuppressionsAndTheBaseline(): void
+    {
+        $this->expectException(ConfigException::class);
+        $this->expectExceptionMessage('allows both suppressions and the baseline');
+
+        Config::loadFromXML(
+            (string) getcwd(),
+            <<<XML
+            <?xml version="1.0"?>
+            <psalm>
+                <unsuppressibleIssues>
+                    <issue name="WeakHash" allowSuppressions="true" allowBaseline="true" />
+                </unsuppressibleIssues>
+            </psalm>
+            XML,
+        );
     }
 
     public function testIssuesOfAClassCantAllBeSuppressedIfOneIsUnsuppressible(): void

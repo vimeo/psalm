@@ -127,6 +127,82 @@ final class ClassTemplateTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'immutableObjectKeepsTheLiteralTemplateArgumentAfterACallTakingAWiderOne' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @psalm-immutable
+                     */
+                    final class Container {
+                        /** @param A $a */
+                        public function __construct(public readonly mixed $a) {}
+                    }
+
+                    /** @param Container<mixed> $c */
+                    function takesWide(Container $c): void {}
+
+                    /** @param Container<true> $c */
+                    function takesTrue(Container $c): void {}
+
+                    /** @return Container<true> */
+                    function makeTrue(): Container {
+                        return new Container(true);
+                    }
+
+                    $a = new Container("foo");
+                    takesWide($a);
+
+                    $t = makeTrue();
+                    takesWide($t);
+                    takesTrue($t);',
+                'assertions' => [
+                    '$a===' => 'Container<\'foo\'>',
+                    '$t===' => 'Container<true>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'covariantTemplateArgumentKeepsItsLiteralAfterACallTakingAWiderOne' => [
+                'code' => '<?php
+                    /** @template-covariant A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public readonly mixed $a) {}
+                    }
+
+                    /** @param Box<mixed> $b */
+                    function takesWide(Box $b): void {}
+
+                    $b = new Box("foo");
+                    takesWide($b);',
+                'assertions' => [
+                    '$b===' => 'Box<\'foo\'>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'mutableObjectIsKnownByTheWiderTemplateArgumentAfterACallTakingIt' => [
+                'code' => '<?php
+                    /** @template A */
+                    final class Box {
+                        /** @param A $a */
+                        public function __construct(public mixed $a) {}
+                    }
+
+                    /** @param Box<mixed> $b */
+                    function takesWide(Box $b): void {
+                        $b->a = 5;
+                    }
+
+                    $b = new Box("foo");
+                    takesWide($b);
+                    $value = $b->a;',
+                'assertions' => [
+                    '$value===' => '\'foo\'|mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.1',
+            ],
             'argumentOfATemplateTypeKeepsItWhenGivenToAParameterOfItsGenericBound' => [
                 'code' => '<?php
                     /** @template TItem */
@@ -3688,7 +3764,7 @@ final class ClassTemplateTest extends TestCase
                     $mapped = (new Box(rand(1, 9)))->map(fn(int $i): string => str_repeat("a", $i));',
                 'assertions' => [
                     '$labelled===' => 'Box<string>',
-                    '$mapped===' => 'Box<non-empty-string>',
+                    '$mapped===' => 'Box<`_2:non-empty-string>',
                 ],
                 'ignored_issues' => ['InvalidClass'],
                 'php_version' => '8.0',
@@ -7693,6 +7769,123 @@ final class ClassTemplateTest extends TestCase
                         }
                     }',
             ],
+            'indexedAccessOfClassTemplatesIsWithinTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of non-empty-array<lowercase-string, string>
+                     * @template DefaultKey of key-of<Values>
+                     */
+                    final class SortableList {
+                        /**
+                         * @param Values $values
+                         * @param DefaultKey $defaultKey
+                         */
+                        public function __construct(
+                            private array $values,
+                            private string $defaultKey,
+                        ) {}
+
+                        /** @return Values[DefaultKey] */
+                        public function getDefaultValue(): string {
+                            return $this->values[$this->defaultKey];
+                        }
+
+                        public function getLength(): int {
+                            return strlen($this->values[$this->defaultKey]);
+                        }
+                    }
+
+                    $value = (new SortableList(["a" => "1", "b" => "2"], "b"))->getDefaultValue();',
+                'assertions' => [
+                    '$value===' => "'2'",
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesIsWithinAUnionOfTheValuesOfTheBound' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, int|string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        /** @return Values[Key] */
+                        public function get(): int|string {
+                            return $this->values[$this->key];
+                        }
+
+                        public function scalar(): int|string|float {
+                            return $this->values[$this->key];
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesKeepsItsTypeAfterAConditionOnIt' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        /** @return Values[Key] */
+                        public function get() {
+                            $v = $this->values[$this->key];
+                            if ($v === "") {
+                                echo "empty";
+                            }
+
+                            return $v;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templateOfANullableOrFalsableBoundIsWithinTheNullableOrFalsableType' => [
+                'code' => '<?php
+                    /**
+                     * @template T of ?string
+                     * @param T $x
+                     */
+                    function ret($x): ?string {
+                        return $x;
+                    }
+
+                    /**
+                     * @template T of string|false
+                     * @param T $x
+                     */
+                    function retFalse($x): string|false {
+                        return $x;
+                    }
+
+                    function takes(?string $s): void {}
+
+                    /**
+                     * @template T of ?string
+                     * @param T $x
+                     */
+                    function arg($x): void {
+                        takes($x);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'classStringOfClassTemplatePassedToItsOwnMethodInAConstructorInheritedByAChild' => [
                 'code' => '<?php
                     /** @template T of object */
@@ -9720,6 +9913,128 @@ final class ClassTemplateTest extends TestCase
                     /** @extends Base<string, A<int>> */
                     class Child extends Base {}',
                 'error_message' => 'InvalidTemplateParam',
+            ],
+            'indexedAccessOfClassTemplatesIsNotWithinAnotherType' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of non-empty-array<lowercase-string, string>
+                     * @template DefaultKey of key-of<Values>
+                     */
+                    final class SortableList {
+                        /**
+                         * @param Values $values
+                         * @param DefaultKey $defaultKey
+                         */
+                        public function __construct(
+                            private array $values,
+                            private string $defaultKey,
+                        ) {}
+
+                        public function getDefaultValue(): int {
+                            return $this->values[$this->defaultKey];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesIsNotWithinATypeOnlyOneOfTheValuesOfTheBoundFits' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, int|string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function get(): int {
+                            return $this->values[$this->key];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesWithANullableBoundIsNotWithinTheNonNullValues' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, ?string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function get(): string {
+                            return $this->values[$this->key];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesWithANullableBoundIsNotANonNullArgument' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, ?string>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function len(): int {
+                            return strlen($this->values[$this->key]);
+                        }
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:43',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'indexedAccessOfClassTemplatesWithAFalsableBoundIsNotWithinTheNonFalseValues' => [
+                'code' => '<?php
+                    /**
+                     * @template Values of array<string, string|false>
+                     * @template Key of key-of<Values>
+                     */
+                    final class A {
+                        /**
+                         * @param Values $values
+                         * @param Key $key
+                         */
+                        public function __construct(private array $values, private string $key) {}
+
+                        public function get(): string {
+                            return $this->values[$this->key];
+                        }
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:36',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'valueOfATemplateWithNullableValuesIsNotWithinTheNonNullValues' => [
+                'code' => '<?php
+                    /**
+                     * @template T of array<string, ?string>
+                     * @param T $a
+                     * @param value-of<T> $v
+                     */
+                    function f(array $a, $v): string {
+                        return $v;
+                    }',
+                'error_message' => 'InvalidReturnStatement - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:32',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'templateBoundedByItselfRejectsAnArgumentOutsideItsOwnBound' => [
                 'code' => '<?php

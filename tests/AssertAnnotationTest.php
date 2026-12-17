@@ -323,6 +323,108 @@ final class AssertAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'assertionOfOnlySomeTargetsOfACallDoesNotNarrow' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function check(mixed $_x): void {}
+                        public static function checkStatic(mixed $_x): void {}
+                    }
+
+                    final class AssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        /** @psalm-assert int $x */
+                        public static function checkStatic(mixed $x): void {}
+                    }
+
+                    final class AssertsString {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class AlsoAssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        public function other(mixed $_x): void {}
+                    }
+
+                    function getMixed(): mixed {
+                        return 1;
+                    }
+
+                    /** @var Plain|AssertsInt $receiver */
+                    $receiver = new Plain();
+                    $fromMethod = getMixed();
+                    $receiver->check($fromMethod);
+
+                    /** @var class-string<Plain>|class-string<AssertsInt> $class */
+                    $class = Plain::class;
+                    $fromStatic = getMixed();
+                    $class::checkStatic($fromStatic);
+
+                    /** @var "check"|"other" $name */
+                    $name = "check";
+                    $fromName = getMixed();
+                    (new AlsoAssertsInt())->$name($fromName);',
+                'assertions' => [
+                    '$fromMethod===' => 'mixed',
+                    '$fromStatic===' => 'mixed',
+                    '$fromName===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+                'php_version' => '8.0',
+            ],
+            'assertionsOfEveryTargetOfACallNarrowToWhatAnyOfThemAsserts' => [
+                'code' => '<?php
+                    final class Plain {
+                        public function check(mixed $_x): void {}
+                        public static function checkStatic(mixed $_x): void {}
+                    }
+
+                    final class AssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        /** @psalm-assert int $x */
+                        public static function checkStatic(mixed $x): void {}
+                    }
+
+                    final class AssertsString {
+                        /** @psalm-assert string $x */
+                        public function check(mixed $x): void {}
+                    }
+
+                    final class AlsoAssertsInt {
+                        /** @psalm-assert int $x */
+                        public function check(mixed $x): void {}
+                        public function other(mixed $_x): void {}
+                    }
+
+                    function getMixed(): mixed {
+                        return 1;
+                    }
+
+                    /** @var AssertsInt|AssertsString $either */
+                    $either = new AssertsInt();
+                    $intOrString = getMixed();
+                    $either->check($intOrString);
+
+                    /** @var AssertsInt|AlsoAssertsInt $both */
+                    $both = new AssertsInt();
+                    $int = getMixed();
+                    $both->check($int);
+
+                    /** @var AssertsInt|null $nullable */
+                    $nullable = new AssertsInt();
+                    $fromNullable = getMixed();
+                    $nullable->check($fromNullable);',
+                'assertions' => [
+                    '$intOrString===' => 'int|string',
+                    '$int===' => 'int',
+                    '$fromNullable===' => 'int',
+                ],
+                'ignored_issues' => ['MixedAssignment', 'PossiblyNullReference'],
+                'php_version' => '8.0',
+            ],
             'negatedArrayAssertionKeepsAWiderArrayOfAUnion' => [
                 'code' => '<?php
                     /** @psalm-assert-if-true array<string, string> $value */
@@ -1119,19 +1221,19 @@ final class AssertAnnotationTest extends TestCase
                     <?php
                     function f(string $a, string $b, string $c, string $d): void {
                         if (str_contains($a, 'x')) {
-                            /** @psalm-check-type-exact $a = non-empty-string */
+                            /** @psalm-check-type-exact $a = non-falsy-string */
                         }
 
                         if (str_starts_with($b, 'x')) {
-                            /** @psalm-check-type-exact $b = non-empty-string */
+                            /** @psalm-check-type-exact $b = non-falsy-string */
                         }
 
                         if (str_ends_with($c, 'x')) {
-                            /** @psalm-check-type-exact $c = non-empty-string */
+                            /** @psalm-check-type-exact $c = non-falsy-string */
                         }
 
                         if (strpos($d, 'x') !== false) {
-                            /** @psalm-check-type-exact $d = non-empty-string */
+                            /** @psalm-check-type-exact $d = non-falsy-string */
                         }
                     }
                     PHP,
@@ -1144,11 +1246,11 @@ final class AssertAnnotationTest extends TestCase
                     <?php
                     function f(string $a, string $b): void {
                         if (stripos($a, 'x') !== false) {
-                            /** @psalm-check-type-exact $a = non-empty-string */
+                            /** @psalm-check-type-exact $a = non-falsy-string */
                         }
 
                         if (false !== strpos($b, 'x')) {
-                            /** @psalm-check-type-exact $b = non-empty-string */
+                            /** @psalm-check-type-exact $b = non-falsy-string */
                         }
                     }
                     PHP,
@@ -1175,13 +1277,13 @@ final class AssertAnnotationTest extends TestCase
                             return '';
                         }
 
-                        /** @psalm-check-type-exact $a = non-empty-string */;
+                        /** @psalm-check-type-exact $a = non-falsy-string */;
 
                         if (false === stripos($b, 'x') || rand(0, 1)) {
                             return '';
                         }
 
-                        /** @psalm-check-type-exact $b = non-empty-string */;
+                        /** @psalm-check-type-exact $b = non-falsy-string */;
 
                         return $a . $b;
                     }
@@ -1279,7 +1381,7 @@ final class AssertAnnotationTest extends TestCase
 
                     function f(mixed $a): void {
                         if (str_contains($a, 'x')) {
-                            /** @psalm-check-type-exact $a = non-empty-string */
+                            /** @psalm-check-type-exact $a = non-falsy-string */
                         }
                     }
                     PHP,
@@ -1424,6 +1526,158 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'falseBranchOfARefinedTypeGuardKeepsTheRestOfTheType' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true non-empty-array $value */
+                    function isNonEmptyArray(mixed $value): bool {
+                        return is_array($value) && $value !== [];
+                    }
+
+                    /** @psalm-assert-if-true object{id: int} $value */
+                    function hasId(mixed $value): bool {
+                        return is_object($value) && isset($value->id) && is_int($value->id);
+                    }
+
+                    /** @psalm-assert-if-true callable-object $value */
+                    function isInvokable(mixed $value): bool {
+                        return is_object($value) && is_callable($value);
+                    }
+
+                    /** @psalm-assert-if-true non-empty-scalar $value */
+                    function isNonEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && (bool) $value;
+                    }
+
+                    /** @psalm-assert-if-true empty-scalar $value */
+                    function isEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && !$value;
+                    }
+
+                    /** @psalm-assert-if-true array $value */
+                    function isArray(mixed $value): bool {
+                        return is_array($value);
+                    }
+
+                    /** @psalm-assert-if-true 1.5 $value */
+                    function isOneAndAHalf(mixed $value): bool {
+                        return $value === 1.5;
+                    }
+
+                    function g(float|int $n): void {
+                        if (!isOneAndAHalf($n)) {
+                            /** @psalm-check-type-exact $n = float|int */;
+                        }
+                    }
+
+                    function f(array|int $a, stdClass|string $o, stdClass|int $c, int|null $s): void {
+                        if (!isNonEmptyArray($a)) {
+                            /** @psalm-check-type-exact $a = array<array-key, mixed>|int */;
+                        }
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = stdClass|string */;
+                        }
+                        if (!isInvokable($c)) {
+                            /** @psalm-check-type-exact $c = stdClass|int */;
+                        }
+                        if (!isNonEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = int|null */;
+                        }
+                        if (!isEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = int|null */;
+                        }
+                        if (!isArray($a)) {
+                            /** @psalm-check-type-exact $a = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'falseBranchOfARefinedTypeGuardDropsThePartsItHoldsWhole' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true callable-object $value */
+                    function isInvokable(mixed $value): bool {
+                        return is_object($value) && is_callable($value);
+                    }
+
+                    /** @psalm-assert-if-true non-empty-scalar $value */
+                    function isNonEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && (bool) $value;
+                    }
+
+                    /** @psalm-assert-if-true empty-scalar $value */
+                    function isEmptyScalar(mixed $value): bool {
+                        return is_scalar($value) && !$value;
+                    }
+
+                    function closureOrInt(Closure|int $c): void {
+                        if (!isInvokable($c)) {
+                            /** @psalm-check-type-exact $c = int */;
+                        }
+                    }
+
+                    /** @param positive-int|null $s */
+                    function positiveInt(?int $s): void {
+                        if (!isNonEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = null */;
+                        }
+                    }
+
+                    /** @param non-falsy-string|true|null $s */
+                    function nonFalsyString(string|bool|null $s): void {
+                        if (!isNonEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = null */;
+                        }
+                    }
+
+                    /** @param 0|\'\'|false|null $s */
+                    function emptyOnes(int|string|bool|null $s): void {
+                        if (!isEmptyScalar($s)) {
+                            /** @psalm-check-type-exact $s = null */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'falseBranchOfAnObjectShapeGuardKeepsTheShapesItDoesNotHoldWhole' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true object{id: int} $value */
+                    function hasId(mixed $value): bool {
+                        return is_object($value) && isset($value->id) && is_int($value->id);
+                    }
+
+                    /** @param object{id: int|string} $o */
+                    function wider(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = object{id:int|string} */;
+                        }
+                    }
+
+                    /** @param object{name: string}|stdClass $o */
+                    function unrelated(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = object{name:string}|stdClass */;
+                        }
+                    }
+
+                    /** @param object{id: int, name: string}|stdClass $o */
+                    function narrower(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = stdClass */;
+                        }
+                    }
+
+                    /** @param object{id: int} $o */
+                    function same(object $o): void {
+                        if (!hasId($o)) {
+                            /** @psalm-check-type-exact $o = never */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['NoValue', 'RedundantCondition', 'TypeDoesNotContainType'],
+                'php_version' => '8.0',
+            ],
             'negatedArrayAssertionKeepsTheExistingArrayType' => [
                 'code' => '<?php
                     /**
@@ -1453,6 +1707,102 @@ final class AssertAnnotationTest extends TestCase
                     function withShape(array $numbers): void {
                         if (!isNamed($numbers)) {
                             /** @psalm-check-type-exact $numbers = list<int> */;
+                        }
+                    }',
+            ],
+            'callAssignedInAConditionKeepsItsAssertIfFalseAssertionsWhereItIsFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $s
+                     * @psalm-assert-if-true null $i
+                     * @psalm-assert-if-false null $s
+                     * @psalm-assert-if-false int $i
+                     */
+                    function hasString(?string $s, ?int $i): bool {
+                        return $s !== null;
+                    }
+
+                    function inElse(?string $s, ?int $i): int {
+                        if ($r = hasString($s, $i)) {
+                            return strlen($s);
+                        }
+
+                        /** @psalm-check-type-exact $r = false */;
+                        return $i;
+                    }
+
+                    function negated(?string $s, ?int $i): int {
+                        if (!($r = hasString($s, $i))) {
+                            return $i;
+                        }
+
+                        /** @psalm-check-type-exact $r = true */;
+                        return strlen($s);
+                    }
+
+                    function comparedWithFalse(?string $s, ?int $i): int {
+                        if (($r = hasString($s, $i)) === false) {
+                            return $i;
+                        }
+
+                        return strlen($s);
+                    }',
+            ],
+            'assertIfFalseOfAVariableTheConditionOverwritesSaysNothingOfTheNewValue' => [
+                'code' => '<?php
+                    /**
+                     * @param mixed $x
+                     * @psalm-assert-if-false string $x
+                     */
+                    function rejects($x): bool {
+                        return !is_string($x);
+                    }
+
+                    /** @param mixed $x */
+                    function overwritten($x): string {
+                        if (!($x = rejects($x))) {
+                            return (string) $x;
+                        }
+
+                        return "";
+                    }',
+            ],
+            'callWithSeveralAssertIfTrueComparedWithFalseAssertsThemWhereItIsNotFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true string $a
+                     * @psalm-assert-if-true string $b
+                     */
+                    function both(?string $a, ?string $b): bool {
+                        return $a !== null && $b !== null;
+                    }
+
+                    function identicalToFalse(?string $a, ?string $b): string {
+                        if (false === both($a, $b)) {
+                            throw new Exception();
+                        }
+
+                        return $a . $b;
+                    }
+
+                    final class Builder {
+                        private ?string $id = null;
+                        private ?string $handles = null;
+
+                        public function build(): string {
+                            if (false === $this->isValid()) {
+                                throw new Exception();
+                            }
+
+                            return $this->id . $this->handles;
+                        }
+
+                        /**
+                         * @psalm-assert-if-true string $this->id
+                         * @psalm-assert-if-true string $this->handles
+                         */
+                        private function isValid(): bool {
+                            return $this->id !== null && $this->handles !== null;
                         }
                     }',
             ],
@@ -7269,6 +7619,235 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'methodCallOnSeveralTypesKeepsWhatTheirDifferentAssertIfFalseLeave' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /**
+                         * @psalm-mutation-free
+                         * @return T|null
+                         */
+                        public function first(): mixed {
+                            return null;
+                        }
+
+                        /**
+                         * @psalm-mutation-free
+                         * @psalm-assert-if-true null $this->first()
+                         * @psalm-assert-if-false (T is null ? mixed : T) $this->first()
+                         */
+                        public function isEmpty(): bool {
+                            return true;
+                        }
+                    }
+
+                    /** @param Box<string|null> $b */
+                    function single(Box $b): void {
+                        if ($b->isEmpty()) {
+                            return;
+                        }
+                        $_first = $b->first();
+                        /** @psalm-check-type-exact $_first = string|null */;
+                    }
+
+                    /** @param Box<string|null>|Box<int|null> $b */
+                    function union(Box $b): void {
+                        if ($b->isEmpty()) {
+                            return;
+                        }
+                        $_first = $b->first();
+                        /** @psalm-check-type-exact $_first = int|string|null */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnSeveralTypesDoesNotNegateTheAssertIfTrueOnlySomeMake' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-assert-if-true string $x
+                         * @psalm-assert-if-true int $y
+                         */
+                        public function check(mixed $x, mixed $y, mixed $_z): bool {
+                            return is_string($x) && is_int($y);
+                        }
+                    }
+
+                    final class B {
+                        /** @psalm-assert-if-true string $x */
+                        public function check(mixed $x, mixed $_y, mixed $_z): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    final class C {
+                        /**
+                         * @psalm-assert-if-true string $x
+                         * @psalm-assert-if-true int $y
+                         * @psalm-assert-if-false int $z
+                         */
+                        public function check(mixed $x, mixed $y, mixed $z): bool {
+                            return is_string($x) && is_int($y);
+                        }
+                    }
+
+                    final class D {
+                        /**
+                         * @psalm-assert-if-true string $x
+                         * @psalm-assert-if-false int $z
+                         */
+                        public function check(mixed $x, mixed $_y, mixed $z): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    function f(A|B $o, C|D $withIfFalse, int|string $x, int|string $y, int|string $z): void {
+                        if ($o->check($x, $y, $z)) {
+                            /** @psalm-check-type-exact $x = string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                        if ($withIfFalse->check($x, $y, $z)) {
+                            /** @psalm-check-type-exact $z = string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int|string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'methodCallOnSeveralTypesDoesNotNegateTheAssertIfFalseOnlySomeMake' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-assert-if-true string $x
+                         * @psalm-assert-if-false int $y
+                         * @psalm-assert-if-false int $z
+                         */
+                        public function check(mixed $x, mixed $y, mixed $z): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    final class B {
+                        /**
+                         * @psalm-assert-if-true string $x
+                         * @psalm-assert-if-false int $y
+                         */
+                        public function check(mixed $x, mixed $y, mixed $_z): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    final class C {
+                        /**
+                         * @psalm-assert-if-true string $x
+                         * @psalm-assert-if-false int $y
+                         */
+                        public function check(mixed $x, mixed $y, mixed $_z): bool {
+                            return is_string($x);
+                        }
+                    }
+
+                    function f(A|B $o, B|C $same, int|string $x, int|string $y, int|string $z): void {
+                        if ($o->check($x, $y, $z)) {
+                            /** @psalm-check-type-exact $y = int|string */;
+                        } else {
+                            /** @psalm-check-type-exact $x = int */;
+                            /** @psalm-check-type-exact $y = int */;
+                        }
+                        if ($same->check($x, $y, $z)) {
+                            /** @psalm-check-type-exact $y = string */;
+                        } else {
+                            /** @psalm-check-type-exact $y = int */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticCallOnSeveralClassesKeepsWhatTheirDifferentAssertIfFalseLeave' => [
+                'code' => '<?php
+                    final class NullOrString {
+                        /**
+                         * @psalm-assert-if-true null $v
+                         * @psalm-assert-if-false ?string $v
+                         */
+                        public static function isNothing(mixed $v): bool {
+                            return $v === null;
+                        }
+                    }
+
+                    final class NullOrInt {
+                        /**
+                         * @psalm-assert-if-true null $v
+                         * @psalm-assert-if-false ?int $v
+                         */
+                        public static function isNothing(mixed $v): bool {
+                            return $v === null;
+                        }
+                    }
+
+                    final class OnlyNull {
+                        /** @psalm-assert-if-true null $v */
+                        public static function isNothing(mixed $v): bool {
+                            return $v === null;
+                        }
+                    }
+
+                    final class StringIfNotNull {
+                        /**
+                         * @psalm-assert-if-true null $v
+                         * @psalm-assert-if-false string $v
+                         */
+                        public static function isNothing(mixed $v): bool {
+                            return $v === null;
+                        }
+                    }
+
+                    final class AlsoStringIfNotNull {
+                        /**
+                         * @psalm-assert-if-true null $v
+                         * @psalm-assert-if-false string $v
+                         */
+                        public static function isNothing(mixed $v): bool {
+                            return $v === null;
+                        }
+                    }
+
+                    /**
+                     * @param class-string<NullOrString>|class-string<NullOrInt> $different
+                     * @param class-string<NullOrString>|class-string<OnlyNull> $oneWithoutIfFalse
+                     * @param class-string<StringIfNotNull>|class-string<AlsoStringIfNotNull> $same
+                     */
+                    function f(
+                        string $different,
+                        string $oneWithoutIfFalse,
+                        string $same,
+                        int|string|null $a,
+                        int|string|null $b,
+                        int|string|null $c,
+                    ): void {
+                        if ($different::isNothing($a)) {
+                            /** @psalm-check-type-exact $a = null */;
+                        } else {
+                            /** @psalm-check-type-exact $a = int|string|null */;
+                        }
+                        if (!$oneWithoutIfFalse::isNothing($b)) {
+                            /** @psalm-check-type-exact $b = int|string|null */;
+                        }
+                        if ($same::isNothing($c)) {
+                            /** @psalm-check-type-exact $c = null */;
+                        } else {
+                            /** @psalm-check-type-exact $c = string */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'staticCallOnSeveralClassesAssertsOnTheVariablesAsTheyWereBeforeTheCall' => [
                 'code' => '<?php
                     final class A {
@@ -7555,6 +8134,24 @@ final class AssertAnnotationTest extends TestCase
                         return 0;
                     }',
                 'error_message' => 'NullableReturnStatement',
+            ],
+            'severalAssertIfTrueOfACallThatIsAlwaysTrueComparedWithFalse' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-assert-if-true int $a
+                     * @psalm-assert-if-true int $b
+                     * @return true
+                     */
+                    function checked(?int $a, ?int $b): bool {
+                        return true;
+                    }
+
+                    function f(?int $a, ?int $b): void {
+                        if (false === checked($a, $b)) {
+                            return;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
             ],
             'assertIfFalseOfAnArgumentWithoutIdDoesNotFailWhereTheAssignedCallIsTrue' => [
                 'code' => '<?php

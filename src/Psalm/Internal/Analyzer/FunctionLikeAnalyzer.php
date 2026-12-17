@@ -124,6 +124,7 @@ use function implode;
 use function in_array;
 use function is_string;
 use function krsort;
+use function ltrim;
 use function max;
 use function mb_strpos;
 use function preg_match;
@@ -379,6 +380,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     );
                 }
             }
+        }
+
+        if ($storage->stmt_location !== null) {
+            $codebase->taint_flow_graph?->addSuppressions(
+                $docblock_suppressed_issues,
+                $storage->stmt_location->file_path,
+                $storage->stmt_location->raw_file_start,
+                $storage->stmt_location->raw_file_end,
+            );
         }
 
         foreach ($storage->docblock_issues as $docblock_issue) {
@@ -1767,6 +1777,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $context->bound_globals[$var_id],
             $context->byref_constraints[$var_id],
         );
+        $context->releaseReferencesOf($var_id);
 
         if (isset($context->by_ref_param_out_nodes[$var_id])) {
             self::taintByRefParamOut($codebase, $context, $var_id);
@@ -1904,6 +1915,104 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 $codebase->taint_flow_graph->addPath($out_node, $overridden_out_node, 'param-out');
             }
         }
+    }
+
+    private function checkParamDefault(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        FunctionLikeStorage $storage,
+        FunctionLikeParameter $function_param,
+        PhpParser\Node\Expr $default,
+        Union $param_type,
+        ?string $cased_method_id,
+        int $offset,
+    ): void {
+        $this->analyzeParamDefault($statements_analyzer, $default, $context, $function_param);
+
+        $default_type = $statements_analyzer->node_data->getType($default);
+        $type_location = $function_param->type_location;
+
+        if (!$default_type || !$type_location) {
+            return;
+        }
+
+        // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
+        // which may be narrower than what the closure declares: its default value is checked against the latter
+        $default_param_type = $function_param->type_inferred && $function_param->signature_type
+            ? $function_param->signature_type
+            : $param_type;
+
+        if (!$default_type->hasMixed()
+            && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
+            && !UnionTypeComparator::isContainedBy(
+                $statements_analyzer->getCodebase(),
+                $default_type,
+                $default_param_type,
+                false,
+                false,
+                null,
+                !$default instanceof New_,
+            )
+        ) {
+            IssueBuffer::maybeAdd(
+                new InvalidParamDefault(
+                    'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                        . ' of method ' . $cased_method_id
+                        . ' does not match the given type ' . $default_param_type->getId(),
+                    $type_location,
+                ),
+                $storage->suppressed_issues,
+            );
+        }
+
+        $signature_type = $function_param->signature_type;
+        $message = null;
+
+        if ($signature_type && $signature_type->getCallableTypes()) {
+            // a default is a constant expression: only a native callable type forbids everything but null, a
+            // docblock one does not stop PHP from accepting a string or an array as the default
+            if (!$default_type->isNull() && $signature_type->isSingleAndMaybeNullable()) {
+                $message = 'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
+                    . ' of method ' . $cased_method_id
+                    . ' can only be null, ' . $default_type->getId() . ' specified';
+            }
+        } elseif ($param_type->isSingleAndMaybeNullable()
+            && $param_type->getCallableTypes()
+            && $default_type->isSingleStringLiteral()
+            && $default_type->getSingleStringLiteral()->value !== ''
+            && !self::namesExistingCallable($statements_analyzer, $default_type->getSingleStringLiteral()->value)
+        ) {
+            // the string of a docblock callable has to name a function or a static method that exists, as it does
+            // for an argument
+            $message = 'Default value ' . $default_type->getId() . ' for argument ' . ($offset + 1)
+                . ' of method ' . $cased_method_id . ' does not name a function or a static method that exists';
+        }
+
+        if ($message !== null) {
+            IssueBuffer::maybeAdd(
+                new InvalidParamDefault($message, $type_location),
+                $storage->suppressed_issues,
+            );
+        }
+    }
+
+    private static function namesExistingCallable(StatementsAnalyzer $statements_analyzer, string $callable): bool
+    {
+        $codebase = $statements_analyzer->getCodebase();
+        $callable = ltrim($callable, '\\');
+
+        $parts = explode('::', $callable, 2);
+
+        if (count($parts) === 2) {
+            [$class_name, $method_name] = $parts;
+
+            return $class_name !== ''
+                && $method_name !== ''
+                && $codebase->classOrInterfaceOrEnumExists($class_name)
+                && $codebase->methodExists(new MethodIdentifier($class_name, strtolower($method_name)));
+        }
+
+        return $callable !== '' && $codebase->functions->functionExists($statements_analyzer, strtolower($callable));
     }
 
     /**
@@ -2247,6 +2356,135 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * The type of a param as the body is analyzed with it: the templates of a method of an ancestor whose properties
+     * are collected for a subclass (an inherited constructor) are those of the class as the subclass binds them, as
+     * for the calls on `$this` in its body, and the templates of the trait of a trait method are those of the class
+     * its `@use` gives them. `$checked_type` is the type before the trait templates are replaced.
+     */
+    private static function localizeParamType(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        ?Atomic $this_object,
+        Union $param_type,
+        ?Union &$checked_type,
+    ): Union {
+        if ($context->collect_initializations
+            && $this_object instanceof TNamedObject
+            && $context->self !== null
+            && strtolower($this_object->value) !== strtolower($context->self)
+            && $codebase->classlike_storage_provider->has($context->self)
+            && $codebase->classlike_storage_provider->has($this_object->value)
+        ) {
+            $found_generic_params = ClassTemplateParamCollector::collect(
+                $codebase,
+                $codebase->classlike_storage_provider->get($context->self),
+                $codebase->classlike_storage_provider->get($this_object->value),
+                null,
+                $this_object,
+                true,
+            );
+
+            if ($found_generic_params !== null && $found_generic_params !== []) {
+                $param_type = TemplateInferredTypeReplacer::replace(
+                    $param_type,
+                    new TemplateResult([], $found_generic_params),
+                    $codebase,
+                );
+            }
+        }
+
+        $checked_type = $param_type;
+
+        return self::localizeTraitTemplates($codebase, $storage, $context, $param_type);
+    }
+
+    /**
+     * The type with the templates of the trait declaring the method replaced by the templates of the class the
+     * method is analyzed in, where its `@use` gives them those
+     */
+    private static function localizeTraitTemplates(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+        Union $type,
+    ): Union {
+        if (!$storage instanceof MethodStorage
+            || $storage->defining_fqcln === null
+            || $storage->cased_name === null
+            || $context->self === null
+            || strtolower($storage->defining_fqcln) === strtolower($context->self)
+        ) {
+            return $type;
+        }
+
+        $declaring_storage = $codebase->classlike_storage_provider->get($storage->defining_fqcln);
+
+        if (!$declaring_storage->is_trait || $declaring_storage->template_types === null) {
+            return $type;
+        }
+
+        $class_template_params = ClassTemplateParamCollector::collect(
+            $codebase,
+            $declaring_storage,
+            $codebase->classlike_storage_provider->get($context->self),
+            strtolower($storage->cased_name),
+            null,
+            true,
+        );
+
+        if ($class_template_params === null) {
+            return $type;
+        }
+
+        // only what the class binds to its own templates: under a concrete type the body stays one of the trait,
+        // which may branch on its template whatever a class gives it
+        foreach ($class_template_params as $template_name => $type_map) {
+            foreach ($type_map as $defining_class => $bound_type) {
+                if (!$bound_type->hasTemplate()) {
+                    unset($class_template_params[$template_name][$defining_class]);
+                }
+            }
+        }
+
+        $class_template_params = array_filter($class_template_params);
+
+        if ($class_template_params === []) {
+            return $type;
+        }
+
+        return TemplateInferredTypeReplacer::replace(
+            $type,
+            new TemplateResult([], $class_template_params),
+            $codebase,
+        );
+    }
+
+    /**
+     * A closure has the templates of the method it is written in
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function getStorageOfTheMethodOfAClosure(
+        Codebase $codebase,
+        FunctionLikeStorage $storage,
+        Context $context,
+    ): FunctionLikeStorage {
+        if ($storage instanceof MethodStorage
+            || $context->calling_method_id === null
+            || strpos($context->calling_method_id, '::') === false
+        ) {
+            return $storage;
+        }
+
+        $enclosing_method_id = $codebase->methods->getDeclaringMethodId(
+            MethodIdentifier::wrap($context->calling_method_id),
+        );
+
+        return $enclosing_method_id !== null ? $codebase->methods->getStorage($enclosing_method_id) : $storage;
+    }
+
+    /**
      * A trait method is analyzed as a method of the class using the trait, where the templates of the trait
      * are the types given to `@use`: an argument of such a template type fits the parameter of a call the
      * concrete type fits.
@@ -2257,6 +2495,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         Context $context,
         Union $type,
     ): Union {
+        $storage = self::getStorageOfTheMethodOfAClosure($codebase, $storage, $context);
+
         if (!$storage instanceof MethodStorage
             || $storage->defining_fqcln === null
             || $storage->cased_name === null
@@ -2292,6 +2532,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && isset($declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class])
                 && !$atomic_type->as->equals(
                     $declaring_storage->template_types[$atomic_type->param_name][$atomic_type->defining_class],
+                    false,
+                    false,
+                    false,
                 )
             ) {
                 $narrowed_atomic_types[] = $atomic_type;
@@ -2395,8 +2638,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Stack traces print the arguments of a parameter unless its declaration is marked `#[\SensitiveParameter]`
-     * (PHP 8.2 and later), so a secret mustn't reach one. They don't print default values: the sink only takes the
-     * arguments.
+     * (PHP 8.2 and later), so a secret or personal data mustn't reach one. They don't print default values: the sink
+     * only takes the arguments.
      *
      * @param non-empty-list<DataFlowNode> $arguments the nodes of what the calls give the parameter
      */
@@ -2425,7 +2668,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $function_id,
             $offset,
             $param->location,
-            TaintFlowGraph::STACK_TRACE_SECRETS,
+            TaintFlowGraph::STACK_TRACE_TAINTS,
         );
         $graph->addStackTraceSink($sink, $arguments);
     }
@@ -2592,6 +2835,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $offset,
                         $arguments,
                     );
+
+                    // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
+                    // the calls; without a body, nothing gets it
+                    $source_taints = $function_param->taint_source_types & ~$removed_taints;
+                    if ($source_taints !== 0 && $this->function->getStmts() !== null) {
+                        $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
+                            $param_assignment->setTaints($source_taints),
+                        );
+                    }
                 }
 
                 if ($storage->variadic) {
@@ -2649,35 +2901,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
 
-                // a method of an ancestor whose properties are collected for a subclass (an inherited constructor)
-                // has `$this` of the subclass: its params have the templates of the class as the subclass binds them,
-                // as for the calls on `$this` in its body
-                if ($context->collect_initializations
-                    && $this_object instanceof TNamedObject
-                    && $context->self !== null
-                    && strtolower($this_object->value) !== strtolower($context->self)
-                    && $codebase->classlike_storage_provider->has($context->self)
-                    && $codebase->classlike_storage_provider->has($this_object->value)
-                ) {
-                    $found_generic_params = ClassTemplateParamCollector::collect(
-                        $codebase,
-                        $codebase->classlike_storage_provider->get($context->self),
-                        $codebase->classlike_storage_provider->get($this_object->value),
-                        null,
-                        $this_object,
-                        true,
-                    );
-
-                    if ($found_generic_params !== null && $found_generic_params !== []) {
-                        $param_type = TemplateInferredTypeReplacer::replace(
-                            $param_type,
-                            new TemplateResult([], $found_generic_params),
-                            $codebase,
-                        );
-                    }
-                }
-
-                $checked_type = $param_type;
+                $param_type = self::localizeParamType(
+                    $codebase,
+                    $storage,
+                    $context,
+                    $this_object,
+                    $param_type,
+                    $checked_type,
+                );
 
                 if ($inherits_docblock_type && $signature_type) {
                     $checked_types = array_diff_key($param_type->getAtomicTypes(), $signature_type->getAtomicTypes());
@@ -2835,55 +3066,16 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             }
 
             if ($parser_param && $parser_param->default) {
-                $this->analyzeParamDefault($statements_analyzer, $parser_param->default, $context, $function_param);
-
-                $default_type = $statements_analyzer->node_data->getType($parser_param->default);
-
-                // the type inferred for a closure's parameter from the callable expected of it is what the call passes,
-                // which may be narrower than what the closure declares: its default value is checked against the latter
-                $default_param_type = $function_param->type_inferred && $function_param->signature_type
-                    ? $function_param->signature_type
-                    : $param_type;
-
-                if ($default_type
-                    && !$default_type->hasMixed()
-                    && !($default_type->isNull() && self::hasTemplateWithoutBound($default_param_type))
-                    && !UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $default_type,
-                        $default_param_type,
-                        false,
-                        false,
-                        null,
-                        !$parser_param->default instanceof New_,
-                    )
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value type ' . $default_type->getId() . ' for argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id
-                                . ' does not match the given type ' . $default_param_type->getId(),
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
-
-                if ($default_type
-                    && !$default_type->isNull()
-                    && $param_type->isSingleAndMaybeNullable()
-                    && $param_type->getCallableTypes()
-                ) {
-                    IssueBuffer::maybeAdd(
-                        new InvalidParamDefault(
-                            'Default value type for ' . $param_type->getId() . ' argument ' . ($offset + 1)
-                                . ' of method ' . $cased_method_id
-                                . ' can only be null, ' . $default_type->getId() . ' specified',
-                            $function_param->type_location,
-                        ),
-                        $storage->suppressed_issues,
-                    );
-                }
+                $this->checkParamDefault(
+                    $statements_analyzer,
+                    $context,
+                    $storage,
+                    $function_param,
+                    $parser_param->default,
+                    $param_type,
+                    $cased_method_id,
+                    $offset,
+                );
             }
 
             if ($has_template_types && !$inherited_type) {
@@ -4225,7 +4417,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             $this->function instanceof ClassMethod ? $this->function : null,
             $class_storage,
             $codebase->classlike_storage_provider->get(
-                ($declaring_pseudo_method_ids[$method_name] ?? null)?->fq_class_name ?? $parent_storage->name,
+                ($declaring_pseudo_method_ids[$method_name] ?? null)->fq_class_name ?? $parent_storage->name,
             ),
             $storage,
             $pseudo_methods[$method_name],
