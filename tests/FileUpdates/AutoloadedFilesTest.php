@@ -31,6 +31,7 @@ use function uniqid;
 use function unlink;
 
 use const DIRECTORY_SEPARATOR;
+use const PHP_VERSION_ID;
 
 /**
  * The language server and the MCP server reload a changed file that the project's autoloader included, whose functions
@@ -222,6 +223,37 @@ final class AutoloadedFilesTest extends TestCase
             'AUTOLOADED_DIFFERS',
             [],
         ];
+        // the scan takes the files in the order of their paths
+        yield 'constantThatTwoAutoloadedFilesDeclareIncludedInAnotherOrder' => [
+            [
+                'helpers2.php' => 'defined("AUTOLOADED_ORDER") || define("AUTOLOADED_ORDER", 1);',
+                'helpers.php' => 'defined("AUTOLOADED_ORDER") || define("AUTOLOADED_ORDER", "a");',
+            ],
+            [['helpers.php' => 'defined("AUTOLOADED_ORDER") || define("AUTOLOADED_ORDER", "b");']],
+            'AUTOLOADED_ORDER',
+            [],
+        ];
+        yield 'constantThatAProjectFileDeclaresToo' => [
+            [
+                'helpers.php' => 'namespace AutoloadedNs; const OF_PROJECT = "a";',
+                'helpers2.php' => '',
+                'project.php' => 'namespace AutoloadedNs; const OF_PROJECT = 1;',
+            ],
+            [['helpers2.php' => 'echo 1;']],
+            '\AutoloadedNs\OF_PROJECT',
+            [],
+        ];
+        // older versions can't include a file with attributes on constants
+        if (PHP_VERSION_ID >= 8_05_00) {
+            yield 'deprecatedConstantOfAnUnknownType' => [
+                ['helpers.php' => 'define("AUTOLOADED_LENGTH", strlen(uniqid())); '
+                    . '#[\Deprecated] const AUTOLOADED_OLD = AUTOLOADED_LENGTH;'],
+                [['helpers.php' => 'define("AUTOLOADED_LENGTH", strlen(uniqid("a"))); '
+                    . '#[\Deprecated] const AUTOLOADED_OLD = AUTOLOADED_LENGTH;']],
+                'AUTOLOADED_OLD',
+                ['DeprecatedConstant'],
+            ];
+        }
         yield 'polyfillOfANativeFunction' => [
             ['helpers.php' => 'if (uniqid() === "") { '
                 . 'function similar_text(string $a, string $b): string { return $a; } }'],

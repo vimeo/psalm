@@ -97,6 +97,7 @@ use UnexpectedValueException;
 use function array_combine;
 use function array_diff_key;
 use function array_filter;
+use function array_intersect_key;
 use function array_key_exists;
 use function array_keys;
 use function array_pop;
@@ -132,6 +133,7 @@ use function uasort;
 
 use const PHP_INT_SIZE;
 use const PHP_VERSION_ID;
+use const SORT_STRING;
 
 /**
  * @api
@@ -193,16 +195,23 @@ final class Codebase
     public bool $register_autoload_files = false;
 
     /**
-     * The files the project's autoloader includes, in this order
+     * The files the project's autoloader includes, in the order of the scan
      *
      * @var array<string, string>
      */
     private array $autoloaded_files = [];
 
     /**
-     * Whether an autoloaded file was invalidated, so that another declaration of its symbols may be the global one
+     * Whether an autoloaded file was invalidated since the last reload
      */
-    private bool $autoloaded_symbols_changed = false;
+    private bool $autoloaded_files_changed = false;
+
+    /**
+     * The constants that autoloaded files declared before they changed: the autoloader defined them in this process
+     *
+     * @var array<string, Union>
+     */
+    private array $invalidated_autoloaded_constants = [];
 
     /**
      * Whether to log functions just at the file level or globally (for stubs)
@@ -1126,9 +1135,11 @@ final class Codebase
                 && $this->file_provider->fileExists($file_path),
         );
 
-        if ($autoloaded_files_to_scan !== [] || $this->autoloaded_symbols_changed) {
+        if ($autoloaded_files_to_scan !== [] || $this->autoloaded_files_changed) {
+            // the scan reads the constants the autoloader defined, like the first one
+            $this->config->collectPredefinedConstants();
             $this->scanAutoloadedFiles($autoloaded_files_to_scan);
-            $this->restoreAutoloadedSymbols();
+            $this->restoreAutoloadedSymbols($autoloaded_files_to_scan);
         }
 
         $this->scanner->addFilesToDeepScan($referenced_files);
@@ -1155,6 +1166,7 @@ final class Codebase
     public function scanAutoloadedFiles(array $file_paths): void
     {
         $this->autoloaded_files += $file_paths;
+        ksort($this->autoloaded_files, SORT_STRING);
         $this->register_autoload_files = true;
 
         // what the plugins queued is scanned with the project's files, in parallel, not here
@@ -1170,10 +1182,14 @@ final class Codebase
     /**
      * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
      * and the last declaration of a constant is the global one, as after a scan of all of them
+     *
+     * @param array<string, string> $scanned_files
      */
-    private function restoreAutoloadedSymbols(): void
+    private function restoreAutoloadedSymbols(array $scanned_files): void
     {
-        $this->autoloaded_symbols_changed = false;
+        $this->autoloaded_files_changed = false;
+        $changed_constants = $this->invalidated_autoloaded_constants;
+        $undeclared_constants = $this->invalidated_autoloaded_constants;
         $file_storages = [];
 
         foreach ($this->autoloaded_files as $file_path) {
@@ -1183,6 +1199,10 @@ final class Codebase
 
             $file_storage = $this->file_storage_provider->get($file_path);
             $file_storages[] = $file_storage;
+
+            if (isset($scanned_files[$file_path])) {
+                $changed_constants += $file_storage->constants;
+            }
 
             foreach ($file_storage->functions as $function_id => $storage) {
                 if (!$this->functions->hasStubbedFunction($function_id)
@@ -1200,10 +1220,11 @@ final class Codebase
         }
 
         foreach ($file_storages as $file_storage) {
-            foreach ($file_storage->constants as $const_id => $type) {
+            $undeclared_constants = array_diff_key($undeclared_constants, $file_storage->constants);
+
+            foreach (array_intersect_key($file_storage->constants, $changed_constants) as $const_id => $type) {
                 // the autoloader has the value of a constant whose type the scan can't tell
                 if ($type->isMixed() && defined($const_id)) {
-                    $this->config->restorePredefinedConstant($const_id);
                     continue;
                 }
 
@@ -1218,6 +1239,8 @@ final class Codebase
                 }
             }
         }
+
+        $this->config->forgetPredefinedConstants(array_keys($undeclared_constants));
     }
 
     /**
@@ -2017,12 +2040,10 @@ final class Codebase
         $is_autoloaded = isset($this->autoloaded_files[$file_path]);
 
         if ($is_autoloaded) {
-            $this->autoloaded_symbols_changed = true;
+            $this->autoloaded_files_changed = true;
+            $this->invalidated_autoloaded_constants += $file_storage->constants;
             $this->functions->removeGlobalFunctionsOfFile($file_storage);
-            $this->config->forgetPredefinedSymbols(
-                array_keys($file_storage->functions),
-                array_keys($file_storage->constants),
-            );
+            $this->config->forgetPredefinedFunctions(array_keys($file_storage->functions));
         }
 
         // the scan of the new contents declares again the global constants the file still has, among those it makes
