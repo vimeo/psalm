@@ -1325,6 +1325,9 @@ final class MixinAnnotationTest extends TestCase
                         {
                             $out = 1;
                         }
+
+                        /** @param-out null $out */
+                        public function clear(mixed &$out): void { $out = null; }
                     }
 
                     /** @mixin Asserter */
@@ -1346,11 +1349,14 @@ final class MixinAnnotationTest extends TestCase
                     $a = getValue();
                     Host::assertString($a, $i++);
                     $y = "a";
-                    Host::fill($y);',
+                    Host::fill($y);
+                    $z = "a";
+                    Host::clear($z);',
                 'assertions' => [
                     '$i===' => '1',
                     '$a===' => 'string',
                     '$y===' => 'int',
+                    '$z===' => 'null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
@@ -1484,6 +1490,23 @@ final class MixinAnnotationTest extends TestCase
                     $after = 1;',
                 'assertions' => ['$after===' => '1'],
                 'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'neverArgumentExitsWithMissingUnionTarget' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+                    final class A { public static function run(mixed $x): void {} }
+                    final class C {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed { return null; }
+                    }
+                    /** @param class-string<A>|class-string<C> $class */
+                    function f(string $class): int {
+                        $class::run(stop());
+                        nonexistent_function();
+                        return 3;
+                    }',
+                'ignored_issues' => ['UndefinedMagicMethod'],
                 'php_version' => '8.1',
             ],
             'staticCallThroughAMixinIsTheInstanceCall' => [
