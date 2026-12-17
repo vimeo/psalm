@@ -100,6 +100,9 @@ final class Signup {
 /** @psalm-taint-source input $body */
 function handle(string $body): void {} // $body is a source inside handle(), not at its callers
 
+/** @psalm-taint-source-params input except callAction, middleware */
+abstract class Controller {} // the parameters of the public methods of its subclasses are sources in their bodies
+
 /** @psalm-taint-source pii */
 function email(): string {}
 

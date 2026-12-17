@@ -5,7 +5,8 @@ You can define your own taint sources with an annotation or a plugin.
 ## Taint source annotation
 
 You can use the annotation `@psalm-taint-source <taint-type>` to indicate a function or method that provides user input.
-It also works on [properties](#properties) and [parameters](#parameters).
+It also works on [properties](#properties) and [parameters](#parameters). For the parameters of the controllers of a
+framework, see [Parameters of actions](#parameters-of-actions).
 
 In the below example the `input` taint type is specified as a standin for input taints as defined in [Psalm\Type\TaintKind](https://github.com/vimeo/psalm/blob/master/src/Psalm/Type/TaintKind.php).
 
@@ -212,6 +213,138 @@ function show(Comment $comment): void {
     echo $comment->body; // TaintedHtml: the constructor stores the parameter in it
 }
 ```
+
+### Parameters of actions
+
+A framework calls the public methods of its controllers with the values of a request. On a class or an interface,
+`@psalm-taint-source-params <taint-type>` makes the parameters of these methods, the actions, sources in their bodies
+in every class extending or implementing it. An action is a public method that isn't static, or `__invoke()`. The
+methods the class or interface with the annotation declares or inherits with a body are the framework's: they and
+their overrides aren't actions, but an implementation of one of its abstract or interface methods is. `__construct()`
+and the other magic methods aren't actions either.
+
+```php
+<?php // --taint-analysis
+
+final class DB {
+    /** @psalm-taint-sink sql $query */
+    public static function select(string $query): array { return []; }
+}
+
+/** @psalm-taint-source-params input */
+abstract class Controller {
+    public function callAction(string $method): void {
+        echo $method; // no issue: Controller declares it
+    }
+}
+
+final class PostController extends Controller {
+    public function __construct(string $prefix = '') {
+        echo $prefix; // no issue: not an action
+    }
+
+    public function show(string $slug): array {
+        return DB::select("SELECT * FROM posts WHERE slug = '$slug'"); // TaintedSql
+    }
+
+    public function __invoke(string $slug): void {
+        echo $slug; // TaintedHtml
+    }
+}
+```
+
+A parameter whose native type takes an object (`Request`, `?Post`, `Post|string`, `Closure`, an enum) isn't a source:
+the framework gives it a service or a model. The other parameters get the taints their native type can hold. To make an
+object a source, name it with `@psalm-taint-source`:
+
+```php
+<?php // --taint-analysis
+
+final class Request {}
+final class PostRepository {}
+
+/** @psalm-taint-source-params input */
+abstract class Controller {}
+
+final class PostController extends Controller {
+    /** @psalm-taint-source input $draft */
+    public function update(Request $request, PostRepository $posts, int $id, string $title, Stringable $draft): void {
+        echo $id;    // no issue: an int is no HTML
+        echo $title; // TaintedHtml
+        echo $draft; // TaintedHtml
+    }
+}
+```
+
+After `except`, list the methods that aren't actions, separated by commas. A name ending in `*` matches the methods
+whose name starts with what comes before it. `@psalm-taint-source-params none` on a method leaves out that method, and
+`@psalm-taint-source-params none $param` one of its parameters:
+
+```php
+<?php // --taint-analysis
+
+/** @psalm-taint-source-params input except middleware, updated* */
+abstract class Component {}
+
+final class Counter extends Component {
+    public function middleware(string $name): void {
+        echo $name;   // no issue
+    }
+
+    public function updatedCount(string $count): void {
+        echo $count;  // no issue
+    }
+
+    /** @psalm-taint-source-params none */
+    public function format(string $text): void {
+        echo $text;   // no issue
+    }
+
+    /** @psalm-taint-source-params none $locale */
+    public function show(string $locale, string $title): void {
+        echo $locale; // no issue
+        echo $title;  // TaintedHtml
+    }
+}
+```
+
+For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). A method
+that a class inherits from a parent that doesn't extend or implement the class-like with the annotation isn't an
+action: Psalm analyses its body for that parent. The classes using a trait share the bodies of its methods: if a trait
+method is an action of one of them, what it returns is a source in the others too.
+
+#### Actions declared by a plugin
+
+A stub can't add the annotation to a class the project declares, and some controllers extend no common class. A plugin
+can then call `Codebase::addTaintSourceParams()`, which does what the annotation does on a class or an interface, and
+`Codebase::addTaintAction()`, which makes one method an action, like one a route names. Its parameters follow the same
+rules. Call them from an `AfterCodebasePopulatedInterface` handler, before the analysis starts:
+
+```php
+<?php
+
+namespace Psalm\Example\Plugin;
+
+use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
+use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
+
+final class ControllerActions implements AfterCodebasePopulatedInterface
+{
+    public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+    {
+        $codebase = $event->getCodebase();
+
+        // as `@psalm-taint-source-params input except middleware` on the class
+        $codebase->addTaintSourceParams('App\Http\Controllers\Controller', null, ['middleware']);
+
+        // a controller that a route names and that extends no such class
+        $codebase->addTaintAction('App\Http\Controllers\ShowComments::__invoke');
+    }
+}
+```
+
+Both return false if there is no such class, interface or method. Their second argument is the taints, those of user
+input (`Codebase::getInputTaints()`) if null.
 
 ### Class constants
 
