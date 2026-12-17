@@ -631,7 +631,7 @@ final class ComparisonAssertionTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
-            'assignedNullsafeCallIdenticalToNullKeepsTheReceiverInTheElseBranch' => [
+            'assignedNullsafeCallIdenticalToNullNarrowsTheReceiverAfterAnEarlyReturn' => [
                 'code' => '<?php
                     final class A {
                         public int $i = 1;
@@ -1434,6 +1434,26 @@ final class ComparisonAssertionTest extends TestCase
                         }
                     }',
                 'error_message' => 'PossiblyNullReference',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'assignedNullsafeCallReplacingTheRootOfTheReceiverDoesNotNarrowTheNewValue' => [
+                'code' => '<?php
+                    final class A {
+                        public int $i = 1;
+                        public ?A $b = null;
+
+                        public function n(): ?A {
+                            return $this->b;
+                        }
+                    }
+
+                    function f(A $a): void {
+                        if (($a = $a->b?->n()) !== null) {
+                            echo $a->b->i;
+                        }
+                    }',
+                'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
