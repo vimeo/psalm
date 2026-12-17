@@ -221,7 +221,7 @@ final class UnsetAnalyzer
                             $key_type,
                             self::isLastKeyOf($statements_analyzer, $var->dim, $root_var_id),
                             self::getKnownCount(
-                                $context->loop_scope?->loop_parent_context->vars_in_scope[$root_var_id] ?? null,
+                                $context->loop_scope->loop_parent_context->vars_in_scope[$root_var_id] ?? null,
                             ),
                         )),
                         $key_type,
@@ -309,13 +309,19 @@ final class UnsetAnalyzer
     /**
      * How many elements an array that is no shape is known to have at least
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function getKnownCount(?Union $type): int
     {
-        $array_type = $type?->getAtomicTypes()['array'] ?? null;
+        if ($type === null) {
+            return 0;
+        }
 
-        return $array_type instanceof TNonEmptyArray ? max($array_type->count, $array_type->min_count, 1) : 0;
+        $array_type = $type->getAtomicTypes()['array'] ?? null;
+
+        return $array_type instanceof TNonEmptyArray
+            ? max($array_type->count ?? 1, $array_type->min_count ?? 1)
+            : 0;
     }
 
     /**
@@ -339,7 +345,8 @@ final class UnsetAnalyzer
         return $key instanceof PhpParser\Node\Expr\FuncCall
             && $key->name instanceof PhpParser\Node\Name
             && strtolower($key->name->getLast()) === $function_id
-            && count($key->args) === 1
+            && isset($key->args[0])
+            && !isset($key->args[1])
             && $key->args[0] instanceof PhpParser\Node\Arg
             && ExpressionIdentifier::getExtendedVarId(
                 $key->args[0]->value,
