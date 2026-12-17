@@ -811,7 +811,6 @@ final class NegatedAssertionReconciler extends Reconciler
         ) {
             // `7 == '7'`: a scalar of another kind, or an object with `__toString()`, can be loosely equal
             foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
-                /** @psalm-suppress LooseEqualityComparison compares two literals as == does */
                 if (($atomic_type instanceof Atomic\Scalar
                         && !$atomic_type instanceof TBool
                         && !($assertion_type instanceof TLiteralInt && $atomic_type instanceof TInt)
