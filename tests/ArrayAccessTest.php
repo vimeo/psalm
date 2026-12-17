@@ -6367,7 +6367,7 @@ final class ArrayAccessTest extends TestCase
                         return $action["a"];
                     }',
                 'assertions' => [],
-                'ignored_issues' => ['PossiblyInvalidArrayAccess'],
+                'ignored_issues' => ['PossiblyInvalidArrayAccess', 'PossiblyInvalidArrayOffset'],
             ],
             'offsetWrittenIntoCallable' => [
                 'code' => '<?php

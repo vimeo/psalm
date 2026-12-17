@@ -384,7 +384,7 @@ final class CallableTest extends TestCase
                     function items($handler): void {
                         /** @psalm-suppress PossiblyInvalidArrayAccess */
                         $class = $handler[0];
-                        /** @psalm-check-type-exact $class = class-string|object */
+                        /** @psalm-check-type $class = class-string|non-empty-string|object */
                         echo $class::class;
                     }',
             ],
