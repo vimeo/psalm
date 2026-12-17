@@ -81,7 +81,7 @@ final class ProjectBootstrap
             // no later run reads the references of this one
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), CacheMode::Memory),
             );
@@ -90,7 +90,7 @@ final class ProjectBootstrap
             $reflection_cache = isset($options['no-reflection-cache']) ? CacheMode::Memory : CacheMode::Persistent;
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($current_dir), $file_cache),
+                new ParserCacheProvider($config, $file_cache),
                 new FileStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($current_dir), $reflection_cache),
                 isset($options['no-reference-cache'])

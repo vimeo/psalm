@@ -1075,7 +1075,7 @@ final class Psalm
 
         if ($cache_directory !== null) {
             $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config, $lock))->consolidate();
+            (new ParserCacheProvider($config))->consolidate();
             (new FileStorageCacheProvider($config, $lock))->consolidate();
             (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
             (new FileReferenceCacheProvider($config, $lock))->consolidate();

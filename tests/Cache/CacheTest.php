@@ -156,7 +156,7 @@ final class CacheTest extends TestCase
 
     private function newParserCacheProvider(): ParserCacheProvider
     {
-        return new ParserCacheProvider($this->newConfig(), '');
+        return new ParserCacheProvider($this->newConfig());
     }
 
     /** The directory of the cache: <cache directory>/<subdir>/<config hash> */
@@ -263,7 +263,7 @@ final class CacheTest extends TestCase
         $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $providers = new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             $reference_cache,
@@ -537,7 +537,7 @@ final class CacheTest extends TestCase
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
         $file_provider = new FakeFileProvider();
         $file_provider->registerFile($file_path, '<?php function f(): float { return 0.1; }');
-        $parser_cache_provider = new class ($config, '', CacheMode::Memory) extends ParserCacheProvider {
+        $parser_cache_provider = new class ($config, CacheMode::Memory) extends ParserCacheProvider {
             /** @var list<string> */
             public array $unpacked = [];
 
@@ -629,8 +629,32 @@ final class CacheTest extends TestCase
         self::assertNull($provider->loadLibraryStubIndex('/stubs', 'hash of other stubs'));
         self::assertNull($provider->loadLibraryStubIndex('/other/stubs', 'hash of the stubs'));
         self::assertNull(
-            (new ParserCacheProvider($this->newConfig(), '', CacheMode::Memory))
+            (new ParserCacheProvider($this->newConfig(), CacheMode::Memory))
                 ->loadLibraryStubIndex('/stubs', 'hash of the stubs'),
+        );
+    }
+
+    /** The parser cache is not keyed by composer.lock, which also changes when the PHP version of the project does */
+    public function testStatementsAreKeyedByTheAnalysedPhpVersion(): void
+    {
+        $config = $this->newConfig();
+        $config->analysis_php_version = '8.4';
+        (new ParserCacheProvider($config))->saveStatementsToCache(self::KEY, 'hash', [], []);
+
+        self::assertNotNull((new ParserCacheProvider($config))->loadStatementsFromCache(self::KEY, 'hash'));
+
+        $config->analysis_php_version = '7.4';
+        self::assertNull((new ParserCacheProvider($config))->loadStatementsFromCache(self::KEY, 'hash'));
+    }
+
+    /** A storage can hold what a file of another package declares */
+    public function testStoragesAreNotReadAfterTheLockFileChanges(): void
+    {
+        $this->writeToEachCache();
+
+        self::assertNull(
+            (new FileStorageCacheProvider($this->newConfig(), 'another lock'))
+                ->getLatestFromCache(self::KEY, 'contents'),
         );
     }
 
