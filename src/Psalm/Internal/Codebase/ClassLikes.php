@@ -3343,6 +3343,11 @@ final class ClassLikes
                     $visited_constant_ids,
                 );
 
+                if ($resolved_type->isMixed()) {
+                    // PHP checks the value against the native type
+                    $resolved_type = $constant_storage->signature_type ?? $resolved_type;
+                }
+
                 $resolved_atomics = [];
                 foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
                     $resolved_atomics[] = $this->convertIntForFloatConstant(
