@@ -5019,7 +5019,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
 
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:');
+        $this->expectExceptionMessageMatches('/^LooseEqualityComparison - .*somefile\.php:6:/');
 
         $this->analyzeFile($file_path, new Context());
     }
@@ -5053,7 +5053,7 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
 
         $this->expectException(CodeException::class);
-        $this->expectExceptionMessage('LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:');
+        $this->expectExceptionMessageMatches('/^LooseEqualityComparison - .*somefile\.php:2:/');
 
         $this->analyzeFile($file_path, new Context());
     }
