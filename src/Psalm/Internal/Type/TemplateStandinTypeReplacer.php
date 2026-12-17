@@ -3213,18 +3213,22 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * Whether a type param is a template of the class itself, as in `Collection<TKey, TValue>` inside `Collection`
+     *
      * @param array<array-key, Union> $type_params
      * @psalm-pure
      */
-    private static function holdsNoTemplates(array $type_params): bool
+    private static function holdsTemplatesOfClass(array $type_params, string $class_name): bool
     {
         foreach ($type_params as $type_param) {
-            if ($type_param->getTemplateTypes() !== []) {
-                return false;
+            foreach ($type_param->getTemplateTypes() as $template) {
+                if (strtolower($template->defining_class) === strtolower($class_name)) {
+                    return true;
+                }
             }
         }
 
-        return true;
+        return false;
     }
 
     /**
@@ -3361,7 +3365,7 @@ final class TemplateStandinTypeReplacer
             if ($input_template_types
                 && (!$container_type_part instanceof TGenericObject
                     || !$container_type_part->remapped_params
-                    || self::holdsNoTemplates($read_type_params))
+                    || !self::holdsTemplatesOfClass($read_type_params, $input_type_part->value))
             ) {
                 foreach ($input_template_types as $template_name => $_) {
                     if (!isset($input_type_params[$i])) {
