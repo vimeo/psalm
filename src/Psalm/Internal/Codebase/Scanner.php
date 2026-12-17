@@ -35,6 +35,7 @@ use UnexpectedValueException;
 
 use function Amp\Future\await;
 use function array_filter;
+use function array_keys;
 use function array_merge;
 use function array_pop;
 use function ceil;
@@ -976,6 +977,15 @@ final class Scanner
     public function getScannedFileHash(string $file_path): ?string
     {
         return $this->scanned_file_hashes[$file_path] ?? null;
+    }
+
+    /**
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    public function getMissingClassNames(): array
+    {
+        return array_keys($this->class_names_not_found);
     }
 
     /**
