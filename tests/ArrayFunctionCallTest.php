@@ -2128,11 +2128,11 @@ final class ArrayFunctionCallTest extends TestCase
                     $stock = ["apple" => 3];
                     $all = array_keys($stock);
                     $empty = array_keys($stock, 0, true);
-                    $named = array_keys($stock, filter_value: 0);
-                    $literal = array_keys(["a" => 1, "b" => 2], 1);
+                    $named = array_keys($stock, filter_value: 0, strict: false);
+                    $literal = array_keys(["a" => 1, "b" => 2], 1, false);
                     $none = $empty === [];
                     $decoded = json_decode("{}", true);
-                    $fromMixed = array_keys($decoded["extensions"], 1);',
+                    $fromMixed = array_keys($decoded["extensions"], 1, false);',
                 'assertions' => [
                     '$all===' => 'non-empty-list<string>',
                     '$empty===' => 'list<string>',
@@ -2170,7 +2170,7 @@ final class ArrayFunctionCallTest extends TestCase
                     $keys = array_keys($a);
                     $reversed = array_values(array_reverse($a));
                     $filtered_keys = array_keys($a, 1.5, true);
-                    $unpacked_keys = array_keys(...[$a, 1.5]);
+                    $unpacked_keys = array_keys(...[$a, 1.5, false]);
                     $values_at_least = array_values($atLeast);
                     $big_values = array_values($big);
                     $big_keys = array_keys($big);

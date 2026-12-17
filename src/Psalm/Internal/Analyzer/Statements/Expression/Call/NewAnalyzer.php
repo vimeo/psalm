@@ -405,7 +405,7 @@ final class NewAnalyzer extends CallAnalyzer
         if ($fq_class_name) {
             if ($codebase->alter_code
                 && $stmt->class instanceof PhpParser\Node\Name
-                && !in_array($stmt->class->toString(), ['parent', 'static'])
+                && !in_array($stmt->class->toString(), ['parent', 'static'], true)
             ) {
                 $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,

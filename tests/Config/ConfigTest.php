@@ -449,14 +449,14 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $last_error = error_get_last();
         $check_symlink_error =
             !is_array($last_error) ||
-            !in_array($last_error['message'], $no_symlinking_error);
+            !in_array($last_error['message'], $no_symlinking_error, true);
 
         @symlink(dirname(__DIR__, 1) . '/fixtures/symlinktest/a', dirname(__DIR__, 1) . '/fixtures/symlinktest/ignored/b');
 
         if ($check_symlink_error) {
             $last_error = error_get_last();
 
-            if (is_array($last_error) && in_array($last_error['message'], $no_symlinking_error)) {
+            if (is_array($last_error) && in_array($last_error['message'], $no_symlinking_error, true)) {
                 $this->markTestSkipped($last_error['message']);
             }
         }

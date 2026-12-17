@@ -1099,11 +1099,11 @@ final class ArrayAccessTest extends TestCase
                 function coalesceAssign(array $a, int|false $k): void { $a[$k] ??= "x"; }
 
                 /** @param list<string> $l */
-                function search(array $l): string { return $l[array_search("a", $l)]; }
+                function search(array $l): string { return $l[array_search("a", $l, false)]; }
 
                 /** @param array<int, string> $a */
                 function narrowed(array $a): string {
-                    $k = array_search("a", $a);
+                    $k = array_search("a", $a, false);
                     if ($k !== false) {
                         return $a[$k];
                     }
@@ -3540,7 +3540,7 @@ final class ArrayAccessTest extends TestCase
                     }
 
                     function read(Bag $bag): string {
-                        $key = array_search("a", ["a"]);
+                        $key = array_search("a", ["a"], false);
                         $bag[$key] = "y";
                         unset($bag[$key]);
 
@@ -6857,7 +6857,7 @@ final class ArrayAccessTest extends TestCase
             'possiblyFalseOffsetOfAnArrayVariableNamesTheVariable' => [
                 'code' => '<?php
                     function read(array $items): void {
-                        $key = array_search("a", $items);
+                        $key = array_search("a", $items, false);
 
                         echo $items[$key];
                     }',
@@ -7823,7 +7823,7 @@ final class ArrayAccessTest extends TestCase
                 'code' => '<?php
                     /** @param array<int, string> $a */
                     function f(array $a): void {
-                        $found = array_search("d", $a);
+                        $found = array_search("d", $a, false);
                         unset($a[$found]);
                     }',
                 'error_message' => 'PossiblyInvalidArrayOffset',
