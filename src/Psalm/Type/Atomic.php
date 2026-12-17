@@ -59,6 +59,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonEmptyString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralInt;
@@ -482,6 +483,10 @@ abstract class Atomic implements TypeNode, Stringable
 
         if (TypeTokenizer::hasInvalidHyphen($value)) {
             throw new TypeParseTreeException('Unrecognized type ' . $value);
+        }
+
+        if ($value === '') {
+            throw new TypeParseTreeException('Type is empty');
         }
 
         if (is_numeric($value[0])) {
@@ -960,7 +965,10 @@ abstract class Atomic implements TypeNode, Stringable
             return true;
         }
 
-        if ($this instanceof TNonFalsyString || $this instanceof TNonFalsyNumericString) {
+        if ($this instanceof TNonFalsyString
+            || $this instanceof TNonFalsyNumericString
+            || $this instanceof TNonFalsyNonspecificLiteralString
+        ) {
             return true;
         }
 

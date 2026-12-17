@@ -33,6 +33,7 @@ use Psalm\Issue\InvalidNullableReturnType;
 use Psalm\Issue\InvalidReturnType;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\LessSpecificReturnType;
+use Psalm\Issue\LooseEqualityComparison;
 use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\MismatchingDocblockReturnType;
 use Psalm\Issue\MissingClosureReturnType;
@@ -138,6 +139,9 @@ final class ProjectAnalyzer
 
     public bool $show_diff = false;
 
+    /**
+     * Whether the run analysed every project file. A diff run and a run of some paths do not.
+     */
     public bool $full_run = false;
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
@@ -178,6 +182,7 @@ final class ProjectAnalyzer
         InvalidReturnType::class,
         LegacySyntax::class,
         LessSpecificReturnType::class,
+        LooseEqualityComparison::class,
         MismatchingDocblockParamType::class,
         MismatchingDocblockReturnType::class,
         MissingClosureReturnType::class,
@@ -492,6 +497,10 @@ final class ProjectAnalyzer
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
+
+        // in diff mode, the files that didn't change keep their results instead of being analysed
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
@@ -502,8 +511,6 @@ final class ProjectAnalyzer
 
         $diff_files = null;
         $deleted_files = null;
-
-        $this->full_run = true;
 
         // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
         // Analyzer::analyzeFiles()) read the code use graph edges
@@ -536,6 +543,8 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            $this->full_run = true;
+
             $this->preloadForAnalysisWorkers(count($project_files));
 
             Perf\Collector::step('stubs.preloaded');
@@ -790,8 +799,8 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            if ($source_parts[1][0] === '$') {
-                if ($destination_parts[1][0] !== '$') {
+            if (str_starts_with($source_parts[1], '$')) {
+                if (!str_starts_with($destination_parts[1], '$')) {
                     throw new RefactorException(
                         'Destination property must be of the form Foo::$bar',
                     );
@@ -1167,10 +1176,11 @@ final class ProjectAnalyzer
         $diff_files = [];
 
         foreach ($this->initProjectFiles() as $file_path) {
-            if ($this->parser_cache_provider->hasChanged(
-                $file_path,
-                $this->file_provider->getContents($file_path),
-            )) {
+            // the previous run did not have a file added since, or added again after its deletion, and the parser cache
+            // may hold no statements of a file, or those of contents the previous run did not see
+            if (!$this->file_reference_provider->hasFile($file_path)
+                || $this->parser_cache_provider->getHash($file_path) !== $this->file_provider->getContents($file_path)
+            ) {
                 $diff_files[] = $file_path;
             }
         }
@@ -1212,6 +1222,8 @@ final class ProjectAnalyzer
      */
     public function checkPaths(array $paths_to_check): void
     {
+        $this->codebase->analyzer->analyzes_part_of_the_project = true;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
@@ -1286,6 +1298,7 @@ final class ProjectAnalyzer
             && in_array(
                 $this->stdout_report_options->format,
                 [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM],
+                true,
             )
             && $this->codebase->collect_references
         ) {

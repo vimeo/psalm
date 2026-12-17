@@ -2515,6 +2515,8 @@ return array (
   'sapi_windows_cp_get' => 71,
   'sapi_windows_cp_is_utf8' => 71,
   'sapi_windows_cp_set' => 71,
+  'sapi_windows_generate_ctrl_event' => 74,
+  'sapi_windows_set_ctrl_handler' => 74,
   'sapi_windows_vt100_support' => 72,
   'sensitiveparameter::__construct' => 82,
   'sensitiveparametervalue::__construct' => 82,
