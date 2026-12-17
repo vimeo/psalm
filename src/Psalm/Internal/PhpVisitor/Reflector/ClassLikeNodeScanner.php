@@ -731,25 +731,13 @@ final class ClassLikeNodeScanner
 
                     if (isset($docblock_info->purity_template_lower_bounds[$purity_template])) {
                         try {
-                            $lower_tokens = TypeTokenizer::getFullyQualifiedTokens(
-                                $docblock_info->purity_template_lower_bounds[$purity_template],
-                                $this->aliases,
-                                $storage->template_types,
-                                $this->type_aliases,
-                            );
-
-                            // the methods depending on the template would declare what it allows
-                            if (CapabilitiesExpressionResolver::excludes($lower_tokens)) {
-                                throw new TypeParseTreeException(
-                                    'The lower bound of the purity template ' . $purity_template
-                                    . ' cannot exclude capabilities ('
-                                    . $docblock_info->purity_template_lower_bounds[$purity_template]
-                                    . '): list the capabilities every value requires, as in read-props|io',
-                                );
-                            }
-
                             $lower = TypeParser::parseTokens(
-                                $lower_tokens,
+                                TypeTokenizer::getFullyQualifiedTokens(
+                                    $docblock_info->purity_template_lower_bounds[$purity_template],
+                                    $this->aliases,
+                                    $storage->template_types,
+                                    $this->type_aliases,
+                                ),
                                 null,
                                 $storage->template_types,
                                 $this->type_aliases,
@@ -763,23 +751,28 @@ final class ClassLikeNodeScanner
                             continue;
                         }
 
-                        $lower_capabilities = Capabilities::fromType($lower);
-
-                        if (!Capabilities::isPurityType($lower)
-                            || ($bound !== null
-                                && !Capabilities::allowsAnyOf(Capabilities::fromType($bound), $lower_capabilities))
-                        ) {
-                            $storage->docblock_issues[] = new InvalidDocblock(
-                                'The lower bound of the purity template ' . $purity_template . ' must be a set'
-                                . ' of capabilities within its upper bound, ' . $lower->getId()
-                                . ' given, in docblock for ' . $fq_classlike_name,
-                                $name_location ?? $class_location,
+                        if ($lower->hasTypeAlias()) {
+                            // an imported type alias: the populator reads it once every class is scanned
+                            $storage->template_lower_bound_types[$purity_template] = $lower;
+                        } else {
+                            $lower_bound_error = self::getPurityTemplateLowerBoundError(
+                                $purity_template,
+                                $docblock_info->purity_template_lower_bounds[$purity_template],
+                                $lower,
+                                $bound,
                             );
 
-                            continue;
-                        }
+                            if ($lower_bound_error !== null) {
+                                $storage->docblock_issues[] = new InvalidDocblock(
+                                    $lower_bound_error . ' in docblock for ' . $fq_classlike_name,
+                                    $name_location ?? $class_location,
+                                );
 
-                        $storage->template_lower_bounds[$purity_template] = $lower_capabilities;
+                                continue;
+                            }
+
+                            $storage->template_lower_bounds[$purity_template] = Capabilities::fromType($lower);
+                        }
                     }
 
                     if (!isset($docblock_info->purity_template_defaults[$purity_template])) {
@@ -1138,6 +1131,7 @@ final class ClassLikeNodeScanner
                         $storage->template_types ?? [],
                         $this->type_aliases,
                         $fq_classlike_name,
+                        $storage->capabilities_excluded,
                     );
 
                     if ($resolved instanceof Union) {
@@ -1401,7 +1395,6 @@ final class ClassLikeNodeScanner
                 $converted_aliases[$key] = new ClassTypeAlias(
                     array_values($union->getAtomicTypes()),
                     $union->int_mask_bits,
-                    CapabilitiesExpressionResolver::excludes($type->replacement_tokens),
                 );
             } catch (TypeParseTreeException $e) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(
@@ -2813,6 +2806,35 @@ final class ClassLikeNodeScanner
         }
 
         return $results;
+    }
+
+    /**
+     * What is wrong with the lower bound of a purity template, if anything: it must list the capabilities every value
+     * of the template requires, within its upper bound. A set excluding capabilities would make the methods depending
+     * on the template declare what it allows (see FunctionLikeDocblockScanner::applyPurityTemplateLowerBounds()).
+     *
+     * @psalm-pure
+     */
+    public static function getPurityTemplateLowerBoundError(
+        string $purity_template,
+        string $written_lower,
+        Union $lower,
+        ?Union $bound,
+    ): ?string {
+        if (CapabilitiesExpressionResolver::excludes($lower)) {
+            return 'The lower bound of the purity template ' . $purity_template . ' cannot exclude capabilities ('
+                . $written_lower . '): list the capabilities every value requires, as in read-props|io';
+        }
+
+        if (!Capabilities::isPurityType($lower)
+            || ($bound !== null
+                && !Capabilities::allowsAnyOf(Capabilities::fromType($bound), Capabilities::fromType($lower)))
+        ) {
+            return 'The lower bound of the purity template ' . $purity_template . ' must be a set of capabilities'
+                . ' within its upper bound, ' . $lower->getId() . ' given,';
+        }
+
+        return null;
     }
 
     /**

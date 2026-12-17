@@ -29,7 +29,6 @@ use function array_values;
 use function count;
 use function explode;
 use function implode;
-use function ltrim;
 use function pathinfo;
 use function preg_last_error_msg;
 use function preg_match;
@@ -356,15 +355,13 @@ final class FunctionLikeDocblockParser
             $info->has_mutations_annotation = true;
 
             foreach ($parsed_docblock->tags['psalm-capabilities'] as $capabilities_line) {
-                $excluded = str_starts_with(ltrim($capabilities_line), '!');
-                $info->capabilities_excluded = $info->capabilities_excluded || $excluded;
+                if (CapabilitiesExpressionResolver::isExclusionTag(
+                    $capabilities_line,
+                    count($parsed_docblock->tags['psalm-capabilities']),
+                )) {
+                    $info->capabilities_expressions[] = trim($capabilities_line);
 
-                // the tags are unioned, which would allow what each excludes
-                if ($excluded && count($parsed_docblock->tags['psalm-capabilities']) > 1) {
-                    throw new DocblockParseException(
-                        'A set that excludes capabilities (' . trim($capabilities_line) . ') must be the only'
-                        . ' @psalm-capabilities tag: join them with &, as in !write-globals&!write-caches',
-                    );
+                    continue;
                 }
 
                 try {

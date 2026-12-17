@@ -22,11 +22,7 @@ final class ClassTypeAlias implements TypeAlias
      *                            (see Union::$int_mask_bits)
      * @psalm-mutation-free
      */
-    public function __construct(
-        public array $replacement_atomic_types,
-        public ?int $int_mask_bits = null,
-        /** Whether the alias gives capabilities by the ones it excludes (`!io`), which the replacement types don't show */
-        public bool $excludes_capabilities = false,
-    ) {
+    public function __construct(public array $replacement_atomic_types, public ?int $int_mask_bits = null)
+    {
     }
 }

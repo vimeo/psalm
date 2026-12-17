@@ -269,6 +269,14 @@ final class ClassLikeStorage implements HasAttributesInterface
     public bool $has_mutations_annotation = false;
 
     /**
+     * Whether the annotation gives the capabilities the class excludes (`@psalm-capabilities !write-globals`), which
+     * messages quote that way
+     *
+     * @internal
+     */
+    public bool $capabilities_excluded = false;
+
+    /**
      * Whether the class is a marker interface without a class-level purity annotation: it declares no method or
      * property, nor inherits one, so it does nothing and counts as pure. Its contract caps no implementer, as it has
      * none of their methods to cap.
@@ -524,6 +532,15 @@ final class ClassLikeStorage implements HasAttributesInterface
      * @var array<string, CapabilitySet>
      */
     public array $template_lower_bounds = [];
+
+    /**
+     * The lower bounds of purity templates that name imported type aliases, which the populator reads into
+     * {@see self::$template_lower_bounds} once every class is scanned.
+     *
+     * @internal
+     * @var array<string, Union>
+     */
+    public array $template_lower_bound_types = [];
 
     /**
      * A map of which generic classlikes are extended or implemented by this class or interface.

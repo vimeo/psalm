@@ -3303,11 +3303,11 @@ final class Context
 
         if ($this->inside_param_default) {
             return 'Parameter default values are ' . Capabilities::toShortString($this->capabilities) . ' but '
-                . $expression . ' requires ' . Capabilities::toShortString($required_capabilities);
+                . $expression . ' requires ' . Capabilities::toString($required_capabilities);
         }
 
         return 'The context is ' . Capabilities::toShortString($this->capabilities) . ' but '
-            . $expression . ' requires ' . Capabilities::toShortString($required_capabilities);
+            . $expression . ' requires ' . Capabilities::toString($required_capabilities);
     }
 
     /**

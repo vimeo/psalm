@@ -934,6 +934,20 @@ final class CapabilitiesTest extends TestCase
                         return makeId($seed) + $ids->make($seed) + Ids::makeStatic($seed) + $id->value;
                     }',
             ],
+            'conditionalExcludingCapabilitiesInItsConditionStillDeclaresWriteCaches' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /**
+                     * @param Closure(): void $f
+                     * @psalm-capabilities ($f is Closure[!io] ? write-caches : pure)
+                     */
+                    function remember(Closure $f): void {
+                        State::$n = 1;
+                    }',
+            ],
             'conditionalCapabilitiesWithABranchExcludingCapabilities' => [
                 'code' => '<?php
                     /** @psalm-capabilities ($seed is null ? !write-globals : pure) */
@@ -6079,6 +6093,28 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
             ],
+            'methodBoundByAPurityTemplateExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P <= !write-globals */
+                    final class Handler {
+                        private static int $n = 0;
+
+                        /** @psalm-capabilities P */
+                        public static function handle(): void {
+                            self::$n = 1;
+                        }
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'methodListingWriteCachesIsQuotedAsWritten' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !write-globals&!write-caches */
+                    final class Handler {
+                        /** @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches */
+                        public function handle(): void {}
+                    }',
+                'error_message' => 'handle is marked @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches but its containing class allows fewer capabilities, @psalm-capabilities !write-globals&!write-caches',
+            ],
             'methodExcludingWriteGlobalsCannotWriteAStaticProperty' => [
                 'code' => '<?php
                     final class Handler {
@@ -10692,6 +10728,41 @@ final class CapabilitiesTest extends TestCase
                     function f(): void {}',
                 'error_message' => 'Invalid capability set !io|!time: join the capabilities a set excludes with &, as in !io&!time',
             ],
+            'groupedExclusionsCannotBeJoinedWithABar' => [
+                'code' => '<?php
+                    /** @param Closure[(!io)|io](): void $f */
+                    function f(Closure $f): void {}',
+                'error_message' => 'A capability a set excludes, like !io, can only be joined with others it excludes, with &, as in !io&!time, and not in a union',
+            ],
+            'typeAliasesExcludingCapabilitiesAreIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type NoIo = !io
+                     * @psalm-type NoTime = !time
+                     */
+                    final class Handler {
+                        private static int $n = 0;
+
+                        /** @psalm-capabilities NoIo&NoTime */
+                        public function handle(): void {
+                            self::$n = 1;
+                            echo "x";
+                        }
+                    }',
+                'error_message' => 'The context is !io&!time but echo requires io',
+            ],
+            'importedTypeAliasExcludingCapabilitiesCannotBeJoinedWithAnd' => [
+                'code' => '<?php
+                    /** @psalm-type NoIo = !io */
+                    final class Policy {}
+
+                    /** @psalm-import-type NoIo from Policy */
+                    final class Handler {
+                        /** @psalm-capabilities NoIo&!time */
+                        public function handle(): void {}
+                    }',
+                'error_message' => 'Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not the imported type alias NoIo',
+            ],
             'exclusionsSeparatedByACommaAreRejected' => [
                 'code' => '<?php
                     /** @psalm-capabilities !io, !time */
@@ -10791,6 +10862,19 @@ final class CapabilitiesTest extends TestCase
                         private static int $n = 0;
 
                         /** @psalm-capabilities RequestSafe */
+                        public function handle(): void {
+                            self::$n = 1;
+                        }
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'unionWithACapabilitiesAliasExcludingWriteGlobalsDeclaresNoWriteCaches' => [
+                'code' => '<?php
+                    /** @psalm-type NoGlobals = !write-globals */
+                    final class Handler {
+                        private static int $n = 0;
+
+                        /** @psalm-capabilities NoGlobals|io */
                         public function handle(): void {
                             self::$n = 1;
                         }
@@ -11439,6 +11523,18 @@ final class CapabilitiesTest extends TestCase
                     final class Task {}',
                 'error_message' => 'The lower bound of the purity template P cannot exclude capabilities (!write-globals): list the capabilities every value requires, as in read-props|io',
             ],
+            'lowerBoundOfAPurityTemplateCannotBeAnImportedAliasExcludingCapabilities' => [
+                'code' => '<?php
+                    /** @psalm-type NoGlobals = !write-globals */
+                    final class Policy {}
+
+                    /**
+                     * @psalm-import-type NoGlobals from Policy
+                     * @psalm-purity-template NoGlobals <= P(impure) <= impure
+                     */
+                    final class Task {}',
+                'error_message' => 'The lower bound of the purity template P cannot exclude capabilities (NoGlobals): list the capabilities every value requires, as in read-props|io',
+            ],
             'iteratorMethodsMustFitTheBoundPurityTemplate' => [
                 'code' => '<?php
                     /** @implements Iterator[pure]<int, int> */
@@ -11567,7 +11663,7 @@ final class CapabilitiesTest extends TestCase
                         }
                         return $s;
                     }',
-                'error_message' => 'The context is write-props but iterating over iterable[read-props|write-this-props|write-props|read-globals|write-globals|write-refs|time]<int, int> requires !io',
+                'error_message' => 'The context is write-props but iterating over iterable[read-props|write-this-props|write-props|read-globals|write-globals|write-refs|time]<int, int> requires read-props|write-this-props|write-props|read-globals|write-globals|write-refs|time',
             ],
             'anImpureIteratorIsNotAPureIterable' => [
                 'code' => '<?php
@@ -12558,6 +12654,12 @@ final class CapabilitiesTest extends TestCase
                     /** @param Traversable<int, int, pure> $t */
                     function f(Traversable $t): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - Purity arguments are given in brackets, before the type parameters: Traversable[pure]<...> instead of Traversable<..., pure',
+            ],
+            'purityArgumentExcludingCapabilitiesGoesInBracketsAsWritten' => [
+                'code' => '<?php
+                    /** @param Traversable<int, int, !io> $t */
+                    function f(Traversable $t): void {}',
+                'error_message' => 'Purity arguments are given in brackets, before the type parameters: Traversable[!io]<...> instead of Traversable<..., !io',
             ],
             'emptyPurityBracketsAreNotPure' => [
                 'code' => '<?php

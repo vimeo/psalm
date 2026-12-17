@@ -386,6 +386,7 @@ final class Capabilities
      * The name of a capability set for a message about a declaration or a context: {@see self::toString()}, or the
      * capabilities the set lacks when they are fewer than those it has (`!write-globals`, `!io&!time`)
      *
+     * @internal
      * @param CapabilitySet $capabilities
      * @psalm-pure
      */
@@ -423,15 +424,17 @@ final class Capabilities
     }
 
     /**
-     * {@see self::toFunctionAnnotation()} for a message, with the set as {@see self::toShortString()} prints it
+     * {@see self::toFunctionAnnotation()} for a message quoting a declaration: with the set as
+     * {@see self::toShortString()} prints it when the declaration gives the capabilities the set excludes
      *
+     * @internal
      * @param CapabilitySet $capabilities
      * @return non-empty-string
      * @psalm-pure
      */
-    public static function toShortFunctionAnnotation(int $capabilities): string
+    public static function toDeclaredFunctionAnnotation(int $capabilities, bool $excluded): string
     {
-        return self::shortenAnnotation(self::toFunctionAnnotation($capabilities), $capabilities);
+        return self::quoteAnnotation(self::toFunctionAnnotation($capabilities), $capabilities, $excluded);
     }
 
     /**
@@ -456,15 +459,17 @@ final class Capabilities
     }
 
     /**
-     * {@see self::toClassAnnotation()} for a message, with the set as {@see self::toShortString()} prints it
+     * {@see self::toClassAnnotation()} for a message quoting a declaration: with the set as
+     * {@see self::toShortString()} prints it when the declaration gives the capabilities the set excludes
      *
+     * @internal
      * @param CapabilitySet $capabilities
      * @return non-empty-string
      * @psalm-pure
      */
-    public static function toShortClassAnnotation(int $capabilities): string
+    public static function toDeclaredClassAnnotation(int $capabilities, bool $excluded): string
     {
-        return self::shortenAnnotation(self::toClassAnnotation($capabilities), $capabilities);
+        return self::quoteAnnotation(self::toClassAnnotation($capabilities), $capabilities, $excluded);
     }
 
     /**
@@ -473,9 +478,9 @@ final class Capabilities
      * @return non-empty-string
      * @psalm-pure
      */
-    private static function shortenAnnotation(string $annotation, int $capabilities): string
+    private static function quoteAnnotation(string $annotation, int $capabilities, bool $excluded): string
     {
-        return str_starts_with($annotation, 'psalm-capabilities ')
+        return $excluded && str_starts_with($annotation, 'psalm-capabilities ')
             ? 'psalm-capabilities ' . self::toShortString($capabilities)
             : $annotation;
     }

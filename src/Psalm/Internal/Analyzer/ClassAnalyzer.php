@@ -2364,7 +2364,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             if (!Capabilities::allowsAnyOf($storage->capabilities, $trait_storage->capabilities)) {
                 IssueBuffer::maybeAdd(
                     new MutableDependency(
-                        $storage->name . ' is marked ' . Capabilities::toShortClassAnnotation($storage->capabilities)
+                        $storage->name . ' is marked '
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            )
                             . ' but ' . $fq_trait_name . ' is not',
                         new CodeLocation($previous_trait_analyzer ?? $this, $trait_name),
                         $fq_trait_name,
@@ -3369,7 +3373,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 IssueBuffer::maybeAdd(
                     new ImmutableDependency(
                         $fq_interface_name . ' is marked with @'
-                            . Capabilities::toShortClassAnnotation($interface_storage->capabilities) . ', but '
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $interface_storage->capabilities,
+                                $interface_storage->capabilities_excluded,
+                            ) . ', but '
                         . $fq_class_name . ' is not',
                         $code_location,
                         $fq_interface_name,
@@ -3617,7 +3624,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 IssueBuffer::maybeAdd(
                     new ImmutableDependency(
                         $parent_fq_class_name . ' is marked with @'
-                            . Capabilities::toShortClassAnnotation($parent_class_storage->capabilities) . ', but '
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $parent_class_storage->capabilities,
+                                $parent_class_storage->capabilities_excluded,
+                            ) . ', but '
                         . $fq_class_name . ' is not',
                         $code_location,
                         $parent_fq_class_name,
@@ -3628,7 +3638,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 IssueBuffer::maybeAdd(
                     new MutableDependency(
                         $fq_class_name . ' is marked with @'
-                            . Capabilities::toShortClassAnnotation($storage->capabilities) . ', but parent class '
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            ) . ', but parent class '
                         . $parent_fq_class_name . ' is not',
                         $code_location,
                         $parent_fq_class_name,

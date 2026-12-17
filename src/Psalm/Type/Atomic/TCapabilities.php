@@ -29,6 +29,13 @@ final class TCapabilities extends Atomic
     public function __construct(
         public int $capabilities,
         bool $from_docblock = false,
+        /**
+         * Whether the set was written by the capabilities it excludes (`!write-globals`): a function-like declaring
+         * it declares no capability, so it is no cache author ({@see Capabilities::forBody()})
+         *
+         * @internal
+         */
+        public bool $excluded = false,
     ) {
         parent::__construct($from_docblock);
     }

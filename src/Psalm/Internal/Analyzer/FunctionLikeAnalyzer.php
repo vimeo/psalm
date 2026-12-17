@@ -971,12 +971,21 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 && $storage->has_mutations_annotation
                 && !Capabilities::allowsAnyOf($storage->containing_class_capabilities, $storage->capabilities)
             ) {
+                $class_excluded = $storage->defining_fqcln !== null
+                    && $codebase->classlike_storage_provider->get($storage->defining_fqcln)->capabilities_excluded;
+
                 IssueBuffer::maybeAdd(
                     new ImpureFunctionCall(
                         $storage->cased_name . ' is marked @'
-                            . Capabilities::toShortFunctionAnnotation($storage->capabilities)
-                            . ' but its containing class allows fewer capabilities'
-                        .', @'.Capabilities::toShortClassAnnotation($storage->containing_class_capabilities),
+                            . Capabilities::toDeclaredFunctionAnnotation(
+                                $storage->capabilities,
+                                $storage->capabilities_excluded,
+                            )
+                            . ' but its containing class allows fewer capabilities, @'
+                            . Capabilities::toDeclaredClassAnnotation(
+                                $storage->containing_class_capabilities,
+                                $class_excluded,
+                            ),
                         $storage->location,
                     ),
                     $storage->suppressed_issues,

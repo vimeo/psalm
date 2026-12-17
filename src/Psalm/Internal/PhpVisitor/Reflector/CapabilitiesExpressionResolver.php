@@ -5,15 +5,18 @@ declare(strict_types=1);
 namespace Psalm\Internal\PhpVisitor\Reflector;
 
 use Psalm\Aliases;
+use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Type\TypeAlias;
 use Psalm\Internal\Type\TypeParser;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Storage\Capabilities;
 use Psalm\Type\Atomic\TCapabilities;
+use Psalm\Type\Atomic\TConditional;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
-use function array_any;
+use function ltrim;
 use function preg_replace;
 use function str_starts_with;
 use function trim;
@@ -37,8 +40,7 @@ final class CapabilitiesExpressionResolver
     /**
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
-     * @param bool $excluded set when the expression, or a type alias of the file it names, gives the capabilities
-     *                       it excludes (`!io`)
+     * @param bool $excluded set when the capabilities are a set excluding some (see self::excludes())
      * @return CapabilitySet|Union the capabilities, or the purity type when it names imported type aliases
      *                   that can only be resolved once every class is scanned
      * @throws TypeParseTreeException
@@ -55,22 +57,20 @@ final class CapabilitiesExpressionResolver
         $type_string = (string) preg_replace(['/\s*&\s*/', '/[\s,]+/'], ['&', '|'], trim($expression));
         $type_string = trim($type_string, '|');
 
-        $type_tokens = TypeTokenizer::getFullyQualifiedTokens(
-            $type_string,
-            $aliases,
-            $template_types,
-            $type_aliases,
-            $self_fqcln,
-        );
-
-        $excluded = $excluded || self::excludes($type_tokens);
-
         $type = TypeParser::parseTokens(
-            $type_tokens,
+            TypeTokenizer::getFullyQualifiedTokens(
+                $type_string,
+                $aliases,
+                $template_types,
+                $type_aliases,
+                $self_fqcln,
+            ),
             null,
             $template_types,
             $type_aliases,
         );
+
+        $excluded = $excluded || self::excludes($type);
 
         if (!Capabilities::isPurityType($type)) {
             throw new TypeParseTreeException(
@@ -86,15 +86,47 @@ final class CapabilitiesExpressionResolver
     }
 
     /**
-     * Whether a type gives capabilities by the ones a set excludes (`!io`), as its tokens show once the type
-     * aliases of the file are replaced
+     * Whether a purity type gives capabilities as a set excluding some (`!write-globals`), directly, as the bound of a
+     * purity template or as a branch of a conditional (not as its condition)
      *
-     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
      * @psalm-pure
      */
-    public static function excludes(array $type_tokens): bool
+    public static function excludes(Union $type): bool
     {
-        return array_any($type_tokens, static fn(array $type_token): bool => str_starts_with($type_token[0], '!'));
+        foreach ($type->getAtomicTypes() as $atomic) {
+            if (($atomic instanceof TCapabilities && $atomic->excluded)
+                || ($atomic instanceof TTemplateParam && self::excludes($atomic->as))
+                || ($atomic instanceof TConditional
+                    && (self::excludes($atomic->if_type) || self::excludes($atomic->else_type)))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a `@psalm-capabilities` value gives the capabilities a set excludes (`!write-globals`), which the
+     * scanner reads. Such a value must be the only tag: the tags are unioned, which would allow what each excludes.
+     *
+     * @throws DocblockParseException
+     * @psalm-pure
+     */
+    public static function isExclusionTag(string $value, int $tag_count): bool
+    {
+        if (!str_starts_with(ltrim($value), '!')) {
+            return false;
+        }
+
+        if ($tag_count > 1) {
+            throw new DocblockParseException(
+                'A set that excludes capabilities (' . trim($value) . ') must be the only @psalm-capabilities tag:'
+                . ' join them with &, as in !write-globals&!write-caches',
+            );
+        }
+
+        return true;
     }
 
     /**
