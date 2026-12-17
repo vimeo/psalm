@@ -6585,11 +6585,35 @@ final class MethodCallTest extends TestCase
             'mongoManagerCursorYieldsDocuments' => [
                 'code' => '<?php
                     $manager = new MongoDB\Driver\Manager("mongodb://localhost");
-                    $items = $manager->executeQuery("db.coll", new MongoDB\Driver\Query([]))->toArray();
+                    $cursor = $manager->executeQuery("db.coll", new MongoDB\Driver\Query([]));
+                    $items = $cursor->toArray();
+                    if ($cursor instanceof MongoDB\Driver\Cursor) {
+                        $key = $cursor->key();
+                    }
                     $docs = $manager->executeCommand("admin", new MongoDB\Driver\Command(["ping" => 1]))->toArray();',
                 'assertions' => [
+                    '$cursor' => 'MongoDB\Driver\Cursor<array<array-key, mixed>|object>|MongoDB\Driver\CursorInterface<int, array<array-key, mixed>|object>',
                     '$items' => 'array<array-key, array<array-key, mixed>|object>',
+                    '$key' => 'int|null',
                     '$docs' => 'array<array-key, array<array-key, mixed>|object>',
+                ],
+            ],
+            'mongoBulkWriteInsertReturnsTheGeneratedId' => [
+                'code' => '<?php
+                    $bulk = new MongoDB\Driver\BulkWrite();
+                    $id = $bulk->insert(["username" => "bob"]);',
+                'assertions' => [
+                    '$id' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'mongoClientEncryptionStringAlgorithm' => [
+                'code' => '<?php
+                    $algorithm = MongoDB\Driver\ClientEncryption::ALGORITHM_STRING;
+                    $queryType = MongoDB\Driver\ClientEncryption::QUERY_TYPE_PREFIX;',
+                'assertions' => [
+                    '$algorithm===' => "'String'",
+                    '$queryType===' => "'prefix'",
                 ],
             ],
             'parentStaticCall' => [

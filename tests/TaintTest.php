@@ -47987,6 +47987,13 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedNosql',
             ],
+            'taintedNosqlFromMongoBulkWriteCommand' => [
+                'code' => '<?php
+                    function deleteUser(MongoDB\Driver\BulkWriteCommand $bulk) : void {
+                        $bulk->deleteMany("db.users", ["username" => $_GET["username"]]);
+                    }',
+                'error_message' => 'TaintedNosql',
+            ],
             'taintedNosqlFromWholeUserControlledFilter' => [
                 'code' => '<?php
                     function getUser() : MongoDB\Driver\Query {

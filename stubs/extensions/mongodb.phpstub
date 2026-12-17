@@ -5,7 +5,6 @@ namespace MongoDB\BSON
     use ArrayAccess;
     use IteratorAggregate;
     use JsonSerializable;
-    use Serializable;
     use Stringable;
 
     interface Type
@@ -21,7 +20,7 @@ namespace MongoDB\BSON
         public function __toString(): string;
     }
 
-    final class ObjectId implements Stringable, ObjectIdInterface, JsonSerializable, Type, Serializable
+    final class ObjectId implements Stringable, ObjectIdInterface, JsonSerializable, Type
     {
         /**
          * Without an id, the constructor generates a new one from the clock and a counter of the process. Given an
@@ -61,16 +60,6 @@ namespace MongoDB\BSON
         }
 
         /** @psalm-mutation-free */
-        final public function serialize(): string
-        {
-        }
-
-        /** @param string $serialized */
-        final public function unserialize($serialized): void
-        {
-        }
-
-        /** @psalm-mutation-free */
         final public function __serialize(): array
         {
         }
@@ -90,7 +79,7 @@ namespace MongoDB\BSON
      * @template-implements IteratorAggregate<string, TValue>
      * @template-implements ArrayAccess<array-key, TValue>
      */
-    final class Document implements IteratorAggregate, Serializable, ArrayAccess, Type
+    final class Document implements IteratorAggregate, ArrayAccess, Type, Stringable
     {
         private function __construct()
         {
@@ -170,15 +159,6 @@ namespace MongoDB\BSON
         {
         }
 
-        final public function serialize(): string
-        {
-        }
-
-        /** @param string $serialized */
-        final public function unserialize($serialized): void
-        {
-        }
-
         final public function __unserialize(array $data): void
         {
         }
@@ -191,7 +171,7 @@ namespace MongoDB\BSON
     /**
      * @psalm-template TKey of int|string
      * @psalm-template TValue
-     * $psalm-implements \Iterator<TKey, TValue>
+     * @psalm-implements \Iterator<TKey, TValue>
      */
     final class Iterator implements \Iterator
     {
@@ -231,7 +211,7 @@ namespace MongoDB\BSON
      * @template-implements IteratorAggregate<int, TValue>
      * @template-implements ArrayAccess<int, TValue>
      */
-    final class PackedArray implements IteratorAggregate, Serializable, ArrayAccess, Type
+    final class PackedArray implements IteratorAggregate, ArrayAccess, Type, Stringable
     {
         private function __construct()
         {
@@ -294,12 +274,33 @@ namespace MongoDB\BSON
         {
         }
 
-        final public function serialize(): string
+        final public function __unserialize(array $data): void
         {
         }
 
-        /** @param string $serialized */
-        final public function unserialize($serialized): void
+        final public function __serialize(): array
+        {
+        }
+    }
+
+    final class Int64 implements JsonSerializable, Type, Stringable
+    {
+        final public function __construct(int|string $value)
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function __toString(): string
+        {
+        }
+
+        /** @psalm-pure */
+        final public static function __set_state(array $properties): Int64
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function __serialize(): array
         {
         }
 
@@ -307,7 +308,8 @@ namespace MongoDB\BSON
         {
         }
 
-        final public function __serialize(): array
+        /** @psalm-mutation-free */
+        final public function jsonSerialize(): mixed
         {
         }
     }
@@ -334,6 +336,17 @@ namespace MongoDB\Driver
          * @return TKey
          */
         public function key(): int|null;
+
+        public function getId(): \MongoDB\BSON\Int64;
+
+        public function getServer(): Server;
+
+        public function isDead(): bool;
+
+        /**
+         * @param array<string, mixed> $typemap
+         */
+        public function setTypeMap(array $typemap): void;
 
         /**
          * @return array<TValue>
@@ -391,7 +404,7 @@ namespace MongoDB\Driver
         }
 
         /**
-         * @return int
+         * @return int|null
          */
         public function key()
         {
@@ -432,7 +445,7 @@ namespace MongoDB\Driver
          *
          * @psalm-capabilities read-globals|write-globals|io
          */
-        final public function __construct(?string $uri = null, array $uriOptions = [], array $driverOptions = [])
+        final public function __construct(?string $uri = null, ?array $uriOptions = null, ?array $driverOptions = null)
         {
         }
 
@@ -452,16 +465,16 @@ namespace MongoDB\Driver
         }
 
         /**
-         * @return Cursor<array|object>
+         * @return CursorInterface<int, array|object>
          */
-        final public function executeQuery(string $namespace, Query $query, $options = null): Cursor
+        final public function executeQuery(string $namespace, Query $query, ?array $options = null): CursorInterface
         {
         }
 
         /**
-         * @return Cursor<array|object>
+         * @return CursorInterface<int, array|object>
          */
-        final public function executeCommand(string $db, Command $command, $options = null): Cursor
+        final public function executeCommand(string $db, Command $command, ?array $options = null): CursorInterface
         {
         }
     }
@@ -545,7 +558,7 @@ namespace MongoDB\Driver
          *
          * @psalm-taint-sink nosql $filter
          */
-        final public function __construct($filter, array $queryOptions = [])
+        final public function __construct($filter, ?array $queryOptions = null)
         {
         }
     }
@@ -558,14 +571,14 @@ namespace MongoDB\Driver
          *
          * @psalm-taint-sink nosql $document
          */
-        final public function __construct($document, array $commandOptions = [])
+        final public function __construct($document, ?array $commandOptions = null)
         {
         }
     }
 
     final class BulkWrite implements \Countable
     {
-        final public function __construct(array $options = [])
+        final public function __construct(?array $options = null)
         {
         }
 
@@ -574,7 +587,7 @@ namespace MongoDB\Driver
          *
          * @psalm-taint-sink nosql $document
          *
-         * @return \MongoDB\BSON\ObjectId|null
+         * @return mixed
          */
         final public function insert($document)
         {
@@ -603,6 +616,194 @@ namespace MongoDB\Driver
         }
 
         final public function count(): int
+        {
+        }
+    }
+
+    final class ClientEncryption
+    {
+        public const AEAD_AES_256_CBC_HMAC_SHA_512_DETERMINISTIC = 'AEAD_AES_256_CBC_HMAC_SHA_512-Deterministic';
+        public const AEAD_AES_256_CBC_HMAC_SHA_512_RANDOM = 'AEAD_AES_256_CBC_HMAC_SHA_512-Random';
+        public const ALGORITHM_INDEXED = 'Indexed';
+        public const ALGORITHM_UNINDEXED = 'Unindexed';
+        public const ALGORITHM_RANGE = 'Range';
+        public const ALGORITHM_STRING = 'String';
+        public const QUERY_TYPE_EQUALITY = 'equality';
+        public const QUERY_TYPE_RANGE = 'range';
+        public const QUERY_TYPE_PREFIX = 'prefix';
+        public const QUERY_TYPE_SUFFIX = 'suffix';
+        public const QUERY_TYPE_SUBSTRING = 'substring';
+
+        final public function __construct(array $options)
+        {
+        }
+
+        final public function addKeyAltName(\MongoDB\BSON\Binary $keyId, string $keyAltName): ?object
+        {
+        }
+
+        final public function createDataKey(string $kmsProvider, ?array $options = null): \MongoDB\BSON\Binary
+        {
+        }
+
+        final public function decrypt(\MongoDB\BSON\Binary $value): mixed
+        {
+        }
+
+        final public function deleteKey(\MongoDB\BSON\Binary $keyId): object
+        {
+        }
+
+        final public function encrypt(mixed $value, ?array $options = null): \MongoDB\BSON\Binary
+        {
+        }
+
+        final public function encryptExpression(array|object $expr, ?array $options = null): object
+        {
+        }
+
+        final public function getKey(\MongoDB\BSON\Binary $keyId): ?object
+        {
+        }
+
+        final public function getKeyByAltName(string $keyAltName): ?object
+        {
+        }
+
+        final public function getKeys(): Cursor
+        {
+        }
+
+        final public function removeKeyAltName(\MongoDB\BSON\Binary $keyId, string $keyAltName): ?object
+        {
+        }
+
+        final public function rewrapManyDataKey(array|object $filter, ?array $options = null): object
+        {
+        }
+    }
+
+    final class BulkWriteCommand implements \Countable
+    {
+        final public function __construct(?array $options = null)
+        {
+        }
+
+        final public function count(): int
+        {
+        }
+
+        /**
+         * @param array|object $filter
+         *
+         * @psalm-taint-sink nosql $filter
+         */
+        final public function deleteOne(string $namespace, $filter, ?array $options = null): void
+        {
+        }
+
+        /**
+         * @param array|object $filter
+         *
+         * @psalm-taint-sink nosql $filter
+         */
+        final public function deleteMany(string $namespace, $filter, ?array $options = null): void
+        {
+        }
+
+        /**
+         * @param array|object $document
+         *
+         * @psalm-taint-sink nosql $document
+         *
+         * @return mixed
+         */
+        final public function insertOne(string $namespace, $document)
+        {
+        }
+
+        /**
+         * @param array|object $filter
+         * @param array|object $replacement
+         *
+         * @psalm-taint-sink nosql $filter
+         * @psalm-taint-sink nosql $replacement
+         */
+        final public function replaceOne(string $namespace, $filter, $replacement, ?array $options = null): void
+        {
+        }
+
+        /**
+         * @param array|object $filter
+         * @param array|object $update
+         *
+         * @psalm-taint-sink nosql $filter
+         * @psalm-taint-sink nosql $update
+         */
+        final public function updateOne(string $namespace, $filter, $update, ?array $options = null): void
+        {
+        }
+
+        /**
+         * @param array|object $filter
+         * @param array|object $update
+         *
+         * @psalm-taint-sink nosql $filter
+         * @psalm-taint-sink nosql $update
+         */
+        final public function updateMany(string $namespace, $filter, $update, ?array $options = null): void
+        {
+        }
+    }
+
+    final class BulkWriteCommandResult
+    {
+        final private function __construct()
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getInsertedCount(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getMatchedCount(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getModifiedCount(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getUpsertedCount(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getDeletedCount(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getInsertResults(): ?\MongoDB\BSON\Document
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getUpdateResults(): ?\MongoDB\BSON\Document
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getDeleteResults(): ?\MongoDB\BSON\Document
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function isAcknowledged(): bool
         {
         }
     }
