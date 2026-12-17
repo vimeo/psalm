@@ -2971,6 +2971,8 @@ final class TaintTest extends TestCase
     {
         yield 'no taint' => ['none'];
         yield 'no word' => ['*none'];
+        yield 'no letter' => ['•none'];
+        yield 'complement of no word' => ['~(html|*none)'];
     }
 
     #[DataProvider('providerInvalidTaintsOfTaintSourceParams')]
@@ -38508,6 +38510,21 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'Detected tainted état in path: $id (',
+            ],
+            'taintSourceParamsOfATaintWhoseNameStartsWithADash' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink -token $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params -token */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function show(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted -token in path: $id (',
             ],
             'customTaintSourceOnAProperty' => [
                 'code' => '<?php
