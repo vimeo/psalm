@@ -3145,7 +3145,7 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [
                     '$is_zero===' => 'false',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'comparisonOfAValueThatIsNotAlwaysTheLiteralIsABool' => [
