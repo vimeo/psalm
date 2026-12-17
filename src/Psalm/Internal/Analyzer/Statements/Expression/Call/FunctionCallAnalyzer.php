@@ -3316,7 +3316,9 @@ final class FunctionCallAnalyzer extends CallAnalyzer
 
             // a sealed shape unpacks one argument per key (`call_user_func_array('in_array', [$n, $h])`)
             $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
-            $shape = $unpacked_type !== null && $unpacked_type->isSingle() ? $unpacked_type->getSingleAtomic() : null;
+            $shape = $unpacked_type !== null && $unpacked_type->isSingleAtomic()
+                ? $unpacked_type->getSingleAtomic()
+                : null;
 
             if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null) {
                 return;
