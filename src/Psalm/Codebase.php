@@ -1168,24 +1168,13 @@ final class Codebase
     }
 
     /**
-     * After a change of some autoloaded files: a stub or another autoloaded file may declare what they declared before,
-     * and the autoloader has the value of a constant whose type the scan can't tell
+     * After a change of some autoloaded files: another autoloaded file or a stub may declare what they declared before,
+     * and the last declaration of a constant is the global one, as after a scan of all of them
      */
     private function restoreAutoloadedSymbols(): void
     {
         $this->autoloaded_symbols_changed = false;
-
-        foreach (FileStorageProvider::getAll() as $file_storage) {
-            if (!$this->scanner->isStubFile($file_storage->file_path)) {
-                continue;
-            }
-
-            foreach ($file_storage->constants as $const_id => $type) {
-                if (!$type->isMixed() || !defined($const_id)) {
-                    $this->addGlobalConstantOfFile($const_id, $type, $file_storage);
-                }
-            }
-        }
+        $file_storages = [];
 
         foreach ($this->autoloaded_files as $file_path) {
             if (!$this->file_storage_provider->has($file_path)) {
@@ -1193,6 +1182,7 @@ final class Codebase
             }
 
             $file_storage = $this->file_storage_provider->get($file_path);
+            $file_storages[] = $file_storage;
 
             foreach ($file_storage->functions as $function_id => $storage) {
                 if (!$this->functions->hasStubbedFunction($function_id)
@@ -1201,34 +1191,32 @@ final class Codebase
                     $this->functions->addGlobalFunction($function_id, $storage);
                 }
             }
+        }
 
+        foreach (FileStorageProvider::getAll() as $file_storage) {
+            if ($this->scanner->isStubFile($file_storage->file_path)) {
+                $file_storages[] = $file_storage;
+            }
+        }
+
+        foreach ($file_storages as $file_storage) {
             foreach ($file_storage->constants as $const_id => $type) {
-                if ($this->getStubbedConstantType($const_id) !== null) {
+                // the autoloader has the value of a constant whose type the scan can't tell
+                if ($type->isMixed() && defined($const_id)) {
+                    $this->config->restorePredefinedConstant($const_id);
                     continue;
                 }
 
-                if ($type->isMixed()) {
-                    $this->config->restorePredefinedConstant($const_id);
-                } else {
-                    $this->addGlobalConstantOfFile($const_id, $type, $file_storage);
+                $this->addGlobalConstantType($const_id, $type);
+
+                if (isset($file_storage->deprecated_constants[$const_id])) {
+                    $this->addDeprecatedGlobalConstant($const_id);
+                }
+
+                if (isset($file_storage->unresolved_constants[$const_id])) {
+                    $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
                 }
             }
-        }
-    }
-
-    /**
-     * @psalm-capabilities read-props|read-globals|write-globals
-     */
-    private function addGlobalConstantOfFile(string $const_id, Union $type, FileStorage $file_storage): void
-    {
-        $this->addGlobalConstantType($const_id, $type);
-
-        if (isset($file_storage->deprecated_constants[$const_id])) {
-            $this->addDeprecatedGlobalConstant($const_id);
-        }
-
-        if (isset($file_storage->unresolved_constants[$const_id])) {
-            $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
         }
     }
 

@@ -101,7 +101,6 @@ use function class_parents;
 use function clearstatcache;
 use function constant;
 use function count;
-use function defined;
 use function dirname;
 use function explode;
 use function fclose;
@@ -3915,9 +3914,7 @@ final class Config
      */
     public function restorePredefinedConstant(string $const_name): void
     {
-        if (defined($const_name)) {
-            $this->predefined_constants[$const_name] = constant($const_name);
-        }
+        $this->predefined_constants[$const_name] = constant($const_name);
     }
 
     /**
