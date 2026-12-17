@@ -1643,11 +1643,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
-        if (!$config->reportIssueInFile('PropertyNotSetInConstructor', $this->getFilePath())) {
-            return;
-        }
+        $reports_property_not_set = $config->reportIssueInFile(
+            'PropertyNotSetInConstructor',
+            $this->getFilePath(),
+        );
 
-        if (!isset($storage->declaring_method_ids['__construct'])
+        if ((!$reports_property_not_set || !isset($storage->declaring_method_ids['__construct']))
             && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
         ) {
             return;
@@ -1888,6 +1889,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 // analysed below, where the properties it initialises are collected
                 $constructor_analyzer = new MethodAnalyzer($fake_stmt, $this);
             }
+        }
+
+        // with a constructor to analyse, PropertyNotSetInConstructor is the only issue left to report
+        if ($constructor_analyzer && !$reports_property_not_set) {
+            return;
         }
 
         // the initialisation pass also reports the issues of a body that the regular analysis skips, and
