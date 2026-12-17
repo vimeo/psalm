@@ -82,8 +82,8 @@ final class TypeChecker extends TypeVisitor
     private bool $has_errors = false;
 
     /**
-     * Whether the result of the check holds wherever the type is: not when a phantom class (a class_exists() check
-     * around the code) let a class pass, or the type holds a template with a variance
+     * Whether the result of the check holds wherever the type is: not when the type names a class (the check records
+     * where it is used, and a deprecated class isn't reported in itself) or holds a template with a variance
      */
     private bool $context_free = true;
 
@@ -392,6 +392,8 @@ final class TypeChecker extends TypeVisitor
      */
     private function checkNamedObject(TNamedObject $atomic): ?array
     {
+        $this->context_free = false;
+
         $codebase = $this->source->getCodebase();
 
         if ($this->code_location instanceof DocblockTypeLocation
@@ -439,8 +441,6 @@ final class TypeChecker extends TypeVisitor
                 $this->has_errors = true;
                 return null;
             }
-        } else {
-            $this->context_free = false;
         }
 
         $fq_class_name = $atomic->value;

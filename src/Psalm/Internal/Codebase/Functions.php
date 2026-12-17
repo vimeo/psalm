@@ -222,6 +222,23 @@ final class Functions
     }
 
     /**
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function removeGlobalFunctionsOfFile(FileStorage $file_storage): void
+    {
+        foreach ($file_storage->functions as $function_id => $_) {
+            $function_id_lc = strtolower($function_id);
+
+            // a stub may have replaced the function
+            if ((self::$stubbed_functions[$function_id_lc] ?? null)?->location?->file_path
+                === $file_storage->file_path
+            ) {
+                unset(self::$stubbed_functions[$function_id_lc]);
+            }
+        }
+    }
+
+    /**
      * The global functions of the storage of a file that was scanned again become those of its new storage
      *
      * @psalm-capabilities read-props|read-globals|write-globals

@@ -601,7 +601,9 @@ final class ConstantTypeResolver
             || $cond instanceof TLiteralInt
             || $cond instanceof TLiteralString
         ) {
-            if ($cond instanceof TTrue || (!$cond instanceof TFalse && !$cond instanceof TNull && $cond->value)) {
+            if ($cond instanceof TTrue
+                || (!$cond instanceof TFalse && !$cond instanceof TNull && LiteralCast::toBool($cond->value))
+            ) {
                 return $c->if
                     ? self::resolveUnion($classlikes, $c->if, $statements_analyzer, $visited_constant_ids)
                     : new Union([$cond]);
