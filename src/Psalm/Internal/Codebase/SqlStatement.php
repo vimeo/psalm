@@ -1124,7 +1124,7 @@ final class SqlStatement
         }
 
         // {name:Type}
-        if ($text[0] === '{') {
+        if (str_starts_with($text, '{')) {
             return explode(':', substr($text, 1, -1), 2)[0];
         }
 

@@ -1148,7 +1148,7 @@ final class ArrayAssignmentAnalyzer
             return [new TLiteralInt((int) $offset)];
         }
 
-        if ($offset[0] !== '$' || !isset($context->vars_in_scope[$offset])) {
+        if (!str_starts_with($offset, '$') || !isset($context->vars_in_scope[$offset])) {
             return [];
         }
 
