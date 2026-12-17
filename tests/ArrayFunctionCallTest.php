@@ -1306,6 +1306,46 @@ final class ArrayFunctionCallTest extends TestCase
                         }
                     }',
             ],
+            'arrayPopOfAnItemOfAShapeUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $l = ["q" => [1, 2]];
+                    array_pop($l["q"]);
+                    $m = $l;
+                    $q = $m["q"];',
+                'assertions' => [
+                    '$q===' => 'list{1}',
+                ],
+            ],
+            'arrayShiftOfAnItemOfAShapeUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $s = ["q" => [1, 2]];
+                    array_shift($s["q"]);
+                    $t = $s;
+                    $u = $t["q"];',
+                'assertions' => [
+                    '$u===' => 'list{2}',
+                ],
+            ],
+            'arrayPopOfAnItemOfAShapeInALoopUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $n = ["q" => [1, 2]];
+                    while (rand(0, 1)) {
+                        array_pop($n["q"]);
+                    }
+                    $r = $n["q"];',
+                'assertions' => [
+                    '$r===' => 'list{0?: 1|2, 1?: 1|2, ...<1|2>}',
+                ],
+            ],
+            'arrayPopOfANestedItemOfAShapeUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $a = ["x" => ["y" => [1, 2, 3]]];
+                    array_pop($a["x"]["y"]);
+                    $b = $a["x"]["y"];',
+                'assertions' => [
+                    '$b===' => 'list{1, 2}',
+                ],
+            ],
             'arrayPopOfAListWithAnOptionalLastItem' => [
                 'code' => <<<'PHP'
                     <?php
