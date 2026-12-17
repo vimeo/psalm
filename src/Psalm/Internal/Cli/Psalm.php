@@ -1448,8 +1448,8 @@ final class Psalm
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
                 `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
 
-            --no-diff
-                Turns off Psalm’s diff mode, checks all files regardless of whether they’ve changed.
+            --diff, --no-diff
+                Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
 
             --php-version=PHP_VERSION
                 Explicitly set PHP version to analyse code against.
