@@ -82,6 +82,15 @@ final class SarifReportTest extends TestCase
             [601, 644],
             ['tags' => ['security', 'external/cwe/cwe-601', 'external/cwe/cwe-644'], 'security-severity' => '6.1'],
         ];
+        yield 'personal data leaking' => [
+            'TaintedPii',
+            true,
+            [359, 532, 209],
+            [
+                'tags' => ['security', 'external/cwe/cwe-359', 'external/cwe/cwe-532', 'external/cwe/cwe-209'],
+                'security-severity' => '5.3',
+            ],
+        ];
         yield 'a security issue without a score or a weakness of its own' => [
             'TaintedCustom',
             true,

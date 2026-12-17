@@ -202,7 +202,7 @@ final class TypeTokenizer
                     $type_tokens[++$rtc] = ['', $i];
                 }
             } elseif ($was_space
-                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '], true)
                     || ($char === 's' && substr($string_type, $i, 6) === 'super '))
             ) {
                 [$keyword, $keyword_end] = self::readKeyword($string_type, $i);
@@ -537,6 +537,9 @@ final class TypeTokenizer
 
         // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
+        // `parent` is not a class name. Leave it unqualified when the parent
+        // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
+        $parent_token = $parent_fqcln ?: 'parent';
 
         for ($i = 0, $l = count($type_tokens); $i < $l; ++$i) {
             $string_type_token = $type_tokens[$i];
@@ -613,8 +616,8 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0] === 'parent' && $parent_fqcln) {
-                $type_tokens[$i][0] = $parent_fqcln;
+            if ($string_type_token[0] === 'parent') {
+                $type_tokens[$i][0] = $parent_token;
                 continue;
             }
 
@@ -647,7 +650,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0][0] === '$' || $string_type_token[0][0] === ' ') {
+            if (str_starts_with($string_type_token[0], '$') || str_starts_with($string_type_token[0], ' ')) {
                 continue;
             }
 
