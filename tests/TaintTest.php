@@ -5135,6 +5135,43 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * The pass linking what the last one wrote to the reads of the next iteration is needed even if the body already
+     * reads every value it writes
+     */
+    public function testTaintOfABranchReachedInALaterIterationIsReadInTheNextOne(): void
+    {
+        $this->trackUnusedVariables();
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @param list<bool> $flags */
+            function f(array $flags): void {
+                $depth = 0;
+                $name = "";
+                foreach ($flags as $flag) {
+                    echo $name;
+                    if (!$flag) {
+                        $depth++;
+                    } elseif ($depth === 0) {
+                        echo $depth;
+                    } else {
+                        $depth--;
+                        echo $depth;
+                        $name = (string) file_get_contents("php://input");
+                        echo strlen($name);
+                    }
+                }
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/TaintedHtml - src.somefile\.php:7:21/');
+
+        $this->analyzeFile($file_path, new Context(), false);
+    }
+
+    /**
      * The sinks of the curl options and of the `Location` header with several, which a test expecting an issue can't
      * check: it only sees the first one reported.
      *
