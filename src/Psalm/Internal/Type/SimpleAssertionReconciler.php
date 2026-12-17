@@ -3709,12 +3709,20 @@ final class SimpleAssertionReconciler extends Reconciler
             return false;
         }
 
-        // the __toString() of an intersection can come from any of its parts
+        // the __toString() of an intersection can come from any of its parts, and of a class that isn't final from a
+        // child class
         foreach ([$type, ...$type->extra_types] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($part->value)
-                && $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
-            ) {
+            if (!$part instanceof TNamedObject || !$codebase->classOrInterfaceExists($part->value)) {
+                continue;
+            }
+
+            if ($codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))) {
+                return true;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($part->value);
+
+            if (!$storage->final && !$storage->is_enum) {
                 return true;
             }
         }
