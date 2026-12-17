@@ -263,7 +263,7 @@ final class TemplateInferredTypeReplacer
         $new_types = [];
 
         $is_mixed = false;
-        $from_array_key = $union->from_array_key;
+        $from_array_key = false;
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
 
@@ -355,13 +355,7 @@ final class TemplateInferredTypeReplacer
                     $new_types = [...$new_types, ...$properties_of_types];
                 }
             } elseif ($atomic_type instanceof TIntersection) {
-                $intersected_types = [];
-
-                foreach ($atomic_type->types as $intersected_type) {
-                    $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
-                }
-
-                $atomic_type = $atomic_type->setTypes($intersected_types);
+                $atomic_type = self::replaceInIntersection($atomic_type, $template_result, $codebase);
             } elseif ($atomic_type instanceof TConditional
                 && $codebase
             ) {
@@ -393,6 +387,23 @@ final class TemplateInferredTypeReplacer
     }
 
     /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function replaceInIntersection(
+        TIntersection $intersection,
+        TemplateResult $template_result,
+        ?Codebase $codebase,
+    ): TIntersection {
+        $intersected_types = [];
+
+        foreach ($intersection->types as $intersected_type) {
+            $intersected_types[] = self::replace($intersected_type, $template_result, $codebase);
+        }
+
+        return $intersection->setTypes($intersected_types);
+    }
+
+    /**
      * @param list<Atomic> $atomic_types
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -416,7 +427,9 @@ final class TemplateInferredTypeReplacer
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze()->setProperties(['from_array_key' => $from_array_key]);
+        )->freeze()->setProperties([
+            'from_array_key' => $from_array_key || $union->from_array_key,
+        ]);
     }
 
     /**

@@ -4328,8 +4328,10 @@ final class AssertionFinder
         if ($var_name && $var_type) {
             $orred_types = [];
             $var_type_operand_id = self::getOperandId($var_type_expr, $this_class_name, $source);
-            // the int a key may be only matters to a value that may be an int
-            $value_type = $other_type?->hasInt() ? ArrayAnalyzer::addHiddenIntKey($var_type) : $var_type;
+            // the int a key may be only matters to a value that is no string
+            $value_type = $other_type?->hasInt() && !$other_type->hasString()
+                ? ArrayAnalyzer::addHiddenIntKey($var_type)
+                : $var_type;
 
             foreach ($value_type->getAtomicTypes() as $atomic_var_type) {
                 $comparand = self::getComparand($atomic_var_type, $var_type_operand_id);

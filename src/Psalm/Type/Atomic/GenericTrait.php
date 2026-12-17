@@ -264,10 +264,7 @@ trait GenericTrait
                 $input_type_param = $input_object_type_params[$offset];
             }
 
-            if ($offset === 0
-                && $this instanceof TArray
-                && ($input_type instanceof TArray || $input_type instanceof TKeyedArray)
-            ) {
+            if ($input_type_param && $offset === 0 && $this instanceof TArray) {
                 $input_type_param = ArrayAnalyzer::getReadKeyType($input_type_param);
             }
 
