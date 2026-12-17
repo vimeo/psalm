@@ -3089,6 +3089,27 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
+            'ternaryOnAFloatTakesTheBranchPhpTakes' => [
+                'code' => '<?php
+                    class A {
+                        const NOT_A_NUMBER = NAN ? 1 : 2;
+                        const INFINITE = INF ? 1 : 2;
+                        const ZERO = 0.0 ? 1 : 2;
+                        const NEGATIVE_ZERO = -0.0 ? 1 : 2;
+                    }
+
+                    $not_a_number = A::NOT_A_NUMBER;
+                    $infinite = A::INFINITE;
+                    $zero = A::ZERO;
+                    $negative_zero = A::NEGATIVE_ZERO;',
+                'assertions' => [
+                    '$not_a_number===' => '1',
+                    '$infinite===' => '1',
+                    '$zero===' => '2',
+                    '$negative_zero===' => '2',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
                     /** @return array<string, int> */

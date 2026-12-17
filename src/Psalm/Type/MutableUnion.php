@@ -267,7 +267,6 @@ final class MutableUnion implements TypeNode
     public function addType(Atomic $type): self
     {
         $type_key = $type->getKey();
-        $this->types[$type_key] = $type;
 
         if ($type instanceof TLiteralString) {
             $this->literal_string_types[$type_key] = $type;
@@ -323,6 +322,7 @@ final class MutableUnion implements TypeNode
             $this->explicit_never = true;
         }
 
+        $this->types[$type_key] = $type;
         $this->bustCache();
 
         return $this;

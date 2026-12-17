@@ -3714,17 +3714,33 @@ final class SimpleAssertionReconciler extends Reconciler
             return false;
         }
 
-        // the __toString() of an intersection can come from any of its parts
+        // the __toString() of an intersection can come from any of its parts, of a class that isn't final from a
+        // child class, and of a class Psalm doesn't know from its unseen declaration. An intersection with a final
+        // class or an enum that has no __toString() is never stringable: its object is of that class
+        $can_be_stringable = false;
+
         foreach ([$type, ...$type->extra_types] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($part->value)
-                && $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
-            ) {
-                return true;
+            if (!$part instanceof TNamedObject) {
+                continue;
             }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($part->value)
+                || $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
+            ) {
+                $can_be_stringable = true;
+                continue;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($part->value);
+
+            if ($storage->final || $storage->is_enum) {
+                return false;
+            }
+
+            $can_be_stringable = true;
         }
 
-        return false;
+        return $can_be_stringable;
     }
 
     /**
