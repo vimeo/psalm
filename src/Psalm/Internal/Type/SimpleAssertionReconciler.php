@@ -2792,8 +2792,6 @@ final class SimpleAssertionReconciler extends Reconciler
 
     /**
      * Whether every type of the bound of a template can have the offset, so that the template needs no narrowing
-     *
-     * @psalm-pure
      */
     private static function boundHoldsOnlyTypesWithOffsets(
         Codebase $codebase,
