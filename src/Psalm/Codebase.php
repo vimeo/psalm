@@ -1130,6 +1130,14 @@ final class Codebase
                 $created_again_files[] = $candidate_file_path;
             }
         }
+
+        // nor has one that is back without being a candidate, when nothing told that it was created again
+        foreach ($this->deleted_files as $deleted_file_path => $deleted_since_last_reload) {
+            if (!$deleted_since_last_reload && $this->file_provider->fileExists($deleted_file_path)) {
+                unset($this->deleted_files[$deleted_file_path]);
+                $created_again_files[] = $deleted_file_path;
+            }
+        }
         $diff_files = array_values(array_unique([...$diff_files, ...$created_again_files]));
 
         // the files inheriting from a file deleted since the last reload are scanned again too

@@ -833,6 +833,57 @@ final class DiagnosticTest extends AsyncTestCase
         $this->assertSame([], $issue_types['c.php'] ?? null);
     }
 
+    public function testADeletedFileThatIsBackWithoutBeingReportedIsScannedAgainWithTheFileItInheritsFrom(): void
+    {
+        $trait = "\ntrait Helpers { protected function show(): void {} }";
+        $class = "\nabstract class Controller { use Helpers; }";
+        $this->file_provider->registerFile(self::filePath('c.php'), '');
+
+        $published = $this->publishedDiagnostics(
+            [
+                $this->didOpen('a.php', 1, $trait),
+                $this->didOpen('b.php', 1, $class),
+                $this->didOpen(
+                    'c.php',
+                    1,
+                    "\nfinal class PostController extends Controller {"
+                        . " public function index(): void { \$this->show(); } }",
+                ),
+            ],
+            8,
+            null,
+            $times,
+            issue_types: $issue_types,
+            disk: ['a.php' => $trait, 'b.php' => $class],
+            after_published: [
+                $this->didClose('a.php'),
+                $this->didClose('b.php'),
+                $this->didChangeWatchedFile('b.php', FileChangeType::DELETED),
+            ],
+            published_before: 3,
+            disk_deletes: ['b.php'],
+            // b.php is back, and only the change of a.php is reported
+            disk_creates: ['b.php' => "<?php\necho 1;" . $class, 'a.php' => "<?php\necho 2;" . $trait],
+            created_before: 6,
+            after_created: [$this->didChangeWatchedFile('a.php', FileChangeType::CHANGED)],
+        );
+
+        $this->assertSame(
+            [
+                ['a.php', 1],
+                ['b.php', 1],
+                ['c.php', 1],
+                ['a.php', null],
+                ['b.php', null],
+                ['c.php', null],
+                ['a.php', null],
+                ['c.php', null],
+            ],
+            $published,
+        );
+        $this->assertSame([], $issue_types['c.php'] ?? null);
+    }
+
     public function testAMethodPutBackInAnAliasedTraitIsInheritedAgainThroughAClosedFile(): void
     {
         $alias = "\nclass_alias(Helpers::class, 'HelpersAlias');";
@@ -2002,6 +2053,7 @@ final class DiagnosticTest extends AsyncTestCase
      * @param list<string> $disk_deletes the files deleted from disk before $after_published is sent
      * @param array<string, string> $disk_creates the contents of the files written to disk, and reported as created,
      *                                            when $created_before publications arrived
+     * @param list<array<string, mixed>>|null $after_created sent then, instead of reporting the files as created
      * @return list<array{string, ?int}>
      */
     private function publishedDiagnostics(
@@ -2020,6 +2072,7 @@ final class DiagnosticTest extends AsyncTestCase
         array $disk_deletes = [],
         array $disk_creates = [],
         int $created_before = 0,
+        ?array $after_created = null,
     ): array {
         $times = [];
         $responses = [];
@@ -2081,6 +2134,7 @@ final class DiagnosticTest extends AsyncTestCase
                 $disk_deletes,
                 $disk_creates,
                 $created_before,
+                $after_created,
             ): void {
                 if ($message->body instanceof SuccessResponse && is_int($message->body->id)) {
                     /** @psalm-suppress MixedAssignment */
@@ -2118,12 +2172,18 @@ final class DiagnosticTest extends AsyncTestCase
                 if (count($published) === $created_before) {
                     foreach ($disk_creates as $file_name => $contents) {
                         $file_provider->registerFile(self::filePath($file_name), $contents);
+                        if ($after_created !== null) {
+                            continue;
+                        }
                         $read->write(new Message(MessageBody::parseArray([
                             'method' => 'workspace/didChangeWatchedFiles',
                             'params' => ['changes' => [
                                 ['uri' => self::fileUri($file_name), 'type' => FileChangeType::CREATED],
                             ]],
                         ])));
+                    }
+                    foreach ($after_created ?? [] as $notification) {
+                        $read->write(new Message(MessageBody::parseArray($notification)));
                     }
                 }
                 if (count($published) === $expected && !$all_published->isComplete()) {
