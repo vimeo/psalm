@@ -1170,10 +1170,11 @@ final class ProjectAnalyzer
         $diff_files = [];
 
         foreach ($this->initProjectFiles() as $file_path) {
-            if ($this->parser_cache_provider->hasChanged(
-                $file_path,
-                $this->file_provider->getContents($file_path),
-            )) {
+            // the previous run did not have a file added since, or added again after its deletion, and the parser cache
+            // may hold no statements of a file, or those of contents the previous run did not see
+            if (!$this->file_reference_provider->hasFile($file_path)
+                || $this->parser_cache_provider->getHash($file_path) !== $this->file_provider->getContents($file_path)
+            ) {
                 $diff_files[] = $file_path;
             }
         }
