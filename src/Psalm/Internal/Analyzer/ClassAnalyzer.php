@@ -2240,6 +2240,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      * @return false|null
      */
     private function analyzeTraitUse(
@@ -2251,6 +2252,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
+        array $using_traits = [],
     ): ?bool {
         $codebase = $this->getCodebase();
 
@@ -2298,6 +2300,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $fq_trait_name_resolved = $codebase->classlikes->getUnAliasedName($fq_trait_name);
+            $fq_trait_name_lc = strtolower($fq_trait_name_resolved);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])) {
+                continue;
+            }
+
             $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name_resolved);
 
             $trait_storage->trait_used = true;
@@ -2413,6 +2422,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $global_context,
                         $constructor_analyzer,
                         $trait_analyzer,
+                        $using_traits + [$fq_trait_name_lc => true],
                     ) === false) {
                         return false;
                     }

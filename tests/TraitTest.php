@@ -384,6 +384,111 @@ final class TraitTest extends TestCase
     }
 
     /**
+     * @param list<string> $expected_issues line and type of each issue
+     */
+    #[DataProvider('providerTraitsThatUseEachOther')]
+    public function testTraitsThatUseEachOtherAreReported(string $code, array $expected_issues): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, $code);
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame($expected_issues, array_map(
+            static fn(IssueData $issue): string => $issue->line_from . ' ' . $issue->type,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        ));
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected_issues: list<string>}>
+     * @psalm-pure
+     */
+    public static function providerTraitsThatUseEachOther(): iterable
+    {
+        return [
+            'twoTraits' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA; }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'traitThatUsesItself' => [
+                'code' => '<?php
+                    trait Cyc { use Cyc; }
+                    final class UsesCycle { use Cyc; }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'methodsOfThreeTraitsAreAnalyzed' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use Other, CycC; }
+                    trait CycC {
+                        use CycA;
+                        public function inCycle(): int { return "a"; }
+                    }
+                    trait Other {
+                        public function outOfCycle(): int { return "a"; }
+                    }
+                    final class UsesCycle { use CycA; }',
+                'expected_issues' => [
+                    '2 CircularReference',
+                    '9 InvalidReturnType',
+                    '6 InvalidReturnType',
+                ],
+            ],
+            'traitUsedTwiceWithoutCycle' => [
+                'code' => '<?php
+                    trait Base {
+                        public function base(): int { return "a"; }
+                    }
+                    trait Left { use Base; }
+                    trait Right { use Base; }
+                    final class UsesBoth { use Left, Right; }',
+                'expected_issues' => ['3 InvalidReturnType'],
+            ],
+            'constructorCallsMethodThatSetsTheProperty' => [
+                'code' => '<?php
+                    trait CycA {
+                        use CycB;
+                        private function init(): void {
+                            $this->x = 1;
+                        }
+                    }
+                    trait CycB { use CycA; }
+                    final class UsesCycle {
+                        use CycA;
+                        private int $x;
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'expected_issues' => ['2 CircularReference'],
+            ],
+            'constructorCallsMethodNoTraitHas' => [
+                'code' => '<?php
+                    trait CycA { use CycB; }
+                    trait CycB { use CycA; }
+                    final class UsesCycle {
+                        use CycA;
+                        private int $x;
+                        public function __construct() {
+                            $this->init();
+                        }
+                    }',
+                'expected_issues' => [
+                    '2 CircularReference',
+                    '8 UndefinedMethod',
+                    '6 PropertyNotSetInConstructor',
+                ],
+            ],
+        ];
+    }
+
+    /**
      * @psalm-pure
      */
     #[Override]
