@@ -3154,6 +3154,65 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A plugin source with an id of its own reaches the sinks through the type addTaintSource() returns, next to the
+     * source Psalm adds for the expression
+     */
+    public function testAPluginSourceWithAnIdOfItsOwnKeepsThePsalmSourceOfTheExpression(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class User {
+                /** @psalm-taint-source html */
+                public string $email = "";
+            }
+            function show(User $u): void {
+                echo $u->email;
+                error_log($u->email);
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $plugin = new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                $source = $event->getStatementsSource();
+                $type = $source->getNodeTypeProvider()->getType($expr);
+                if ($expr instanceof PropertyFetch && $type !== null) {
+                    $source->getNodeTypeProvider()->setType($expr, $event->getCodebase()->addTaintSource(
+                        $type,
+                        'my-plugin:User::$email',
+                        new CodeLocation($source, $expr),
+                        TaintKind::PII,
+                    ));
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($plugin::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['TaintedHtml 7', 'TaintedPii 8'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
+    /**
      * Plugin sources with one id on two expressions starting at the same offset, such as a method call and the call
      * on its result, are two sources with the taints of each
      */
