@@ -52,6 +52,15 @@ use const PHP_INT_MAX;
 final class SimpleTypeInferer
 {
     /**
+     * The storages hold the types of constants and default values, and serializing deeper ones can exhaust the stack
+     * (#11967)
+     */
+    private const MAX_ARRAY_NESTING = 128;
+
+    /** How many arrays are being inferred, one in another */
+    private static int $array_nesting = 0;
+
+    /**
      * The type {@see self::infer()} gives $stmt or, if none, the type of the constant $stmt fetches
      */
     public static function inferWithConstFallback(
@@ -511,15 +520,25 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Array_) {
-            return self::inferArrayType(
-                $codebase,
-                $nodes,
-                $stmt,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            );
+            if (self::$array_nesting === self::MAX_ARRAY_NESTING) {
+                return Type::getArray();
+            }
+
+            self::$array_nesting++;
+
+            try {
+                return self::inferArrayType(
+                    $codebase,
+                    $nodes,
+                    $stmt,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                );
+            } finally {
+                self::$array_nesting--;
+            }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {

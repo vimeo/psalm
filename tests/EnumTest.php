@@ -18,6 +18,7 @@ use function array_map;
 use function array_values;
 use function implode;
 use function range;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -1294,6 +1295,19 @@ final class EnumTest extends TestCase
                         case BAR = FooBar::BAR;
                     }
                     PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'backedEnumCaseValueNestingTooDeep' => [
+                'code' => '<?php
+                    enum Flags: int {
+                        case All = B::N' . str_repeat(' | B::N', 300) . ';
+                    }
+                    final class B {
+                        const N = 1;
+                    }
+                ',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
