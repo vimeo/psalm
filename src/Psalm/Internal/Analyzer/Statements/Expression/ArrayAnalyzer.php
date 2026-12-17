@@ -28,6 +28,8 @@ use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TArrayKey;
+use Psalm\Type\Atomic\TCallableString;
+use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TIntRange;
@@ -36,6 +38,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
@@ -45,6 +48,7 @@ use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateKeyOf;
 use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTraitString;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
@@ -411,6 +415,62 @@ final class ArrayAnalyzer
         }
 
         return $changed && $atomic_types !== [] ? $key_type->setTypes($atomic_types) : $key_type;
+    }
+
+    /**
+     * The type of a key read from an array: a string may be an int there, unless its type or an int beside it says so
+     *
+     * @psalm-pure
+     */
+    public static function getReadKeyType(Union $key_type): Union
+    {
+        return !$key_type->from_array_key && self::mayHideIntKey($key_type)
+            ? $key_type->setProperties(['from_array_key' => true])
+            : $key_type;
+    }
+
+    /**
+     * The type with the int a string key read from an array may be, for a check that tells them apart
+     *
+     * @psalm-pure
+     */
+    public static function addHiddenIntKey(Union $type): Union
+    {
+        return $type->from_array_key
+            ? $type->getBuilder()->addType(new TInt())->freeze()->setProperties(['from_array_key' => false])
+            : $type;
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function mayHideIntKey(Union $key_type): bool
+    {
+        $may_hide_int = false;
+
+        foreach ($key_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TInt
+                || $atomic_type instanceof TArrayKey
+                || $atomic_type instanceof TScalar
+                || $atomic_type instanceof TMixed
+            ) {
+                return false;
+            }
+
+            if ($atomic_type instanceof TTemplateParam) {
+                $may_hide_int = $may_hide_int || self::mayHideIntKey($atomic_type->as);
+            } elseif ($atomic_type instanceof TString
+                && !$atomic_type instanceof TLiteralString
+                && !$atomic_type instanceof TNonDecimalIntString
+                && !$atomic_type instanceof TClassString
+                && !$atomic_type instanceof TTraitString
+                && !$atomic_type instanceof TCallableString
+            ) {
+                $may_hide_int = true;
+            }
+        }
+
+        return $may_hide_int;
     }
 
     /**

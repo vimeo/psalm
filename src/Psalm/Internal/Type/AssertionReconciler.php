@@ -8,6 +8,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -362,6 +363,29 @@ final class AssertionReconciler extends Reconciler
             $assertion = new IsType($assertion->string_type);
         }
 
+        if ($existing_var_type?->from_array_key) {
+            if ($assertion instanceof IsNotIdentical && $assertion->getAtomicType() instanceof TInt) {
+                return $existing_var_type;
+            }
+
+            if (!self::isCheckOfIntOrString($assertion)) {
+                return ArrayAnalyzer::getReadKeyType(self::reconcile(
+                    $assertion,
+                    $existing_var_type->setProperties(['from_array_key' => false]),
+                    $key,
+                    $statements_analyzer,
+                    $inside_loop,
+                    $template_type_map,
+                    $code_location,
+                    $suppressed_issues,
+                    $failed_reconciliation,
+                    $negated,
+                ));
+            }
+
+            $existing_var_type = ArrayAnalyzer::addHiddenIntKey($existing_var_type);
+        }
+
         if ($existing_var_type?->hasDisjointShapes()) {
             return self::reconcileDisjointShapes(
                 $assertion,
@@ -425,6 +449,22 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
             $negated,
         );
+    }
+
+    /**
+     * Whether the assertion tells the ints from the strings among the keys of an array
+     *
+     * @psalm-mutation-free
+     */
+    private static function isCheckOfIntOrString(Assertion $assertion): bool
+    {
+        $atomic_type = $assertion->getAtomicType();
+
+        return $atomic_type instanceof TInt
+            ? $assertion instanceof IsType || $assertion instanceof IsNotType || $assertion instanceof IsIdentical
+            : $atomic_type !== null
+                && $atomic_type::class === TString::class
+                && ($assertion instanceof IsType || $assertion instanceof IsNotType);
     }
 
     /**

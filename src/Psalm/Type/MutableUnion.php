@@ -53,6 +53,12 @@ final class MutableUnion implements TypeNode
     public bool $from_calculation = false;
 
     /**
+     * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
+     * an int.
+     */
+    public bool $from_array_key = false;
+
+    /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one
      * with `&`, `|` or `^`. It holds every bit the value may have. Such a value may only be compared
      * by value with 0 (no bit set) or with all of these bits, see IntMaskComparison.

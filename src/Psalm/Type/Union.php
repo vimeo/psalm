@@ -20,6 +20,7 @@ use Psalm\Type\Atomic\TLiteralString;
  * @psalm-type TProperties=array{
  *      from_docblock?: bool,
  *      from_calculation?: bool,
+ *      from_array_key?: bool,
  *      int_mask_bits?: ?int,
  *      from_property?: bool,
  *      from_static_property?: bool,
@@ -70,6 +71,12 @@ final class Union implements TypeNode
      * Whether the type originated from integer calculation
      */
     public bool $from_calculation = false;
+
+    /**
+     * Whether the type holds a string key read from an array. PHP casts keys like `'5'` to ints, so the value may be
+     * an int.
+     */
+    public bool $from_array_key = false;
 
     /**
      * Set when the value is a bit set: declared as `int-mask` or `int-mask-of`, or derived from one

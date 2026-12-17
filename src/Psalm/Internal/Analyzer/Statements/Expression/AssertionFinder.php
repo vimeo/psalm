@@ -1572,6 +1572,8 @@ final class AssertionFinder
             ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
             : $first_var_type;
 
+        $compared_type = ArrayAnalyzer::addHiddenIntKey($compared_type);
+
         $comparison_result = new TypeComparisonResult();
 
         // an int is not a float for is_float(), and a Stringable object is not a string/scalar
@@ -4292,7 +4294,7 @@ final class AssertionFinder
             $orred_types = [];
             $var_type_operand_id = self::getOperandId($var_type_expr, $this_class_name, $source);
 
-            foreach ($var_type->getAtomicTypes() as $atomic_var_type) {
+            foreach (ArrayAnalyzer::addHiddenIntKey($var_type)->getAtomicTypes() as $atomic_var_type) {
                 $comparand = self::getComparand($atomic_var_type, $var_type_operand_id);
 
                 $orred_types[] = self::withPolarity(
@@ -6051,8 +6053,8 @@ final class AssertionFinder
             // do nothing
         } elseif (!UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
-            $other_type,
-            $var_type,
+            ArrayAnalyzer::addHiddenIntKey($other_type),
+            ArrayAnalyzer::addHiddenIntKey($var_type),
         )) {
             if ($var_type->from_docblock || $other_type->from_docblock) {
                 IssueBuffer::maybeAdd(

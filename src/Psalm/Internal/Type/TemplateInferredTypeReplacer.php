@@ -263,6 +263,7 @@ final class TemplateInferredTypeReplacer
         $new_types = [];
 
         $is_mixed = false;
+        $from_array_key = $union->from_array_key;
 
         $inferred_lower_bounds = $template_result->getLowerBounds();
 
@@ -288,6 +289,7 @@ final class TemplateInferredTypeReplacer
 
                 if ($template_type) {
                     $should_set = false;
+                    $from_array_key = $from_array_key || $template_type->from_array_key;
 
                     foreach ($template_type->getAtomicTypes() as $template_type_part) {
                         if ($template_type_part instanceof TMixed) {
@@ -382,7 +384,15 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        return self::combineReplacedTypes($union, $is_mixed ? $new_types : [...$types, ...$new_types], $codebase);
+        $replaced_type = self::combineReplacedTypes(
+            $union,
+            $is_mixed ? $new_types : [...$types, ...$new_types],
+            $codebase,
+        );
+
+        return $replaced_type->from_array_key === $from_array_key
+            ? $replaced_type
+            : $replaced_type->setProperties(['from_array_key' => $from_array_key]);
     }
 
     /**
