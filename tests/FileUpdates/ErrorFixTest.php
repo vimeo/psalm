@@ -199,20 +199,22 @@ final class ErrorFixTest extends TestCase
                         self::$runs++;
                     }
                 }';
+            $a = 'src' . DIRECTORY_SEPARATOR . 'App' . DIRECTORY_SEPARATOR . 'A.php';
+            $b = 'src' . DIRECTORY_SEPARATOR . 'Support' . DIRECTORY_SEPARATOR . 'B.php';
             $issues = static fn(int $shift): array => [
-                'src/App/A.php:' . (12 + $shift) . ':29 [\Support\B::set($id)] RestrictedCapability: {closure} in'
+                $a . ':' . (12 + $shift) . ':29 [\Support\B::set($id)] RestrictedCapability: {closure} in'
                     . ' App\A::restricted() needs write-globals through Support\B::set(), which writes Support\B::$n'
-                    . ' (src/Support/B.php:12), but psalm.xml restricts this file to !write-globals',
-                'src/App/A.php:' . (18 + $shift) . ':30 [\Support\B::make()] RestrictedCapability: App\A::created()'
+                    . ' (' . $b . ':12), but psalm.xml restricts this file to !write-globals',
+                $a . ':' . (18 + $shift) . ':30 [\Support\B::make()] RestrictedCapability: App\A::created()'
                     . ' needs write-globals through Support\B::make() → {closure} in Support\B::make(), which writes'
-                    . ' Support\B::$n (src/Support/B.php:17), but psalm.xml restricts this file to !write-globals',
-                'src/App/A.php:' . (24 + $shift) . ':25 [$base->run()] RestrictedCapability: App\A::dispatched()'
+                    . ' Support\B::$n (' . $b . ':17), but psalm.xml restricts this file to !write-globals',
+                $a . ':' . (24 + $shift) . ':25 [$base->run()] RestrictedCapability: App\A::dispatched()'
                     . ' needs write-globals through Support\Base::run() as Support\Child::run(), which writes'
-                    . ' Support\Child::$runs (src/Support/B.php:30), but psalm.xml restricts this file to'
+                    . ' Support\Child::$runs (' . $b . ':30), but psalm.xml restricts this file to'
                     . ' !write-globals',
-                'src/App/A.php:' . (30 + $shift) . ':25 [\Support\B::set(2)] RestrictedCapability:'
+                $a . ':' . (30 + $shift) . ':25 [\Support\B::set(2)] RestrictedCapability:'
                     . ' App\A::suppressedFirst() needs write-globals through Support\B::set(), which writes'
-                    . ' Support\B::$n (src/Support/B.php:12), but psalm.xml restricts this file to !write-globals',
+                    . ' Support\B::$n (' . $b . ':12), but psalm.xml restricts this file to !write-globals',
             ];
 
             $this->file_provider->registerFile($caller_path, $caller);
@@ -312,9 +314,11 @@ final class ErrorFixTest extends TestCase
             }';
         $writing = str_replace('echo $n + self::$n;', 'self::$n = $n;', $clean);
 
-        $issue = static fn(int $line): string => 'src/App/A.php:' . $line . ':21 [$b->set(1)] RestrictedCapability:'
-            . ' App\A::run() needs write-globals through Support\B::set(), which writes Support\B::$n'
-            . ' (src/Support/B.php:8), but psalm.xml restricts this file to !write-globals';
+        $src = 'src' . DIRECTORY_SEPARATOR;
+        $issue = static fn(int $line): string => $src . 'App' . DIRECTORY_SEPARATOR . 'A.php:' . $line
+            . ':21 [$b->set(1)] RestrictedCapability: App\A::run() needs write-globals through Support\B::set(),'
+            . ' which writes Support\B::$n (' . $src . 'Support' . DIRECTORY_SEPARATOR . 'B.php:8), but psalm.xml'
+            . ' restricts this file to !write-globals';
 
         $caller_node = CodeUseGraph::functionLikeNode('app\a::run');
 

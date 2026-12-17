@@ -133,8 +133,10 @@ final class CapabilityRestrictionCacheTest extends TestCase
 
     public function testDiffRunsFromTheCacheMatchARunOfAllTheCode(): void
     {
-        $issue = 'src/App/A.php:8:17 App\A::run() needs write-globals through Support\B::set(), which writes'
-            . ' Support\B::$n (src/Support/B.php:10), but psalm.xml restricts this file to !write-globals';
+        $src = 'src' . DIRECTORY_SEPARATOR;
+        $issue = $src . 'App' . DIRECTORY_SEPARATOR . 'A.php:8:17 App\A::run() needs write-globals through'
+            . ' Support\B::set(), which writes Support\B::$n (' . $src . 'Support' . DIRECTORY_SEPARATOR . 'B.php:10),'
+            . ' but psalm.xml restricts this file to !write-globals';
 
         $this->registerFiles(self::CALLEE);
         // a diff run records the code use edges, which the next ones need

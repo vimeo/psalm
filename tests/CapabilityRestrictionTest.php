@@ -16,11 +16,14 @@ use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 
+use function array_map;
 use function file_put_contents;
 use function in_array;
 use function mkdir;
+use function preg_replace_callback;
 use function realpath;
 use function sprintf;
+use function str_replace;
 use function sys_get_temp_dir;
 use function uniqid;
 use function usort;
@@ -76,7 +79,7 @@ final class CapabilityRestrictionTest extends TestCase
     #[DataProvider('provideRestrictions')]
     public function testRestriction(string $restrictions, array $files, array $expected_issues): void
     {
-        $this->assertSame($expected_issues, $this->analyze($restrictions, $files));
+        $this->assertSame(self::withNativeSeparators($expected_issues), $this->analyze($restrictions, $files));
     }
 
     /**
@@ -1600,7 +1603,7 @@ final class CapabilityRestrictionTest extends TestCase
     public function testMethodCalledOnGlobalState(array $files, array $expected_issues): void
     {
         $this->assertSame(
-            $expected_issues,
+            self::withNativeSeparators($expected_issues),
             $this->analyze(
                 '<restriction capabilities="!write-globals">
                     <directory name="src/App" />
@@ -1988,7 +1991,7 @@ final class CapabilityRestrictionTest extends TestCase
     public function testStatementAndFunctionSuppressionsAreUsed(): void
     {
         $this->assertSame(
-            [
+            self::withNativeSeparators([
                 'src/App/Suppressed.php:23:33 App\Suppressed::secondCall() needs write-globals through'
                     . ' Support\Context::set(), which writes Support\Context::$current (src/Support/Context.php:10),'
                     . ' but psalm.xml restricts this file to !write-globals',
@@ -1998,7 +2001,7 @@ final class CapabilityRestrictionTest extends TestCase
                 'src/App/Suppressed.php:45:33 App\Suppressed::compatibleAfterSuppressed() needs write-globals through'
                     . ' Support\Base::m() as Support\XChild::m(), which writes Support\XChild::$calls'
                     . ' (src/Support/Context.php:32), but psalm.xml restricts this file to !write-globals',
-            ],
+            ]),
             $this->analyze(
                 '<restriction capabilities="!write-globals">
                     <directory name="src/App" />
@@ -2143,7 +2146,7 @@ final class CapabilityRestrictionTest extends TestCase
         $file_provider = new FakeFileProvider();
 
         foreach ($files as $path => $code) {
-            $file_provider->registerFile(self::$base_dir . DIRECTORY_SEPARATOR . $path, $code);
+            $file_provider->registerFile(self::getFilePath($path), $code);
         }
 
         RuntimeCaches::clearAll();
@@ -2159,7 +2162,7 @@ final class CapabilityRestrictionTest extends TestCase
         $issues = [];
 
         foreach ($files as $path => $_) {
-            $file_issues = IssueBuffer::getIssuesDataForFile(self::$base_dir . DIRECTORY_SEPARATOR . $path);
+            $file_issues = IssueBuffer::getIssuesDataForFile(self::getFilePath($path));
             // the issues of the calls are added after the analysis
             usort($file_issues, static fn(IssueData $a, IssueData $b): int => $a->from <=> $b->from);
 
@@ -2172,5 +2175,29 @@ final class CapabilityRestrictionTest extends TestCase
         }
 
         return $issues;
+    }
+
+    private static function getFilePath(string $path): string
+    {
+        return self::$base_dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $path);
+    }
+
+    /**
+     * The issues with the paths as Psalm prints them, with the separator of the system
+     *
+     * @param list<string> $issues
+     * @return list<string>
+     * @psalm-pure
+     */
+    private static function withNativeSeparators(array $issues): array
+    {
+        return array_map(
+            static fn(string $issue): string => (string) preg_replace_callback(
+                '#\b(?:src|vendor)/[\w/]+\.php\b#',
+                static fn(array $path): string => str_replace('/', DIRECTORY_SEPARATOR, $path[0]),
+                $issue,
+            ),
+            $issues,
+        );
     }
 }
