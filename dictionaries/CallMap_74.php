@@ -80729,6 +80729,18 @@ return array (
     0 => 'bool',
     'codepage' => 'int',
   ),
+  'sapi_windows_generate_ctrl_event' => 
+  array (
+    0 => 'bool',
+    'event' => 'int',
+    'pid=' => 'int',
+  ),
+  'sapi_windows_set_ctrl_handler' => 
+  array (
+    0 => 'bool',
+    'handler' => 'callable|null',
+    'add=' => 'bool',
+  ),
   'sapi_windows_vt100_support' => 
   array (
     0 => 'bool',
@@ -84456,7 +84468,7 @@ return array (
     '&w state' => 'string',
     'string' => 'string',
     'string_3=' => 'string',
-    'long=' => 'string',
+    'long=' => 'int',
     -2 => 'none',
   ),
   'sodium_crypto_secretstream_xchacha20poly1305_rekey' => 

@@ -7033,6 +7033,48 @@ final class FunctionTemplateTest extends TestCase
                         return $array[$offset] ?? 0;
                     }',
             ],
+            'genericObjectsWithTwoTemplatesAsTypeArgumentsCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template TFirst
+                     * @template TSecond
+                     * @param Box<TFirst> $first
+                     * @param Box<TSecond> $second
+                     */
+                    function isSameBox(Box $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsWithTemplatesInsideListsAsTypeArgumentsCanBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template TFirst
+                     * @template TSecond
+                     * @param Box<list<TFirst>> $first
+                     * @param Box<list<TSecond>> $second
+                     */
+                    function isSameBox(Box $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valuesOfTwoTemplatesBoundByUnionsShareTheCommonTypesOnceIdentical' => [
                 'code' => '<?php
                     /**
@@ -7919,6 +7961,46 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:29',
+            ],
+            'genericObjectsWithTemplatesOfDisjointBoundsAsTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @template TInt of int
+                     * @template TString of string
+                     * @param Box<TInt> $first
+                     * @param Box<TString> $second
+                     */
+                    function isSameBox(Box $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'genericObjectsWithDifferentTypeArgumentsCannotBeIdentical' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public mixed $value) {}
+                    }
+
+                    /**
+                     * @param Box<int> $first
+                     * @param Box<string> $second
+                     */
+                    function isSameBox(Box $first, Box $second): bool {
+                        return $first === $second;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'templateBoundedByATemplateGivenMixedIsMixed' => [
                 'code' => '<?php

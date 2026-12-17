@@ -211,6 +211,21 @@ final class ConstantTest extends TestCase
         }
     }
 
+    public function testDefineWithAnEmptyNameInATry(): void
+    {
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(): void {
+                    try {
+                        define("", 1);
+                    } catch (Exception $e) {}
+                }',
+        );
+
+        $this->withErrorsThrown(fn() => $this->analyzeFile('somefile.php', new Context()));
+    }
+
     public function testTheNamespaceConstantsOfAnEarlierAnalysisAreForgotten(): void
     {
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'somefile.php';
@@ -548,6 +563,38 @@ final class ConstantTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'windowsOnlyConstantsAndFunctionsAreKnown' => [
+                'code' => '<?php
+                    $major = PHP_WINDOWS_VERSION_MAJOR;
+                    $minor = PHP_WINDOWS_VERSION_MINOR;
+                    $build = PHP_WINDOWS_VERSION_BUILD;
+                    $platform = PHP_WINDOWS_VERSION_PLATFORM;
+                    $spMajor = PHP_WINDOWS_VERSION_SP_MAJOR;
+                    $spMinor = PHP_WINDOWS_VERSION_SP_MINOR;
+                    $suite = PHP_WINDOWS_VERSION_SUITEMASK;
+                    $product = PHP_WINDOWS_VERSION_PRODUCTTYPE;
+                    $domainController = PHP_WINDOWS_NT_DOMAIN_CONTROLLER;
+                    $server = PHP_WINDOWS_NT_SERVER;
+                    $workstation = PHP_WINDOWS_NT_WORKSTATION;
+                    $ctrlC = PHP_WINDOWS_EVENT_CTRL_C;
+                    $ctrlBreak = PHP_WINDOWS_EVENT_CTRL_BREAK;
+
+                    $set = sapi_windows_set_ctrl_handler(null);
+                    $generated = sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    $handler = sapi_windows_set_ctrl_handler(static function (int $event): void {}, false);',
+                'assertions' => [
+                    '$major' => 'int<0, max>',
+                    '$build' => 'int<0, max>',
+                    '$product' => 'int<0, max>',
+                    '$ctrlC===' => '0',
+                    '$server===' => '3',
+                    '$set' => 'bool',
+                    '$generated' => 'bool',
+                    '$handler' => 'bool',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'constantFetchedOnANonVariableExpressionHasTheTypeOfTheConstant' => [
                 'code' => '<?php
                     final class Foo {
@@ -568,6 +615,17 @@ final class ConstantTest extends TestCase
                     '$a===' => '1',
                     '$b===' => '1',
                     '$c===' => '1',
+                ],
+            ],
+            'constantOfAStubKeepsItsLiteralTypeWhenTheStubDeclaresNoVar' => [
+                'code' => '<?php
+                    $exponent = AMQPDecimal::EXPONENT_MAX;
+                    $significand = AMQPDecimal::SIGNIFICAND_MAX;
+                    $timestamp = AMQPTimestamp::MIN;',
+                'assertions' => [
+                    '$exponent===' => '255',
+                    '$significand===' => '4294967295',
+                    '$timestamp===' => 'float(0)',
                 ],
             ],
             'constantFetchedOnAnExpressionOfAnUnionOfClassesIsTheUnionOfTheConstants' => [
@@ -1075,6 +1133,88 @@ final class ConstantTest extends TestCase
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantAsTheConditionOfAStaticMethodCalledOnAClassName' => [
+                'code' => '<?php
+                    class Plugin {
+                        const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public static function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+
+                        /**
+                         * @param list<string> $names
+                         * @return ($names is list<static::NAME> ? int : string)
+                         */
+                        public static function inList(array $names): int|string {
+                            return $names === [static::NAME] ? 1 : "";
+                        }
+                    }
+
+                    final class Seo extends Plugin {
+                        const string NAME = "seo";
+                    }
+
+                    final class Feed extends Plugin {}
+
+                    final class P {
+                        const string NAME = "default";
+
+                        /** @return ($name is static::NAME ? int : string) */
+                        public static function get(string $name): int|string {
+                            return $name === static::NAME ? 1 : "";
+                        }
+                    }
+
+                    function check(): void {
+                        $final = P::get("default");
+                        /** @psalm-check-type-exact $final = int */
+                        $final_other = P::get("other");
+                        /** @psalm-check-type-exact $final_other = string */
+                        $named = Plugin::get("default");
+                        /** @psalm-check-type-exact $named = int */
+                        $named_other = Plugin::get("other");
+                        /** @psalm-check-type-exact $named_other = string */
+                        $redefined = Seo::get("seo");
+                        /** @psalm-check-type-exact $redefined = int */
+                        $redefined_other = Seo::get("default");
+                        /** @psalm-check-type-exact $redefined_other = string */
+                        $inherited = Feed::get("default");
+                        /** @psalm-check-type-exact $inherited = int */
+                        $nested = Seo::inList(["seo"]);
+                        /** @psalm-check-type-exact $nested = int */
+                        $nested_other = Seo::inList(["default"]);
+                        /** @psalm-check-type-exact $nested_other = string */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'staticConstantInAnOverloadOfANonFinalClassIsNotNarrowedByAForwardingCall' => [
+                'code' => '<?php
+                    class Reg {
+                        const string NAME = "reg";
+
+                        /**
+                         * @psalm-overload (static::NAME $a): int
+                         * @psalm-overload (string $a): string
+                         */
+                        public static function pick(string $a): int|string {
+                            return $a === static::NAME ? 1 : "";
+                        }
+
+                        public static function inside(string $any): void {
+                            $self = self::pick("zzz");
+                            /** @psalm-check-type-exact $self = string */
+                            $forwarded = static::pick($any);
+                            /** @psalm-check-type-exact $forwarded = string */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidDocblock'],
                 'php_version' => '8.3',
             ],
             'staticConstantOfADocblockOfAMethodWithATemplateCalledOnANewObject' => [
@@ -2085,6 +2225,36 @@ final class ConstantTest extends TestCase
                     defineConstant();
 
                     echo CONSTANT;',
+            ],
+            'defineWithANumericNameInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            define("0", 1);
+                            $x = 1;
+                        } catch (Exception $e) {}
+                    }',
+            ],
+            'defineWithANumericNameInTopLevelCode' => [
+                'code' => '<?php
+                    if (!defined("0")) {
+                        define("0", 1);
+                    }
+
+                    $value = constant("0");',
+                'assertions' => [
+                    '$value===' => 'mixed',
+                ],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
+            'defineWithANameThatIsNotAnIdentifierInATry' => [
+                'code' => '<?php
+                    function f(): void {
+                        try {
+                            define("a->b", 1);
+                            define("#c", 2);
+                        } catch (Exception $e) {}
+                    }',
             ],
             'magicConstant' => [
                 'code' => '<?php

@@ -1213,6 +1213,41 @@ final class PropertyTypeTest extends TestCase
         self::assertSame(['InvalidScalarArgument:11', 'UndefinedClass:9'], $issues);
     }
 
+    /**
+     * The regular analysis skips the body of a method with a parameter type naming a missing class: only the pass that
+     * collects the properties the constructor initialises reports the issues of a closure in it.
+     */
+    public function testClosureInASkippedBodyThatTheConstructorReachesIsAnalysed(): void
+    {
+        $this->testConfig->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile($file_path, '<?php
+            final class A {
+                private Closure $callback;
+
+                public function __construct() {
+                    $this->init(null);
+                }
+
+                private function init(?Missing $missing): void {
+                    $this->callback = function (): int { return strlen(5); };
+                }
+            }
+        ');
+
+        $this->analyzeFile($file_path, new Context());
+
+        $issues = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ':' . $issue->line_from;
+        }
+
+        self::assertContains('InvalidScalarArgument:10', $issues);
+    }
+
     public function testCodeAfterAnInvalidStaticPropertyAssignmentIsAnalyzed(): void
     {
         $this->testConfig->throw_exception = false;
@@ -5810,6 +5845,139 @@ final class PropertyTypeTest extends TestCase
 
                     class A {
                         use T;
+                    }',
+            ],
+            'constructorCallsAClosureWhoseInferredTypeInitialisesAProperty' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $make = function () { return 5; };
+                            $this->a = $make();
+                        }
+
+                        public function getA(): int { return $this->a; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'constructorCallsAClosureReturningANewCollectionWithOpenTemplates' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @var list<T> */
+                        private array $items = [];
+
+                        /** @param T $item */
+                        public function add($item): void { $this->items[] = $item; }
+
+                        /** @return list<T> */
+                        public function all(): array { return $this->items; }
+                    }
+
+                    /** @param Collection<int> $_ints */
+                    function takesInts(Collection $_ints): void {}
+
+                    /** @param Collection<string> $_strings */
+                    function takesStrings(Collection $_strings): void {}
+
+                    final class A {
+                        private int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $make = function () { return new Collection(); };
+                            $strings = new Collection();
+                            $strings->add("a");
+                            $ints = $make();
+                            $ints->add(1);
+                            takesInts($ints);
+                            takesStrings($strings);
+                            $this->a = 1;
+                        }
+
+                        public function getA(): int { return $this->a; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MissingClosureReturnType'],
+            ],
+            'constructorCallsAClosureThatAssignsAVariableByReference' => [
+                'code' => '<?php
+                    final class A {
+                        private int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $set = function () use (&$a): void { $a = 5; };
+                            $set();
+
+                            if (is_int($a)) {
+                                $this->a = $a;
+                            } else {
+                                throw new Exception("no");
+                            }
+                        }
+
+                        public function getA(): int { return $this->a; }
+                    }',
+            ],
+            'constructorLeavesThroughAClosureThatNeverReturns' => [
+                'code' => '<?php
+                    final class A {
+                        private string $a;
+
+                        public function __construct(?string $a) {
+                            $fail = function (): never { throw new Exception("no"); };
+
+                            if ($a === null) {
+                                $fail();
+                            } else {
+                                $this->a = $a;
+                            }
+                        }
+
+                        public function getA(): string { return $this->a; }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'traitMethodTheConstructorCallsStoresAClosure' => [
+                'code' => '<?php
+                    trait T {
+                        /** @var Closure(): string */
+                        private Closure $name;
+
+                        private function init(): void {
+                            $this->name = function (): string { return $this->prefix() . self::class; };
+                        }
+                    }
+
+                    final class A {
+                        use T;
+
+                        public function __construct() { $this->init(); }
+                        private function prefix(): string { return "a"; }
+                        public function name(): string { return ($this->name)(); }
+                    }
+
+                    final class B {
+                        use T;
+
+                        public function __construct() { $this->init(); }
+                        private function prefix(): string { return "b"; }
+                        public function name(): string { return ($this->name)(); }
                     }',
             ],
             'traitConstructorAssignsThePropertiesOfTheClassFirst' => [
@@ -12309,6 +12477,22 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyOnlyAssignedInAClosureTheConstructorStores' => [
+                'code' => '<?php
+                    final class A {
+                        private Closure $later;
+                        private int $a;
+
+                        public function __construct() {
+                            $this->init();
+                        }
+
+                        private function init(): void {
+                            $this->later = function (): void { $this->a = 1; };
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
             ],
             'propertyAssignedFirstThenUnsetInConstructor' => [
                 'code' => '<?php

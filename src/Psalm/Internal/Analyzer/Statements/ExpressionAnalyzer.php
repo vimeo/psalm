@@ -818,17 +818,21 @@ final class ExpressionAnalyzer
             return [];
         }
 
-        return self::addSuppressions($statements_analyzer, $suppressed);
+        return self::addSuppressions($statements_analyzer, $suppressed, $stmt);
     }
 
     /**
      * Suppresses the issues of `@psalm-suppress` tags, and tracks them to report the ones that end up unused
      *
      * @param array<int, string> $suppressed the tags, by offset
+     * @param PhpParser\Node $node the code they cover
      * @return array<int, string>
      */
-    public static function addSuppressions(StatementsAnalyzer $statements_analyzer, array $suppressed): array
-    {
+    public static function addSuppressions(
+        StatementsAnalyzer $statements_analyzer,
+        array $suppressed,
+        PhpParser\Node $node,
+    ): array {
         $codebase = $statements_analyzer->getCodebase();
         $new_issues = [];
 
@@ -853,6 +857,13 @@ final class ExpressionAnalyzer
                 );
             }
         }
+
+        $codebase->taint_flow_graph?->addSuppressions(
+            $new_issues,
+            $statements_analyzer->getFilePath(),
+            (int) $node->getAttribute('startFilePos'),
+            (int) $node->getAttribute('endFilePos'),
+        );
 
         $statements_analyzer->addSuppressedIssues($new_issues);
 
