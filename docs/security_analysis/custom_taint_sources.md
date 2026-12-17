@@ -322,9 +322,9 @@ final class Counter extends Component {
 ```
 
 For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). The
-annotation of the stub replaces the one of the class of the dependency. With `useDocblockTypes="false"`, Psalm doesn't
-apply the taint annotations in the docblocks of functions, methods and classes, this annotation included, but an
-annotation in the docblock of a parameter itself still applies. Psalm may then still report a malformed annotation of a
+annotation of the stub replaces the one of the class of the dependency. With `useDocblockTypes="false"`, Psalm applies
+neither this annotation nor the taint annotations in the docblocks of functions and methods, but an annotation in the
+docblock of a parameter itself still applies. Psalm may then still report a malformed annotation of a function or
 method, but doesn't check this annotation.
 
 Psalm decides it for the class it analyses a body for. A class between the class-like with the annotation and the
