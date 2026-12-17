@@ -4061,11 +4061,11 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * The array sinks a virtual call inherits keep what a plugin adds to and removes from the argument, as those of
-     * the override do. A system secret also gives secret keys to the argument, only the path out can take them away.
+     * The sinks a virtual call inherits keep what a plugin adds to and removes from the argument, as those of the
+     * override do. A system secret also gives secret keys to the argument, only the path out can take them away.
      */
     #[DataProvider('providerTrackUnusedVariables')]
-    public function testInheritedArraySinksKeepWhatACallAddsAndRemoves(bool $track_unused_variables): void
+    public function testInheritedSinksKeepWhatACallAddsAndRemoves(bool $track_unused_variables): void
     {
         $plugin = new class implements AddCallTaintsInterface, RemoveCallTaintsInterface {
             /**
@@ -4096,10 +4096,13 @@ final class TaintTest extends TestCase
                 public function values(array $a): void {}
                 /** @psalm-taint-sink secret_key $a["k"] */
                 public function keys(array $a): void {}
+                /** @psalm-taint-sink secret_key $a */
+                public function plain(string $a): void {}
             }
             class M extends P {
                 public function values(array $a): void {}
                 public function keys(array $a): void {}
+                public function plain(string $a): void {}
             }
             class C extends M {
                 /** @psalm-taint-sink system_secret $a[*] */
@@ -4107,9 +4110,10 @@ final class TaintTest extends TestCase
                 /** @psalm-taint-sink system_secret $a["k"] */
                 public function keys(array $a): void {}
             }
-            function f(M $m, array $data): void {
+            function f(M $m, array $data, string $text): void {
                 $m->values($data); // TaintedSystemSecret
                 $m->keys($data); // TaintedSystemSecret
+                $m->plain($text);
             }', $track_unused_variables, '8.0');
     }
 
