@@ -20,6 +20,7 @@ use function array_unique;
 use function array_values;
 use function hash;
 use function str_contains;
+use function strlen;
 use function strpos;
 use function strtolower;
 use function substr;
@@ -108,6 +109,7 @@ final class CodeUseGraph
     private const KIND_MISSING_METHOD = 'missing-method';
     private const KIND_MISSING_PROPERTY = 'missing-property';
     private const KIND_MISSING_CONSTANT = 'missing-constant';
+    private const KIND_MISSING_CLASS = 'missing-class';
     private const KIND_USE_ALIAS = 'use-alias';
     private const KIND_FILE = 'file';
 
@@ -322,6 +324,17 @@ final class CodeUseGraph
     }
 
     /**
+     * A class-like name that no class-like, class_alias() included, has
+     *
+     * @param lowercase-string $fq_class_name_lc
+     * @psalm-pure
+     */
+    public static function missingClassNode(string $fq_class_name_lc): string
+    {
+        return self::KIND_MISSING_CLASS . ' ' . $fq_class_name_lc;
+    }
+
+    /**
      * The function-like node of a method or named function, from its storage.
      * Closures have no name: their node is derived from their closure id.
      *
@@ -431,6 +444,37 @@ final class CodeUseGraph
 
         /** @var lowercase-string */
         return substr($member, 0, $separator);
+    }
+
+    /**
+     * The lowercase id of the method or function of a function-like node, or null for other nodes
+     *
+     * @psalm-pure
+     */
+    public static function getFunctionLikeId(string $node_id): ?string
+    {
+        if (self::getKind($node_id) !== self::KIND_FUNCTION_LIKE) {
+            return null;
+        }
+
+        return substr($node_id, strlen(self::KIND_FUNCTION_LIKE) + 1);
+    }
+
+    /**
+     * The lowercase name of the class-like of a node of its class-level code, like an `extends` or the default of a
+     * property, or null for other nodes
+     *
+     * @return lowercase-string|null
+     * @psalm-pure
+     */
+    public static function getClassLevelNodeClass(string $node_id): ?string
+    {
+        if (self::getKind($node_id) !== self::KIND_CLASS) {
+            return null;
+        }
+
+        /** @var lowercase-string */
+        return substr($node_id, strlen(self::KIND_CLASS) + 1);
     }
 
     /**

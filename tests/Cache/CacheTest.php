@@ -241,6 +241,7 @@ final class CacheTest extends TestCase
      *     analyzed_files?: list<string>,
      *     is_diff?: bool,
      *     new_parser_cache?: bool,
+     *     new_storage_caches?: bool,
      * }> $interactions
      * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
      */
@@ -266,18 +267,12 @@ final class CacheTest extends TestCase
         $config->setIncludeCollector(new IncludeCollector());
 
         $file_provider = new FakeFileProvider();
+        $parser_cache = new ParserCacheProvider($config, CacheMode::Memory);
         $file_storage_cache = new FileStorageCacheProvider($config, '', CacheMode::Memory);
         $classlike_storage_cache = new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory);
         $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $project_cache = new ProjectCacheProvider();
-        $providers = new Providers(
-            $file_provider,
-            new ParserCacheProvider($config, CacheMode::Memory),
-            $file_storage_cache,
-            $classlike_storage_cache,
-            $reference_cache,
-            $project_cache,
-        );
+        $providers = null;
 
         foreach ($interactions as $interaction) {
             foreach ($interaction['files'] as $file_path => $file_contents) {
@@ -291,15 +286,25 @@ final class CacheTest extends TestCase
 
             // like `--no-file-cache`: the other caches still hold what the previous runs wrote
             if ($interaction['new_parser_cache'] ?? false) {
-                $providers = new Providers(
-                    $file_provider,
-                    new ParserCacheProvider($config, CacheMode::Memory),
-                    $file_storage_cache,
-                    $classlike_storage_cache,
-                    $reference_cache,
-                    $project_cache,
-                );
+                $parser_cache = new ParserCacheProvider($config, CacheMode::Memory);
+                $providers = null;
             }
+
+            // like `--no-reflection-cache`: the storages are scanned again, not reused as the previous runs populated them
+            if ($interaction['new_storage_caches'] ?? false) {
+                $file_storage_cache = new FileStorageCacheProvider($config, '', CacheMode::Memory);
+                $classlike_storage_cache = new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory);
+                $providers = null;
+            }
+
+            $providers ??= new Providers(
+                $file_provider,
+                $parser_cache,
+                $file_storage_cache,
+                $classlike_storage_cache,
+                $reference_cache,
+                $project_cache,
+            );
 
             RuntimeCaches::clearAll();
 
@@ -1347,6 +1352,7 @@ final class CacheTest extends TestCase
      *         analyzed_files?: list<string>,
      *         is_diff?: bool,
      *         new_parser_cache?: bool,
+     *         new_storage_caches?: bool,
      *     }>,
      *     1?: bool,
      * }>
@@ -1714,6 +1720,169 @@ final class CacheTest extends TestCase
                     'issues' => ['src/Untyped.php' => $mixed_argument],
                     'type_coverage' => [1, 2],
                     'analyzed_files' => [],
+                ],
+            ],
+        ];
+
+        $uses_b = <<<'PHP'
+            <?php
+            final class A {
+                public function do(): void {
+                    new B();
+                }
+            }
+            PHP;
+        $b_is_missing = ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']];
+
+        yield 'codeUsingAMissingClassIsAnalysedWhenAnAddedFileDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_b],
+                    'issues' => $b_is_missing,
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class B {}\n"],
+                    'analyzed_files' => ['src/A.php', 'src/B.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAMissingClassIsAnalysedWhenAChangedFileDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_b, 'src/C.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => $b_is_missing,
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\nfinal class B {}\n"],
+                    'analyzed_files' => ['src/A.php', 'src/C.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAMissingClassIsAnalysedWhenAChangedFileAliasesAClassToIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_b, 'src/C.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => $b_is_missing,
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\nclass_alias(C::class, 'B');\n"],
+                    'analyzed_files' => ['src/A.php', 'src/C.php'],
+                ],
+            ],
+        ];
+
+        // the code using a class that extends the missing class changes too
+        yield 'codeUsingAClassWithAMissingParentIsAnalysedWhenAnAddedFileDeclaresTheParent' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => "<?php\nfinal class A extends B {}\n",
+                        'src/Z.php' => <<<'PHP'
+                            <?php
+                            final class Z {
+                                public function z(A $a): void {
+                                    $a->foo();
+                                }
+                            }
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist'],
+                        'src/Z.php' => ['MissingDependency: A depends on class or interface b that does not exist'],
+                    ],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nclass B {\n    public function foo(): void {}\n}\n"],
+                    'analyzed_files' => ['src/A.php', 'src/B.php', 'src/Z.php'],
+                    'new_storage_caches' => true,
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassIsAnalysedWhenAChangedFileNoLongerDeclaresIt' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_b, 'src/C.php' => "<?php\nfinal class C {}\nfinal class B {}\n"],
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => $b_is_missing,
+                    'analyzed_files' => ['src/A.php', 'src/C.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassIsAnalysedWhenAChangedFileNoLongerDeclaresItsParent' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => "<?php\nfinal class A extends B {}\n",
+                        'src/C.php' => "<?php\nfinal class C {}\nclass B {\n    public function foo(): void {}\n}\n",
+                        'src/Z.php' => <<<'PHP'
+                            <?php
+                            final class Z {
+                                public function z(A $a): void {
+                                    echo get_class($a);
+                                }
+                            }
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\n"],
+                    'issues' => [
+                        'src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist'],
+                        'src/Z.php' => ['MissingDependency: A depends on class or interface b that does not exist'],
+                    ],
+                    'analyzed_files' => ['src/A.php', 'src/C.php', 'src/Z.php'],
+                    'new_storage_caches' => true,
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAClassIsAnalysedWhenTheClassIsRenamed' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_b, 'src/B.php' => "<?php\nfinal class B {}\n"],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class Renamed {}\n"],
+                    'issues' => $b_is_missing,
+                    'analyzed_files' => ['src/A.php', 'src/B.php'],
+                ],
+            ],
+        ];
+
+        // the class moves to an added file, and the method the code calls is gone. A later change to the file it left
+        // does not analyse the code using the class again, which, without an autoloader, would not find the class
+        yield 'codeUsingAClassIsAnalysedWhenTheClassMovesToAnotherFile' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => <<<'PHP'
+                            <?php
+                            final class A {
+                                public function do(B $b): void {
+                                    $b->foo();
+                                }
+                            }
+                            PHP,
+                        'src/C.php' => "<?php\nfinal class C {}\nfinal class B {\n    public function foo(): void {}\n}\n",
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/C.php' => "<?php\nfinal class C {}\n",
+                        'src/B.php' => "<?php\nfinal class B {}\n",
+                    ],
+                    'issues' => ['src/A.php' => ['UndefinedMethod: Method B::foo does not exist']],
+                    'analyzed_files' => ['src/A.php', 'src/B.php', 'src/C.php'],
+                ],
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {\n}\n"],
+                    'issues' => ['src/A.php' => ['UndefinedMethod: Method B::foo does not exist']],
                 ],
             ],
         ];

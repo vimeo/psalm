@@ -187,6 +187,13 @@ final class Analyzer
     private array $existing_issues = [];
 
     /**
+     * The code use graph nodes whose cached analysis is out of date, besides those the changed members give
+     *
+     * @var array<string, true>
+     */
+    private array $invalidated_nodes = [];
+
+    /**
      * @var array<string, array<int, array{0: int, 1: non-empty-string}>>
      */
     private array $reference_map = [];
@@ -689,6 +696,15 @@ final class Analyzer
         );
     }
 
+    /**
+     * @param array<string, true> $node_ids
+     * @psalm-external-mutation-free
+     */
+    public function invalidateNodes(array $node_ids): void
+    {
+        $this->invalidated_nodes += $node_ids;
+    }
+
     public function loadCachedResults(ProjectAnalyzer $project_analyzer): void
     {
         $codebase = $project_analyzer->getCodebase();
@@ -861,6 +877,14 @@ final class Analyzer
                 foreach ($this->analyzed_methods[$dependent_file] ?? [] as $trait_safe_method_id => $_) {
                     $newly_invalidated_methods[explode('&', $trait_safe_method_id)[0]] = true;
                 }
+            }
+        }
+
+        foreach ($this->invalidated_nodes as $node_id => $_) {
+            $function_like_id = CodeUseGraph::getFunctionLikeId($node_id);
+
+            if ($function_like_id !== null) {
+                $newly_invalidated_methods[$function_like_id] = true;
             }
         }
 
