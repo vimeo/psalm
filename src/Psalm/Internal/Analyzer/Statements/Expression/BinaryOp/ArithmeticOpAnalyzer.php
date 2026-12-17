@@ -202,8 +202,8 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
-            // the operations that divide by zero throw, whatever the dividend is
-            if (self::isDivisionByZero($parent, $right_type)) {
+            // a division by zero and a shift by a negative number throw, whatever the left operand is
+            if (self::isDivisionByZero($parent, $right_type) || self::isNegativeShift($parent, $right_type)) {
                 $result_type = Type::getNever();
             }
 
@@ -615,6 +615,35 @@ final class ArithmeticOpAnalyzer
             };
 
             if (!$is_zero) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * `<<` and `>>` by a negative number throw, whatever the left operand is
+     *
+     * @psalm-pure
+     */
+    private static function isNegativeShift(PhpParser\Node $operation, Union $shift): bool
+    {
+        if (!$operation instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
+            && !$operation instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
+        ) {
+            return false;
+        }
+
+        foreach ($shift->getAtomicTypes() as $atomic) {
+            $max = match (true) {
+                $atomic instanceof TLiteralInt => $atomic->value,
+                $atomic instanceof TIntRange => $atomic->max_bound,
+                $atomic instanceof TLiteralFloat => LiteralCast::toInt($atomic->value),
+                default => null,
+            };
+
+            if ($max === null || $max >= 0) {
                 return false;
             }
         }
