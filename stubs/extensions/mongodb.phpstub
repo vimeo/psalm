@@ -313,6 +313,92 @@ namespace MongoDB\BSON
         {
         }
     }
+
+    interface BinaryInterface
+    {
+        /** @psalm-mutation-free */
+        public function getData(): string;
+
+        /** @psalm-mutation-free */
+        public function getType(): int;
+
+        /** @psalm-mutation-free */
+        public function __toString(): string;
+    }
+
+    final class Binary implements BinaryInterface, JsonSerializable, Type, Stringable
+    {
+        public const TYPE_GENERIC = 0;
+        public const TYPE_FUNCTION = 1;
+        public const TYPE_OLD_BINARY = 2;
+        public const TYPE_OLD_UUID = 3;
+        public const TYPE_UUID = 4;
+        public const TYPE_MD5 = 5;
+        public const TYPE_ENCRYPTED = 6;
+        public const TYPE_COLUMN = 7;
+        public const TYPE_SENSITIVE = 8;
+        public const TYPE_VECTOR = 9;
+        public const TYPE_USER_DEFINED = 128;
+
+        final public function __construct(string $data, int $type = Binary::TYPE_GENERIC)
+        {
+        }
+
+        final public static function fromVector(array $vector, VectorType $vectorType): Binary
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getData(): string
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getType(): int
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function getVectorType(): VectorType
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function toArray(): array
+        {
+        }
+
+        /** @psalm-pure */
+        final public static function __set_state(array $properties): Binary
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function __toString(): string
+        {
+        }
+
+        final public function __unserialize(array $data): void
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function __serialize(): array
+        {
+        }
+
+        /** @psalm-mutation-free */
+        final public function jsonSerialize(): mixed
+        {
+        }
+    }
+
+    enum VectorType
+    {
+        case Float32;
+        case Int8;
+        case PackedBit;
+    }
 }
 
 namespace MongoDB\Driver
