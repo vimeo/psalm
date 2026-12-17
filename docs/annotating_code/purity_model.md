@@ -279,11 +279,19 @@ function countRequest(): void
 ```
 
 `!` only goes before a capability: `!pure`, `!impure`, `!` before a type alias or a purity
-template, exclusions joined with `|` or commas (`!io|!time`), several `@psalm-capabilities` tags
-with an exclusion, and sets mixing allowed and excluded capabilities (`read-props|!io`) are
-reported as `InvalidDocblock`, and so is the lower bound of a purity template written this way.
-Issue messages describing a declaration or a context print a set by what it excludes when that
-takes fewer names. Types and suggested annotations always list the capabilities a set allows.
+template, exclusions joined with `|` or commas (`!io|!time`, `(!io)|io`), an exclusion in one of
+several `@psalm-capabilities` tags, and sets mixing allowed and excluded capabilities
+(`read-props|!io`) are reported as `InvalidDocblock`. So is the lower bound of a purity template
+written this way, directly or through a type alias.
+
+A type alias names a whole set, so it composes like any other set. `&` joins local aliases of
+exclusions: with `@psalm-type NoIo = !io` and `@psalm-type NoTime = !time`, `NoIo&NoTime` is
+`!io&!time`. An imported alias can't be joined with `&`. `|` and several `@psalm-capabilities`
+tags stay a union of sets: `NoIo|io` allows every capability, as `io` adds what `NoIo` lacks.
+
+Issue messages print the capabilities of a context by what it excludes when that takes fewer
+names, and quote a declaration written this way as such. What an operation or a call requires,
+types and suggested annotations always list the capabilities a set allows.
 
 ### Capability aliases
 
