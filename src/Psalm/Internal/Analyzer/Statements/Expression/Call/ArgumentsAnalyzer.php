@@ -4491,6 +4491,29 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * How many arguments a call passes at least: an unpacked array can give none at all
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getLeastArgCount(array $args, NodeDataProvider $node_data): int
+    {
+        $least_args = 0;
+
+        foreach ($args as $arg) {
+            $unpacked_type = $arg->unpack ? $node_data->getType($arg->value) : null;
+
+            $least_args += !$arg->unpack
+                ? 1
+                : ($unpacked_type !== null
+                    ? min(array_map(self::getLeastUnpackedArgs(...), $unpacked_type->getAtomicTypes()))
+                    : 0);
+        }
+
+        return $least_args;
+    }
+
+    /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
      */
@@ -4520,18 +4543,7 @@ final class ArgumentsAnalyzer
             )) . ')';
         }
 
-        // an unpacked array can give no argument at all
-        $least_args = 0;
-
-        foreach ($args as $arg) {
-            $unpacked_type = $arg->unpack ? $statements_analyzer->node_data->getType($arg->value) : null;
-
-            $least_args += !$arg->unpack
-                ? 1
-                : ($unpacked_type !== null
-                    ? min(array_map(self::getLeastUnpackedArgs(...), $unpacked_type->getAtomicTypes()))
-                    : 0);
-        }
+        $least_args = self::getLeastArgCount($args, $statements_analyzer->node_data);
 
         if (!$is_variadic
             && $least_args > count($function_params)
