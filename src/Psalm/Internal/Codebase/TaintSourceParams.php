@@ -557,8 +557,11 @@ final class TaintSourceParams
         $checked = [];
 
         while ($traits !== []) {
-            $trait_lc = array_key_first($traits);
-            unset($traits[$trait_lc]);
+            $used_trait_lc = array_key_first($traits);
+            unset($traits[$used_trait_lc]);
+
+            // a trait used under a `class_alias()` name, as the populator resolves it
+            $trait_lc = strtolower($codebase->classlikes->getUnAliasedName($used_trait_lc));
 
             if (isset($checked[$trait_lc])) {
                 continue;
@@ -568,8 +571,15 @@ final class TaintSourceParams
                 return false;
             }
 
+            $trait_storage = $codebase->classlike_storage_provider->get($trait_lc);
+
+            // a class-like that took the name of a lost trait isn't the trait
+            if (!$trait_storage->is_trait) {
+                return false;
+            }
+
             $checked[$trait_lc] = true;
-            $traits += $codebase->classlike_storage_provider->get($trait_lc)->used_traits;
+            $traits += $trait_storage->used_traits;
         }
 
         return true;

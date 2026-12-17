@@ -3170,54 +3170,82 @@ final class TaintTest extends TestCase
     }
 
     /**
-     * @return iterable<string, array{?string, list<array{int, string}>}>
+     * The files that differ from those of the test, the files a change then loses (null) or rewrites, and the issues
+     *
+     * @return iterable<string, array{array<string, string>, array<string, ?string>, list<array{int, string}>}>
      * @psalm-pure
      */
     public static function providerLostClassLikesOfAnAction(): iterable
     {
-        yield 'none lost' => [null, [[4, 'TaintedHtml'], [4, 'TaintedTextWithQuotes']]];
-        yield 'parent lost' => ['middle.php', []];
-        yield 'trait used by a trait lost' => ['inner.php', []];
+        $issues = [[4, 'TaintedHtml'], [4, 'TaintedTextWithQuotes']];
+
+        yield 'none lost' => [[], [], $issues];
+        yield 'parent lost' => [[], ['middle.php' => null], []];
+        yield 'trait used by a trait lost' => [[], ['inner.php' => null], []];
+        yield 'trait used under a class alias' => [
+            [
+                'outer.php' => '<?php trait OuterTrait { use AliasTrait; }',
+                'inner.php' => '<?php trait InnerTrait {} class_alias(InnerTrait::class, "AliasTrait");',
+            ],
+            [],
+            $issues,
+        ];
+        yield 'trait replaced by a class' => [[], ['inner.php' => '<?php class InnerTrait {}'], []];
     }
 
     /**
      * An action registered on a class whose chain of parents and traits is broken by a change is no action until it is
      * whole
      *
+     * @param array<string, string> $other_files
+     * @param array<string, ?string> $changed_files
      * @param list<array{int, string}> $expected_issues
      */
     #[DataProvider('providerLostClassLikesOfAnAction')]
-    public function testAnActionAddedByAPluginThroughALostParentIsNoAction(?string $lost, array $expected_issues): void
-    {
+    public function testAnActionAddedByAPluginThroughALostParentIsNoAction(
+        array $other_files,
+        array $changed_files,
+        array $expected_issues,
+    ): void {
         $codebase = $this->getCodebaseThatReloadsFiles();
 
         $base_path = self::$src_dir_path . 'base.php';
         $files = [
-            $base_path => '<?php
+            'base.php' => '<?php
             class BaseController {
                 public function show(string $slug): void {
                     echo $slug;
                 }
             }
         ',
-            self::$src_dir_path . 'middle.php' => '<?php class MiddleController extends BaseController {}',
-            self::$src_dir_path . 'leaf.php' => '<?php final class LeafController extends MiddleController {
+            'middle.php' => '<?php class MiddleController extends BaseController {}',
+            'leaf.php' => '<?php final class LeafController extends MiddleController {
                 use OuterTrait;
             }',
-            self::$src_dir_path . 'outer.php' => '<?php trait OuterTrait { use InnerTrait; }',
-            self::$src_dir_path . 'inner.php' => '<?php trait InnerTrait {}',
+            'outer.php' => '<?php trait OuterTrait { use InnerTrait; }',
+            'inner.php' => '<?php trait InnerTrait {}',
         ];
-        foreach ($files as $file_path => $contents) {
-            $this->file_provider->registerFile($file_path, $contents);
+        foreach ([...$files, ...$other_files] as $file_name => $contents) {
+            $this->file_provider->registerFile(self::$src_dir_path . $file_name, $contents);
         }
-        $codebase->reloadFiles($this->project_analyzer, array_keys($files));
+        $codebase->reloadFiles(
+            $this->project_analyzer,
+            array_map(static fn(string $file_name): string => self::$src_dir_path . $file_name, array_keys($files)),
+        );
 
         self::assertTrue($codebase->addTaintAction('LeafController::show'));
 
-        if ($lost !== null) {
-            $codebase->invalidateInformationForFile(self::$src_dir_path . $lost);
+        $reloaded_paths = [$base_path];
+        foreach ($changed_files as $file_name => $contents) {
+            $file_path = self::$src_dir_path . $file_name;
+            $codebase->invalidateInformationForFile($file_path);
+
+            if ($contents !== null) {
+                $this->file_provider->registerFile($file_path, $contents);
+                $reloaded_paths[] = $file_path;
+            }
         }
-        $codebase->reloadFiles($this->project_analyzer, [$base_path]);
+        $codebase->reloadFiles($this->project_analyzer, $reloaded_paths);
         $codebase->addFilesToAnalyze([$base_path => $base_path]);
         $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
 
