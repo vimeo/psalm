@@ -40,7 +40,6 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
 use Psalm\Type\Atomic\TNonEmptyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonEmptyString;
-use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -673,6 +672,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         && AssertionReconciler::isNumericString($assertion_type->value, $php_version_id)
                     ) {
                         foreach ($existing_var_type->getLiteralStrings() as $literal_key => $literal_string) {
+                            /** @psalm-suppress LooseEqualityComparison compares two numeric strings as == does */
                             if (AssertionReconciler::isNumericString($literal_string->value, $php_version_id)
                                 && $literal_string->value == $assertion_type->value
                             ) {
@@ -703,9 +703,23 @@ final class NegatedAssertionReconciler extends Reconciler
                 } elseif ($assertion_type->value === "0") {
                     // a non-empty string that is not "0" is not falsy
                     foreach ($existing_var_type->getAtomicTypes() as $existing_key => $existing_atomic) {
-                        if ($existing_atomic::class === TNonEmptyString::class) {
+                        $refinements = $existing_atomic instanceof TString
+                            && !$existing_atomic instanceof TLiteralString
+                                ? StringRefinement::get($existing_atomic)
+                                : null;
+
+                        if ($refinements === null
+                            || ($refinements & StringRefinement::NON_EMPTY) === 0
+                            || ($refinements & StringRefinement::NON_FALSY) !== 0
+                        ) {
+                            continue;
+                        }
+
+                        $non_falsy = StringRefinement::getType($refinements | StringRefinement::NON_FALSY);
+
+                        if ($non_falsy !== null) {
                             $existing_var_type->removeType($existing_key);
-                            $existing_var_type->addType(new TNonFalsyString());
+                            $existing_var_type->addType($non_falsy);
                         }
                     }
                 }
@@ -806,7 +820,11 @@ final class NegatedAssertionReconciler extends Reconciler
                                 || $atomic_type instanceof TLiteralString
                                 || $atomic_type instanceof TLiteralFloat)
                             || $statements_analyzer->getCodebase()->analysis_php_version_id < 80_000
-                            || $atomic_type->value == $assertion_type->value))
+                            || AssertionReconciler::isLooselyEqualScalar(
+                                $atomic_type->value,
+                                $assertion_type->value,
+                                $statements_analyzer->getCodebase()->analysis_php_version_id,
+                            )))
                     || ($assertion_type instanceof TLiteralString
                         && SimpleAssertionReconciler::canBeStringableObject(
                             $statements_analyzer->getCodebase(),
