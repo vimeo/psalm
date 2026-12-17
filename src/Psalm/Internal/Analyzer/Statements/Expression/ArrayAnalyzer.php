@@ -12,7 +12,6 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ArrayFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
-use Psalm\Internal\Codebase\DataFlowGraph;
 use Psalm\Internal\Codebase\NosqlEqualityOperand;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Perf;
@@ -37,6 +36,7 @@ use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TMixed;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TNumericString;
@@ -73,24 +73,6 @@ final class ArrayAnalyzer
      * How many arrays are built at most, one for each shape kept apart in the arrays unpacked
      */
     public const MAX_SHAPE_COMBINATIONS = 64;
-
-    /** Unpacked shape property or nested container carries taint parent nodes */
-    private const UNPACKED_NESTED_PARENT_NODES = 1;
-
-    /** Unpacked item has integer keys renumbered to unknown offsets */
-    private const UNPACKED_REINDEXED_INT_KEYS = 2;
-
-    /** Unpacked non-list shape has integer keys renumbered to unknown offsets */
-    private const UNPACKED_NON_LIST_REINDEXED_INT_KEYS = 4;
-
-    /** Unpacked iterable or fallback may contribute unknown string keys */
-    private const UNPACKED_UNKNOWN_STRING_KEYS = 8;
-
-    /** Unpacked keyed array has known string-keyed properties */
-    private const UNPACKED_KNOWN_STRING_KEYS = 16;
-
-    /** Unpacked keyed array placed integer-keyed properties into known offsets */
-    private const UNPACKED_INT_KEYS = 32;
 
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
@@ -135,23 +117,16 @@ final class ArrayAnalyzer
 
         $array_type = self::getAtomicArrayType($statements_analyzer, $array_creation_info, $stmt, $codebase);
 
-        $shape_array_type = $shape_creation_infos !== null
-            ? self::getShapeArrayType($statements_analyzer, $shape_creation_infos, $stmt, $codebase)
-            : null;
-        if ($shape_array_type !== null) {
-            $array_type = $shape_array_type;
+        if ($shape_creation_infos !== null) {
+            $array_type = self::getShapeArrayType($statements_analyzer, $shape_creation_infos, $stmt, $codebase)
+                ?? $array_type;
         }
 
         $statements_analyzer->node_data->setType(
             $stmt,
             $array_type instanceof TArray && $array_type->isEmptyArray()
                 ? Type::getEmptyArray()
-                : self::getArrayType(
-                    $statements_analyzer,
-                    $array_creation_info,
-                    $array_type,
-                    $shape_array_type !== null,
-                ),
+                : self::getArrayType($statements_analyzer, $array_creation_info, $array_type),
         );
 
         return true;
@@ -515,7 +490,7 @@ final class ArrayAnalyzer
 
         $unpacked_array_type = self::getUnpackedType($codebase, $unpacked_array_type);
 
-        [$next_shape_creation_infos, $shape_taint_flags] = self::addUnpackedArrayToShapes(
+        $next_shape_creation_infos = self::addUnpackedArrayToShapes(
             $statements_analyzer,
             $array_creation_info,
             $shape_creation_infos,
@@ -524,7 +499,7 @@ final class ArrayAnalyzer
             $codebase,
         );
 
-        $taint_flags = self::handleUnpackedArray(
+        $has_items_at_unknown_keys = self::handleUnpackedArray(
             $statements_analyzer,
             $array_creation_info,
             $item,
@@ -539,8 +514,7 @@ final class ArrayAnalyzer
                     new CodeLocation($statements_analyzer->getSource(), $item->value),
                 ),
                 $unpacked_array_type->parent_nodes,
-                $taint_flags,
-                $shape_taint_flags ?? $taint_flags,
+                $has_items_at_unknown_keys,
             ];
         }
 
@@ -851,7 +825,7 @@ final class ArrayAnalyzer
      * array unpacked before has such shapes
      *
      * @param non-empty-list<ArrayCreationInfo>|null $shape_creation_infos
-     * @return array{non-empty-list<ArrayCreationInfo>|null, ?int}
+     * @return non-empty-list<ArrayCreationInfo>|null
      */
     private static function addUnpackedArrayToShapes(
         StatementsAnalyzer $statements_analyzer,
@@ -860,10 +834,10 @@ final class ArrayAnalyzer
         PhpParser\Node\ArrayItem $item,
         Union $unpacked_array_type,
         Codebase $codebase,
-    ): array {
+    ): ?array {
         $unpacked_shape_types = self::getTypePerDisjointShape($unpacked_array_type);
         if (count($unpacked_shape_types) === 1 && $shape_creation_infos === null) {
-            return [null, null];
+            return null;
         }
 
         $previous_creation_infos = $shape_creation_infos ?? [clone $array_creation_info];
@@ -871,14 +845,12 @@ final class ArrayAnalyzer
             $unpacked_shape_types = [$unpacked_array_type];
         }
 
-        $shape_taint_flags = 0;
-
         $shape_creation_infos = [];
         IssueBuffer::startRecording();
         foreach ($previous_creation_infos as $previous_creation_info) {
             foreach ($unpacked_shape_types as $unpacked_shape_type) {
                 $shape_creation_info = clone $previous_creation_info;
-                $shape_taint_flags |= self::handleUnpackedArray(
+                self::handleUnpackedArray(
                     $statements_analyzer,
                     $shape_creation_info,
                     $item,
@@ -891,7 +863,7 @@ final class ArrayAnalyzer
         IssueBuffer::clearRecordingLevel();
         IssueBuffer::stopRecording();
 
-        return [$shape_creation_infos, $shape_taint_flags];
+        return $shape_creation_infos;
     }
 
     /**
@@ -1161,7 +1133,6 @@ final class ArrayAnalyzer
         StatementsAnalyzer $statements_analyzer,
         ArrayCreationInfo $array_creation_info,
         TArray|TKeyedArray $array_type,
-        bool $uses_shape_array_type = false,
     ): Union {
         $parent_nodes = $array_creation_info->parent_taint_nodes;
 
@@ -1175,104 +1146,25 @@ final class ArrayAnalyzer
             $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
             $type = new Union([$array_type]);
 
-            foreach ($array_creation_info->unpacked_nodes as [
-                $unpacked_node,
-                $unpacked_parent_nodes,
-                $taint_flags,
-                $shape_taint_flags,
-            ]) {
+            foreach ($array_creation_info->unpacked_nodes as [$unpacked_node, $unpacked_parent_nodes, $unknown_keys]) {
                 $location = $unpacked_node->code_location;
 
                 if (!$location) {
                     continue;
                 }
 
-                $item_taint_flags = $uses_shape_array_type ? $shape_taint_flags : $taint_flags;
-
                 // The unpacked items keep their taint under the keys they end up at, if they have parent
                 // nodes of their own. The paths from the array unpacked take its values at any key, so
-                // they only carry the taint it has when they don't.
-                $has_item_paths = ($item_taint_flags & self::UNPACKED_NESTED_PARENT_NODES) !== 0
-                    && ($taint_flow_graph?->addPathsFromNestedParentNodes(
-                        $unpacked_node,
-                        $type,
-                        $location,
-                    ) ?? false);
+                // they only carry the taint it has when they don't, or when some of its items are not
+                // at a key of their own.
+                $has_item_paths = $taint_flow_graph?->addPathsFromNestedParentNodes(
+                    $unpacked_node,
+                    $type,
+                    $location,
+                ) ?? false;
 
                 if ($unpacked_parent_nodes) {
-                    $forward_string_keys = false;
-                    $suppress_unkeyed_value_taints = $has_item_paths;
-
-                    if ($taint_flow_graph !== null) {
-                        $has_int_keys = ($item_taint_flags & self::UNPACKED_INT_KEYS) !== 0;
-                        $has_reindexed_int_keys = ($item_taint_flags & self::UNPACKED_REINDEXED_INT_KEYS) !== 0;
-                        $has_known_string_keys = ($item_taint_flags & self::UNPACKED_KNOWN_STRING_KEYS) !== 0;
-                        $has_unknown_string_keys = ($item_taint_flags & self::UNPACKED_UNKNOWN_STRING_KEYS) !== 0;
-                        $has_absorbed_disjoint_int_keys = $uses_shape_array_type
-                            && $has_int_keys
-                            && (($array_type instanceof TKeyedArray
-                                    && $array_type->fallback_params !== null
-                                    && !$array_type->fallback_params[0]->isString())
-                                || ($array_type instanceof TArray && !$array_type->type_params[0]->isString()));
-                        $has_absorbed_disjoint_string_keys = $uses_shape_array_type
-                            && $has_known_string_keys
-                            && (($array_type instanceof TKeyedArray
-                                    && $array_type->fallback_params !== null
-                                    && !$array_type->fallback_params[0]->isInt())
-                                || ($array_type instanceof TArray && !$array_type->type_params[0]->isInt()));
-
-                        $is_non_list_keyed_result = $array_type instanceof TKeyedArray && !$array_type->is_list;
-                        $forward_reindexed_int_keys =
-                            ($item_taint_flags & self::UNPACKED_NON_LIST_REINDEXED_INT_KEYS) !== 0
-                            || ($has_item_paths && ($has_reindexed_int_keys || $has_absorbed_disjoint_int_keys))
-                            || (!$has_item_paths
-                                && $is_non_list_keyed_result
-                                && ($has_reindexed_int_keys || $has_int_keys)
-                                && !$has_unknown_string_keys);
-                        $forward_sealed_string_only = !$has_item_paths
-                            && $is_non_list_keyed_result
-                            && !$has_reindexed_int_keys
-                            && !$has_int_keys
-                            && $has_known_string_keys
-                            && !$has_unknown_string_keys;
-                        $forward_string_keys = ($forward_reindexed_int_keys
-                                && !$has_item_paths
-                                && ($has_known_string_keys || $has_unknown_string_keys))
-                            || $forward_sealed_string_only
-                            || ($has_item_paths
-                                && ($has_unknown_string_keys || $has_absorbed_disjoint_string_keys));
-                        $suppress_unkeyed_value_taints = $has_item_paths
-                            || $forward_reindexed_int_keys
-                            || $forward_sealed_string_only;
-
-                        if ($forward_reindexed_int_keys) {
-                            $int_value_node = DataFlowNode::getForAssignment('unpacked-int-value', $location);
-                            $taint_flow_graph->addNode($int_value_node);
-
-                            foreach ($unpacked_parent_nodes as $unpacked_parent_node) {
-                                $taint_flow_graph->addPath(
-                                    $unpacked_parent_node,
-                                    $int_value_node,
-                                    'arrayvalue-fetch-' . DataFlowGraph::INTEGER_KEY,
-                                );
-                            }
-
-                            $taint_flow_graph->addPath(
-                                $int_value_node,
-                                $unpacked_node,
-                                'arrayvalue-assignment-' . DataFlowGraph::INTEGER_KEY,
-                            );
-                        }
-
-                        if ($forward_string_keys) {
-                            foreach ($unpacked_parent_nodes as $unpacked_parent_node) {
-                                $taint_flow_graph->addPath($unpacked_parent_node, $unpacked_node, '=');
-                            }
-                        }
-                    }
-
-                    $removed_value_taints = $suppress_unkeyed_value_taints ? TaintKind::ALL : 0;
-                    $removed_key_taints = $has_item_paths || $forward_string_keys ? TaintKind::ALL : 0;
+                    $removed_taints = $has_item_paths && !$unknown_keys ? TaintKind::ALL : 0;
 
                     $value_node = DataFlowNode::getForAssignment('unpacked-value', $location);
                     $key_node = DataFlowNode::getForAssignment('unpacked-key', $location);
@@ -1281,20 +1173,8 @@ final class ArrayAnalyzer
                     $graph->addNode($key_node);
 
                     foreach ($unpacked_parent_nodes as $unpacked_parent_node) {
-                        $graph->addPath(
-                            $unpacked_parent_node,
-                            $value_node,
-                            'arrayvalue-fetch',
-                            0,
-                            $removed_value_taints,
-                        );
-                        $graph->addPath(
-                            $unpacked_parent_node,
-                            $key_node,
-                            'arraykey-fetch',
-                            0,
-                            $removed_key_taints,
-                        );
+                        $graph->addPath($unpacked_parent_node, $value_node, 'arrayvalue-fetch', 0, $removed_taints);
+                        $graph->addPath($unpacked_parent_node, $key_node, 'arraykey-fetch', 0, $removed_taints);
                     }
 
                     $graph->addPath($value_node, $unpacked_node, 'arrayvalue-assignment');
@@ -1317,18 +1197,17 @@ final class ArrayAnalyzer
         PhpParser\Node\ArrayItem $item,
         Union $unpacked_array_type,
         Codebase $codebase,
-    ): int {
+    ): bool {
         $all_non_empty = true;
-        $track_taints = $statements_analyzer->getTaintFlowGraphWithSuppressed() !== null;
-        $taint_flags = 0;
         $string_key_reported = false;
+        $has_items_at_unknown_keys = false;
 
         foreach ($unpacked_array_type->getAtomicTypes() as $unpacked_atomic_type) {
             $unpacked_shape_properties = null;
-            $unpacked_shape_is_list = false;
             if ($unpacked_atomic_type instanceof TKeyedArray) {
-                [$shape_int_offsets_unknown, $combined_int_value] =
-                    self::getUnpackedShapeIntKeyInfo($unpacked_atomic_type, $codebase);
+                [$shape_int_offsets_unknown, $combined_int_value] = $array_creation_info->int_offset_known
+                    ? self::getUnpackedShapeIntKeyInfo($unpacked_atomic_type, $codebase)
+                    : [false, null];
 
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
@@ -1349,7 +1228,6 @@ final class ArrayAnalyzer
                         }
 
                         $array_creation_info->all_list = false;
-                        $taint_flags |= self::UNPACKED_KNOWN_STRING_KEYS;
 
                         if ($property_value->possibly_undefined) {
                             // a string key keeps its place: it is either what the unpacked array holds under it, or
@@ -1364,12 +1242,6 @@ final class ArrayAnalyzer
                                     $property_value->setPossiblyUndefined(false),
                                     $codebase,
                                 )->setPossiblyUndefined($previous_value->possibly_undefined);
-                            if ($track_taints
-                                && ($taint_flags & self::UNPACKED_NESTED_PARENT_NODES) === 0
-                                && self::hasParentNodes($property_value)
-                            ) {
-                                $taint_flags |= self::UNPACKED_NESTED_PARENT_NODES;
-                            }
 
                             continue;
                         }
@@ -1398,32 +1270,20 @@ final class ArrayAnalyzer
                             $array_creation_info->int_key_seen = true;
                             $array_creation_info->item_key_atomic_types[] =
                                 $array_creation_info->getAppendedIntKeyType();
-                            $array_creation_info->addItemValueTypes($property_value->setPossiblyUndefined(false));
-                            $taint_flags |= $unpacked_atomic_type->is_list
-                                ? self::UNPACKED_REINDEXED_INT_KEYS
-                                : self::UNPACKED_REINDEXED_INT_KEYS | self::UNPACKED_NON_LIST_REINDEXED_INT_KEYS;
-                            if ($track_taints
-                                && ($taint_flags & self::UNPACKED_NESTED_PARENT_NODES) === 0
-                                && self::hasNestedParentNodes($property_value)
-                            ) {
-                                $taint_flags |= self::UNPACKED_NESTED_PARENT_NODES;
-                            }
+                            $array_creation_info->addItemValueTypes($property_value);
+                            $has_items_at_unknown_keys = true;
                             continue;
                         }
                         $array_creation_info->int_key_seen = true;
                         $new_offset = ++$array_creation_info->int_offset;
-                        $property_value = $combined_int_value ?? $property_value;
-                        $taint_flags |= self::UNPACKED_INT_KEYS;
+                        if ($combined_int_value !== null) {
+                            $property_value = $combined_int_value;
+                            $has_items_at_unknown_keys = true;
+                        }
                     }
 
                     $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;
-                    if ($track_taints
-                        && ($taint_flags & self::UNPACKED_NESTED_PARENT_NODES) === 0
-                        && self::hasParentNodes($property_value)
-                    ) {
-                        $taint_flags |= self::UNPACKED_NESTED_PARENT_NODES;
-                    }
                 }
 
                 if (!$unpacked_atomic_type->isNonEmpty()) {
@@ -1435,7 +1295,6 @@ final class ArrayAnalyzer
                 }
 
                 $unpacked_shape_properties = $unpacked_atomic_type->properties;
-                $unpacked_shape_is_list = $unpacked_atomic_type->is_list;
                 $unpacked_atomic_type = new TArray($unpacked_atomic_type->fallback_params);
             } elseif (!$unpacked_atomic_type instanceof TNonEmptyArray) {
                 $all_non_empty = false;
@@ -1460,7 +1319,6 @@ final class ArrayAnalyzer
                     $array_creation_info->can_create_objectlike = false;
                     $array_creation_info->item_key_atomic_types[] = new TArrayKey();
                     $array_creation_info->item_value_atomic_types[] = new TMixed();
-                    $taint_flags |= self::UNPACKED_REINDEXED_INT_KEYS | self::UNPACKED_UNKNOWN_STRING_KEYS;
 
                     continue;
                 }
@@ -1540,23 +1398,18 @@ final class ArrayAnalyzer
                 }
             }
 
+            $has_items_at_unknown_keys = true;
+
             $array_creation_info->can_create_objectlike = false;
 
             if ($key_type->hasString()) {
                 $array_creation_info->all_list = false;
             }
 
-            if (!$key_type->isInt()) {
-                $taint_flags |= self::UNPACKED_UNKNOWN_STRING_KEYS;
-            }
-
             // the integer keys of the items unpacked are renumbered, and how many there are is unknown
             if (!$key_type->isString()) {
                 $array_creation_info->int_offset_known = false;
                 $array_creation_info->int_key_seen = true;
-                $taint_flags |= $unpacked_shape_properties !== null && !$unpacked_shape_is_list
-                    ? self::UNPACKED_REINDEXED_INT_KEYS | self::UNPACKED_NON_LIST_REINDEXED_INT_KEYS
-                    : self::UNPACKED_REINDEXED_INT_KEYS;
             }
 
             // Unpacked array might overwrite known properties, so values are merged when the keys intersect.
@@ -1573,57 +1426,13 @@ final class ArrayAnalyzer
 
             $array_creation_info->addItemKeyTypes($key_type);
             $array_creation_info->addItemValueTypes($value_type);
-            if ($track_taints
-                && ($taint_flags & self::UNPACKED_NESTED_PARENT_NODES) === 0
-                && self::hasNestedParentNodes($value_type)
-            ) {
-                $taint_flags |= self::UNPACKED_NESTED_PARENT_NODES;
-            }
         }
 
         if ($all_non_empty) {
             $array_creation_info->can_be_empty = false;
         }
 
-        return $taint_flags;
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function hasParentNodes(Union $type): bool
-    {
-        return $type->parent_nodes !== [] || self::hasNestedParentNodes($type);
-    }
-
-    /**
-     * @psalm-pure
-     */
-    private static function hasNestedParentNodes(Union $type): bool
-    {
-        foreach ($type->getAtomicTypes() as $atomic_type) {
-            if ($atomic_type instanceof TKeyedArray) {
-                foreach ($atomic_type->properties as $property_type) {
-                    if (self::hasParentNodes($property_type)) {
-                        return true;
-                    }
-                }
-
-                if ($atomic_type->fallback_params !== null
-                    && (self::hasParentNodes($atomic_type->fallback_params[0])
-                        || self::hasParentNodes($atomic_type->fallback_params[1]))
-                ) {
-                    return true;
-                }
-            } elseif ($atomic_type instanceof TArray
-                && (self::hasParentNodes($atomic_type->type_params[0])
-                    || self::hasParentNodes($atomic_type->type_params[1]))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
+        return $has_items_at_unknown_keys;
     }
 
     /**
@@ -1643,32 +1452,32 @@ final class ArrayAnalyzer
             return [false, null];
         }
 
-        $has_int_fallback = $shape->fallback_params !== null
-            && !$shape->fallback_params[0]->isNever()
-            && self::canHoldAnInt($shape->fallback_params[0]);
-        $has_optional_int_key = false;
-
-        foreach ($shape->properties as $key => $property_value) {
-            if (is_int($key) && $property_value->possibly_undefined) {
-                $has_optional_int_key = true;
-                break;
-            }
-        }
-
-        if ($has_int_fallback || $has_optional_int_key) {
+        if ($shape->fallback_params !== null
+            && self::canHoldAnInt($shape->fallback_params[0])
+        ) {
             return [true, null];
         }
 
-        if (!self::hasSeveralIntKeys($shape)) {
-            return [false, null];
-        }
-
+        $first_int_value = null;
         $combined_int_value = null;
+
         foreach ($shape->properties as $key => $property_value) {
-            if (is_int($key)) {
-                $combined_int_value = $combined_int_value === null
-                    ? $property_value
-                    : Type::combineUnionTypes($combined_int_value, $property_value, $codebase);
+            if (is_string($key)) {
+                continue;
+            }
+
+            if ($property_value->possibly_undefined) {
+                return [true, null];
+            }
+
+            if ($first_int_value === null) {
+                $first_int_value = $property_value;
+            } else {
+                $combined_int_value = Type::combineUnionTypes(
+                    $combined_int_value ?? $first_int_value,
+                    $property_value,
+                    $codebase,
+                );
             }
         }
 
@@ -1704,7 +1513,7 @@ final class ArrayAnalyzer
     public static function canHoldAnInt(Union $key_type): bool
     {
         foreach ($key_type->getAtomicTypes() as $atomic_type) {
-            if (!$atomic_type instanceof TString) {
+            if (!$atomic_type instanceof TString && !$atomic_type instanceof TNever) {
                 return true;
             }
         }
