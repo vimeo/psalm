@@ -3015,9 +3015,6 @@
     </PropertyTypeCoercion>
   </file>
   <file src="src/Psalm/Type/Reconciler.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$assertion]]></code>
-    </ImplicitToStringCast>
     <ImpureStaticProperty>
       <code><![CDATA[self::$broken_paths]]></code>
       <code><![CDATA[self::$broken_paths]]></code>
