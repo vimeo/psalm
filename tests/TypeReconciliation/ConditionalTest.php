@@ -4798,7 +4798,7 @@ final class ConditionalTest extends TestCase
                             $clips = [];
                         }
 
-                        $i = array_search($id, $clips);
+                        $i = array_search($id, $clips, false);
 
                         if ($i !== false) {
                             unset($clips[$i]);

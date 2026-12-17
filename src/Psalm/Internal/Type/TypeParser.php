@@ -1344,7 +1344,7 @@ final class TypeParser
             );
         }
 
-        if (in_array($generic_type_value, TPropertiesOf::tokenNames())) {
+        if (in_array($generic_type_value, TPropertiesOf::tokenNames(), true)) {
             if (count($generic_params) !== 1) {
                 throw new TypeParseTreeException($generic_type_value . ' requires exactly one parameter.');
             }

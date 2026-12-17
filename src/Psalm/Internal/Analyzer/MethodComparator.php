@@ -1604,7 +1604,7 @@ final class MethodComparator
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                 || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
+                || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
                 || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
                 || (!$implementer_method_storage->abstract
                     && !$guide_method_storage->abstract)
@@ -1929,7 +1929,7 @@ final class MethodComparator
 
             if ($codebase->analysis_php_version_id >= 8_00_00
                       || $guide_classlike_storage->is_trait === $implementer_classlike_storage->is_trait
-                      || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits)
+                      || !in_array($guide_classlike_storage->name, $implementer_classlike_storage->used_traits, true)
                       || $implementer_method_storage->defining_fqcln !== $implementer_classlike_storage->name
                       || (!$implementer_method_storage->abstract
                           && !$guide_method_storage->abstract)

@@ -202,7 +202,7 @@ final class TypeTokenizer
                     $type_tokens[++$rtc] = ['', $i];
                 }
             } elseif ($was_space
-                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '])
+                && (in_array(implode('', array_slice($chars, $i, 3)), ['as ', 'is ', 'of '], true)
                     || ($char === 's' && substr($string_type, $i, 6) === 'super '))
             ) {
                 [$keyword, $keyword_end] = self::readKeyword($string_type, $i);

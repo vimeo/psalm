@@ -4030,7 +4030,7 @@ final class BinaryOperationTest extends TestCase
             'NumericStringIncrement' => [
                 'code' => '<?php
                     function scope(array $a): int|float {
-                        $offset = array_search("foo", $a);
+                        $offset = array_search("foo", $a, false);
                         if(is_numeric($offset)){
                             return ++$offset;
                         }

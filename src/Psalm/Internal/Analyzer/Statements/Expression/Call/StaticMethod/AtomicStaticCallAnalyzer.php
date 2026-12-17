@@ -283,7 +283,7 @@ final class AtomicStaticCallAnalyzer
             && $fq_class_name
             && !$moved_call
             && $stmt->class instanceof PhpParser\Node\Name
-            && !in_array($stmt->class->toString(), ['parent', 'static'])
+            && !in_array($stmt->class->toString(), ['parent', 'static'], true)
         ) {
             $codebase->classlikes->handleClassLikeReferenceInMigration(
                 $codebase,
