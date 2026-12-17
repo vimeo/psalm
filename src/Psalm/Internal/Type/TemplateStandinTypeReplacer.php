@@ -369,6 +369,13 @@ final class TemplateStandinTypeReplacer
                 return $union_type;
             }
 
+            $from_array_key = $union_type->from_array_key || array_any(
+                $original_atomic_types,
+                static fn(Atomic $type): bool => $type instanceof TTemplateParam
+                    && ($template_result->template_types[$type->param_name][$type->defining_class] ?? null)
+                        ?->from_array_key === true,
+            );
+
             if (count($atomic_types) > 1) {
                 return TypeCombiner::combineKeepingNeverBoundVariables($atomic_types, $codebase)->setProperties([
                     'ignore_nullable_issues' => $union_type->ignore_nullable_issues,
@@ -379,6 +386,7 @@ final class TemplateStandinTypeReplacer
                     // a template replaced with never leaves no value of its own: it doesn't say the function may
                     // not return, as a `|never` the type was written with does
                     'explicit_never' => $union_type->explicit_never,
+                    'from_array_key' => $from_array_key,
                 ]);
             }
 
@@ -389,6 +397,7 @@ final class TemplateStandinTypeReplacer
                 'had_template' => $had_template,
                 'parent_nodes' => $union_type->parent_nodes,
                 'explicit_never' => $union_type->explicit_never,
+                'from_array_key' => $from_array_key,
             ]);
         }
 
