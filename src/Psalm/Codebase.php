@@ -3221,8 +3221,9 @@ final class Codebase
     }
 
     /**
-     * A source with the id of another source at the same location, Psalm's or another plugin's (e.g. `User::$email`
-     * for a fetch of a property declared as a taint source), adds its taints to that source's.
+     * A source with the id of another source at the same location (the same expression), Psalm's or another
+     * plugin's (e.g. `User::$email` for a fetch of a property declared as a taint source), adds its taints to that
+     * source's.
      *
      * @param ?int $taints the taints of the source, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
