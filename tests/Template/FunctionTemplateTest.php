@@ -5859,6 +5859,44 @@ final class FunctionTemplateTest extends TestCase
                         return $value;
                     }',
             ],
+            'instanceofInterfaceNarrowsTemplateBoundedByUnionOfClassesAndTypesThatAreNoObjects' => [
+                'code' => '<?php
+                    interface HasName {}
+                    class Plain {
+                        public function plain(): void {}
+                    }
+                    final class Anonymous {}
+
+                    /**
+                     * @template T of Plain|Anonymous|array<string, int>|int|null
+                     * @param T $value
+                     */
+                    function narrow($value): void {
+                        if ($value instanceof HasName) {
+                            $value->plain();
+                        }
+                    }',
+            ],
+            'instanceofInterfaceNarrowsTemplateBoundedByUnionOfClassesAndTemplateThatIsNoObject' => [
+                'code' => '<?php
+                    interface HasName {}
+                    class Plain {
+                        public function plain(): void {}
+                    }
+                    final class Anonymous {}
+
+                    /**
+                     * @template V of Anonymous|array<string, int>
+                     * @template T of Plain|V
+                     * @param T $value
+                     * @param V $other
+                     */
+                    function narrow($value, $other): void {
+                        if ($value instanceof HasName) {
+                            $value->plain();
+                        }
+                    }',
+            ],
             'instanceofInterfaceNarrowsTemplateBoundedByTemplateBoundedByUnionOfClassesWithoutTheInterface' => [
                 'code' => '<?php
                     interface HasName {}
