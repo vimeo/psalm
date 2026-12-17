@@ -20,6 +20,7 @@ use function array_map;
 use function array_merge;
 use function array_values;
 use function explode;
+use function getcwd;
 use function ksort;
 use function sort;
 use function str_contains;
@@ -710,6 +711,160 @@ final class ArrayAccessTest extends TestCase
         sort($types);
 
         self::assertSame(['PossiblyUndefinedIntArrayOffset', 'PossiblyUndefinedStringArrayOffset'], $types);
+    }
+
+    public function testEnsureStringOffsetsExistReportsAStringThatMayBeEmpty(): void
+    {
+        $this->assertSame(
+            [
+                4 => 'Possibly undefined string offset 0: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                7 => 'Possibly undefined string offset 2: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                10 => 'Possibly undefined string offset -1: $s of type lowercase-string may be empty.'
+                    . ' Consider using isset beforehand.',
+                13 => 'Possibly undefined string offset 0: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                16 => 'Possibly undefined string offset 0: $parts[0] of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                19 => 'Possibly undefined string offset 0: $o->p of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                22 => 'Possibly undefined string offset 0|1: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                25 => 'Possibly undefined string offset 0: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                28 => 'Possibly undefined string offset 0: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+                31 => 'Possibly undefined string offset 0: $s of type literal-string may be empty.'
+                    . ' Consider using isset beforehand.',
+                38 => 'Possibly undefined string offset 0: $s of type string may be empty.'
+                    . ' Consider using isset beforehand.',
+            ],
+            $this->getStringOffsetIssues('<?php
+                final class O { public string $p = ""; }
+                function first(string $s): bool {
+                    return $s[0] === "-";
+                }
+                function third(string $s): bool {
+                    return $s[2] === "-";
+                }
+                /** @param lowercase-string $s */ function last(string $s): string {
+                    return $s[-1];
+                }
+                function afterLtrim(string $s): string { $s = ltrim($s, "-");
+                    return $s[0];
+                }
+                /** @param non-empty-list<string> $parts */ function nested(array $parts): string {
+                    return $parts[0][0];
+                }
+                function property(O $o): string {
+                    return $o->p[0];
+                }
+                /** @param 0|1 $i */ function severalOffsets(string $s, int $i): string {
+                    return $s[$i];
+                }
+                /** @param array<string, int>|string $s */ function inAUnion(array|string $s): void {
+                    if (is_string($s)) { echo $s[0]; }
+                }
+                function checkedAfterRead(string $s): bool {
+                    return $s[0] === "-" && $s !== "";
+                }
+                /** @param literal-string $s */ function literalString(string $s): string {
+                    return $s[0];
+                }
+                /**
+                 * @template T of string
+                 * @param T $s
+                 */
+                function template(string $s): string {
+                    return $s[0];
+                }'),
+        );
+    }
+
+    public function testEnsureStringOffsetsExistAcceptsAStringKnownNotToBeEmpty(): void
+    {
+        $this->assertSame([], $this->getStringOffsetIssues('<?php
+            final class O { public string $p = ""; }
+            function issetFirst(string $s): string { return isset($s[0]) ? $s[0] : ""; }
+            function issetThird(string $s): string { return isset($s[2]) ? $s[0] . $s[2] : ""; }
+            function coalesce(string $s): string { return $s[0] ?? ""; }
+            function emptyOffset(string $s): bool { return empty($s[0]); }
+            function notEmpty(string $s): bool { return $s !== "" && $s[0] === "-"; }
+            function orEmpty(string $s): bool { return $s === "" || $s[0] === "-"; }
+            function length(string $s): bool { return strlen($s) > 2 && $s[0] === "-" && $s[2] === "="; }
+            function startsWith(string $s): string { return str_starts_with($s, "-") ? $s[0] : ""; }
+            function comparedOffset(string $s): void { if (($s[0] ?? "") !== "" && isset($s[0])) { echo $s[0]; } }
+            /** @param list<string> $parts */
+            function nested(array $parts): string { return isset($parts[0][0]) ? $parts[0][0] : ""; }
+            function property(O $o): string { return $o->p !== "" ? $o->p[0] : ""; }
+            function issetProperty(O $o): string { return isset($o->p[0]) ? $o->p[0] : ""; }
+            /** @param non-empty-string $s */ function nonEmpty(string $s): string { return $s[0]; }
+            /** @param non-empty-lowercase-string $s */ function nonEmptyLower(string $s): string { return $s[0]; }
+            /** @param non-empty-literal-string $s */ function nonEmptyLiteral(string $s): string { return $s[0]; }
+            /** @param numeric-string $s */ function numeric(string $s): string { return $s[0]; }
+            /** @param class-string $s */ function className(string $s): string { return $s[0]; }
+            /** @param class-string<O> $s */ function classNameOfO(string $s): string { return $s[0]; }
+            /** @param trait-string $s */ function traitName(string $s): string { return $s[0]; }
+            /** @param callable-string $s */ function callableName(string $s): string { return $s[0]; }
+            /** @param "ab"|"cd" $s */ function literals(string $s): string { return $s[0]; }
+            /**
+             * @template T of non-empty-string
+             * @param T $s
+             */
+            function template(string $s): string { return $s[0]; }
+            function typeName(int $i, object $o): string { return gettype($i)[0] . get_debug_type($i)[0] . get_class($o)[0]; }
+            function letter(string $s): string { return $s === "" ? "" : $s[0][0]; }
+            function unknownOffset(string $s, int $i): string { return $s[$i]; }
+            /** @param 0|int<2, max> $i */ function partlyUnknownOffset(string $s, int $i): string { return $s[$i]; }
+            function unsetOffset(string $s): void { unset($s[0]); }
+            function write(string $s): string { $s[0] = "a"; return $s; }'));
+    }
+
+    public function testStringOffsetsAreNotCheckedByDefault(): void
+    {
+        $code = '<?php function f(string $s): string { return $s[0]; }';
+        $xml = static fn(string $attribute): Config => Config::loadFromXML(
+            (string) getcwd(),
+            '<?xml version="1.0"?>
+            <psalm ' . $attribute . '>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+            </psalm>',
+        );
+
+        $this->assertFalse($xml('')->ensure_string_offsets_exist);
+        $this->assertTrue($xml('ensureStringOffsetsExist="true"')->ensure_string_offsets_exist);
+        $this->assertSame([], $this->getStringOffsetIssues($code, false));
+    }
+
+    /**
+     * @return array<int, string> the messages by line
+     */
+    private function getStringOffsetIssues(string $code, bool $ensure_string_offsets_exist = true): array
+    {
+        $config = $this->project_analyzer->getConfig();
+        $config->throw_exception = false;
+        $config->ensure_array_int_offsets_exist = true;
+        $config->ensure_string_offsets_exist = $ensure_string_offsets_exist;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'PossiblyUndefinedStringOffset') {
+                $messages[$issue->line_from] = $issue->message;
+            }
+        }
+
+        ksort($messages);
+
+        return $messages;
     }
 
     public function testNoIssueWhenUsingArrayValuesOnNonEmptyArray(): void
@@ -5469,6 +5624,7 @@ final class ArrayAccessTest extends TestCase
                         public function m(): void {
                             unset($this->p["b"]["c"]);
                             /** @psalm-check-type-exact $this->p = array{b: array{d: int}} */;
+                            $this->p["b"]["c"] = 1;
                         }
                     }',
             ],

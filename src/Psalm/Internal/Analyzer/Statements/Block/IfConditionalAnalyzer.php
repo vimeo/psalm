@@ -60,6 +60,7 @@ final class IfConditionalAnalyzer
         Codebase $codebase,
         IfScope $if_scope,
         int $branch_point,
+        bool $report_negation_at_operand = false,
     ): IfConditionalScope {
         $entry_clauses = [];
         $condition_context = $outer_context;
@@ -332,7 +333,13 @@ final class IfConditionalAnalyzer
             $newish_var_ids[$name] = true;
         }
 
-        self::handleParadoxicalCondition($statements_analyzer, $cond, $if_conditional_context, true);
+        self::handleParadoxicalCondition(
+            $statements_analyzer,
+            $cond,
+            $if_conditional_context,
+            true,
+            $report_negation_at_operand,
+        );
 
         // get all the var ids that were referenced in the conditional, but not assigned in it
         $cond_referenced_var_ids = array_diff_key($cond_referenced_var_ids, $assigned_in_conditional_var_ids);
@@ -680,11 +687,15 @@ final class IfConditionalAnalyzer
         return $stmt;
     }
 
+    /**
+     * @param bool $report_negation_at_operand whether the types `!$a` asserts are reconciled at the location of `$a`
+     */
     public static function handleParadoxicalCondition(
         StatementsAnalyzer  $statements_analyzer,
         PhpParser\Node\Expr $stmt,
         ?Context $context = null,
         bool $emit_redundant_with_assignation = false,
+        bool $report_negation_at_operand = false,
     ): void {
         $compared_stmt = $stmt;
 
@@ -700,50 +711,79 @@ final class IfConditionalAnalyzer
         $type = $statements_analyzer->node_data->getType($stmt);
 
         if ($type !== null) {
-            if ($type->isAlwaysFalsy()) {
+            $is_always_falsy = $type->isAlwaysFalsy();
+
+            if (!$is_always_falsy && !$type->isAlwaysTruthy()) {
+                if (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
+                    ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
+                }
+
+                return;
+            }
+
+            $message = 'Operand of type ' . $type->getId() . ' is always ' . ($is_always_falsy ? 'falsy' : 'truthy');
+            $dupe_key = $type->getId() . ' falsy';
+            $reported_stmt = $stmt;
+
+            // the negation of a variable is reported as Reconciler reports it, which makes it the same issue
+            if ($stmt instanceof PhpParser\Node\Expr\BooleanNot
+                && ($operand_type = $statements_analyzer->node_data->getType($compared_stmt)) !== null
+                && ($operand_id = ExpressionIdentifier::getExtendedVarId(
+                    $compared_stmt,
+                    $statements_analyzer->getFQCLN(),
+                    $statements_analyzer,
+                )) !== null
+            ) {
+                $message = ($type->from_docblock ? 'Docblock-defined type ' : 'Type ') . $operand_type->getId()
+                    . ' for ' . $operand_id
+                    . ' is ' . ($operand_type->isAlwaysFalsy() ? 'always' : 'never') . ' falsy';
+                $dupe_key = $operand_type->getId() . ' falsy';
+
+                if ($report_negation_at_operand) {
+                    $reported_stmt = $stmt->expr;
+                }
+            }
+
+            if ($is_always_falsy) {
                 if ($type->from_docblock) {
                     IssueBuffer::maybeAdd(
                         new DocblockTypeContradiction(
-                            'Operand of type ' . $type->getId() . ' is always falsy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new TypeDoesNotContainType(
-                            'Operand of type ' . $type->getId() . ' is always falsy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif ($type->isAlwaysTruthy() &&
-                (!$stmt instanceof PhpParser\Node\Expr\Assign || $emit_redundant_with_assignation)
-            ) {
+            } elseif (!$stmt instanceof PhpParser\Node\Expr\Assign || $emit_redundant_with_assignation) {
                 if ($type->from_docblock) {
                     IssueBuffer::maybeAdd(
                         new RedundantConditionGivenDocblockType(
-                            'Operand of type ' . $type->getId() . ' is always truthy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 } else {
                     IssueBuffer::maybeAdd(
                         new RedundantCondition(
-                            'Operand of type ' . $type->getId() . ' is always truthy',
-                            new CodeLocation($statements_analyzer, $stmt),
-                            $type->getId() . ' falsy',
+                            $message,
+                            new CodeLocation($statements_analyzer, $reported_stmt),
+                            $dupe_key,
                         ),
                         $statements_analyzer->getSuppressedIssues(),
                     );
                 }
-            } elseif (!$stmt instanceof PhpParser\Node\Expr\BooleanNot) {
-                ExpressionAnalyzer::checkRiskyTruthyFalsyComparison($type, $statements_analyzer, $stmt, $context);
             }
         }
     }

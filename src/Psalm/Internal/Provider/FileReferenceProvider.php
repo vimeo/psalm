@@ -44,9 +44,10 @@ final class FileReferenceProvider
     private static ?array $deleted_files = null;
 
     /**
-     * A lookup table used for getting all the files referenced by a file
+     * A lookup table used for getting all the files referenced by a file, and the hash of the contents it was scanned
+     * with
      *
-     * @var array<string, array{a:array<int, string>, i:array<int, string>}>
+     * @var array<string, array{a:array<int, string>, i:array<int, string>, h?:string}>
      */
     private static array $file_references = [];
 
@@ -234,6 +235,26 @@ final class FileReferenceProvider
     }
 
     /**
+     * Whether a run that recorded the references scanned the file, and it was not deleted since
+     *
+     * @psalm-capabilities read-globals
+     */
+    public function hasFile(string $file): bool
+    {
+        return isset(self::$file_references[$file]);
+    }
+
+    /**
+     * The xxh128 hash of the contents of the file that the run recording the references scanned
+     *
+     * @psalm-capabilities read-globals
+     */
+    public function getScannedFileHash(string $file): ?string
+    {
+        return self::$file_references[$file]['h'] ?? null;
+    }
+
+    /**
      * @return array<int, string>
      * @psalm-external-mutation-free
      */
@@ -400,6 +421,12 @@ final class FileReferenceProvider
                     'a' => $all_file_references,
                     'i' => $inheritance_references,
                 ];
+
+                $hash = $codebase->scanner->getScannedFileHash($file);
+
+                if ($hash !== null) {
+                    self::$file_references[$file]['h'] = $hash;
+                }
             }
         }
 

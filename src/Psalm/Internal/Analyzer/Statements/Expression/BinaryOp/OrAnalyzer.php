@@ -811,6 +811,7 @@ final class OrAnalyzer
      */
     private static function isSameType(Union $a, Union $b): bool
     {
+        /** @psalm-suppress LooseEqualityComparison compares the types of two objects */
         return $a === $b
             || ($a->getId() === $b->getId()
                 && array_keys($a->getAtomicTypes()) === array_keys($b->getAtomicTypes())

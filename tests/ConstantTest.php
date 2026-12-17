@@ -96,7 +96,7 @@ final class ConstantTest extends TestCase
         $this->addFile(
             $dir . 'file4.php',
             '<?php
-                /** @psalm-check-type-exact $value = non-empty-string */
+                /** @psalm-check-type-exact $value = \'cli\'|\'web\' */
                 $value = Settings::MODE;
             ',
         );
@@ -129,7 +129,7 @@ final class ConstantTest extends TestCase
         $this->addFile(
             $file2,
             '<?php
-                /** @psalm-check-type-exact $value = non-empty-string */
+                /** @psalm-check-type-exact $value = \'x\'|\'y\' */
                 $value = Holder::P;
             ',
         );
@@ -3089,6 +3089,27 @@ final class ConstantTest extends TestCase
                 ],
                 'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
             ],
+            'ternaryOnAFloatTakesTheBranchPhpTakes' => [
+                'code' => '<?php
+                    class A {
+                        const NOT_A_NUMBER = NAN ? 1 : 2;
+                        const INFINITE = INF ? 1 : 2;
+                        const ZERO = 0.0 ? 1 : 2;
+                        const NEGATIVE_ZERO = -0.0 ? 1 : 2;
+                    }
+
+                    $not_a_number = A::NOT_A_NUMBER;
+                    $infinite = A::INFINITE;
+                    $zero = A::ZERO;
+                    $negative_zero = A::NEGATIVE_ZERO;',
+                'assertions' => [
+                    '$not_a_number===' => '1',
+                    '$infinite===' => '1',
+                    '$zero===' => '2',
+                    '$negative_zero===' => '2',
+                ],
+                'ignored_issues' => ['RedundantCondition', 'TypeDoesNotContainType'],
+            ],
             'classConstantClassReferencedLazily' => [
                 'code' => '<?php
                     /** @return array<string, int> */
@@ -4641,6 +4662,37 @@ final class ConstantTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.3',
+            ],
+            'classConstantCopyingAConstantOfAUnionTypeKeepsTheUnion' => [
+                'code' => '<?php
+                    final class Size {
+                        public const TOTAL = 100;
+                        public const HALF = self::TOTAL / 2;
+                        public const NAMES = ["half" => self::HALF];
+                        public const SIGN = PHP_INT_SIZE <=> 4;
+                    }
+
+                    final class Layout {
+                        public const COLUMN = Size::HALF;
+                        public const COLUMNS = [Size::HALF, Size::TOTAL];
+                        public const PICKED = true ? Size::HALF : 0;
+                        public const OFFSET = Size::NAMES["half"];
+                        public const NEXT = Size::SIGN + 1;
+                    }
+
+                    $column = Layout::COLUMN;
+                    $columns = Layout::COLUMNS;
+                    $picked = Layout::PICKED;
+                    $offset = Layout::OFFSET;
+                    $next = Layout::NEXT;',
+                'assertions' => [
+                    '$column===' => 'float|int',
+                    '$columns===' => 'list{float|int, 100}',
+                    '$picked===' => 'float|int',
+                    '$offset===' => 'float|int',
+                    '$next===' => '0|1|2',
+                ],
+                'ignored_issues' => ['RedundantCondition'],
             ],
             'overflowingOperationInInheritedClassConstantMayBeAFloat' => [
                 'code' => '<?php

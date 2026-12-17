@@ -904,7 +904,7 @@ final class IssueBuffer
 
         foreach ($config->getIssueHandlers() as $type => $handler) {
             foreach ($handler->getFilters() as $filter) {
-                if ($filter->suppressions > 0 || $filter->getErrorLevel() != Config::REPORT_SUPPRESS) {
+                if ($filter->suppressions > 0 || $filter->getErrorLevel() !== Config::REPORT_SUPPRESS) {
                     continue;
                 }
 

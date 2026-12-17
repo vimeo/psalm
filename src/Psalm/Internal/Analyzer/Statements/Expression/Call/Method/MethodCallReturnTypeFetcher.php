@@ -185,6 +185,17 @@ final class MethodCallReturnTypeFetcher
 
         $class_storage = $codebase->methods->getClassLikeStorageForMethod($method_id);
         $method_storage = ($class_storage->methods[$method_id->method_name] ?? null);
+        // A trait has no parent. `parent` in one of its methods is the parent of the
+        // class the method appears in.
+        $parent_class = $class_storage->parent_class;
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+            if ($appearing_method_id !== null) {
+                $parent_class = $codebase->classlike_storage_provider
+                    ->get($appearing_method_id->fq_class_name)
+                    ->parent_class;
+            }
+        }
         $final_receiver = self::bindsStaticToReceiverClass($codebase, $static_type);
 
         if ($stmt->isFirstClassCallable()) {
@@ -204,7 +215,7 @@ final class MethodCallReturnTypeFetcher
                     $method_template_types,
                     $fq_class_name,
                     $static_type,
-                    $class_storage->parent_class,
+                    $parent_class,
                     $final_receiver,
                     true,
                 );
@@ -316,7 +327,7 @@ final class MethodCallReturnTypeFetcher
                 $return_type_candidate,
                 $fq_class_name,
                 $static_type,
-                $class_storage->parent_class,
+                $parent_class,
                 true,
                 false,
                 false,
@@ -346,7 +357,7 @@ final class MethodCallReturnTypeFetcher
                     $overload,
                     $self_fq_class_name,
                     $static_type,
-                    $class_storage->parent_class,
+                    $parent_class,
                     $final_receiver,
                 );
 
@@ -915,10 +926,7 @@ final class MethodCallReturnTypeFetcher
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $event = new AddRemoveTaintsEvent($var_expr, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var_expr, $context);
 
         $method_storage = $codebase->methods->getStorage(
             $declaring_method_id,

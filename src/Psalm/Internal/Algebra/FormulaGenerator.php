@@ -474,7 +474,7 @@ final class FormulaGenerator
                     foreach ($assertions as $var => $anded_types) {
                         $redefined = false;
 
-                        if ($var[0] === '=') {
+                        if (str_starts_with($var, '=')) {
                             $var = substr($var, 1);
                             $redefined = true;
                         }
@@ -1094,7 +1094,7 @@ final class FormulaGenerator
                 $operand,
                 $other_operand,
             ]) {
-                if (AssertionFinder::getReceiversOfNullsafeLinks($operand) === []) {
+                if (AssertionFinder::getReceiversOfNullsafeLinks(self::withoutAssignment($operand)) === []) {
                     continue;
                 }
 
@@ -1121,6 +1121,12 @@ final class FormulaGenerator
         $receiver_ids = [];
         // what is evaluated after a receiver is read, and may change it
         $evaluated_after = $conditional instanceof PhpParser\Node\Expr\Instanceof_ ? [$conditional->class] : [];
+
+        // `($x = $a?->p) !== null` checks the chain that is assigned, and the assignment may change a receiver
+        if ($chain instanceof PhpParser\Node\Expr\Assign) {
+            $evaluated_after[] = $chain;
+            $chain = self::withoutAssignment($chain);
+        }
 
         while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $chain instanceof PhpParser\Node\Expr\PropertyFetch
@@ -1163,6 +1169,20 @@ final class FormulaGenerator
         }
 
         return $receiver_ids;
+    }
+
+    /**
+     * The value an assignment gives, `$a?->p` for `$x = $a?->p`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withoutAssignment(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign) {
+            $expr = $expr->expr;
+        }
+
+        return $expr;
     }
 
     /**
@@ -1693,7 +1713,7 @@ final class FormulaGenerator
             foreach ($assertions as $var => $anded_types) {
                 $redefined = false;
 
-                if ($var[0] === '=') {
+                if (str_starts_with($var, '=')) {
                     $var = substr($var, 1);
                     $redefined = true;
                 }

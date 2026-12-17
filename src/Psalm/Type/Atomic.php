@@ -485,6 +485,10 @@ abstract class Atomic implements TypeNode, Stringable
             throw new TypeParseTreeException('Unrecognized type ' . $value);
         }
 
+        if ($value === '') {
+            throw new TypeParseTreeException('Type is empty');
+        }
+
         if (is_numeric($value[0])) {
             throw new TypeParseTreeException('First character of type cannot be numeric');
         }
