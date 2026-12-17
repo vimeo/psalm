@@ -40,6 +40,7 @@ use function array_shift;
 use function array_unshift;
 use function count;
 use function is_int;
+use function max;
 use function strtok;
 
 /**
@@ -236,10 +237,69 @@ final class UnsetAnalyzer
                         [$key_type],
                     );
                 }
+
+                self::recordPropertyUnset($statements_analyzer, $var, $context);
             }
         }
 
         $context->inside_unset = false;
+    }
+
+    /**
+     * An element removed from an array a property holds may leave the property with a value its type does not allow.
+     * The method may still give it an allowed one, so this is checked where the method returns
+     */
+    private static function recordPropertyUnset(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\ArrayDimFetch $var,
+        Context $context,
+    ): void {
+        $source = $statements_analyzer->getSource();
+
+        if (!$source instanceof FunctionLikeAnalyzer
+            || $context->collect_initializations
+            || $context->collect_mutations
+        ) {
+            return;
+        }
+
+        $property = $var->var;
+        while ($property instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+            $property = $property->var;
+        }
+
+        if (!$property instanceof PhpParser\Node\Expr\PropertyFetch
+            && !$property instanceof PhpParser\Node\Expr\StaticPropertyFetch
+        ) {
+            return;
+        }
+
+        $property_var_id = ExpressionIdentifier::getExtendedVarId(
+            $property,
+            $statements_analyzer->getFQCLN(),
+            $statements_analyzer,
+        );
+
+        if ($property_var_id === null || !isset($context->vars_in_scope[$property_var_id])) {
+            return;
+        }
+
+        $property_ids = [];
+        $declared_type = AssignmentAnalyzer::getReferencedPropertyType(
+            $statements_analyzer,
+            $property,
+            $context,
+            $property_ids,
+        );
+
+        if ($declared_type !== null && !$declared_type->hasMixed() && $property_ids !== []) {
+            $source->recordPropertyUnset(
+                $property_var_id,
+                $property_ids[0],
+                $declared_type,
+                new CodeLocation($statements_analyzer->getSource(), $var),
+            );
+        }
     }
 
     /**
@@ -345,7 +405,10 @@ final class UnsetAnalyzer
                     );
                 }
             } elseif ($atomic_root_type instanceof TNonEmptyArray) {
-                $root_types []= new TArray($atomic_root_type->type_params);
+                // one element at most is removed
+                $root_types []= max($atomic_root_type->count, $atomic_root_type->min_count) > 1
+                    ? new TNonEmptyArray($atomic_root_type->type_params)
+                    : new TArray($atomic_root_type->type_params);
             } elseif ($atomic_root_type instanceof TNonEmptyMixed) {
                 $root_types []= new TMixed();
             } else {
