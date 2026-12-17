@@ -323,7 +323,9 @@ final class Counter extends Component {
 
 For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). The
 annotation of the stub replaces the one of the class of the dependency. With `useDocblockTypes="false"`, Psalm doesn't
-apply this annotation, nor the taint annotations of functions and methods, but may still report a malformed one.
+apply the taint annotations in the docblocks of functions, methods and classes, this annotation included, but an
+annotation in the docblock of a parameter itself still applies. Psalm may then still report a malformed annotation of a
+method, but doesn't check this annotation.
 
 Psalm decides it for the class it analyses a body for. A class between the class-like with the annotation and the
 controller has actions too. A method that a class inherits from a parent that doesn't extend or implement the
@@ -379,7 +381,8 @@ For a method a class inherits, like `ChildPing::ping()` declared by `BasePing`, 
 makes the body `BasePing` has an action: Psalm analyses that body once, for `BasePing`, so its parameters are sources
 for every class inheriting it. In the long-running modes (the language server, the MCP server), plugins register their
 actions once, at startup, and Psalm looks each method up again after a change: a method that moves to another class
-stays an action, and one whose class or parents are gone is no action until they are back.
+stays an action, and one whose class, its parents or their traits (directly or through other traits) are gone is no
+action until they are back.
 
 ### Class constants
 
