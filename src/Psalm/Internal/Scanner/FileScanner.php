@@ -11,6 +11,7 @@ use PhpParser\NodeTraverser;
 use Psalm\Aliases;
 use Psalm\Codebase;
 use Psalm\FileSource;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\PhpVisitor\ReflectorVisitor;
 use Psalm\Progress\Progress;
 use Psalm\Progress\VoidProgress;
@@ -88,12 +89,13 @@ class FileScanner implements FileSource
             self::scanConstStatements($file_storage, $stmts);
         }
 
-        self::scanCalls(
+        self::scanDeclarations(
             $file_storage,
             $stmts,
             stripos($contents, 'class_alias') !== false,
             stripos($contents, 'define') !== false,
             stripos($contents, 'global') !== false,
+            !$codebase->register_stub_files && InternalCallMapHandler::mentionsOpaqueExtensionClass($contents),
         );
 
         $file_storage->deep_scan = $this->will_analyze;
@@ -112,19 +114,20 @@ class FileScanner implements FileSource
     }
 
     /**
-     * Records in one traversal of the file what its class_alias() and define() calls, its `global` statements and its
-     * uses of `$GLOBALS` declare, for each of them the file may contain
+     * Records declarations even in bodies that the normal scan skips: class_alias(), define(), global variables,
+     * and declarations that may provide one of the opaque built-in class names.
      *
      * @param list<PhpParser\Node\Stmt> $stmts
      */
-    private static function scanCalls(
+    private static function scanDeclarations(
         FileStorage $file_storage,
         array $stmts,
         bool $class_aliases,
         bool $defines,
         bool $globals,
+        bool $opaque_classes,
     ): void {
-        if (!$class_aliases && !$defines && !$globals) {
+        if (!$class_aliases && !$defines && !$globals && !$opaque_classes) {
             return;
         }
 
@@ -133,18 +136,35 @@ class FileScanner implements FileSource
         $global_stmts = [];
         $globals_count = 0;
         $global_fetches = [];
+        $in_global_namespace = true;
         (new NodeFinder())->find(
             $stmts,
             static function (PhpParser\Node $node) use (
                 $class_aliases,
                 $defines,
                 $globals,
+                $opaque_classes,
+                $file_storage,
+                &$in_global_namespace,
                 &$class_alias_nodes,
                 &$define_nodes,
                 &$global_stmts,
                 &$globals_count,
                 &$global_fetches,
             ): bool {
+                if ($opaque_classes) {
+                    if ($node instanceof PhpParser\Node\Stmt\Namespace_) {
+                        $in_global_namespace = $node->name === null;
+                    } elseif ($in_global_namespace && $node instanceof PhpParser\Node\Stmt\ClassLike
+                        && $node->name !== null
+                    ) {
+                        $name_lc = strtolower($node->name->name);
+                        if (InternalCallMapHandler::isOpaqueExtensionClass($name_lc)) {
+                            $file_storage->possible_opaque_class_declarations[$name_lc] = true;
+                        }
+                    }
+                }
+
                 // a call may name both functions: `use function define as class_alias;`
                 if ($class_aliases && self::isFunction($node, 'class_alias')) {
                     $class_alias_nodes[] = $node;
@@ -226,24 +246,40 @@ class FileScanner implements FileSource
                 continue;
             }
 
-            if ($alias instanceof PhpParser\Node\Scalar\String_) {
-                $alias_name = $alias->value;
-            } elseif ($alias instanceof PhpParser\Node\Expr\ClassConstFetch
-                && $alias->class instanceof PhpParser\Node\Name
-                && $alias->name instanceof PhpParser\Node\Identifier
-                && strtolower($alias->name->name) === 'class'
-            ) {
-                $alias_name = (string) $alias->class->getAttribute('resolvedName');
-            } else {
-                $alias_name = '';
-            }
-
-            if ($alias_name !== '') {
+            $alias_name = self::getStaticAliasName($alias);
+            if ($alias_name !== null && $alias_name !== '') {
                 $file_storage->possible_class_aliases[strtolower(ltrim($alias_name, '\\'))] = true;
             } else {
                 $file_storage->has_dynamic_class_alias = true;
             }
         }
+    }
+
+    private static function getStaticAliasName(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ClassConstFetch
+            && $expr->class instanceof PhpParser\Node\Name
+            && !$expr->class->isSpecialClassName()
+            && $expr->name instanceof PhpParser\Node\Identifier
+            && strtolower($expr->name->name) === 'class'
+        ) {
+            $resolved_name = (string) $expr->class->getAttribute('resolvedName');
+
+            return $resolved_name === '' ? null : $resolved_name;
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $left = self::getStaticAliasName($expr->left);
+            $right = self::getStaticAliasName($expr->right);
+
+            return $left !== null && $right !== null ? $left . $right : null;
+        }
+
+        return null;
     }
 
     /**

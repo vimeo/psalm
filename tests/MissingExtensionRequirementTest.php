@@ -8,6 +8,7 @@ use Override;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
+use Psalm\Internal\Codebase\InternalCallMapHandler;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -98,6 +99,50 @@ final class MissingExtensionRequirementTest extends TestCase
             function f(string $s): string {
                 return hash("sha256", $s) . json_encode($s) . random_int(1, 2);
             }');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testOpaqueClassExtensionRespectsIntroductionVersion(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        self::assertSame([], InternalCallMapHandler::getExtensions('GdFont', true, 8_00_00));
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        self::assertSame(['gd' => 8_01_00], InternalCallMapHandler::getExtensions('GdFont', true, 8_00_00));
+
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        self::assertSame([], InternalCallMapHandler::getExtensions('CurlSharePersistentHandle', true, 8_00_00));
+
+        $this->project_analyzer->setPhpVersion('8.5', 'tests');
+        self::assertSame(
+            ['curl' => 8_05_00],
+            InternalCallMapHandler::getExtensions('CurlSharePersistentHandle', true, 8_00_00),
+        );
+    }
+
+    public function testOpaqueClassPolyfillInShallowScannedFile(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+
+        $this->addFile((string) getcwd() . '/vendor/polyfill.php', '<?php
+            function initializeFallback(): void {
+                if (!class_exists("CurlHandle")) {
+                    final class CurlHandle {}
+                }
+            }
+            initializeFallback();');
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+        $this->addFile($file_path, '<?php
+            function f(): void {
+                if (class_exists("CurlHandle")) {
+                    curl_init();
+                }
+            }');
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('curl_init is part of the ext-curl extension');
 
         $this->analyzeFile($file_path, new Context());
     }
@@ -515,6 +560,54 @@ final class MissingExtensionRequirementTest extends TestCase
                         return class_exists(ZipArchive::class) ? new ZipArchive() : null;
                     }',
             ],
+            'opaqueCurlHandleExists' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'namespacedCurlHandleDoesNotHideNativeClass' => [
+                'code' => '<?php
+                    namespace Example;
+
+                    final class CurlHandle {}
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'objectIsAnOpaqueCurlHandle' => [
+                'code' => '<?php
+                    function f(object $handle): void {
+                        if ($handle instanceof CurlHandle) {
+                            curl_init();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
+            'opaqueGdImageExists' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (class_exists("GdImage")) {
+                            imagecreatetruecolor(1, 1);
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'extensionOfAStubLoaded' => [
                 'code' => '<?php
                     function f(): ?Decimal\\Decimal {
@@ -814,6 +907,68 @@ final class MissingExtensionRequirementTest extends TestCase
                     }',
                 'error_message' => 'MissingExtensionRequirement - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:32'
                     . ' - mb_strlen is part of the ext-mbstring extension',
+            ],
+            'opaqueCurlHandleDoesNotExist' => [
+                'code' => '<?php
+                    function f(): void {
+                        if (class_exists(CurlHandle::class)) {
+                            return;
+                        }
+                        curl_init();
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'opaqueCurlHandleIsPolyfilled' => [
+                'code' => '<?php
+                    if (!class_exists("CurlHandle")) {
+                        final class CurlHandle {}
+                    }
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'opaqueCurlHandleIsAliased' => [
+                'code' => '<?php
+                    final class CurlFallback {}
+
+                    if (!class_exists("CurlHandle")) {
+                        class_alias(CurlFallback::class, "CurlHandle");
+                    }
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'opaqueCurlHandleIsDynamicallyAliased' => [
+                'code' => '<?php
+                    final class CurlFallback {}
+
+                    if (!class_exists("CurlHandle")) {
+                        $name = "CurlHandle";
+                        class_alias(CurlFallback::class, $name);
+                    }
+
+                    function f(): void {
+                        if (class_exists("CurlHandle")) {
+                            curl_init();
+                        }
+                    }',
+                'error_message' => 'curl_init is part of the ext-curl extension',
+                'error_levels' => [],
+                'php_version' => '8.2',
             ],
             'classConstantOfTheExtensionIsUsedWhereItIsNotDefined' => [
                 'code' => '<?php

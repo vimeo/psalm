@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -24,6 +25,7 @@ use ReflectionFunction;
 use UnexpectedValueException;
 
 use function array_key_first;
+use function array_keys;
 use function array_search;
 use function arsort;
 use function assert;
@@ -45,6 +47,7 @@ use function rtrim;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function stripos;
 use function stripslashes;
 use function strpos;
 use function strtolower;
@@ -77,6 +80,16 @@ final class InternalCallMapHandler
         'snmp' => true, 'soap' => true, 'sodium' => true, 'spl' => true, 'sqlite3' => true, 'standard' => true,
         'tidy' => true, 'tokenizer' => true, 'uri' => true, 'xml' => true, 'xmlreader' => true,
         'xmlwriter' => true, 'xsl' => true, 'zend opcache' => true, 'zlib' => true,
+    ];
+
+    /** Extension and introduction version of opaque handles with no methods in the generated callmaps. */
+    private const OPAQUE_CLASS_EXTENSIONS = [
+        'curlhandle' => ['curl', 8_00_00],
+        'curlmultihandle' => ['curl', 8_00_00],
+        'curlsharehandle' => ['curl', 8_00_00],
+        'curlsharepersistenthandle' => ['curl', 8_05_00],
+        'gdfont' => ['gd', 8_01_00],
+        'gdimage' => ['gd', 8_00_00],
     ];
 
     /** The first callmap of the extensions PHP had before the callmaps did: opcache is in PHP since 5.5 */
@@ -496,10 +509,10 @@ final class InternalCallMapHandler
      * analysed one, as reflection names them (`mbstring`, `zend opcache`), each with the
      * lowest of these versions (as an id) it is part of. A symbol can move: `random_int()` is part of `standard` until
      * PHP 8.1, of `random` from 8.2. A class belongs to the extension of most of its methods: some come from others
-     * (`PDO::sqliteCreateFunction()` from `pdo_sqlite`). The stub image of the analysed version may not build an
-     * extension yet (zmq for PHP 8.6): its symbols then take their extension from the nearest version whose image
-     * builds it. A symbol no callmap has (`zstd_compress()`) takes the extension of the stub of stubs/extensions
-     * declaring it.
+     * (`PDO::sqliteCreateFunction()` from `pdo_sqlite`). Opaque handles with no callmap methods have explicit owners.
+     * The stub image of the analysed version may not build an extension yet (zmq for PHP 8.6): its symbols then
+     * take their extension from the nearest version whose image builds it. A symbol no callmap has
+     * (`zstd_compress()`) takes the extension of the stub of stubs/extensions declaring it.
      *
      * @return array<string, int>
      */
@@ -549,6 +562,15 @@ final class InternalCallMapHandler
             }
         }
 
+        if ($extensions === [] && $is_class && isset(self::OPAQUE_CLASS_EXTENSIONS[$key])) {
+            [$extension, $introduced] = self::OPAQUE_CLASS_EXTENSIONS[$key];
+            if ($introduced <= $codebase->analysis_php_version_id
+                && !self::canProjectDeclareOpaqueExtensionClass($codebase, $key)
+            ) {
+                return [$extension => max($introduced, $lowest_version_id)];
+            }
+        }
+
         if ($extensions === []) {
             $location = $is_class
                 ? ($codebase->classlike_storage_provider->has($key)
@@ -562,6 +584,44 @@ final class InternalCallMapHandler
         }
 
         return $extensions;
+    }
+
+    /** @psalm-pure */
+    public static function mentionsOpaqueExtensionClass(string $contents): bool
+    {
+        foreach (array_keys(self::OPAQUE_CLASS_EXTENSIONS) as $name) {
+            if (stripos($contents, $name) !== false) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @psalm-pure */
+    public static function isOpaqueExtensionClass(string $name_lc): bool
+    {
+        return isset(self::OPAQUE_CLASS_EXTENSIONS[$name_lc]);
+    }
+
+    /**
+     * @param lowercase-string $name_lc
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function canProjectDeclareOpaqueExtensionClass(Codebase $codebase, string $name_lc): bool
+    {
+        $scanned_files = $codebase->scanner->getScannedFiles();
+        foreach (FileStorageProvider::getAll() as $storage) {
+            if (isset($scanned_files[$storage->file_path])
+                && (isset($storage->possible_opaque_class_declarations[$name_lc])
+                    || isset($storage->possible_class_aliases[$name_lc])
+                    || $storage->has_dynamic_class_alias)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

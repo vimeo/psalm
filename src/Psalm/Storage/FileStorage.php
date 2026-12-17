@@ -142,6 +142,13 @@ final class FileStorage
     public array $never_declared_classlikes = [];
 
     /**
+     * Opaque extension class names the file may declare, including in skipped branches and shallow-scanned bodies.
+     *
+     * @var array<lowercase-string, true>
+     */
+    public array $possible_opaque_class_declarations = [];
+
+    /**
      * The names a class_alias() call of the file gives a class, whatever it aliases, and even in code psalm skips
      *
      * @var array<lowercase-string, true>
@@ -149,8 +156,8 @@ final class FileStorage
     public array $possible_class_aliases = [];
 
     /**
-     * Whether the file may call class_alias() with a name psalm doesn't know: an alias that isn't a literal, an
-     * unpacked argument, or class_alias as a callable
+     * Whether the file may call class_alias() with a name Psalm cannot resolve during scanning, including through
+     * an unpacked argument or class_alias as a callable
      */
     public bool $has_dynamic_class_alias = false;
 
