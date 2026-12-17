@@ -10441,6 +10441,13 @@ final class TaintTest extends TestCase
                         echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
             ],
+            'sprintfQueryKeepsTheColumnsApartWithAFloatOutOfTheRangeOfAnInt' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (id, bio) VALUES (%d, %s)", INF, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
+                    }',
+            ],
             'otherColumnsOfAStoredRowAreNotTainted' => [
                 'code' => '<?php
                     function store(PDO $pdo): void {
@@ -24574,6 +24581,30 @@ final class TaintTest extends TestCase
                     function run(PDO $pdo): void {
                         $pdo->exec(sprintf("INSERT INTO users (bi%c) VALUES (%s)", 111, $pdo->quote($_GET["bio"])));
                         echo (string) $pdo->query("SELECT bio FROM users")->fetch()["bio"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sprintfQueryFormatsAFloatOutOfTheRangeOfAnInt' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (id, rank, bio) VALUES (%d, %x, %s)", INF, 1e30, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT bio FROM users")->fetch()["bio"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sprintfQueryStoresInTheColumnNotANumberNames' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (bio%s) VALUES (%s)", NAN, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT bionan FROM users")->fetch()["bionan"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sprintfCharacterOfAFloatOutOfTheRangeOfAnIntCantBeParsed' => [
+                'code' => '<?php
+                    function run(PDO $pdo): void {
+                        $pdo->exec(sprintf("INSERT INTO users (bi%c) VALUES (%s)", INF, $pdo->quote($_GET["bio"])));
+                        echo (string) $pdo->query("SELECT name FROM users")->fetch()["name"];
                     }',
                 'error_message' => 'TaintedHtml',
             ],
