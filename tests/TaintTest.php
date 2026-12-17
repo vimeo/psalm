@@ -20707,6 +20707,73 @@ final class TaintTest extends TestCase
                     Proxy::render((string) $_GET["a"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'magicStaticCallOfAPseudoMethodTakesTheSinksItsMixinMethodInherits' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    final class HtmlOutput implements Output {
+                        public function render(string $message): void {}
+                    }
+
+                    /**
+                     * @mixin HtmlOutput
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodTakesTheSinksOfAnInterfaceItsMixinImplements' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    class BaseOutput {
+                        public function render(string $message): void {}
+                    }
+
+                    final class HtmlOutput extends BaseOutput implements Output {}
+
+                    /**
+                     * @mixin HtmlOutput
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodReportsTheArraySinkOfItsMixinMethodAtTheCall' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /**
+                         * @param array<string, string> $messages
+                         * @psalm-taint-sink html $messages["message"]
+                         */
+                        public function render(array $messages): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(array $messages)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(["message" => (string) $_GET["a"]]);',
+                'error_message' => 'TaintedHtml - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:21',
+            ],
             'magicStaticCallOfAPseudoMethodReturnsTheSourceOfItsMixinMethod' => [
                 'code' => '<?php // --taint-analysis
                     interface Input {

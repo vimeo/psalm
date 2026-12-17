@@ -6,8 +6,10 @@ namespace Psalm\Internal\Codebase;
 
 use Psalm\CodeLocation;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallReturnTypeFetcher;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\AddRemoveTaints\ConstantFlags;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
@@ -53,6 +55,9 @@ final class TaintedCall
      * @param array<int, Union> $argument_types the types of the arguments, by position
      * @param array<int, true> $undecided_params the parameters the call may give something else than $argument_types
      *     say, by offset: a conditional sink or escape with a condition on one isn't applied
+     * @param ?MethodIdentifier $called_method_id the method a call of PHP code is made on. As in that call (see
+     *     ArgumentAnalyzer::processTaintedness()), a parameter without sinks of its own has those of the methods it
+     *     implements or overrides, and the sinks of the values and keys of an array argument are on nodes of the call.
      * @return DataFlowNode the node of what the call returns
      */
     public static function wire(
@@ -64,6 +69,7 @@ final class TaintedCall
         array $argument_types,
         CodeLocation $call_location,
         array $undecided_params = [],
+        ?MethodIdentifier $called_method_id = null,
     ): DataFlowNode {
         $input_taints = $codebase->getInputTaints();
         $event_dispatcher = $codebase->config->eventDispatcher;
@@ -117,11 +123,37 @@ final class TaintedCall
                 $graph->addSink($param_node);
             }
 
+            // a call of PHP code has the sinks of the values and keys of an array argument on nodes of its own
+            [$array_node, $array_added_taints, $array_removed_taints] = $called_method_id === null
+                ? [$param_node, 0, 0]
+                : [$argument_node, $added_taints, $removed_taints];
+
             if ($param->value_sinks !== 0) {
-                $graph->addArgumentValuesSink($param_node, $param->value_sinks);
+                $graph->addArgumentValuesSink(
+                    $array_node,
+                    $param->value_sinks,
+                    $array_added_taints,
+                    $array_removed_taints,
+                );
             }
 
-            $graph->addArgumentKeySinks($param_node, $param->key_sinks);
+            $graph->addArgumentKeySinks($array_node, $param->key_sinks, $array_added_taints, $array_removed_taints);
+
+            if ($called_method_id !== null) {
+                ArgumentAnalyzer::addInheritedParamSinks(
+                    $codebase,
+                    $graph,
+                    $called_method_id,
+                    $storage,
+                    $param,
+                    $offset,
+                    $cased_function_id,
+                    $call_location,
+                    $argument_node,
+                    $added_taints,
+                    $removed_taints,
+                );
+            }
 
             ShellCommandTaints::addArgumentSink(
                 $graph,

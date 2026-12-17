@@ -222,6 +222,7 @@ final class MagicCallTaints
             $argument_types,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
             $undecided_params,
+            $method_id,
         );
 
         return [$node->id => $node];

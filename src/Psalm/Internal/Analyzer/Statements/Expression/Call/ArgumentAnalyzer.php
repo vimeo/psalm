@@ -3042,7 +3042,7 @@ final class ArgumentAnalyzer
      * its own, those of the closest methods declaring them, on nodes of this call: the node of the parameter is also
      * where the calls of the methods it overrides go, which their own sinks report already
      */
-    private static function addInheritedParamSinks(
+    public static function addInheritedParamSinks(
         Codebase $codebase,
         TaintFlowGraph $taint_flow_graph,
         MethodIdentifier $method_id,
