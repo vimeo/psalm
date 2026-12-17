@@ -537,6 +537,9 @@ final class TypeTokenizer
 
         // for each open `<`, whether it starts the arguments of an `int-mask` or `int-mask-of`
         $opens_int_mask = [];
+        // `parent` is not a class name. Leave it unqualified when the parent
+        // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
+        $parent_token = $parent_fqcln ?: 'parent';
 
         for ($i = 0, $l = count($type_tokens); $i < $l; ++$i) {
             $string_type_token = $type_tokens[$i];
@@ -613,13 +616,8 @@ final class TypeTokenizer
                 continue;
             }
 
-            // `parent` is not a class name. Leave it unqualified when the parent
-            // is unknown so TypeExpander can resolve it; qualifying it yields `App\parent`.
             if ($string_type_token[0] === 'parent') {
-                if ($parent_fqcln) {
-                    $type_tokens[$i][0] = $parent_fqcln;
-                }
-
+                $type_tokens[$i][0] = $parent_token;
                 continue;
             }
 
