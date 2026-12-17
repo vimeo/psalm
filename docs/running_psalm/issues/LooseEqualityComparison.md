@@ -28,9 +28,9 @@ var_dump([1, 2] == [1 => 2, 0 => 1]); // true, === also compares the order of th
 
 Psalm doesn't report a `switch`.
 
-Psalm doesn't report a comparison of two objects that `==` compares by value, because `===` only checks whether both
-are the same object. Either object can be nullable. These are the objects of `DateTimeInterface`, `DateTimeZone`,
-`GMP` and `BcMath\Number`, subclasses and implementations included.
+`==` compares two objects of the same class by their properties, `===` checks whether both are the same object.
+Psalm doesn't report it for the classes where that comparison is intended: `DateTimeInterface`, `DateTimeZone`, `GMP`
+and `BcMath\Number`, subclasses and implementations included. Either object can be nullable.
 
 ```php
 <?php
@@ -46,7 +46,12 @@ function f(DateTimeImmutable $a, ?DateTimeImmutable $b, int $i): void {
 }
 ```
 
-List your own classes and interfaces in [`<valueComparedClasses>`](../configuration.md#valuecomparedclasses).
+List your own classes and interfaces in [`<valueComparedClasses>`](../configuration.md#valuecomparedclasses). For other
+objects the message says so:
+
+```
+== compares the properties of the objects: use ===, or list their class in <valueComparedClasses>
+```
 
 ```xml
 <valueComparedClasses>
@@ -151,3 +156,13 @@ destructuring with keys (`['c' => $count] = $counts;`), so check those yourself.
 
 Psalter doesn't change a trait if you give it exactly one path, because a class that uses the trait may be outside
 the path. Run it without a path to fix traits.
+
+## In an existing project
+
+Run Psalter first, then fix the comparisons it leaves, or report them as info until you do:
+
+```xml
+<issueHandlers>
+  <LooseEqualityComparison errorLevel="info" />
+</issueHandlers>
+```

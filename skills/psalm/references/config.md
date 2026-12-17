@@ -56,9 +56,10 @@ the function wins over it. At file scope, `$x` keeps the type it was assigned.
 
 ## Classes compared by value
 
-`<valueComparedClasses><class name="Money\Money"/></valueComparedClasses>` lists classes whose objects `==` compares
-by value, with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of
-them, nullable ones included (`$money == null` is reported). `DateTimeInterface`, `DateTimeZone`, `GMP` and
+PHP's `==` compares every pair of objects of the same class by value.
+`<valueComparedClasses><class name="Money\Money"/></valueComparedClasses>` lists the classes where that is intended,
+with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of them,
+nullable ones included (`$money == null` is reported). `DateTimeInterface`, `DateTimeZone`, `GMP` and
 `BcMath\Number` are always listed.
 
 ## Forbidden functions and methods
