@@ -348,9 +348,10 @@ final class CachedStorageTest extends TestCase
             new RecursiveDirectoryIterator($directory, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::CHILD_FIRST,
         );
+        // on Windows, a directory stays while the live caches have a file of it open
         foreach ($entries as $entry) {
-            $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            $entry->isDir() ? @rmdir($entry->getPathname()) : unlink($entry->getPathname());
         }
-        rmdir($directory);
+        @rmdir($directory);
     }
 }
