@@ -99,7 +99,6 @@ use function class_exists;
 use function class_implements;
 use function class_parents;
 use function clearstatcache;
-use function constant;
 use function count;
 use function dirname;
 use function explode;
@@ -3907,37 +3906,35 @@ final class Config
     }
 
     /**
-     * A constant the autoloader defined in this process, see forgetPredefinedSymbols()
+     * The autoloader defined these constants in this process, but no file declares them any more
      *
      * @internal
-     * @psalm-capabilities read-props|write-this-props|write-refs
-     */
-    public function restorePredefinedConstant(string $const_name): void
-    {
-        $this->predefined_constants[$const_name] = constant($const_name);
-    }
-
-    /**
-     * The autoloader declared these functions and constants in this process, but the file it included has changed
-     *
-     * @internal
-     * @param list<string> $function_names
      * @param list<string> $const_names
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    public function forgetPredefinedSymbols(array $function_names, array $const_names): void
+    public function forgetPredefinedConstants(array $const_names): void
     {
-        foreach ($function_names as $function_name) {
-            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
-                unset($this->predefined_functions[$function_name]);
-            }
-        }
-
         $user_constants = get_defined_constants(true)['user'] ?? [];
 
         foreach ($const_names as $const_name) {
             if (array_key_exists($const_name, $user_constants)) {
                 unset($this->predefined_constants[$const_name]);
+            }
+        }
+    }
+
+    /**
+     * The autoloader declared these functions in this process, but the file it included has changed
+     *
+     * @internal
+     * @param list<string> $function_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedFunctions(array $function_names): void
+    {
+        foreach ($function_names as $function_name) {
+            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+                unset($this->predefined_functions[$function_name]);
             }
         }
     }
