@@ -2338,6 +2338,82 @@ final class MethodCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'firstClassCallableOfAStaticMethodVisibleFromTheScope' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        private static function priv(): int { return 1; }
+                        protected static function prot(): int { return 1; }
+
+                        /** @return list<Closure> */
+                        public static function own(): array {
+                            return [self::priv(...), static::priv(...), A::priv(...), self::prot(...)];
+                        }
+                    }
+
+                    final class B extends A {
+                        /** @return list<Closure> */
+                        public static function inherited(): array {
+                            return [parent::prot(...), self::prot(...), static::prot(...), A::prot(...)];
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInaccessibleStaticMethodGoesToCallStatic' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        /** @param array<mixed> $args */
+                        public static function __callStatic(string $name, array $args): string {
+                            return $name;
+                        }
+
+                        private static function priv(): int { return 1; }
+                    }
+
+                    $_f = A::priv(...);
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInaccessibleStaticMethodGoesToItsMethodTag' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @method static string priv() */
+                    final class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    $f = A::priv(...);
+                    $r = $f();
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAnInaccessibleStaticMethodKeepsItsSignature' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(int $i): string { return (string) $i; }
+                    }
+
+                    /** @psalm-suppress InaccessibleMethod */
+                    $f = A::priv(...);
+                    $r = $f(1);
+                    PHP,
+                'assertions' => [
+                    '$r===' => 'string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'methodOverridingOneWithOverloadsUsesItsOwnSignature' => [
                 'code' => '<?php
                     class Base {
@@ -9316,6 +9392,97 @@ final class MethodCallTest extends TestCase
                     $_a = (new A)->foo(...);
                 PHP,
                 'error_message' => 'UndefinedMethod',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOutsideTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    $_f = A::priv(...);
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:7 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAProtectedStaticMethodOutsideTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        protected static function prot(): int { return 1; }
+                    }
+
+                    function f(): void {
+                        A::prot(...);
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:5 - Cannot access protected method A::prot',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOfTheParent' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    final class B extends A {
+                        public static function get(): Closure {
+                            return parent::priv(...);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:16 - Cannot access private method A::priv from context B',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOfATraitOutsideTheClass' => [
+                'code' => <<<'PHP'
+                    <?php
+                    trait T {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    final class A {
+                        use T;
+                    }
+
+                    $_f = A::priv(...);
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:7 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodOnAClassString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(): int { return 1; }
+                    }
+
+                    /** @param class-string<A> $class */
+                    function f(string $class): Closure {
+                        return $class::priv(...);
+                    }
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:12 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'firstClassCallableOfAPrivateStaticMethodAsAnArgument' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class A {
+                        private static function priv(int $i): int { return $i; }
+                    }
+
+                    $_r = array_map(A::priv(...), [1, 2]);
+                    PHP,
+                'error_message' => 'InaccessibleMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:17 - Cannot access private method A::priv',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'staticCallOfAnUndefinedMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
