@@ -100,18 +100,13 @@ See [Finding out why Psalm is slow](performance.md) for how to read the profile.
 
 To run Psalm up to 50% faster, use the [official docker image](https://psalm.dev/docs/running_psalm/installation/#docker-image).  
 
-Psalm also has a couple of command-line options that will result in faster builds:
+Use `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core).
 
-- `--threads=[n|auto]` to run Psalm’s analysis in a number of threads (`auto`, the default, uses one per CPU core)
-- `--diff` which only checks files you’ve updated since the last run (and their dependents).
-
-In Psalm 4 `--diff` is turned on by default (you can disable it with `--no-diff`).
+Every run checks all files. Diff mode, which checked only the files changed since the last run, is disabled, so `--diff` and `--no-diff` are accepted but have no effect.
 
 Data from the last run is stored in the *cache directory*, which may be set in [configuration](./configuration.md).
 If you are running Psalm on a build server, you may want to configure the server to ensure that the cache directory
 is preserved between runs.
-
-Running them together (e.g. `--threads=8 --diff`) will result in the fastest possible Psalm run.
 
 ### Consolidating the cache
 

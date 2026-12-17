@@ -2047,6 +2047,30 @@ final class MagicMethodAnnotationTest extends TestCase
                     test2(em()->getOtherMetadata());
                     test2(concreteEm()->getOtherMetadata());',
             ],
+            'firstClassCallableOfAnInterfacePseudoMethod' => [
+                'code' => '<?php
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class MagicRunner implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    function read(MagicRunner $runner): int
+                    {
+                        $run = $runner->run(...);
+
+                        return $run(1, 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {

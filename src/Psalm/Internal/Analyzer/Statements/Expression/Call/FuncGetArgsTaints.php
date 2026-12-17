@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use PhpParser;
 use Psalm\CodeLocation;
+use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
@@ -14,6 +15,7 @@ use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\FunctionLikeStorage;
+use Psalm\Storage\MethodStorage;
 use Psalm\Type\Union;
 
 use function array_any;
@@ -140,29 +142,14 @@ final class FuncGetArgsTaints
             return;
         }
 
-        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
-        $body_ids = [];
+        $overrides = $graph->getVariadicOverrides((string) $method_id);
 
-        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
-            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
-            $declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+        if ($overrides === null) {
+            $overrides = self::getVariadicOverrides($codebase, $method_id);
+            $graph->addVariadicOverrides((string) $method_id, $overrides);
+        }
 
-            if ($declaring_method_id === null
-                || !$codebase->methods->hasStorage($declaring_method_id)
-                || (string) $codebase->methods->getAppearingMethodId($dependent_method_id)
-                    === (string) $codebase->methods->getAppearingMethodId($method_id)
-            ) {
-                continue;
-            }
-
-            $storage = $codebase->methods->getStorage($declaring_method_id);
-            $cased_body_id = FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id);
-
-            if (!$storage->variadic || isset($body_ids[$cased_body_id])) {
-                continue;
-            }
-
-            $body_ids[$cased_body_id] = true;
+        foreach ($overrides as $cased_body_id => $storage) {
             $specialization_location = $storage->location
                 && TaintFlowGraph::isCallSpecialized($graph, $codebase, $storage, $storage->location)
                     ? $storage->location
@@ -177,6 +164,39 @@ final class FuncGetArgsTaints
                 self::getExtraNode($cased_body_id, $storage, $specialization_location),
             );
         }
+    }
+
+    /**
+     * The methods calling func_get_args() or the like that may run instead of $method_id, by the id of their body
+     *
+     * @return array<string, MethodStorage>
+     * @psalm-capabilities read-props
+     */
+    private static function getVariadicOverrides(Codebase $codebase, MethodIdentifier $method_id): array
+    {
+        $overrides = [];
+        $appearing_method_id = (string) $codebase->methods->getAppearingMethodId($method_id);
+        $class_storage = $codebase->classlike_storage_provider->get($method_id->fq_class_name);
+
+        foreach ($class_storage->dependent_classlikes as $dependent_classlike_lc => $_) {
+            $dependent_method_id = new MethodIdentifier($dependent_classlike_lc, $method_id->method_name);
+            $declaring_method_id = $codebase->methods->getDeclaringMethodId($dependent_method_id);
+
+            if ($declaring_method_id === null
+                || !$codebase->methods->hasStorage($declaring_method_id)
+                || (string) $codebase->methods->getAppearingMethodId($dependent_method_id) === $appearing_method_id
+            ) {
+                continue;
+            }
+
+            $storage = $codebase->methods->getStorage($declaring_method_id);
+
+            if ($storage->variadic) {
+                $overrides[FunctionLikeAnalyzer::getCasedBodyMethodId($codebase, $dependent_method_id)] ??= $storage;
+            }
+        }
+
+        return $overrides;
     }
 
     /**
