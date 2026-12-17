@@ -1210,6 +1210,8 @@ final class UnionTypeComparator
      * @param bool $ignore_false a false input value does not count as fitting
      * @param bool $coerced_parts_match an input part the container only accepts as a parent type (object for
      *                                  Foo) counts as fitting
+     * @param bool $input_is_expanded the input comes from getComparedInputType(): its parts are compared as they are,
+     *                                so that the matching keys are those of its parts
      */
     public static function canBeContainedBy(
         Codebase $codebase,
@@ -1219,6 +1221,7 @@ final class UnionTypeComparator
         bool $ignore_false = false,
         array &$matching_input_keys = [],
         bool $coerced_parts_match = false,
+        bool $input_is_expanded = false,
     ): bool {
         if ($container_type->hasMixed()) {
             return true;
@@ -1235,9 +1238,11 @@ final class UnionTypeComparator
         $container_type_parts = self::getTypeParts($codebase, $container_type);
         $input_type_parts = [];
 
-        foreach (self::withDependentGetClassesOfUnionsSplit(
-            self::getTypeParts($codebase, $input_type),
-        ) as $input_type_part) {
+        $parts_to_compare = $input_is_expanded
+            ? $input_type->getAtomicTypes()
+            : self::withDependentGetClassesOfUnionsSplit(self::getTypeParts($codebase, $input_type));
+
+        foreach ($parts_to_compare as $input_type_part) {
             // a rigid template of a callable type fits no part of a union alone: it fits the union or not at all
             if ($input_type_part instanceof TTemplateParam
                 && $input_type_part->defining_class === CallableTemplates::RIGID_OWNER

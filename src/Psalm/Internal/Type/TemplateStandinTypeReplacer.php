@@ -2160,6 +2160,7 @@ final class TemplateStandinTypeReplacer
                         false,
                         false,
                         $matching_input_keys,
+                        input_is_expanded: true,
                     )
                 ) {
                     if ($matching_input_keys) {
@@ -2340,6 +2341,7 @@ final class TemplateStandinTypeReplacer
                 false,
                 false,
                 $matching_input_keys,
+                input_is_expanded: true,
             )) {
                 if ($matching_input_keys) {
                     if ($compared_input_type !== $input_type) {

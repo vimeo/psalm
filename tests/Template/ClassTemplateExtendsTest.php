@@ -335,6 +335,76 @@ final class ClassTemplateExtendsTest extends TestCase
         $this->assertStubConstantChainInfersTheStatuses(implode("\n\n                    ", $constants), 'K0');
     }
 
+    public function testTemplateOfAFunctionResolvesImportedConstantsOfStubsThatShareALocalName(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $this->testConfig->throw_exception = false;
+        $this->addStubFile(
+            'start.phpstub',
+            '<?php
+                namespace Lib;
+
+                use const Lib\CHAIN as NEXT;
+
+                /** @var NEXT */
+                const START = 1;',
+        );
+        $this->addStubFile(
+            'chain.phpstub',
+            '<?php
+                namespace Lib;
+
+                use const Lib\VALUE as NEXT;
+
+                /** @var NEXT */
+                const CHAIN = 1;
+
+                /** @var 200|404 */
+                const VALUE = 200;',
+        );
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<\Lib\START>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of int
+                 * @param Response<U> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    return $r->getStatus();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(200);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        // the analysis used to hit an "Undefined array key 0" error: the two imports are both `NEXT`
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertArrayHasKey('$s', $context->vars_in_scope);
+    }
+
     private function assertStubConstantChainInfersTheStatuses(string $constants, string $constant): void
     {
         $this->project_analyzer->setPhpVersion('8.3', 'tests');
