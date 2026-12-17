@@ -32,6 +32,7 @@ use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
+use Psalm\Internal\Codebase\TaintSourceParams;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
@@ -1170,6 +1171,16 @@ final class ClassLikeNodeScanner
                 }
             }
             $storage->taint_property_bag = $docblock_info->taint_property_bag;
+
+            if ($docblock_info->taint_source_params !== []) {
+                $this->addTaintSourceParams(
+                    $node,
+                    $storage,
+                    $docblock_info->taint_source_params,
+                    $name_location ?? $class_location,
+                );
+            }
+
             $storage->specialize_instance = $docblock_info->taint_specialize
                 || ($docblock_info->has_mutations_annotation
                     && $deferred_capabilities === []
@@ -1722,6 +1733,70 @@ final class ClassLikeNodeScanner
         $class_storage->overridden_method_ids['__construct'] = [];
 
         $storage->visibility = ClassLikeAnalyzer::VISIBILITY_PUBLIC;
+    }
+
+    /**
+     * Reads `@psalm-taint-source-params <taint-type> [except <method>, <prefix>*]`. In a stub, it replaces what the
+     * class-like it stubs has.
+     *
+     * @param non-empty-list<string> $tags
+     */
+    private function addTaintSourceParams(
+        PhpParser\Node\Stmt\ClassLike $node,
+        ClassLikeStorage $storage,
+        array $tags,
+        CodeLocation $location,
+    ): void {
+        $storage->taint_source_params = 0;
+        $storage->taint_source_params_except = [];
+
+        if (!$node instanceof PhpParser\Node\Stmt\Class_ && !$node instanceof PhpParser\Node\Stmt\Interface_) {
+            $storage->docblock_issues[] = new InvalidDocblock(
+                '@psalm-taint-source-params is only allowed on a class or an interface, not on ' . $storage->name,
+                $location,
+            );
+
+            return;
+        }
+
+        foreach ($tags as $tag) {
+            // `input except callAction, middleware`: the taint, `except` and the list
+            $parts = preg_split('/\s+/', $tag, 3, PREG_SPLIT_NO_EMPTY);
+
+            if ($parts === false || $parts === [] || $parts[0][0] === '(') {
+                $storage->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source-params expects a taint in docblock for ' . $storage->name,
+                    $location,
+                );
+
+                continue;
+            }
+
+            if (isset($parts[1])) {
+                $except = $parts[1] === 'except' && isset($parts[2])
+                    ? TaintSourceParams::parseExcept($parts[2])
+                    : null;
+
+                if ($except === null) {
+                    $storage->docblock_issues[] = new InvalidDocblock(
+                        '@psalm-taint-source-params expects the taint, then except and a comma-separated list of method'
+                            . ' names, in docblock for ' . $storage->name,
+                        $location,
+                    );
+
+                    continue;
+                }
+
+                $storage->taint_source_params_except = [...$storage->taint_source_params_except, ...$except];
+            }
+
+            $storage->taint_source_params |= FunctionLikeDocblockParser::registerTaint(
+                $this->codebase,
+                $parts[0],
+                $location,
+                $this->file_storage->scan_issues,
+            ) ?? 0;
+        }
     }
 
     /**

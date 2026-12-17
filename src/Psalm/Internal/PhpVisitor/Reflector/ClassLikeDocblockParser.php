@@ -257,6 +257,10 @@ final class ClassLikeDocblockParser
             $info->taint_property_bag = $matches[1];
         }
 
+        foreach ($parsed_docblock->tags['psalm-taint-source-params'] ?? [] as $taint_source_params) {
+            $info->taint_source_params[] = explode("\n", trim($taint_source_params), 2)[0];
+        }
+
         if (isset($parsed_docblock->tags['psalm-override-property-visibility'])) {
             $info->override_property_visibility = true;
         }

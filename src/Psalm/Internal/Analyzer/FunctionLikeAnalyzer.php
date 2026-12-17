@@ -37,6 +37,7 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
+use Psalm\Internal\Codebase\TaintSourceParams;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -602,6 +603,13 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         }
 
         $this->checkDeprecatedSignature();
+
+        if ($statements_analyzer->taint_flow_graph !== null
+            && $storage instanceof MethodStorage
+            && $appearing_class_storage !== null
+        ) {
+            $params = TaintSourceParams::addToParams($codebase, $appearing_class_storage, $storage, $params);
+        }
 
         $check_stmts = $this->processParams(
             $statements_analyzer,
@@ -2836,8 +2844,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $arguments,
                     );
 
-                    // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
-                    // the calls; without a body, nothing gets it
+                    // what the body gets in a parameter with `@psalm-taint-source`, or in one of an action (see
+                    // TaintSourceParams), is a source, not the arguments of the calls; without a body, nothing gets it
                     $source_taints = $function_param->taint_source_types & ~$removed_taints;
                     if ($source_taints !== 0 && $this->function->getStmts() !== null) {
                         $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(

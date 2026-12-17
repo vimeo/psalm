@@ -25,6 +25,7 @@ use RuntimeException;
 use function array_filter;
 use function array_keys;
 use function array_shift;
+use function array_slice;
 use function array_values;
 use function count;
 use function explode;
@@ -47,6 +48,7 @@ use function substr_count;
 use function trim;
 
 use const PATHINFO_EXTENSION;
+use const PREG_SPLIT_NO_EMPTY;
 
 /**
  * @internal
@@ -477,6 +479,48 @@ final class FunctionLikeDocblockParser
     }
 
     /**
+     * Reads `@psalm-taint-source-params none [$param ...]` on a method: the taint goes on a class or an interface
+     */
+    private static function parseNoTaintSourceParams(
+        string $tag,
+        FunctionDocblockComment $info,
+        CodeLocation $code_location,
+        string $cased_function_id,
+    ): void {
+        $words = preg_split('/\s+/', explode("\n", trim($tag), 2)[0], -1, PREG_SPLIT_NO_EMPTY);
+
+        if ($words === false || ($words[0] ?? '') !== 'none') {
+            $info->docblock_issues[] = new InvalidDocblock(
+                '@psalm-taint-source-params on a method expects none, not a taint, in docblock for '
+                    . $cased_function_id,
+                $code_location,
+            );
+
+            return;
+        }
+
+        if (!isset($words[1])) {
+            $info->no_taint_source_params = true;
+
+            return;
+        }
+
+        foreach ($words as $offset => $word) {
+            if ($offset !== 0 && preg_match('/^\$[A-Za-z_\x80-\xff][\w\x80-\xff]*$/D', $word) !== 1) {
+                $info->docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source-params none expects only parameter names after it in docblock for '
+                        . $cased_function_id,
+                    $code_location,
+                );
+
+                return;
+            }
+        }
+
+        $info->no_taint_source_params_of = [...$info->no_taint_source_params_of, ...array_slice($words, 1)];
+    }
+
+    /**
      * Reads `@psalm-taint-sink (<conditional>) $param`
      */
     private static function parseConditionalTaintSink(
@@ -665,6 +709,10 @@ final class FunctionLikeDocblockParser
                 );
                 $info->no_taint_source = false;
             }
+        }
+
+        foreach ($parsed_docblock->tags['psalm-taint-source-params'] ?? [] as $tag) {
+            self::parseNoTaintSourceParams($tag, $info, $code_location, $cased_function_id);
         }
 
         // a `@psalm-taint-source` naming a parameter says nothing of what the function-like returns

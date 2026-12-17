@@ -519,6 +519,21 @@ final class FunctionLikeDocblockScanner
             }
         }
 
+        foreach ($docblock_info->no_taint_source_params_of as $param_name) {
+            $param_storage = $param_names[substr($param_name, 1)] ?? null;
+
+            if ($param_storage === null) {
+                $invalid_annotations[] = '@psalm-taint-source-params names ' . $param_name
+                    . ', which is not a parameter';
+            } else {
+                $param_storage->no_taint_source_params = true;
+            }
+        }
+
+        if ($docblock_info->no_taint_source_params && $storage instanceof MethodStorage) {
+            $storage->no_taint_source_params = true;
+        }
+
         // merge taints from doc block to storage, enforce uniqueness and having consecutive index keys
         $storage->taint_source_types |= $docblock_info->taint_source_types;
         $storage->no_taint_source = $storage->no_taint_source || $docblock_info->no_taint_source;

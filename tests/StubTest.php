@@ -3138,6 +3138,52 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
+    public function testTaintSourceParamsOfAStubbedController(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__),
+                '<?xml version="1.0"?>
+                <psalm
+                    errorLevel="1"
+                >
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+
+                    <stubs>
+                        <file name="tests/fixtures/stubs/taint_source_params.phpstub" />
+                    </stubs>
+                </psalm>',
+            ),
+        );
+
+        $this->project_analyzer->trackTaintedInputs();
+
+        $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class PostController extends Framework\Controller {
+                    public function callAction(string $method, array $parameters): void {
+                        echo $method;
+                    }
+
+                    public function middleware(string $name): void {
+                        echo $name;
+                    }
+
+                    public function show(string $slug): void {
+                        echo $slug;
+                    }
+                }',
+        );
+
+        $this->expectExceptionMessage('TaintedHtml - src/somefile.php:12:25 - Detected tainted HTML in path: $slug (');
+        $this->analyzeFile($file_path, new Context());
+    }
+
     /**
      * Stubs aren't analyzed, so their docblock issues are reported once they are scanned
      */

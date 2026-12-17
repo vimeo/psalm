@@ -27,8 +27,10 @@ use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
+use Psalm\Plugin\EventHandler\AfterCodebasePopulatedInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
+use Psalm\Plugin\EventHandler\Event\AfterCodebasePopulatedEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
@@ -2745,6 +2747,91 @@ final class TaintTest extends TestCase
                     IssueBuffer::getIssuesDataForFile($file_path),
                     static fn(IssueData $issue): bool => $issue->type === 'UnusedParam'
                         || !in_array($issue->type, self::IGNORE, true),
+                )),
+            ),
+        );
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testTaintSourceParamsAndActionsAPluginAdds(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            abstract class Controller {}
+
+            final class PostController extends Controller {
+                public function show(string $slug): void {
+                    echo $slug;
+                }
+
+                public function middleware(string $name): void {
+                    echo $name;
+                }
+            }
+
+            final class Ping {
+                public function handle(string $host, Stringable $request): void {
+                    echo $host . $request;
+                }
+
+                public function helper(string $text): void {
+                    echo $text;
+                }
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AfterCodebasePopulatedInterface {
+            /** @var array<string, bool> */
+            public static array $added = [];
+
+            /**
+             * @psalm-capabilities read-props|write-props|write-this-props|write-refs|write-globals
+             */
+            #[Override]
+            public static function afterCodebasePopulated(AfterCodebasePopulatedEvent $event): void
+            {
+                $codebase = $event->getCodebase();
+
+                self::$added = [
+                    'Controller' => $codebase->addTaintSourceParams('Controller', null, ['middleware']),
+                    'Ping::handle' => $codebase->addTaintAction('Ping::handle'),
+                    'Ping::missing' => $codebase->addTaintAction('Ping::missing'),
+                ];
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        // TestCase::analyzeFile() doesn't dispatch the event ProjectAnalyzer dispatches once the codebase is populated
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+        $codebase->config->eventDispatcher->dispatchAfterCodebasePopulated(new AfterCodebasePopulatedEvent($codebase));
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(['Controller' => true, 'Ping::handle' => true, 'Ping::missing' => false], $handler::$added);
+        self::assertEqualsCanonicalizing(
+            [
+                [6, 'TaintedHtml'],
+                [6, 'TaintedTextWithQuotes'],
+                [16, 'TaintedHtml'],
+                [16, 'TaintedTextWithQuotes'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
                 )),
             ),
         );
@@ -7739,6 +7826,77 @@ final class TaintTest extends TestCase
                         track($id);
                     }',
                 'php_version' => '8.3',
+            ],
+            'taintSourceParamsLeaveOutTheMethodsThatAreNoActions' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id except middleware, updated* */
+                    abstract class Controller {
+                        public function callAction(string $method): void {
+                            track($method);
+                        }
+                    }
+
+                    final class PostController extends Controller {
+                        public function __construct(string $id = "", public string $name = "") {
+                            track($id . $name);
+                        }
+
+                        public function __call(string $name, array $arguments): mixed {
+                            track($name);
+                            return null;
+                        }
+
+                        public static function make(string $id): void {
+                            track($id);
+                        }
+
+                        protected function render(string $view): void {
+                            track($view);
+                        }
+
+                        #[Override]
+                        public function callAction(string $method): void {
+                            track($method);
+                        }
+
+                        public function middleware(string $name): void {
+                            track($name);
+                        }
+
+                        public function updatedTitle(string $title): void {
+                            track($title);
+                        }
+
+                        /** @psalm-taint-source-params none */
+                        public function helper(string $text): void {
+                            track($text);
+                        }
+
+                        /** @psalm-taint-source-params none $locale */
+                        public function show(string $locale): void {
+                            track($locale);
+                        }
+                    }',
+                'php_version' => '8.3',
+            ],
+            'taintSourceParamsLeaveOutTheParametersObjectsAreGivenTo' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function update(Stringable $request, ?Stringable $post, Stringable|string $title): void {
+                            track((string) $request);
+                            track((string) $post);
+                            track((string) $title);
+                        }
+                    }',
             ],
             'taintSourceNamingAPromotedParameterIsNoSourceOfThePropertyOfAnObjectGivenToAFunction' => [
                 'code' => '<?php
@@ -22051,6 +22209,54 @@ final class TaintTest extends TestCase
                     /** @psalm-taint-source html $nope */
                     function show(string $bio): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:21 - @psalm-taint-source names $nope, which is not a parameter',
+            ],
+            'taintSourceParamsWithoutATaint' => [
+                'code' => '<?php
+                    /** @psalm-taint-source-params */
+                    abstract class Controller {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - @psalm-taint-source-params expects a taint in docblock for Controller',
+            ],
+            'taintSourceParamsOfNoTaint' => [
+                'code' => '<?php
+                    /** @psalm-taint-source-params none */
+                    abstract class Controller {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - "none" is not a taint',
+            ],
+            'taintSourceParamsWithoutACommaBetweenTheMethodsTheyLeaveOut' => [
+                'code' => '<?php
+                    /** @psalm-taint-source-params input except callAction middleware */
+                    abstract class Controller {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:36 - @psalm-taint-source-params expects the taint, then except and a comma-separated list of method names',
+            ],
+            'taintSourceParamsOnATrait' => [
+                'code' => '<?php
+                    /** @psalm-taint-source-params input */
+                    trait Visits {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:27 - @psalm-taint-source-params is only allowed on a class or an interface, not on Visits',
+            ],
+            'taintSourceParamsOfATaintOnAMethod' => [
+                'code' => '<?php
+                    final class PostController {
+                        /** @psalm-taint-source-params input */
+                        public function show(string $slug): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source-params on a method expects none, not a taint, in docblock for PostController::show',
+            ],
+            'taintSourceParamsNoneFollowedByAWordThatIsNoParameter' => [
+                'code' => '<?php
+                    final class PostController {
+                        /** @psalm-taint-source-params none locale */
+                        public function show(string $locale): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source-params none expects only parameter names after it in docblock for PostController::show',
+            ],
+            'taintSourceParamsNoneNamingAParameterThatDoesNotExist' => [
+                'code' => '<?php
+                    final class PostController {
+                        /** @psalm-taint-source-params none $nope */
+                        public function show(string $locale): void {}
+                    }',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:25 - @psalm-taint-source-params names $nope, which is not a parameter in docblock for PostController::show',
             ],
             'taintOfAnArgumentAfterTheFirstOneReachesAVariadicOverrideCalledThroughTheParentType' => [
                 'code' => '<?php
@@ -36659,6 +36865,123 @@ final class TaintTest extends TestCase
                         track($id);
                     }',
                 'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsMakeTheParametersOfAnActionSources' => [
+                'code' => '<?php
+                    final class DB {
+                        /** @psalm-taint-sink sql $query */
+                        public static function select(string $query): array { return []; }
+                    }
+
+                    /** @psalm-taint-source-params input */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function show(string $slug): array {
+                            return DB::select("SELECT * FROM posts WHERE slug = \'$slug\'");
+                        }
+                    }',
+                'error_message' => 'Detected tainted SQL in path: $slug (',
+            ],
+            'taintSourceParamsMakeTheParametersOfInvokeSources' => [
+                'code' => '<?php
+                    final class DB {
+                        /** @psalm-taint-sink sql $query */
+                        public static function select(string $query): array { return []; }
+                    }
+
+                    /** @psalm-taint-source-params input */
+                    abstract class Controller {}
+
+                    final class ShowComments extends Controller {
+                        public function __invoke(string $slug): array {
+                            return DB::select("SELECT * FROM comments WHERE post_slug = \'$slug\'");
+                        }
+                    }',
+                'error_message' => 'Detected tainted SQL in path: $slug (',
+            ],
+            'taintSourceParamsOfAnInterfaceReachAClassThroughAnAbstractClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    interface Action {}
+
+                    interface Handler extends Action {}
+
+                    abstract class Controller implements Handler {}
+
+                    final class Visit extends Controller {
+                        public function __invoke(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsOfAnInterfaceMakeAnActionOfTheAbstractClassImplementingIt' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    interface Action {
+                        public function handle(string $id): void;
+                    }
+
+                    abstract class Controller implements Action {
+                        #[Override]
+                        public function handle(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+                'php_version' => '8.3',
+            ],
+            'taintSourceParamsMakeTheParametersOfATraitMethodSources' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {}
+
+                    trait Visits {
+                        public function visit(string $id): void {
+                            track($id);
+                        }
+                    }
+
+                    final class VisitController extends Controller {
+                        use Visits;
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsLeaveOutTheObjectsAndIntegersOfAnAction' => [
+                'code' => '<?php
+                    final class DB {
+                        /** @psalm-taint-sink sql $query */
+                        public static function select(string $query): array { return []; }
+                    }
+
+                    final class Request implements Stringable {
+                        public function __toString(): string { return ""; }
+                    }
+
+                    final class PostRepository implements Stringable {
+                        public function __toString(): string { return ""; }
+                    }
+
+                    /** @psalm-taint-source-params input */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function update(Request $request, PostRepository $posts, int $id, string $title): void {
+                            DB::select("UPDATE posts SET request = \'$request\', repository = \'$posts\' WHERE id = $id");
+                            DB::select("UPDATE posts SET title = \'$title\'");
+                        }
+                    }',
+                'error_message' => 'Detected tainted SQL in path: $title (',
             ],
             'customTaintSourceOnAProperty' => [
                 'code' => '<?php
