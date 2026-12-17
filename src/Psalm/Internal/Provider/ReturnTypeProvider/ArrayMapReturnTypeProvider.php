@@ -73,6 +73,7 @@ use function ltrim;
 use function max;
 use function reset;
 use function str_contains;
+use function str_starts_with;
 use function strtolower;
 use function substr;
 
@@ -1001,9 +1002,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
             $mapping_function_id_parts = explode('&', $mapping_function_id);
 
             // the methods of an intersection (`$Foo::m&Bar::m`) are all called on the same object
-            if ($mapping_function_id[0] === '$') {
+            if (str_starts_with($mapping_function_id, '$')) {
                 $mapping_function_id_parts = array_map(
-                    static fn(string $part): string => $part[0] === '$' ? $part : '$' . $part,
+                    static fn(string $part): string => str_starts_with($part, '$') ? $part : '$' . $part,
                     $mapping_function_id_parts,
                 );
             }

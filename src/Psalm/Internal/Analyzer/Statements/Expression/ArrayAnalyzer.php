@@ -1057,8 +1057,7 @@ final class ArrayAnalyzer
         }
 
         $array_creation_info->can_create_objectlike = false;
-        $array_creation_info->addItemKeyTypes($key_type);
-        $array_creation_info->addItemValueTypes($item_value_type);
+        $array_creation_info->addItemsAtUnknownKeys($key_type, $item_value_type);
     }
 
     /**
@@ -1207,6 +1206,19 @@ final class ArrayAnalyzer
                         // not in array_keys, as a later item setting the key is no duplicate of a maybe missing one
                         if (is_string($key) && $codebase->analysis_php_version_id > 8_00_00) {
                             $previous_value = $array_creation_info->property_types[$key] ?? null;
+
+                            // or an item added before at a key that isn't known
+                            if ($previous_value === null) {
+                                foreach ($array_creation_info->items_at_unknown_keys as [$item_key_type, $item_type]) {
+                                    if (self::mayBeKey($codebase, $array_creation_info, $key, $item_key_type)) {
+                                        $property_value = Type::combineUnionTypes(
+                                            $property_value,
+                                            $item_type,
+                                            $codebase,
+                                        )->setPossiblyUndefined(true);
+                                    }
+                                }
+                            }
 
                             $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($key);
                             $array_creation_info->all_list = false;
@@ -1409,8 +1421,7 @@ final class ArrayAnalyzer
                 }
             }
 
-            $array_creation_info->addItemKeyTypes($key_type);
-            $array_creation_info->addItemValueTypes($value_type);
+            $array_creation_info->addItemsAtUnknownKeys($key_type, $value_type);
         }
 
         if ($all_non_empty) {

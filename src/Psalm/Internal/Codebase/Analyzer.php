@@ -17,6 +17,7 @@ use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
@@ -93,6 +94,7 @@ use const PHP_INT_MAX;
  *      mixed_counts: array<string, array{0: int, 1: int}>,
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
+ *      file_manipulation_vetoes: array<string, array<string, true>>,
  *      method_dependencies: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
@@ -210,6 +212,11 @@ final class Analyzer
     public array $mutable_classes = [];
 
     public bool $analyzed_data_consolidated = false;
+
+    /**
+     * Whether the analysis leaves out project files, which may hold the other classes using a trait
+     */
+    public bool $analyzes_part_of_the_project = false;
 
     /**
      * @psalm-mutation-free
@@ -631,6 +638,8 @@ final class Analyzer
                 }
             }
         }
+
+        FileManipulationBuffer::addVetoes($pool_data['file_manipulation_vetoes']);
 
         foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
             FileManipulationBuffer::add($file_path, $manipulations);
@@ -1895,6 +1904,7 @@ final class Analyzer
         $file_analyzer->context = null;
         $file_analyzer->clearSourceBeforeDestruction();
         unset($file_analyzer);
+        NullsafeAnalyzer::clearReceivers();
 
         // the statements and contents of the file are only needed again by the few analyses of other files that look
         // into it, and by the issues raised later in the file, which fetch them again. A diff run compares the next

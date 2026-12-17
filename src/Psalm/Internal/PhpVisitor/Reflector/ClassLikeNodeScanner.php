@@ -95,7 +95,6 @@ use function array_shift;
 use function array_values;
 use function count;
 use function end;
-use function explode;
 use function file_exists;
 use function implode;
 use function in_array;
@@ -1726,36 +1725,23 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * The taints of `@psalm-taint-source` of a constant or an enum case
+     * The taints of `@psalm-taint-source` of a constant, an enum case or a property (see getDeclarationTaintSources())
      */
     private function getTaintSources(
         ParsedDocblock $docblock,
         ClassLikeStorage $storage,
         CodeLocation $location,
-    ): int {
-        $taints = 0;
-
-        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
-            $taint_type = explode(' ', trim($source))[0];
-
-            if ($taint_type === '' || $taint_type[0] === '(') {
-                $storage->docblock_issues[] = new InvalidDocblock(
-                    '@psalm-taint-source of a constant expects a taint',
-                    $location,
-                );
-
-                continue;
-            }
-
-            $taints |= FunctionLikeDocblockParser::registerTaint(
-                $this->codebase,
-                $taint_type,
-                $location,
-                $this->file_storage->scan_issues,
-            ) ?? 0;
-        }
-
-        return $taints;
+        string $declaration,
+    ): ?int {
+        return FunctionLikeDocblockParser::getDeclarationTaintSources(
+            $this->codebase,
+            $docblock,
+            $location,
+            $declaration,
+            $declaration === 'property',
+            $storage->docblock_issues,
+            $this->file_storage->scan_issues,
+        );
     }
 
     /**
@@ -1837,7 +1823,8 @@ final class ClassLikeNodeScanner
                 $comments,
                 $storage,
                 new CodeLocation($this->file_scanner, $stmt, null, true),
-            );
+                'constant',
+            ) ?? 0;
 
             try {
                 $var_comments = CommentAnalyzer::getTypeFromComment(
@@ -1863,7 +1850,22 @@ final class ClassLikeNodeScanner
             }
         }
 
+        // the value a stub gives to a constant is the one of the build it was written for: its docblock type is
+        // what the constant holds (as for a global constant of a stub)
+        $declared_by_stub = $var_comment !== null
+            && $var_comment->type !== null
+            && $this->codebase->register_stub_files
+            && $this->codebase->scanner->isStubFile($this->file_path);
+
         foreach ($stmt->consts as $const) {
+            // a stub gives a reflected constant the type its docblock declares: the value is the one of the running PHP
+            if ($declared_by_stub
+                && isset($storage->constants[$const->name->name])
+                && $storage->constants[$const->name->name]->location === null
+            ) {
+                unset($storage->constants[$const->name->name]);
+            }
+
             if (isset($storage->constants[$const->name->name])
                 || isset($storage->enum_cases[$const->name->name])
             ) {
@@ -1923,6 +1925,11 @@ final class ClassLikeNodeScanner
             } else {
                 $const_type = $inferred_type;
             }
+
+            if ($declared_by_stub) {
+                $inferred_type = $const_type;
+            }
+
             $suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
 
             $attributes = [];
@@ -2164,7 +2171,7 @@ final class ClassLikeNodeScanner
                         $deprecated = true;
                     }
 
-                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location);
+                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
                 } catch (DocblockParseException $e) {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         $e->getMessage(),
@@ -2227,6 +2234,7 @@ final class ClassLikeNodeScanner
     ): void {
         $comment = $stmt->getDocComment();
         $var_comment = null;
+        $taint_source_types = null;
 
         $property_is_initialized = false;
 
@@ -2241,6 +2249,15 @@ final class ClassLikeNodeScanner
                 $storage->docblock_issues[] = new InvalidDocblock(
                     '@property is valid only in docblocks for class',
                     new CodeLocation($this->file_scanner, $stmt, null, true),
+                );
+            }
+
+            if (str_contains($comment->getText(), '@psalm-taint-source')) {
+                $taint_source_types = $this->getTaintSources(
+                    DocComment::parsePreservingLength($comment, true),
+                    $storage,
+                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                    'property',
                 );
             }
 
@@ -2321,6 +2338,18 @@ final class ClassLikeNodeScanner
             $doc_var_group_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
         }
 
+        // they apply whatever the config says of the docblock types, and when the type is invalid
+        $suppressed_issues = [];
+        $suppress_entries = $comment
+            ? DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? []
+            : [];
+
+        foreach ($suppress_entries as $offset => $suppress_entry) {
+            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
+                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
+            }
+        }
+
         foreach ($stmt->props as $property) {
             $doc_var_location = null;
 
@@ -2356,7 +2385,7 @@ final class ClassLikeNodeScanner
             $property_storage->since_php_version_id = $comment
                 ? DocComment::parsePreservingLength($comment, true)->parseSincePhpVersionId($this->file_path)
                 : null;
-            $property_storage->suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
+            $property_storage->suppressed_issues = $suppressed_issues;
             $property_storage->internal = $var_comment ? $var_comment->psalm_internal : [];
             // the classes using a trait of the global namespace are outside it
             if (count($property_storage->internal) === 0
@@ -2375,6 +2404,7 @@ final class ClassLikeNodeScanner
                 && $property->default !== null;
             $property_storage->allow_private_mutation = $var_comment ? $var_comment->allow_private_mutation : false;
             $property_storage->description = $var_comment ? $var_comment->description : null;
+            $property_storage->taint_source_types = $taint_source_types;
 
             if (!$signature_type && $storage->readonly) {
                 $this->file_storage->scan_issues[] = new MissingPropertyType(
