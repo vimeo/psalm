@@ -1042,6 +1042,22 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSink(DataFlowNode $node): void
     {
+        $existing = $this->sinks[$node->id] ?? null;
+        if ($existing !== null) {
+            $taints = $node->taints | $this->table->getTaints($existing);
+            if ($taints !== $node->taints) {
+                $node = $node->setTaints($taints);
+            }
+        }
+
+        $this->setSink($node);
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function setSink(DataFlowNode $node): void
+    {
         $row = $this->table->encode($node);
         $this->sinks[$node->id] = $row;
         // in the rare case the sink is the _next_ node, this is necessary
@@ -1485,7 +1501,7 @@ final class TaintFlowGraph extends DataFlowGraph
         foreach ($this->cli_output_sinks as $sink_id => $method_ids) {
             if (isset($this->sinks[$sink_id]) && array_diff_key($method_ids, $cli_only_methods) === []) {
                 $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);
-                $this->addSink($sink->setTaints($sink->taints & ~CliOutput::HTML_TAINTS));
+                $this->setSink($sink->setTaints($sink->taints & ~CliOutput::HTML_TAINTS));
             }
         }
 
@@ -2396,7 +2412,14 @@ final class TaintFlowGraph extends DataFlowGraph
             [$strings, $files] = $this->table->importTables($other->table);
 
             self::importRows($this->sources, $other->sources, $strings, $files);
-            self::importRows($this->sinks, $other->sinks, $strings, $files);
+            foreach ($other->sinks as $id => $row) {
+                $existing = $this->sinks[$id] ?? null;
+                if ($existing === null) {
+                    $this->sinks[$id] = NodeTable::import($row, $strings, $files);
+                } elseif (($other->table->getTaints($row) & ~$this->table->getTaints($existing)) !== 0) {
+                    $this->addSink($other->table->decode($id, $row));
+                }
+            }
             self::importRows($this->nodes, $other->nodes, $strings, $files);
             self::importRows($this->stack_trace_sinks, $other->stack_trace_sinks, $strings, $files);
         }

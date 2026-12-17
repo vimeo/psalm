@@ -553,6 +553,107 @@ final class TaintFlowGraphTest extends TestCase
         $this->assertSame(['TaintedHtml:4', 'TaintedHtml:5'], $lines);
     }
 
+    public function testAddSinkUnionsTaintsForSameId(): void
+    {
+        foreach ([
+            [TaintKind::INPUT_HTML, TaintKind::INPUT_SQL],
+            [TaintKind::INPUT_SQL, TaintKind::INPUT_HTML],
+        ] as [$first_taint, $second_taint]) {
+            IssueBuffer::clear();
+
+            $this->project_analyzer->trackTaintedInputs();
+            $codebase = $this->project_analyzer->getCodebase();
+            $codebase->config->throw_exception = false;
+
+            $file_path = self::$src_dir_path . 'somefile.php';
+            $file_contents = "<?php\n\$x = \$_GET['a'];\necho \$x;\n";
+            $this->addFile($file_path, $file_contents);
+            $codebase->addFilesToAnalyze([$file_path => $file_path]);
+            $codebase->scanFiles();
+
+            $source = DataFlowNode::getForTaint(
+                'source',
+                new Raw($file_contents, $file_path, 'somefile.php', 6, 10),
+                TaintKind::INPUT_HTML | TaintKind::INPUT_SQL,
+            );
+            $location = new Raw($file_contents, $file_path, 'somefile.php', 22, 29);
+            $first_sink = DataFlowNode::getForTaint('sink', $location, $first_taint);
+            $second_sink = DataFlowNode::getForTaint('sink', $location, $second_taint);
+
+            $graph = new TaintFlowGraph();
+            $graph->addSource($source);
+            $graph->addSink($first_sink);
+            $graph->addSink($second_sink);
+            $graph->addPath($source, $first_sink, '=');
+
+            $codebase->taint_flow_graph = $graph;
+            $graph->connectSinksAndSources($codebase->progress);
+
+            $types = array_map(
+                static fn($issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            );
+            sort($types);
+
+            $this->assertSame(['TaintedHtml', 'TaintedSql'], $types);
+        }
+    }
+
+    public function testAddGraphUnionsSinksWithSameId(): void
+    {
+        foreach ([
+            [TaintKind::INPUT_HTML, TaintKind::INPUT_SQL],
+            [TaintKind::INPUT_SQL, TaintKind::INPUT_HTML],
+        ] as [$first_taint, $second_taint]) {
+            IssueBuffer::clear();
+
+            $this->project_analyzer->trackTaintedInputs();
+            $codebase = $this->project_analyzer->getCodebase();
+            $codebase->config->throw_exception = false;
+
+            $file_path = self::$src_dir_path . 'somefile.php';
+            $file_contents = "<?php\n\$x = \$_GET['a'];\necho \$x;\n";
+            $this->addFile($file_path, $file_contents);
+            $codebase->addFilesToAnalyze([$file_path => $file_path]);
+            $codebase->scanFiles();
+
+            $source = DataFlowNode::getForTaint(
+                'source',
+                new Raw($file_contents, $file_path, 'somefile.php', 6, 10),
+                TaintKind::INPUT_HTML | TaintKind::INPUT_SQL,
+            );
+            $location = new Raw($file_contents, $file_path, 'somefile.php', 22, 29);
+
+            $worker1 = new TaintFlowGraph();
+            $worker1->addSource($source);
+            $sink1 = DataFlowNode::getForTaint('sink', $location, $first_taint);
+            $worker1->addSink($sink1);
+            $worker1->addPath($source, $sink1, '=');
+
+            $worker2 = new TaintFlowGraph();
+            $worker2->addSink(DataFlowNode::getForTaint('sink', $location, $second_taint));
+
+            $graph = new TaintFlowGraph();
+            /** @var TaintFlowGraph $unserialized1 */
+            $unserialized1 = unserialize(serialize($worker1));
+            /** @var TaintFlowGraph $unserialized2 */
+            $unserialized2 = unserialize(serialize($worker2));
+            $graph->addGraph($unserialized1);
+            $graph->addGraph($unserialized2);
+
+            $codebase->taint_flow_graph = $graph;
+            $graph->connectSinksAndSources($codebase->progress);
+
+            $types = array_map(
+                static fn($issue): string => $issue->type,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            );
+            sort($types);
+
+            $this->assertSame(['TaintedHtml', 'TaintedSql'], $types);
+        }
+    }
+
     /**
      * A forked worker's graph reaches the main process serialized: hundreds of thousands of nodes on a large code
      * base. Each id must be written once, however many nodes, sources and paths refer to it, and the locations of
