@@ -2591,7 +2591,7 @@ final class TemplateStandinTypeReplacer
             if ($generic_param) {
                 // the class-strings a callable parameter accepts are not a class the callee checks
                 if (!$add_lower_bound && !self::namesOneClass($codebase, $input_atomic_types)) {
-                    $template_result->markUnknownClassBinding($atomic_type);
+                    $template_result->markUnknownClassBinding($atomic_type, $input_atomic_types);
                 }
 
                 $atomic_types = $add_lower_bound ? [] : self::getClassStringsOfOwnBound(
