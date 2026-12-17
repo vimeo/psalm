@@ -218,10 +218,11 @@ function show(Comment $comment): void {
 
 A framework calls the public methods of its controllers with the values of a request. On a class or an interface,
 `@psalm-taint-source-params <taint-type>` makes the parameters of these methods, the actions, sources in their bodies
-in every class extending or implementing it. An action is a public method that isn't static, or `__invoke()`. The
-methods the class or interface with the annotation declares or inherits with a body are the framework's: they and
-their overrides aren't actions, but an implementation of one of its abstract or interface methods is. `__construct()`
-and the other magic methods aren't actions either.
+in every class extending or implementing it. An action is public and not static, `__invoke()` included, and no other
+magic method is one. The methods that the class-like with the annotation declares or inherits from its own parents
+and interfaces are the framework's: they and their overrides aren't actions, but an implementation of one of their
+abstract or interface methods is. A private method of these class-likes doesn't count, as a subclass can't override
+it.
 
 ```php
 <?php // --taint-analysis
@@ -233,22 +234,22 @@ final class DB {
 
 /** @psalm-taint-source-params input */
 abstract class Controller {
-    public function callAction(string $method): void {
-        echo $method; // no issue: Controller declares it
+    public function callAction(string $method): array {
+        return DB::select($method); // no issue: Controller declares it
     }
 }
 
 final class PostController extends Controller {
     public function __construct(string $prefix = '') {
-        echo $prefix; // no issue: not an action
+        DB::select($prefix); // no issue: not an action
     }
 
     public function show(string $slug): array {
         return DB::select("SELECT * FROM posts WHERE slug = '$slug'"); // TaintedSql
     }
 
-    public function __invoke(string $slug): void {
-        echo $slug; // TaintedHtml
+    public function __invoke(string $slug): array {
+        return DB::select("SELECT * FROM comments WHERE post_slug = '$slug'"); // TaintedSql
     }
 }
 ```
@@ -260,6 +261,9 @@ object a source, name it with `@psalm-taint-source`:
 ```php
 <?php // --taint-analysis
 
+/** @psalm-taint-sink sql $query */
+function query(string $query): void {}
+
 final class Request {}
 final class PostRepository {}
 
@@ -269,49 +273,62 @@ abstract class Controller {}
 final class PostController extends Controller {
     /** @psalm-taint-source input $draft */
     public function update(Request $request, PostRepository $posts, int $id, string $title, Stringable $draft): void {
-        echo $id;    // no issue: an int is no HTML
-        echo $title; // TaintedHtml
-        echo $draft; // TaintedHtml
+        query("UPDATE posts SET id = $id");         // no issue: an int is no SQL
+        query("UPDATE posts SET title = '$title'"); // TaintedSql
+        query("UPDATE posts SET body = '$draft'");  // TaintedSql
     }
 }
 ```
 
 After `except`, list the methods that aren't actions, separated by commas. A name ending in `*` matches the methods
-whose name starts with what comes before it. `@psalm-taint-source-params none` on a method leaves out that method, and
+whose name starts with what comes before it. The tag can go on over the next lines of the docblock, up to a blank
+line. Several tags on one class-like add up: their taints, and their `except` lists, which leave the methods out of
+all of them. `@psalm-taint-source-params none` on a method leaves out that method, and
 `@psalm-taint-source-params none $param` one of its parameters:
 
 ```php
 <?php // --taint-analysis
 
-/** @psalm-taint-source-params input except middleware, updated* */
+/** @psalm-taint-sink sql $query */
+function query(string $query): void {}
+
+/**
+ * @psalm-taint-source-params input except middleware,
+ *     updated*
+ */
 abstract class Component {}
 
 final class Counter extends Component {
     public function middleware(string $name): void {
-        echo $name;   // no issue
+        query($name);   // no issue
     }
 
     public function updatedCount(string $count): void {
-        echo $count;  // no issue
+        query($count);  // no issue
     }
 
     /** @psalm-taint-source-params none */
     public function format(string $text): void {
-        echo $text;   // no issue
+        query($text);   // no issue
     }
 
     /** @psalm-taint-source-params none $locale */
     public function show(string $locale, string $title): void {
-        echo $locale; // no issue
-        echo $title;  // TaintedHtml
+        query($locale); // no issue
+        query($title);  // TaintedSql
     }
 }
 ```
 
-For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). A method
-that a class inherits from a parent that doesn't extend or implement the class-like with the annotation isn't an
-action: Psalm analyses its body for that parent. The classes using a trait share the bodies of its methods: if a trait
-method is an action of one of them, what it returns is a source in the others too.
+For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs).
+
+Psalm decides it for the class it analyses a body for. A class between the class-like with the annotation and the
+controller has actions too. A method that a class inherits from a parent that doesn't extend or implement the
+class-like with the annotation isn't an action: Psalm analyses its body for that parent only. A method of a trait
+follows the rule in each class using the trait, under the name and with the visibility the class gives it: with
+`use Reads { body as public read; }`, `read()` is an action, and an `except` list names it `read`. Psalm analyses the
+body of a trait method once for all the classes using the trait: if the method is an action in one of them, its
+parameters are sources in all of them.
 
 #### Actions declared by a plugin
 
@@ -343,8 +360,12 @@ final class ControllerActions implements AfterCodebasePopulatedInterface
 }
 ```
 
-Both return false if there is no such class, interface or method. Their second argument is the taints, those of user
-input (`Codebase::getInputTaints()`) if null.
+Their second argument is the taints, those of user input (`Codebase::getInputTaints()`) if null. Both return false if
+there is no such class, interface or method. `addTaintAction()` also returns false for a method that can't be an
+action: a static, non-public or magic method other than `__invoke()`, or one without a body Psalm analyses, like a
+method of a dependency. It takes the name a class gives a method of a trait. The `except` lists of the class-likes
+above a method don't leave out a method `addTaintAction()` makes an action, but `@psalm-taint-source-params none` on
+the method does.
 
 ### Class constants
 

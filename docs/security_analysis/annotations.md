@@ -43,12 +43,15 @@ makes it no action, and `@psalm-taint-source-params none $<param-name>` leaves o
 ```php
 <?php // --taint-analysis
 
+/** @psalm-taint-sink sql $query */
+function query(string $query): void {}
+
 /** @psalm-taint-source-params input except callAction */
 abstract class Controller {}
 
 final class PostController extends Controller {
     public function show(string $slug): void {
-        echo $slug; // TaintedHtml
+        query("SELECT * FROM posts WHERE slug = '$slug'"); // TaintedSql
     }
 }
 ```
