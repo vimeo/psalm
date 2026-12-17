@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Cache;
 
+use Fiber;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PhpParser\Node\Stmt\Class_;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
@@ -20,6 +22,7 @@ use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Provider\Providers;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Progress\VoidProgress;
@@ -928,6 +931,52 @@ final class CacheTest extends TestCase
         $provider->consolidate();
 
         self::assertNull($this->newParserCacheProvider()->getHash(self::KEY));
+    }
+
+    /**
+     * Run in a fiber, as the workers do, whose stack is smaller than the one of the main thread
+     */
+    #[DataProvider('provideExpressionsNestingTooDeepToSerialize')]
+    public function testStatementsNestingTooDeepToSerializeAreParsedAgain(string $expression): void
+    {
+        $file_path = self::$src_dir_path . 'Acme.php';
+        $contents = "<?php \$a = $expression; class Acme { public function f(): void {} }";
+        $changed_contents = "<?php \$a = $expression; class Acme { public function f(): int { return 1; } }";
+        $files = new FakeFileProvider();
+        $files->registerFile($file_path, $contents);
+
+        $fiber = new Fiber(function () use ($files, $file_path, $contents, $changed_contents): void {
+            (new StatementsProvider($files, $this->newParserCacheProvider()))
+                ->getStatementsForFile($file_path, 8_02_00, true);
+
+            $cache = $this->newParserCacheProvider();
+            $provider = new StatementsProvider($files, $cache);
+            $stmts = $provider->getStatementsForFile($file_path, 8_02_00, true);
+
+            self::assertCount(2, $stmts);
+            self::assertInstanceOf(Class_::class, $stmts[1]);
+            self::assertSame([$file_path => []], $provider->getDiffMap());
+            self::assertFalse($cache->hasChanged($file_path, $contents));
+            self::assertTrue($cache->hasChanged($file_path, $changed_contents));
+
+            $files->setContents($file_path, $changed_contents);
+            $provider->getStatementsForFile($file_path, 8_02_00, true);
+
+            self::assertArrayHasKey('acme::f', $provider->getChangedMembers()[$file_path] ?? []);
+        });
+        $fiber->start();
+
+        self::assertTrue($fiber->isTerminated());
+    }
+
+    /**
+     * @return iterable<string, list{string}>
+     * @psalm-pure
+     */
+    public static function provideExpressionsNestingTooDeepToSerialize(): iterable
+    {
+        yield 'arrays' => [str_repeat('array(', 1_500) . '1' . str_repeat(')', 1_500)];
+        yield 'concatenations' => ['"a"' . str_repeat(' . "a"', 3_000)];
     }
 
     /**
