@@ -1977,7 +1977,8 @@ final class TypeParser
         return new TypeParseTreeException(
             'Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not '
             . match (true) {
-                $other_member instanceof TTypeAlias => 'the imported type alias ' . $other_member->alias_name,
+                $other_member instanceof TTypeAlias => 'the type alias ' . $other_member->alias_name
+                    . ', whose class Psalm has not read yet',
                 $other_member instanceof TTemplateParam => 'the template ' . $other_member->param_name,
                 default => $other_member->getId(),
             },

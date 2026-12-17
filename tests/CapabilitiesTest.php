@@ -10796,6 +10796,7 @@ final class CapabilitiesTest extends TestCase
             ],
             'importedTypeAliasExcludingCapabilitiesIsIntersected' => [
                 'code' => '<?php
+                    // the class defining the alias comes first: & reads an imported alias once Psalm has read it
                     /** @psalm-type NoIo = !io */
                     final class Policy {}
 

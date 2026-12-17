@@ -286,8 +286,10 @@ written this way, directly or through a type alias.
 
 A type alias names a whole set, so it composes like any other set. `&` joins aliases of
 exclusions: with `@psalm-type NoIo = !io` and `@psalm-type NoTime = !time`, `NoIo&NoTime` is
-`!io&!time`. `|` and several `@psalm-capabilities` tags stay a union of sets: `NoIo|io` allows
-every capability, as `io` adds what `NoIo` lacks.
+`!io&!time`. An imported alias can be joined with `&` only once Psalm has read the class defining
+it; otherwise the intersection is reported as `InvalidDocblock`. `|` and several
+`@psalm-capabilities` tags stay a union of sets: `NoIo|io` allows every capability, as `io` adds
+what `NoIo` lacks.
 
 Issue messages print the capabilities of a context by what it excludes when that takes fewer
 names, and quote a declaration written this way as such. What an operation or a call requires,
