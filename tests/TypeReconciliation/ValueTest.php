@@ -265,6 +265,24 @@ final class ValueTest extends TestCase
                 ],
                 'ignored_issues' => ['UndefinedDocblockClass'],
             ],
+            'looseEqualityWithAStringDropsAnIntersectionWithAFinalClassWithoutToString' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    final class Plain implements Marker {}
+
+                    /**
+                     * @var (Marker&Plain)|string $a
+                     * @var (Vendor\Money&Plain)|string $b
+                     */
+                    $a_result = $a == "x" ? $a : null;
+                    $b_result = $b == "x" ? $b : null;',
+                'assertions' => [
+                    '$a_result===' => '\'x\'|null',
+                    '$b_result===' => '\'x\'|null',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'looseEqualityWithALiteralKeepsResourcesAndOtherTypesThatCanBeEqual' => [
                 'code' => '<?php
                     /**
