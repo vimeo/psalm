@@ -1657,13 +1657,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
-        if (!$config->reportIssueInFile('PropertyNotSetInConstructor', $this->getFilePath())) {
+        $reports_property_not_set = $config->reportIssueInFile(
+            'PropertyNotSetInConstructor',
+            $this->getFilePath(),
+        );
+
+        if ((!$reports_property_not_set || !isset($storage->declaring_method_ids['__construct']))
+            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
+        ) {
             return;
         }
 
-        if (!isset($storage->declaring_method_ids['__construct'])
-            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
-        ) {
+        // a class with a constructor runs the initialisation pass only when PropertyNotSetInConstructor is reported
+        if ($constructor_analyzer && !$reports_property_not_set) {
             return;
         }
 
@@ -1821,6 +1827,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && !$constructor_class_storage->stubbed
                 && isset($constructor_class_storage->methods['__construct'])
             ) {
+                if (!$reports_property_not_set) {
+                    return;
+                }
+
                 $constructor_storage = $constructor_class_storage->methods['__construct'];
 
                 $fake_constructor_params = array_map(
