@@ -992,7 +992,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
-                            $function_storage->if_true_assertions,
+                            self::markUnknownClasses(
+                                $function_storage->if_true_assertions,
+                                $template_result,
+                                $written_stmt,
+                            ),
                             $function_storage,
                             $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -1009,7 +1013,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
-                            $function_storage->if_false_assertions,
+                            self::markUnknownClasses(
+                                $function_storage->if_false_assertions,
+                                $template_result,
+                                $written_stmt,
+                            ),
                             $function_storage,
                             $written_stmt->getArgs(),
                             $statements_analyzer->node_data,

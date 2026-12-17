@@ -75,6 +75,7 @@ use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\MethodStorage;
 use Psalm\Storage\Possibilities;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\Scalar;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TBool;
@@ -2009,6 +2010,64 @@ abstract class CallAnalyzer
     }
 
     /**
+     * The assertions with the types naming a template that a class-string argument binds to an unknown class within
+     * its bound (the `T` of a `class-string<T>` parameter given a `class-string<Node>`) marked as such: the object
+     * may be a `Node` without being of that class, as for `$object instanceof $class`.
+     *
+     * @param array<int, Possibilities> $assertions
+     * @return array<int, Possibilities>
+     */
+    public static function markUnknownClasses(
+        array $assertions,
+        TemplateResult $template_result,
+        PhpParser\Node\Expr\CallLike $stmt,
+    ): array {
+        if ($template_result->unknown_class_bindings === []) {
+            return $assertions;
+        }
+
+        $call_id = (int) $stmt->getAttribute('startFilePos') . ':' . (int) $stmt->getAttribute('endFilePos');
+
+        foreach ($assertions as $offset => $possibilities) {
+            $rules = [];
+
+            foreach ($possibilities->rule as $rule) {
+                if (($rule instanceof IsType || $rule instanceof IsNotType)
+                    && $rule->comparand === null
+                    && self::namesUnknownClass($rule->type, $template_result)
+                ) {
+                    $rules[] = $rule instanceof IsType
+                        ? new IsType($rule->type, $call_id)
+                        : new IsNotType($rule->type, $call_id);
+                } else {
+                    $rules[] = $rule;
+                }
+            }
+
+            $assertions[$offset] = new Possibilities($possibilities->var_id, $rules);
+        }
+
+        return $assertions;
+    }
+
+    /**
+     * @psalm-capabilities read-props
+     */
+    private static function namesUnknownClass(Atomic $type, TemplateResult $template_result): bool
+    {
+        $collector = new TemplateTypeCollector(true);
+        $collector->traverseArray([$type]);
+
+        foreach ($collector->getTemplateTypes() as $template) {
+            if (isset($template_result->unknown_class_bindings[$template->param_name][$template->defining_class])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * The templates a type names. Those of a class that the called class extends are replaced by the ones of the type
      * they stand for: `U` is `T` in a `Child<T>` that extends `Base<list<T>>`.
      *
@@ -2138,7 +2197,7 @@ abstract class CallAnalyzer
                 ),
                 self::resolveStaticPropertyAssertionClasses(
                     self::getAssertionsOnArgs(
-                        $assertions,
+                        self::markUnknownClasses($assertions, $template_result, $stmt),
                         $method_storage,
                         $args,
                         $statements_analyzer->node_data,

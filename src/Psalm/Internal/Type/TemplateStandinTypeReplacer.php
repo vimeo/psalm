@@ -2418,6 +2418,30 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * The types of the argument of a class-string parameter. A template bounded by a class-string (the one generated
+     * for a parameter used in a conditional return type) is as good as its bound.
+     *
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function getClassStringInputs(Union $input_type): array
+    {
+        $input_atomic_types = [];
+
+        foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
+            if ($input_atomic_type instanceof TTemplateParam) {
+                foreach ($input_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
+                    $input_atomic_types[] = $bound_atomic_type;
+                }
+            } else {
+                $input_atomic_types[] = $input_atomic_type;
+            }
+        }
+
+        return $input_atomic_types;
+    }
+
+    /**
      * @return non-empty-list<TClassString>
      */
     public static function handleTemplateParamClassStandin(
@@ -2448,19 +2472,7 @@ final class TemplateStandinTypeReplacer
         if ($input_type && !$template_result->readonly) {
             $valid_input_atomic_types = [];
 
-            // a template bounded by a class-string (the one generated for a parameter used in a conditional
-            // return type) is as good as its bound
-            $input_atomic_types = [];
-
-            foreach ($input_type->getAtomicTypes() as $input_atomic_type) {
-                if ($input_atomic_type instanceof TTemplateParam) {
-                    foreach ($input_atomic_type->as->getAtomicTypes() as $bound_atomic_type) {
-                        $input_atomic_types[] = $bound_atomic_type;
-                    }
-                } else {
-                    $input_atomic_types[] = $input_atomic_type;
-                }
-            }
+            $input_atomic_types = self::getClassStringInputs($input_type);
 
             foreach ($input_atomic_types as $input_atomic_type) {
                 if ($input_atomic_type instanceof TLiteralClassString) {
@@ -2545,6 +2557,8 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($generic_param) {
+                $template_result->markClassBinding($atomic_type, $input_atomic_types);
+
                 $atomic_types = $add_lower_bound ? [] : self::getClassStringsOfOwnBound(
                     $codebase,
                     $atomic_type,
