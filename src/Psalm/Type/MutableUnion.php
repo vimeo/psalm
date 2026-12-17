@@ -38,9 +38,7 @@ final class MutableUnion implements TypeNode
     use UnionTrait;
 
     /**
-     * Empty once removeType() removed the last one
-     *
-     * @var array<string, Atomic>
+     * @var non-empty-array<string, Atomic>
      */
     private array $types;
 
