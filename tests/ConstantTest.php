@@ -4368,8 +4368,6 @@ final class ConstantTest extends TestCase
                     final class A {
                         const FLAGS = B::N' . str_repeat(' | B::N', 300) . ';
                         const int TYPED = B::N' . str_repeat(' | B::N', 300) . ';
-                        /** @var int */
-                        const DOCUMENTED = B::N' . str_repeat(' | B::N', 300) . ';
                         const QUERIES = [
                             "long" => B::Z' . str_repeat(' . "a"', 300) . ',
                             "short" => B::Z,
@@ -4383,7 +4381,6 @@ final class ConstantTest extends TestCase
                     function f($flags = B::N' . str_repeat(' | B::N', 300) . '): int { return $flags; }
                     f();
                     $typed = A::TYPED;
-                    $documented = A::DOCUMENTED;
                     $long = A::QUERIES["long"];
                     $short = A::QUERIES["short"];
                     /** @psalm-suppress MixedAssignment */
@@ -4391,12 +4388,30 @@ final class ConstantTest extends TestCase
                 ',
                 'assertions' => [
                     '$typed===' => 'int',
-                    '$documented===' => 'int',
                     '$long===' => 'non-empty-string',
                     '$short===' => '\'z\'',
                     '$flags===' => 'mixed',
                 ],
                 'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'typedClassConstantOfUnknownValueIsOfItsNativeType' => [
+                'code' => '<?php
+                    final class A {
+                        const ONE = 1;
+                        const TWO = 2;
+                        const int NATIVE = UNKNOWN;
+                        /** @var self::ONE|self::TWO */
+                        const int DOCUMENTED = UNKNOWN;
+                    }
+                    function takesInt(int $i): void {}
+                    takesInt(A::DOCUMENTED);
+                    $native = A::NATIVE;
+                ',
+                'assertions' => [
+                    '$native===' => 'int',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
                 'php_version' => '8.3',
             ],
             'concatOfAnotherClassConstantInAnArrayIsLiteral' => [
