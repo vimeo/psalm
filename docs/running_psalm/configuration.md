@@ -1124,6 +1124,37 @@ Optional. Settings of the [security analysis](../security_analysis/index.md):
 </taintAnalysis>
 ```
 
+#### &lt;capabilityRestrictions&gt;
+Optional. Restricts the [capabilities](../annotating_code/purity_model.md#capabilities) the code of some files may use,
+annotated or not, and reports each use of another one, also through the unannotated code it calls, as
+[`RestrictedCapability`](issues/RestrictedCapability.md) (see
+[Restricting directories](../annotating_code/purity_model.md#restricting-directories)).
+- `<restriction capabilities="...">`: a capability set written like that of `@psalm-capabilities` (see
+  [Excluding capabilities](../annotating_code/purity_model.md#excluding-capabilities)), such as `!write-globals` or
+  `!write-globals&amp;!write-caches` (`&` is written `&amp;` in XML), and
+  the `<directory>`, `<file>` and `<ignoreFiles>` it applies to. The code of its `<ignoreFiles>` is not checked, and the
+  restricted code calling it is charged for what it does. A file several restrictions apply to may only use what all
+  of them allow.
+- `<ignoreFiles>`: code that doesn't run with the restricted code, such as tests. It is neither checked nor followed,
+  so its overrides of a method don't count for the calls of the method.
+
+```xml
+<capabilityRestrictions>
+  <ignoreFiles>
+    <directory name="tests" />
+  </ignoreFiles>
+  <restriction capabilities="!write-globals">
+    <directory name="src" />
+    <ignoreFiles>
+      <directory name="src/Legacy" />
+    </ignoreFiles>
+  </restriction>
+  <restriction capabilities="!write-globals&amp;!write-caches">
+    <directory name="src/Domain" />
+  </restriction>
+</capabilityRestrictions>
+```
+
 ## Accessing Psalm configuration in plugins
 
 Plugins can access or modify the global configuration in plugins using

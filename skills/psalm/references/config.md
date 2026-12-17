@@ -69,6 +69,30 @@ replaces the default issue message. Calls Psalm cannot resolve to a declared met
 </forbiddenFunctions>
 ```
 
+## Capability restrictions
+
+`<capabilityRestrictions>` restricts the capabilities (`docs/annotating_code/purity_model.md`) the code of some
+directories may use, annotated or not, and reports each use of another one as `RestrictedCapability`: a statement, a
+call of project code that uses it (the message names the call path), or an annotation that allows it. `capabilities`
+is written like `@psalm-capabilities` (exclusions: `docs/annotating_code/purity_model.md#excluding-capabilities`):
+`!write-globals` keeps global state out of request handling but allows callees declaring `write-caches`;
+`!write-globals&amp;!write-caches` forbids both. Unannotated code Psalm doesn't analyse
+(`vendor`, unknown callables) is never reported; a stub declaring a library method's capabilities makes its calls count.
+A restricted file answers for its own uses, so restricting the writer's directory too turns N reports at callers into
+one. The top-level `<ignoreFiles>` (tests) is neither checked nor followed; a restriction's own `<ignoreFiles>` is not
+checked, but its callers are charged.
+
+```xml
+<capabilityRestrictions>
+    <ignoreFiles>
+        <directory name="tests"/>
+    </ignoreFiles>
+    <restriction capabilities="!write-globals">
+        <directory name="src"/>
+    </restriction>
+</capabilityRestrictions>
+```
+
 ## Notable attributes of `<psalm>`
 
 | Attribute | Default | Effect |
