@@ -476,7 +476,7 @@ final class AssignmentAnalyzer
             }
 
             if ($context->vars_in_scope[$var_id]->isNever()) {
-                if (!IssueBuffer::accepts(
+                if (!IssueBuffer::acceptsOrRecords(
                     new NoValue(
                         'All possible types for this assignment were invalidated - This may be dead code',
                         new CodeLocation($statements_analyzer->getSource(), $assign_var),
