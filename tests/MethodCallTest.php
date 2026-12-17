@@ -6598,7 +6598,7 @@ final class MethodCallTest extends TestCase
                     '$docs' => 'array<array-key, array<array-key, mixed>|object>',
                 ],
             ],
-            'mongoBulkWriteInsertReturnsTheGeneratedId' => [
+            'mongoBulkWriteInsertReturnsMixed' => [
                 'code' => '<?php
                     $bulk = new MongoDB\Driver\BulkWrite();
                     $id = $bulk->insert(["username" => "bob"]);',
@@ -6615,6 +6615,20 @@ final class MethodCallTest extends TestCase
                     '$algorithm===' => "'String'",
                     '$queryType===' => "'prefix'",
                 ],
+            ],
+            'mongoBinaryGetters' => [
+                'code' => '<?php
+                    $binary = new MongoDB\BSON\Binary("data", MongoDB\BSON\Binary::TYPE_GENERIC);
+                    $data = $binary->getData();
+                    $type = $binary->getType();
+                    $vectorType = $binary->getVectorType();',
+                'assertions' => [
+                    '$binary' => 'MongoDB\BSON\Binary',
+                    '$data' => 'string',
+                    '$type' => 'int',
+                    '$vectorType' => 'MongoDB\BSON\VectorType',
+                ],
+                'php_version' => '8.1',
             ],
             'parentStaticCall' => [
                 'code' => '<?php
