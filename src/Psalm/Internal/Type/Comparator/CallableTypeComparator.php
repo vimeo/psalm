@@ -937,6 +937,11 @@ final class CallableTypeComparator
                 return null;
             }
 
+            // like a call of the function: see FunctionCallAnalyzer
+            if ($statements_analyzer !== null && $context !== null) {
+                $codebase->addReferenceToFunction($function_id, $context, $statements_analyzer->getFilePath());
+            }
+
             try {
                 $function_storage = $codebase->functions->getStorage($statements_analyzer, $function_id);
 
