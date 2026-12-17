@@ -257,6 +257,9 @@ final class CacheTest extends TestCase
                     <projectFiles>
                         <directory name="src" />
                     </projectFiles>
+                    <extraFiles>
+                        <directory name="ext" />
+                    </extraFiles>
                 </psalm>
                 XML,
         );
@@ -1739,6 +1742,171 @@ final class CacheTest extends TestCase
                     'issues' => ['src/A.php' => $mixed_argument, 'src/Untyped.php' => $mixed_argument],
                     // no file can be compared with the previous run
                     'analyzed_files' => ['src/A.php', 'src/Untyped.php'],
+                    'new_parser_cache' => true,
+                ],
+            ],
+        ];
+
+        $extra_class = <<<'PHP'
+            <?php
+            final class E {
+                public static function f(): int
+                {
+                    return 1;
+                }
+            }
+            PHP;
+        $extra_class_returning_string = str_replace(['int', 'return 1'], ['string', "return 'a'"], $extra_class);
+        $uses_extra_class = <<<'PHP'
+            <?php
+            final class A {
+                public function g(): int
+                {
+                    return E::f();
+                }
+            }
+            PHP;
+        $string_returned_issues = [
+            'src/A.php' => [
+                'InvalidReturnStatement: The inferred type \'string\' does not match the declared return type \'int\''
+                    . ' for A::g',
+                'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'string\'',
+            ],
+        ];
+
+        // an extra file is scanned, not analysed
+        yield 'projectFileUsingAChangedExtraFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['ext/E.php' => $extra_class_returning_string],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+                [
+                    'files' => [],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => [],
+                ],
+            ],
+        ];
+
+        // the parser cache keeps no statements of a file in a vendor directory, which tell what changed in the file
+        yield 'projectFileUsingAChangedExtraFileInAVendorDirectoryIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/vendor/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['ext/vendor/E.php' => $extra_class_returning_string],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+                [
+                    'files' => [],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => [],
+                ],
+            ],
+        ];
+
+        yield 'subclassOfAChangedExtraClassIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'ext/P.php' => <<<'PHP'
+                            <?php
+                            abstract class P {
+                                abstract public function f(): int;
+                            }
+                            PHP,
+                        'src/C.php' => <<<'PHP'
+                            <?php
+                            final class C extends P {
+                                #[Override]
+                                public function f(): int
+                                {
+                                    return 1;
+                                }
+                            }
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'ext/P.php' => <<<'PHP'
+                            <?php
+                            abstract class P {
+                                abstract public function f(): string;
+                            }
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/C.php' => [
+                            'MethodSignatureMismatch: Method C::f with return type \'int\' is different to return type'
+                                . ' \'string\' of inherited method P::f',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        yield 'projectFileUsingADeletedExtraFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['ext/E.php' => null],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named E does not exist']],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
+
+        // the class is not autoloaded
+        yield 'changedProjectFileUsingAnUnchangedExtraFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['src/A.php' => str_replace('return E::f();', 'return E::f() + 1;', $uses_extra_class)],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
+
+        yield 'dependentOfAFileChangedWithoutTheParserCacheOfThePreviousRunIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['src/E.php' => $extra_class_returning_string],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => ['src/A.php', 'src/E.php'],
+                    'new_parser_cache' => true,
+                ],
+            ],
+        ];
+
+        yield 'methodOfAFileChangedWithoutTheParserCacheOfThePreviousRunIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/E.php' => $extra_class],
+                ],
+                [
+                    'files' => ['src/E.php' => str_replace('return 1', "return 'a'", $extra_class)],
+                    'issues' => [
+                        'src/E.php' => [
+                            'InvalidReturnStatement: The inferred type \'\'a\'\' does not match the declared return'
+                                . ' type \'int\' for E::f',
+                            'InvalidReturnType: The declared return type \'int\' for E::f is incorrect, got \'\'a\'\'',
+                        ],
+                    ],
                     'new_parser_cache' => true,
                 ],
             ],
