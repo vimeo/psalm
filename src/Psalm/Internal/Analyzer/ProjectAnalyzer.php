@@ -567,8 +567,16 @@ final class ProjectAnalyzer
             $this->progress->debug('    ' . implode(PHP_EOL."    ", $diff_files) . PHP_EOL);
 
             $this->codebase->analyzer->addFilesToShowResults($project_files);
+            $this->codebase->analyzer->setFilesChangedSincePreviousRun(
+                array_values(array_diff($diff_files, $deleted_files)),
+            );
 
             if ($diff_files) {
+                // read before a scan replaces them
+                $previous_classlikes = $this->file_reference_provider->getClassLikesOfFiles(
+                    array_diff($diff_files, $deleted_files),
+                );
+
                 $file_list = $this->getReferencedFilesFromDiff($diff_files);
 
                 // strip out deleted files
@@ -584,9 +592,35 @@ final class ProjectAnalyzer
                     Perf\Collector::step('autoload');
                     $this->visitAutoloadFiles();
 
+                    // like a full run: the files analysed may use what they declare, and the scan of a changed one
+                    // tells which of its members changed
+                    $this->codebase->scanner->addFilesToShallowScan($this->extra_files);
                     $this->checkDiffFilesWithConfig($this->config, $file_list);
 
                     $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+
+                    $redeclared_referencing_nodes = $this->file_reference_provider
+                        ->getNodesReferencingRedeclaredClassLikes($this->codebase, $previous_classlikes);
+
+                    if ($redeclared_referencing_nodes) {
+                        $this->codebase->analyzer->invalidateNodes($redeclared_referencing_nodes);
+
+                        // the code referencing a class-like missing in the previous run is in no file that references
+                        // a changed file
+                        $more_files = array_diff(
+                            $this->file_reference_provider->getFilesOfNodes(
+                                $this->codebase,
+                                $redeclared_referencing_nodes,
+                            ),
+                            $file_list,
+                        );
+
+                        if ($more_files) {
+                            $this->checkDiffFilesWithConfig($this->config, $more_files);
+
+                            $this->codebase->scanFiles($this->scanThreads, 'scan.project');
+                        }
+                    }
                 } else {
                     $diff_no_files = true;
                 }
@@ -1174,12 +1208,25 @@ final class ProjectAnalyzer
             throw new UnexpectedValueException('Parser cache provider cannot be null here');
         }
         $diff_files = [];
+        $project_files = $this->initProjectFiles();
 
-        foreach ($this->initProjectFiles() as $file_path) {
+        foreach ($project_files as $file_path) {
             // the previous run did not have a file added since, or added again after its deletion, and the parser cache
             // may hold no statements of a file, or those of contents the previous run did not see
             if (!$this->file_reference_provider->hasFile($file_path)
                 || $this->parser_cache_provider->getHash($file_path) !== $this->file_provider->getContents($file_path)
+            ) {
+                $diff_files[] = $file_path;
+            }
+        }
+
+        // the project files that depend on an extra file are analysed again, not the extra file itself; it is only
+        // scanned, and neither the parser cache nor the storage cache keeps every one of them (none in a vendor
+        // directory, none declaring a class declared elsewhere too)
+        foreach ($this->extra_files as $file_path) {
+            if (!isset($project_files[$file_path])
+                && $this->file_reference_provider->getScannedFileHash($file_path)
+                    !== $this->file_provider->getContentsHash($file_path)
             ) {
                 $diff_files[] = $file_path;
             }

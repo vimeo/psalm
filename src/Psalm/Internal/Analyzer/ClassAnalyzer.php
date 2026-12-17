@@ -28,6 +28,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
@@ -1657,13 +1658,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
-        if (!$config->reportIssueInFile('PropertyNotSetInConstructor', $this->getFilePath())) {
+        $reports_property_not_set = $config->reportIssueInFile(
+            'PropertyNotSetInConstructor',
+            $this->getFilePath(),
+        );
+
+        if ((!$reports_property_not_set || !isset($storage->declaring_method_ids['__construct']))
+            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
+        ) {
             return;
         }
 
-        if (!isset($storage->declaring_method_ids['__construct'])
-            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
-        ) {
+        // a class with a constructor runs the initialisation pass only when PropertyNotSetInConstructor is reported
+        if ($constructor_analyzer && !$reports_property_not_set) {
             return;
         }
 
@@ -1821,6 +1828,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && !$constructor_class_storage->stubbed
                 && isset($constructor_class_storage->methods['__construct'])
             ) {
+                if (!$reports_property_not_set) {
+                    return;
+                }
+
                 $constructor_storage = $constructor_class_storage->methods['__construct'];
 
                 $fake_constructor_params = array_map(
@@ -3734,7 +3745,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                     ),
                 );
-            } elseif ($case_value === null && $storage->enum_type !== null) {
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && !$case_storage->value instanceof TooDeepExpression
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         $case_storage->value instanceof UnresolvedConstantComponent

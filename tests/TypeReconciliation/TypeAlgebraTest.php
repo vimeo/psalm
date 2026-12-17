@@ -5468,6 +5468,94 @@ final class TypeAlgebraTest extends TestCase
                         if ($a) {}
                     }',
             ],
+            'instanceofInBothArmsOfATernaryConditionNarrowsTheBody' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class A implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+                    final class B implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+
+                    function f(bool $b, Node $c): Node {
+                        if ($b ? $c instanceof A : $c instanceof B) {
+                            /** @psalm-check-type-exact $c = A|B */;
+                            return $c->left;
+                        }
+
+                        /** @psalm-check-type-exact $c = Node */;
+                        throw new Exception();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofInTheBranchesOfAnOrGuardedByABoolNarrowsTheBody' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class A implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+                    final class B implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+
+                    function f(bool $b, Node $c): Node {
+                        if (($b && $c instanceof A) || (!$b && $c instanceof B)) {
+                            /** @psalm-check-type-exact $c = A|B */;
+                            return $c->left;
+                        }
+
+                        /** @psalm-check-type-exact $c = Node */;
+                        throw new Exception();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'instanceofInTheBranchesOfAnOrGuardedByTwoBoolsNarrowsTheBody' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class A implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+                    final class B implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+
+                    function f(bool $b, bool $d, Node $c): Node {
+                        if (($b && $c instanceof A) || ($d && $c instanceof B)) {
+                            /** @psalm-check-type-exact $c = A|B */;
+                            return $c->left;
+                        }
+
+                        throw new Exception();
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'ternaryConditionOfOtherVariablesNarrowsEachInItsArm' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class A implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+                    final class B implements Node {
+                        public function __construct(public Node $left) {}
+                    }
+
+                    function f(bool $b, Node $c, Node $d): void {
+                        if ($b ? $c instanceof A : $d instanceof B) {
+                            /** @psalm-check-type-exact $c = Node */;
+                            /** @psalm-check-type-exact $d = Node */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'literalIntAssertionsInsideAndOrOr' => [
                 'code' => '<?php
                     final class Collection {

@@ -14,6 +14,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function defined;
 use function getcwd;
+use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -4438,6 +4439,57 @@ final class ConstantTest extends TestCase
                     '$bonus_days===' => '\'bonus_smm_days\'',
                     '$bonus_of_days===' => '\'bonus_smm_days\'',
                 ],
+            ],
+            'constantsNestingTooDeepAreDefined' => [
+                'code' => '<?php
+                    final class A {
+                        const FLAGS = B::N' . str_repeat(' | B::N', 300) . ';
+                        const int TYPED = B::N' . str_repeat(' | B::N', 300) . ';
+                        const QUERIES = [
+                            "long" => B::Z' . str_repeat(' . "a"', 300) . ',
+                            "short" => B::Z,
+                        ];
+                    }
+                    final class B {
+                        const N = 1;
+                        const Z = "z";
+                    }
+                    /** @param int $flags */
+                    function f($flags = B::N' . str_repeat(' | B::N', 300) . '): int { return $flags; }
+                    f();
+                    $typed = A::TYPED;
+                    $long = A::QUERIES["long"];
+                    $short = A::QUERIES["short"];
+                    /** @psalm-suppress MixedAssignment */
+                    $flags = A::FLAGS;
+                ',
+                'assertions' => [
+                    '$typed===' => 'int',
+                    '$long===' => 'non-empty-string',
+                    '$short===' => '\'z\'',
+                    '$flags===' => 'mixed',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.3',
+            ],
+            'typedClassConstantOfUnknownValueIsOfItsNativeType' => [
+                'code' => '<?php
+                    final class A {
+                        const ONE = 1;
+                        const TWO = 2;
+                        const int NATIVE = UNKNOWN;
+                        /** @var self::ONE|self::TWO */
+                        const int DOCUMENTED = UNKNOWN;
+                    }
+                    function takesInt(int $i): void {}
+                    takesInt(A::DOCUMENTED);
+                    $native = A::NATIVE;
+                ',
+                'assertions' => [
+                    '$native===' => 'int',
+                ],
+                'ignored_issues' => ['UndefinedConstant'],
+                'php_version' => '8.3',
             ],
             'concatOfAnotherClassConstantInAnArrayIsLiteral' => [
                 'code' => '<?php
