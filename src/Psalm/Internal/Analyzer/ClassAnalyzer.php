@@ -1654,6 +1654,11 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             return;
         }
 
+        // a class with a constructor runs the initialisation pass only when PropertyNotSetInConstructor is reported
+        if ($constructor_analyzer && !$reports_property_not_set) {
+            return;
+        }
+
         // abstract constructors do not have any code, therefore cannot set any properties either
         if (isset($storage->methods['__construct']) && $storage->methods['__construct']->abstract) {
             return;
@@ -1808,6 +1813,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && !$constructor_class_storage->stubbed
                 && isset($constructor_class_storage->methods['__construct'])
             ) {
+                if (!$reports_property_not_set) {
+                    return;
+                }
+
                 $constructor_storage = $constructor_class_storage->methods['__construct'];
 
                 $fake_constructor_params = array_map(
@@ -1889,11 +1898,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 // analysed below, where the properties it initialises are collected
                 $constructor_analyzer = new MethodAnalyzer($fake_stmt, $this);
             }
-        }
-
-        // with a constructor to analyse, PropertyNotSetInConstructor is the only issue left to report
-        if ($constructor_analyzer && !$reports_property_not_set) {
-            return;
         }
 
         // the initialisation pass also reports the issues of a body that the regular analysis skips, and
