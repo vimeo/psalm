@@ -23,6 +23,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\AtomicPropertyFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\InstancePropertyFetchAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
@@ -751,6 +752,9 @@ final class InstancePropertyAssignmentAnalyzer
                 // but we still must make sure the method mutatibility inference logic knows
                 // that the property is being mutated.
                 $real,
+                assumed_capabilities: $on_global_state
+                    ? GlobalStateAnalyzer::getAssumedGlobalWrite($statements_analyzer, $stmt->var, $context)
+                    : Capabilities::NONE,
             );
             $codebase->analyzer->addMutableClass(
                 $declaring_class_storage->name,
@@ -769,6 +773,11 @@ final class InstancePropertyAssignmentAnalyzer
                 'property assignment to ' . $property_id . ' on an object reached from global state',
                 ImpurePropertyAssignment::class,
                 $stmt,
+                assumed_capabilities: GlobalStateAnalyzer::getAssumedGlobalWrite(
+                    $statements_analyzer,
+                    $stmt->var,
+                    $context,
+                ),
             );
         }
 

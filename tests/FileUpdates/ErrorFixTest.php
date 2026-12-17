@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\FileUpdates;
 
+use Closure;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
+use Psalm\Internal\Codebase\CodeUseGraph;
+use Psalm\Internal\IncludeCollector;
 use Psalm\Internal\Provider\FakeFileProvider;
 use Psalm\Internal\Provider\FileReferenceCacheProvider;
 use Psalm\Internal\Provider\ParserCacheProvider;
@@ -21,7 +24,11 @@ use Psalm\Tests\TestConfig;
 use function array_keys;
 use function count;
 use function getcwd;
+use function mkdir;
+use function realpath;
 use function str_replace;
+use function sys_get_temp_dir;
+use function uniqid;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -106,6 +113,268 @@ final class ErrorFixTest extends TestCase
 
             $this->assertSame($error_counts[$i], $expected_count);
         }
+    }
+
+    /**
+     * The caller is in a restricted directory, and is not analysed again when only the body of its callee changes:
+     * the issue at its call comes and goes with the static write of the callee, and moves with the caller.
+     */
+    public function testCapabilityRestrictionFollowsTheBodyOfACallee(): void
+    {
+        $this->inRestrictedProject($this->checkCapabilityRestrictionFollowsTheBodyOfACallee(...));
+    }
+
+    /**
+     * A method that is not analysed again keeps its record, and the closures in it theirs, with its calls where they
+     * moved: the issues stay those of a full run
+     */
+    public function testCapabilityRestrictionKeepsTheRecordsOfSkippedMethods(): void
+    {
+        $this->inRestrictedProject(function (string $src): void {
+            $codebase = $this->project_analyzer->getCodebase();
+            $caller_path = $src . DIRECTORY_SEPARATOR . 'App' . DIRECTORY_SEPARATOR . 'A.php';
+            $callee_path = $src . DIRECTORY_SEPARATOR . 'Support' . DIRECTORY_SEPARATOR . 'B.php';
+
+            $caller = '<?php
+                namespace App;
+
+                final class A {
+                    public function other(): int {
+                        return 1;
+                    }
+
+                    /** @param list<int> $ids */
+                    public function restricted(array $ids): void {
+                        array_map(function (int $id): int {
+                            \Support\B::set($id);
+                            return $id;
+                        }, $ids);
+                    }
+
+                    public function created(): void {
+                        $f = \Support\B::make();
+                        $f();
+                    }
+
+                    public function dispatched(\Support\Base $base): void {
+                        (new \Support\Base())->run();
+                        $base->run();
+                    }
+
+                    public function suppressedFirst(): void {
+                        /** @psalm-suppress RestrictedCapability */
+                        \Support\B::set(1);
+                        \Support\B::set(2);
+                    }
+                }';
+            $callee = '<?php
+                namespace Support;
+
+                final class B {
+                    private static int $n = 0;
+
+                    public static function other(): int {
+                        return 1;
+                    }
+
+                    public static function set(int $n): void {
+                        self::$n = $n;
+                    }
+
+                    public static function make(): \Closure {
+                        return static function (): void {
+                            self::$n++;
+                        };
+                    }
+                }
+
+                class Base {
+                    public function run(): void {}
+                }
+
+                final class Child extends Base {
+                    private static int $runs = 0;
+
+                    public function run(): void {
+                        self::$runs++;
+                    }
+                }';
+            $issues = static fn(int $shift): array => [
+                'src/App/A.php:' . (12 + $shift) . ':29 [\Support\B::set($id)] RestrictedCapability: {closure} in'
+                    . ' App\A::restricted() needs write-globals through Support\B::set(), which writes Support\B::$n'
+                    . ' (src/Support/B.php:12), but psalm.xml restricts this file to !write-globals',
+                'src/App/A.php:' . (18 + $shift) . ':30 [\Support\B::make()] RestrictedCapability: App\A::created()'
+                    . ' needs write-globals through Support\B::make() → {closure} in Support\B::make(), which writes'
+                    . ' Support\B::$n (src/Support/B.php:17), but psalm.xml restricts this file to !write-globals',
+                'src/App/A.php:' . (24 + $shift) . ':25 [$base->run()] RestrictedCapability: App\A::dispatched()'
+                    . ' needs write-globals through Support\Base::run() as Support\Child::run(), which writes'
+                    . ' Support\Child::$runs (src/Support/B.php:30), but psalm.xml restricts this file to'
+                    . ' !write-globals',
+                'src/App/A.php:' . (30 + $shift) . ':25 [\Support\B::set(2)] RestrictedCapability:'
+                    . ' App\A::suppressedFirst() needs write-globals through Support\B::set(), which writes'
+                    . ' Support\B::$n (src/Support/B.php:12), but psalm.xml restricts this file to !write-globals',
+            ];
+
+            $this->file_provider->registerFile($caller_path, $caller);
+            $this->file_provider->registerFile($callee_path, $callee);
+            $codebase->addFilesToAnalyze([$caller_path => $caller_path, $callee_path => $callee_path]);
+            $codebase->scanFiles();
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->assertSame($issues(0), self::takeIssues());
+
+            // only other() changes in each file: the other methods, and the closures in them, are not analysed again
+            $this->file_provider->registerFile($callee_path, str_replace('return 1;', 'return 2;', $callee));
+            $this->file_provider->registerFile($caller_path, str_replace('return 1;', "\n\nreturn 2;", $caller));
+            $codebase->reloadFiles($this->project_analyzer, [$callee_path, $caller_path]);
+            $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+            $this->assertSame($issues(2), self::takeIssues());
+        });
+    }
+
+    /**
+     * @param Closure(string):void $check given the src directory of a project whose src/App is restricted
+     */
+    private function inRestrictedProject(Closure $check): void
+    {
+        $base_dir = (string) realpath(sys_get_temp_dir()) . DIRECTORY_SEPARATOR
+            . uniqid('psalm-capability-restrictions-', true);
+        mkdir($base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'App', 0o777, true);
+
+        try {
+            $config = Config::loadFromXML(
+                $base_dir,
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <capabilityRestrictions>
+                        <restriction capabilities="!write-globals">
+                            <directory name="src/App" />
+                        </restriction>
+                    </capabilityRestrictions>
+                    <issueHandlers>
+                        <MissingOverrideAttribute errorLevel="suppress" />
+                    </issueHandlers>
+                </psalm>',
+            );
+            $config->setIncludeCollector(new IncludeCollector());
+
+            $this->project_analyzer = new ProjectAnalyzer(
+                $config,
+                new Providers(
+                    $this->file_provider,
+                    new ParserCacheProvider($config, '', CacheMode::Memory),
+                    null,
+                    null,
+                    new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+                    new ProjectCacheProvider(),
+                ),
+            );
+            $this->project_analyzer->setPhpVersion('7.4', 'tests');
+            $this->project_analyzer->getCodebase()->diff_methods = true;
+
+            $check($base_dir . DIRECTORY_SEPARATOR . 'src');
+        } finally {
+            Config::removeCacheDirectory($base_dir);
+        }
+    }
+
+    private function checkCapabilityRestrictionFollowsTheBodyOfACallee(string $src): void
+    {
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->diff_methods = true;
+
+        $caller_path = $src . DIRECTORY_SEPARATOR . 'App' . DIRECTORY_SEPARATOR . 'A.php';
+        $callee_path = $src . DIRECTORY_SEPARATOR . 'Support' . DIRECTORY_SEPARATOR . 'B.php';
+
+        $caller = '<?php
+            namespace App;
+
+            final class A {
+                public function other(): int {
+                    return 1;
+                }
+
+                public function run(\Support\B $b): void {
+                    $b->set(1);
+                }
+            }';
+        $clean = '<?php
+            namespace Support;
+
+            class B {
+                private static int $n = 0;
+
+                public function set(int $n): void {
+                    echo $n + self::$n;
+                }
+            }';
+        $writing = str_replace('echo $n + self::$n;', 'self::$n = $n;', $clean);
+
+        $issue = static fn(int $line): string => 'src/App/A.php:' . $line . ':21 [$b->set(1)] RestrictedCapability:'
+            . ' App\A::run() needs write-globals through Support\B::set(), which writes Support\B::$n'
+            . ' (src/Support/B.php:8), but psalm.xml restricts this file to !write-globals';
+
+        $caller_node = CodeUseGraph::functionLikeNode('app\a::run');
+
+        $this->file_provider->registerFile($caller_path, $caller);
+        $this->file_provider->registerFile($callee_path, $clean);
+        $codebase->addFilesToAnalyze([$caller_path => $caller_path, $callee_path => $callee_path]);
+        $codebase->scanFiles();
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([], self::takeIssues());
+
+        // only the body of the callee changes: it writes a static property now
+        $codebase->code_use_graph->markMutationInfoStale($caller_node);
+        $this->file_provider->registerFile($callee_path, $writing);
+        $codebase->reloadFiles($this->project_analyzer, [$callee_path]);
+        // as a language server or a diff run does for the project files it doesn't analyse again
+        $codebase->analyzer->addFilesToShowResults([$caller_path => $caller_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([$issue(10)], self::takeIssues());
+        // the caller was not analysed again
+        $this->assertFalse($codebase->code_use_graph->getMutationInfo()[$caller_node]['fresh']);
+
+        // nothing changed: the issue is not replayed from the issue cache on top
+        $codebase->reloadFiles($this->project_analyzer, []);
+        $codebase->analyzer->addFilesToShowResults([$caller_path => $caller_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([$issue(10)], self::takeIssues());
+
+        // an edit above the caller moves it down, and the call with it: the caller is still not analysed again
+        $this->file_provider->registerFile($caller_path, str_replace('return 1;', "\n\n\nreturn 2;", $caller));
+        $codebase->reloadFiles($this->project_analyzer, [$caller_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([$issue(13)], self::takeIssues());
+        $this->assertFalse($codebase->code_use_graph->getMutationInfo()[$caller_node]['fresh']);
+
+        // the callee stops writing it
+        $this->file_provider->registerFile($callee_path, $clean);
+        $codebase->reloadFiles($this->project_analyzer, [$callee_path]);
+        $codebase->analyzer->addFilesToShowResults([$caller_path => $caller_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false);
+        $this->assertSame([], self::takeIssues());
+    }
+
+    /**
+     * The issues of the run, which it clears for the next one
+     *
+     * @return list<string>
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function takeIssues(): array
+    {
+        $issues = [];
+
+        foreach (IssueBuffer::clear() as $file_issues) {
+            foreach ($file_issues as $issue) {
+                $issues[] = $issue->file_name . ':' . $issue->line_from . ':' . $issue->column_from
+                    . ' [' . $issue->selected_text . '] ' . $issue->type . ': ' . $issue->message;
+            }
+        }
+
+        return $issues;
     }
 
     public function testUpdatingAFileKeepsTheGlobalConstantAStubDeclaresToo(): void

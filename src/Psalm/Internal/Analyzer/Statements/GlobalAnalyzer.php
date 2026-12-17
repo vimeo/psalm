@@ -225,6 +225,10 @@ final class GlobalAnalyzer
             $context->references_to_external_scope[$var_id] = true;
             $context->forgetReferencesPossiblyBound($var_id);
 
+            if ($codebase->config->restricted_capabilities !== Capabilities::NONE) {
+                $context->possibly_bound_globals[$var_id] = true;
+            }
+
             $statements_analyzer->registerVariable(
                 $var_id,
                 new CodeLocation($statements_analyzer, $var),

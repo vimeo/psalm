@@ -237,7 +237,62 @@ abstract class SourceAnalyzer implements StatementsSource
     }
 
     /**
+     * Creating a closure of a function-like (`f(...)`, `$o->m(...)`, `A::m(...)`) counts as running it for the
+     * `<capabilityRestrictions>`, as creating a closure does (see ClosureAnalyzer): the closure may run anywhere.
+     * Called only when the config restricts capabilities.
+     *
+     * @param string $receiver_class for a method a subclass may override, the class of the object, see
+     *     signalMutationOnlyInferred()
+     */
+    public function signalCallableCreation(
+        FunctionLikeStorage $callee,
+        Node\Expr $node,
+        string $receiver_class = '',
+    ): void {
+        $function_like_analyzer = $this instanceof FunctionLikeAnalyzer ? $this : $this->getSource();
+
+        if ($function_like_analyzer instanceof FunctionLikeAnalyzer) {
+            $function_like_analyzer->addCreatedCallable($node);
+        }
+
+        if ($callee->has_mutations_annotation) {
+            // what it declares is a use here, for the restrictions only: the level inferred is that of a closure
+            // created, which is not called
+            if ($function_like_analyzer instanceof FunctionLikeAnalyzer
+                && $function_like_analyzer->track_mutations
+                && $function_like_analyzer->watched_capabilities !== Capabilities::NONE
+            ) {
+                $function_like_analyzer->recordCapabilityUse(
+                    $this,
+                    $callee->capabilities,
+                    Capabilities::NONE,
+                    $callee,
+                    null,
+                    false,
+                    null,
+                    $node,
+                    null,
+                );
+            }
+
+            return;
+        }
+
+        $this->signalMutationOnlyInferred(
+            Capabilities::NONE,
+            node: $node,
+            overridable_callee: $callee,
+            receiver_class: $receiver_class,
+        );
+    }
+
+    /**
      * @param CapabilitySet $mutation_level
+     * @param ?Node $node the code that needs the capabilities, which the `<capabilityRestrictions>` report
+     * @param ?FunctionLikeStorage $overridable_callee a callee a subclass may override or implement
+     * @param CapabilitySet $assumed_capabilities what is assumed of the code, not known: the restrictions ignore it
+     * @param ?string $receiver_class the class of the object $overridable_callee is called on, whose subclasses may
+     *     run another method: '' when the object is of exactly that class
      */
     #[Override]
     public function signalMutationOnlyInferred(
@@ -245,6 +300,11 @@ abstract class SourceAnalyzer implements StatementsSource
         ?FunctionLikeStorage $storage = null,
         bool $callee_internal_mutations_ok = false,
         ?string $callee_id = null,
+        ?Node $node = null,
+        ?string $what = null,
+        ?FunctionLikeStorage $overridable_callee = null,
+        int $assumed_capabilities = Capabilities::NONE,
+        ?string $receiver_class = null,
     ): void {
         $src = $this instanceof FunctionLikeAnalyzer
             ? $this
@@ -268,6 +328,20 @@ abstract class SourceAnalyzer implements StatementsSource
                 if ($mutation_level === Capabilities::NONE) {
                     return;
                 }
+            }
+
+            if ($src->watched_capabilities !== Capabilities::NONE) {
+                $src->recordCapabilityUse(
+                    $this,
+                    $mutation_level,
+                    $assumed_capabilities,
+                    $overridable_callee ?? $storage,
+                    $overridable_callee !== null ? $receiver_class ?? '*' : null,
+                    $callee_internal_mutations_ok,
+                    $callee_id,
+                    $node,
+                    $what,
+                );
             }
 
             if ($src->tracking_param_defaults) {
@@ -331,6 +405,10 @@ abstract class SourceAnalyzer implements StatementsSource
      * @param non-empty-string $msg
      * @param class-string<CodeIssue> $class
      * @param CapabilitySet|null $inferred_mutation_level
+     * @param ?FunctionLikeStorage $overridable_callee a callee a subclass may override or implement
+     * @param CapabilitySet $assumed_capabilities what is assumed of the code, not known: the restrictions ignore it
+     * @param ?string $receiver_class the class of the object $overridable_callee is called on, whose subclasses may
+     *     run another method: '' when the object is of exactly that class
      */
     #[Override]
     public function signalMutation(
@@ -344,6 +422,9 @@ abstract class SourceAnalyzer implements StatementsSource
         ?FunctionLikeStorage $storage = null,
         bool $callee_internal_mutations_ok = false,
         ?string $callee_id = null,
+        ?FunctionLikeStorage $overridable_callee = null,
+        int $assumed_capabilities = Capabilities::NONE,
+        ?string $receiver_class = null,
     ): void {
         if ($context->inside_attribute || $context->inside_type_only_call) {
             return;
@@ -354,6 +435,11 @@ abstract class SourceAnalyzer implements StatementsSource
             $storage,
             $callee_internal_mutations_ok,
             $callee_id,
+            $node,
+            $msg,
+            $overridable_callee,
+            $assumed_capabilities,
+            $receiver_class,
         );
 
         if (!Capabilities::allowsAnyOf($context->capabilities, $mutation_level)

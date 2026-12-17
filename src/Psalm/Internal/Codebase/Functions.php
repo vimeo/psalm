@@ -535,6 +535,7 @@ final class Functions
 
     /**
      * @param ?list<Arg> $args
+     * @param-out CapabilitySet $callable_capabilities what only the callables given need, not the function itself
      * @return CapabilitySet
      */
     public function getCallMapFunctionCapabilities(
@@ -544,7 +545,10 @@ final class Functions
         string $function_id,
         ?array $args,
         bool &$must_use = true,
+        int &$callable_capabilities = Capabilities::NONE,
     ): int {
+        $callable_capabilities = Capabilities::NONE;
+
         // a builtin whose stub says which templates its purity comes from is taken at its word
         // (calls resolve them, see FunctionCallAnalyzer); without a call, they count for their bounds
         $stub_storage = self::$stubbed_functions[strtolower($function_id)] ?? null;
@@ -694,6 +698,7 @@ final class Functions
                                 $statements_analyzer,
                                 $var,
                             ),
+                            node: $var,
                         );
                     }
                 }
@@ -715,7 +720,6 @@ final class Functions
         $must_use = $function_id !== 'array_map'
             || (isset($args[0]) && !$args[0]->value instanceof ClosureNode);
 
-        $mutations = Capabilities::NONE;
         $writes_refs = false;
         foreach ($function_callable->params as $i => $param) {
             if ($type_provider && $param->type && $param->type->hasCallableType() && isset($args[$i])) {
@@ -727,7 +731,7 @@ final class Functions
                     : null;
 
                 if ($argument_purity !== null && $statements_analyzer) {
-                    $mutations |= CallPurityResolver::resolvePurity($argument_purity, $statements_analyzer);
+                    $callable_capabilities |= CallPurityResolver::resolvePurity($argument_purity, $statements_analyzer);
                 } elseif ($arg_type) {
                     foreach ($arg_type->getAtomicTypes() as $possible_callable) {
                         $possible_callable = CallableTypeComparator::getCallableFromAtomic(
@@ -737,7 +741,7 @@ final class Functions
 
                         if ($possible_callable) {
                             // a purity template the caller inherits its purity from requires nothing here
-                            $mutations |= $statements_analyzer
+                            $callable_capabilities |= $statements_analyzer
                                 ? CallPurityResolver::resolvePurity($possible_callable->purity, $statements_analyzer)
                                 : $possible_callable->getCapabilities();
                         }
@@ -756,8 +760,15 @@ final class Functions
             return Capabilities::ALL;
         }
 
+        if (!$writes_refs) {
+            return $callable_capabilities;
+        }
+
+        $capabilities = $callable_capabilities | Capabilities::WRITE_REFS;
+        $callable_capabilities &= ~Capabilities::WRITE_REFS;
+
         // what this costs depends on the argument: see ByRefArgumentAnalyzer
-        return $writes_refs ? $mutations | Capabilities::WRITE_REFS : $mutations;
+        return $capabilities;
     }
 
     /**

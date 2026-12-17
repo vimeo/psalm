@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\ClassAnalyzer;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ByRefArgumentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -474,6 +475,13 @@ final class ExistingAtomicStaticCallAnalyzer
                     | $call_capabilities,
             );
 
+            $overridable = $codebase->config->restricted_capabilities !== Capabilities::NONE
+                && $stmt->class instanceof PhpParser\Node\Name
+                && $stmt->class->toLowerString() === 'static'
+                && $context->self !== null
+                && !$method_storage->final
+                && $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+
             $statements_analyzer->signalMutation(
                 $call_capabilities,
                 $context,
@@ -483,6 +491,9 @@ final class ExistingAtomicStaticCallAnalyzer
                 $own_capabilities,
                 false,
                 $method_storage,
+                // `static::` runs the method of the class of the object, which may override it
+                overridable_callee: $overridable ? $method_storage : null,
+                receiver_class: $overridable ? strtolower($context->self) : null,
             );
 
             ObjectHandOffAnalyzer::analyzeCall(
@@ -515,6 +526,7 @@ final class ExistingAtomicStaticCallAnalyzer
                 $call_capabilities,
                 ImpureMethodCall::class,
                 'method ' . $cased_method_id,
+                $method_storage,
             );
 
             $declared_return_type = $method_storage->return_type;

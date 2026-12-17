@@ -314,6 +314,15 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
         self::registerDocblockSuppressions($storage, $this->getFilePath(), $codebase);
 
+        if ($codebase->config->restricted_capabilities !== Capabilities::NONE) {
+            self::checkCapabilityRestriction(
+                $codebase->config,
+                $storage,
+                $this->getFilePath(),
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+        }
+
         if ($codebase->alter_code && $class->name && $codebase->classes_to_move) {
             if (isset($codebase->classes_to_move[strtolower($this->fq_class_name)])) {
                 $destination_class = $codebase->classes_to_move[strtolower($this->fq_class_name)];

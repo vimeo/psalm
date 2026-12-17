@@ -11,6 +11,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\PurityWildcardInference;
 use Psalm\Internal\Analyzer\ScopeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer as AssignmentAnalyzer;
@@ -923,6 +924,28 @@ final class MethodCallPurityAnalyzer
 
         $impure_callee = $callee_capabilities === Capabilities::ALL;
 
+        $restricted = $codebase->config->restricted_capabilities !== Capabilities::NONE;
+
+        $overridable = $restricted
+            && $provided_capabilities === null
+            && !$method_storage->final
+            && !$class_storage->final
+            && $method_storage->visibility !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+
+        if ($restricted) {
+            // the binding of a variable to a global is known here, not where the call is recorded
+            $stmt->setAttribute(
+                FunctionLikeAnalyzer::BOUND_GLOBAL_RECEIVER,
+                GlobalStateAnalyzer::isBoundToGlobal($context, $stmt->var),
+            );
+        }
+
+        // a receiver a callee returned only may be global state, one under a static property is
+        $assumed_capabilities = $restricted && self::isFromGlobalState($statements_analyzer, $stmt->var)
+            ? GlobalStateAnalyzer::getAssumedGlobalWrite($statements_analyzer, $stmt->var, $context)
+                & ~$callee_capabilities
+            : Capabilities::NONE;
+
         $method_capabilities = ByRefArgumentAnalyzer::adjustCapabilities(
             $statements_analyzer,
             $context,
@@ -930,6 +953,7 @@ final class MethodCallPurityAnalyzer
             $method_storage->params,
             $args,
             $impure_callee,
+            $assumed_capabilities,
         );
 
         // the same for the inferred purity, which some template capabilities may be left out of
@@ -968,6 +992,18 @@ final class MethodCallPurityAnalyzer
                 ? $method_storage
                 : null,
             self::receiverAllowsInternalMutations($statements_analyzer, $stmt->var),
+            null,
+            // the method a subclass may override: what its overrides need counts for the capability restrictions
+            $overridable ? $method_storage : null,
+            $assumed_capabilities,
+            // an object created with the name of its class is of exactly that class
+            !$overridable
+                ? null
+                : ($stmt->var instanceof PhpParser\Node\Expr\New_
+                    && $stmt->var->class instanceof PhpParser\Node\Name
+                    && $stmt->var->class->toLowerString() !== 'static'
+                    ? ''
+                    : strtolower($class_storage->name)),
         );
 
         ObjectHandOffAnalyzer::analyzeCall($statements_analyzer, $context, $method_storage, $args, $stmt->var);
@@ -988,6 +1024,7 @@ final class MethodCallPurityAnalyzer
             $method_capabilities,
             ImpureMethodCall::class,
             'method ' . $cased_method_id,
+            $method_storage,
         );
 
         if ($call_is_mutation_free) {

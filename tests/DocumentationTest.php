@@ -12,6 +12,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Constraint\Constraint;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
+use Psalm\Config\ProjectFileFilter;
 use Psalm\Context;
 use Psalm\DocComment;
 use Psalm\Exception\CodeException;
@@ -318,6 +319,13 @@ final class DocumentationTest extends TestCase
                     $this->project_analyzer->getConfig()->setCustomErrorLevel($purity_suggestion, Config::REPORT_SUPPRESS);
                 }
             }
+        }
+
+        // the example's file, as `<capabilityRestrictions><restriction capabilities="!write-globals">` restricts it
+        if ($error_message === 'RestrictedCapability') {
+            $restricted_files = new ProjectFileFilter(true);
+            $restricted_files->addDirectory(self::$src_dir_path);
+            $this->project_analyzer->getConfig()->addCapabilityRestriction($restricted_files, '!write-globals');
         }
 
         $this->expectException(CodeException::class);

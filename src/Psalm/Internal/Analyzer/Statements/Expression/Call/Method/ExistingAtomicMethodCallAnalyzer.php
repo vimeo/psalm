@@ -9,6 +9,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\FileManipulation;
+use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentMapPopulator;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
@@ -409,6 +410,22 @@ final class ExistingAtomicMethodCallAnalyzer extends CallAnalyzer
 
         if ($is_first_class_callable) {
             MethodCallPurityAnalyzer::markCallableReturningThis($codebase, $stmt, $method_id, $method_storage);
+
+            if ($method_storage !== null && $codebase->config->restricted_capabilities !== Capabilities::NONE) {
+                $statements_analyzer->signalCallableCreation(
+                    $method_storage,
+                    $stmt,
+                    // an object created with the name of its class runs no override
+                    $method_storage->final
+                        || $class_storage->final
+                        || $method_storage->visibility === ClassLikeAnalyzer::VISIBILITY_PRIVATE
+                        || ($stmt->var instanceof PhpParser\Node\Expr\New_
+                            && $stmt->var->class instanceof PhpParser\Node\Name
+                            && $stmt->var->class->toLowerString() !== 'static')
+                        ? ''
+                        : strtolower($class_storage->name),
+                );
+            }
 
             return $return_type_candidate;
         }

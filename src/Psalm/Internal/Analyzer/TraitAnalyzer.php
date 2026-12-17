@@ -11,6 +11,7 @@ use PhpParser\Node\Stmt\Trait_;
 use Psalm\Aliases;
 use Psalm\CodeLocation;
 use Psalm\Context;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 use Psalm\Type\Union;
 
@@ -113,6 +114,15 @@ final class TraitAnalyzer extends ClassLikeAnalyzer
         ClassLikeAnalyzer::registerDocblockSuppressions($storage, $statements_analyzer->getFilePath(), $codebase);
 
         $suppressed_issues = $storage->suppressed_issues + $statements_analyzer->getSuppressedIssues();
+
+        if ($codebase->config->restricted_capabilities !== Capabilities::NONE) {
+            ClassLikeAnalyzer::checkCapabilityRestriction(
+                $codebase->config,
+                $storage,
+                $statements_analyzer->getFilePath(),
+                $suppressed_issues,
+            );
+        }
 
         if (!self::checkClassLikeName(
             $statements_analyzer,

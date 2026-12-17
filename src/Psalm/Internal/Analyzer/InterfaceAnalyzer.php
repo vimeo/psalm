@@ -17,6 +17,7 @@ use Psalm\Issue\InheritorViolation;
 use Psalm\Issue\ParseError;
 use Psalm\Issue\UndefinedInterface;
 use Psalm\IssueBuffer;
+use Psalm\Storage\Capabilities;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Union;
 use UnexpectedValueException;
@@ -54,6 +55,15 @@ final class InterfaceAnalyzer extends ClassLikeAnalyzer
         $config = $project_analyzer->getConfig();
 
         self::registerDocblockSuppressions($this->storage, $this->getFilePath(), $codebase);
+
+        if ($config->restricted_capabilities !== Capabilities::NONE) {
+            self::checkCapabilityRestriction(
+                $config,
+                $this->storage,
+                $this->getFilePath(),
+                $this->storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+        }
 
         $fq_interface_name = $this->getFQCLN();
 

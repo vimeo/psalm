@@ -12,6 +12,7 @@
             <xs:element name="projectFiles" type="ProjectFilesType" minOccurs="1" maxOccurs="1" />
             <xs:element name="extraFiles" type="ProjectFilesType" minOccurs="0" maxOccurs="1" />
             <xs:element name="taintAnalysis" type="TaintAnalysisType" minOccurs="0" maxOccurs="1" />
+            <xs:element name="capabilityRestrictions" type="CapabilityRestrictionsType" minOccurs="0" maxOccurs="1" />
             <xs:element name="fileExtensions" type="FileExtensionsType" minOccurs="0" maxOccurs="1" />
             <xs:element name="mockClasses" type="MockClassesType" minOccurs="0" maxOccurs="1" />
             <xs:element name="stubs" type="StubsType" minOccurs="0" maxOccurs="1" />
@@ -122,6 +123,22 @@
             <xs:element name="taints" minOccurs="0" maxOccurs="1" type="CustomTaintsType" />
         </xs:choice>
         <xs:anyAttribute processContents="skip" />
+    </xs:complexType>
+
+    <xs:complexType name="CapabilityRestrictionsType">
+        <xs:choice maxOccurs="unbounded">
+            <xs:element name="ignoreFiles" minOccurs="0" maxOccurs="1" type="IgnoreFilesType" />
+            <xs:element name="restriction" minOccurs="0" maxOccurs="unbounded" type="CapabilityRestrictionType" />
+        </xs:choice>
+    </xs:complexType>
+
+    <xs:complexType name="CapabilityRestrictionType">
+        <xs:choice maxOccurs="unbounded">
+            <xs:element name="directory" minOccurs="0" maxOccurs="unbounded" type="NameAttributeType" />
+            <xs:element name="file" minOccurs="0" maxOccurs="unbounded" type="NameAttributeType" />
+            <xs:element name="ignoreFiles" minOccurs="0" maxOccurs="1" type="IgnoreFilesType" />
+        </xs:choice>
+        <xs:attribute name="capabilities" type="xs:string" use="required" />
     </xs:complexType>
 
     <xs:complexType name="CustomTaintsType">
@@ -523,6 +540,7 @@
             <xs:element name="ReferenceConstraintViolation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="ReferenceReusedFromConfusingScope" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="ReservedWord" type="ClassIssueHandlerType" minOccurs="0" />
+            <xs:element name="RestrictedCapability" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="RiskyCast" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="RiskyTruthyFalsyComparison" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="StringIncrement" type="IssueHandlerType" minOccurs="0" />

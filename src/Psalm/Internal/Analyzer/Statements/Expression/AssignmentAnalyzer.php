@@ -2082,6 +2082,10 @@ final class AssignmentAnalyzer
                 $lhs_var_id,
                 $statements_analyzer->getCodebase()->analysis_php_version_id,
             );
+
+            if ($statements_analyzer->getCodebase()->config->restricted_capabilities !== Capabilities::NONE) {
+                $context->possibly_bound_globals[$lhs_var_id] = true;
+            }
         }
 
         $context->detachReferencesTo($lhs_var_id);
