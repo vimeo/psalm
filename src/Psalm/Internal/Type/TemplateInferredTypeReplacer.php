@@ -384,23 +384,24 @@ final class TemplateInferredTypeReplacer
             }
         }
 
-        $replaced_type = self::combineReplacedTypes(
+        return self::combineReplacedTypes(
             $union,
             $is_mixed ? $new_types : [...$types, ...$new_types],
+            $from_array_key,
             $codebase,
         );
-
-        return $replaced_type->from_array_key === $from_array_key
-            ? $replaced_type
-            : $replaced_type->setProperties(['from_array_key' => $from_array_key]);
     }
 
     /**
      * @param list<Atomic> $atomic_types
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function combineReplacedTypes(Union $union, array $atomic_types, ?Codebase $codebase): Union
-    {
+    private static function combineReplacedTypes(
+        Union $union,
+        array $atomic_types,
+        bool $from_array_key,
+        ?Codebase $codebase,
+    ): Union {
         // a union with no template is kept, so that the types it shares with others are not rebuilt for each of them
         if ($atomic_types === array_values($union->getAtomicTypes())) {
             return $union;
@@ -415,7 +416,7 @@ final class TemplateInferredTypeReplacer
                 $atomic_types,
                 $codebase,
             )->getAtomicTypes(),
-        )->freeze();
+        )->freeze()->setProperties(['from_array_key' => $from_array_key]);
     }
 
     /**

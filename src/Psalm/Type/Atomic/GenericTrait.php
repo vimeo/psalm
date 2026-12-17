@@ -264,6 +264,13 @@ trait GenericTrait
                 $input_type_param = $input_object_type_params[$offset];
             }
 
+            if ($offset === 0
+                && $this instanceof TArray
+                && ($input_type instanceof TArray || $input_type instanceof TKeyedArray)
+            ) {
+                $input_type_param = ArrayAnalyzer::getReadKeyType($input_type_param);
+            }
+
             // a contravariant argument holds the types it fits: the input bounds the template from above, as a
             // callable's parameter does
             $contravariant = isset($container_type_params_contravariant[$offset]);
