@@ -28,6 +28,7 @@ final class LooseEqualityComparisonTest extends TestCase
         $config->setCustomErrorLevel('LooseEqualityComparison', Config::REPORT_ERROR);
         $config->addValueComparedClass('Money');
         $config->addValueComparedClass('\Amount');
+        $config->addValueComparedClass('Vendor\MONEY');
 
         return $config;
     }
@@ -282,6 +283,17 @@ final class LooseEqualityComparisonTest extends TestCase
                     final class Total implements Amount {}
                     function f(Money $a, Price $b, Amount $c, Total $d): bool {
                         return $a == $b && $c != $d;
+                    }',
+            ],
+            'configuredClassPsalmDoesNotKnow' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress UndefinedDocblockClass
+                     * @param Vendor\Money $a
+                     * @param ?Vendor\Money $b
+                     */
+                    function f($a, $b): bool {
+                        return $a == $b;
                     }',
             ],
             'enumCasesOfAConfiguredInterface' => [

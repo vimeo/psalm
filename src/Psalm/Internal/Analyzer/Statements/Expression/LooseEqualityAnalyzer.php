@@ -26,6 +26,7 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function count;
+use function in_array;
 use function is_numeric;
 use function rtrim;
 use function strlen;
@@ -229,6 +230,12 @@ final class LooseEqualityAnalyzer
             }
 
             $class_name_lc = strtolower($intersected_type->value);
+            $value_compared_classes = $codebase->config->getValueComparedClasses();
+
+            // a class the config lists may be one Psalm doesn't know, of an extension or a library it doesn't scan
+            if (in_array($class_name_lc, $value_compared_classes, true)) {
+                return self::VALUE_OBJECT;
+            }
 
             if (!$codebase->classlike_storage_provider->has($class_name_lc)) {
                 continue;
@@ -236,9 +243,8 @@ final class LooseEqualityAnalyzer
 
             $storage = $codebase->classlike_storage_provider->get($class_name_lc);
 
-            foreach ($codebase->config->getValueComparedClasses() as $value_compared_class) {
-                if ($class_name_lc === $value_compared_class
-                    || isset($storage->parent_classes[$value_compared_class])
+            foreach ($value_compared_classes as $value_compared_class) {
+                if (isset($storage->parent_classes[$value_compared_class])
                     || isset($storage->class_implements[$value_compared_class])
                     || isset($storage->parent_interfaces[$value_compared_class])
                 ) {

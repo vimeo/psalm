@@ -992,7 +992,7 @@ Optional. Do you use mock classes in your tests? If you want Psalm to ignore the
 Optional. Do you have objects with properties that cannot be determined statically? If you want Psalm to treat all properties on a given classlike as mixed, include a fully-qualified path to the class with `<class name="Your\Namespace\ClassName" />`. By default, `stdClass` and `SimpleXMLElement` are configured to be universal object crates.
 
 #### &lt;valueComparedClasses&gt;
-Optional. The classes and interfaces whose objects `==` compares by value, where `===` checks whether both are the same object. [LooseEqualityComparison](issues/LooseEqualityComparison.md) isn't reported for `==` between two of them, their subclasses or their implementations. `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always in the list. The classes don't have to be loadable when Psalm reads the config.
+Optional. The classes and interfaces whose objects `==` compares by value, where `===` checks whether both are the same object. [LooseEqualityComparison](issues/LooseEqualityComparison.md) isn't reported for `==` between two of them, their subclasses or their implementations. `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always in the list. The classes don't have to be loadable when Psalm reads the config, and a class Psalm doesn't know (of an extension or a library it doesn't scan) counts by its name alone.
 
 ```xml
 <valueComparedClasses>
