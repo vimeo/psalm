@@ -70,6 +70,13 @@ final class MissingStrictParameterTest extends TestCase
                         in_array($n, ...$rest);
                     }',
             ],
+            'unpackedLiteralArrayWithStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return in_array(...[$n, $h, true]);
+                    }',
+            ],
             'firstClassCallable' => [
                 'code' => '<?php
                     $f = in_array(...);',
@@ -139,6 +146,14 @@ final class MissingStrictParameterTest extends TestCase
                 'error_message' => 'MissingStrictParameter',
                 'error_levels' => [],
                 'php_version' => '8.0',
+            ],
+            'unpackedLiteralArrayWithoutStrict' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return in_array(...[$n, $h]);
+                    }',
+                'error_message' => 'MissingStrictParameter',
             ],
             'namedArgumentsWithoutStrict' => [
                 'code' => '<?php
