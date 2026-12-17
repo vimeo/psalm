@@ -1214,6 +1214,8 @@ final class ProjectAnalyzer
      */
     public function checkPaths(array $paths_to_check): void
     {
+        $this->codebase->analyzer->analyzes_part_of_the_project = true;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');

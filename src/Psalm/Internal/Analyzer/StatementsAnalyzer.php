@@ -1733,6 +1733,27 @@ final class StatementsAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * Whether this analysis takes part with every other analysis of its code in deciding on a change to it: a trait
+     * is analysed for each class using it, and an analysis of part of the project may leave some of them out
+     *
+     * @psalm-mutation-free
+     */
+    public function isEveryAnalysisOfItsCode(): bool
+    {
+        if (!$this->codebase->analyzer->analyzes_part_of_the_project) {
+            return true;
+        }
+
+        $source = $this->source;
+
+        while (!$source instanceof ClassLikeAnalyzer && !$source instanceof FileAnalyzer) {
+            $source = $source->getSource();
+        }
+
+        return !$source instanceof TraitAnalyzer;
+    }
+
+    /**
      * @return array<string, FunctionAnalyzer>
      */
     public function getFunctionAnalyzers(): array

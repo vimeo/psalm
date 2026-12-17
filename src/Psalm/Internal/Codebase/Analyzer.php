@@ -214,6 +214,11 @@ final class Analyzer
     public bool $analyzed_data_consolidated = false;
 
     /**
+     * Whether the analysis leaves out project files, which may hold the other classes using a trait
+     */
+    public bool $analyzes_part_of_the_project = false;
+
+    /**
      * @psalm-mutation-free
      */
     public function __construct(

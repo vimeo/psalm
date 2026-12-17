@@ -1512,7 +1512,7 @@ final class CastAnalyzer
             $issue::getIssueType(),
             $statements_analyzer->getFilePath(),
             $statements_analyzer->getSuppressedIssues(),
-        )) {
+        ) && $statements_analyzer->isEveryAnalysisOfItsCode()) {
             FileManipulationBuffer::add(
                 $statements_analyzer->getFilePath(),
                 [self::getCastRemoval($codebase, $statements_analyzer->getFilePath(), $stmt)],

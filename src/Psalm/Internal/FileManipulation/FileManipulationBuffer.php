@@ -59,7 +59,7 @@ final class FileManipulationBuffer
     /**
      * Drops the manipulation, whichever analysis of its code adds it, before or after this one, in this process or
      * another: code analysed several times (a loop body, a trait method) is only changed when the change holds for
-     * each analysis
+     * each analysis. The veto is keyed by the range the manipulation replaces, whichever fixer adds it.
      *
      * @psalm-capabilities read-globals|write-globals
      */
