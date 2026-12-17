@@ -173,6 +173,15 @@ final class ValueTest extends TestCase
                     '$h_result===' => '\'\'|\'0.0\'|\'abc\'|0|null',
                 ],
             ],
+            'looseEqualityNarrowsAnIntOrFloatOffsetOfDisjointShapes' => [
+                'code' => '<?php
+                    /** @var int|float|false $f */
+                    $s = rand(0, 1) ? ["flags" => $f, "mean" => "x"] : ["flags" => $f, "name" => 1];
+                    $result = $s["flags"] == 0 ? $s : null;',
+                'assertions' => [
+                    '$result===' => 'array{flags: 0|false|float, mean: \'x\'}|array{flags: 0|false|float, name: 1}|null',
+                ],
+            ],
             'looseEqualityWithANumericStringKeepsItsOtherSpellings' => [
                 'code' => '<?php
                     /**
