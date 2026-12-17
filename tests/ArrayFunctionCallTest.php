@@ -1579,6 +1579,19 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'arrayFindKeepsTheValueTypeWhenTheCallbackChangesItsParameter' => [
+                'code' => '<?php
+                    /** @var list<string> $list */
+                    $list = [];
+                    $found = array_find($list, fn (string $v): bool => ($v = trim($v)) === "x");
+                    $filtered = array_filter($list, fn (string $v): bool => ($v = trim($v)) === "x");',
+                'assertions' => [
+                    '$found===' => 'null|string',
+                    '$filtered===' => 'array<int<0, max>, string>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'arrayFindKeepsTheValueTypeWhenTheCallbackAssertsNothing' => [
                 'code' => '<?php
                     /**
@@ -1596,6 +1609,15 @@ final class ArrayFunctionCallTest extends TestCase
                             return $length > 1;
                         });
                         /** @psalm-check-type-exact $byStatements = string|null */
+                    }
+
+                    /**
+                     * @param list<string> $list
+                     * @param array{Closure(string, int): bool} $args
+                     */
+                    function findUnpacked(array $list, array $args): void {
+                        $unpacked = array_find($list, ...$args);
+                        /** @psalm-check-type-exact $unpacked = string|null */
                     }',
                 'assertions' => [],
                 'ignored_issues' => [],
@@ -8578,6 +8600,24 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     $a = array_filter([1, 2, 3, 4], function ($i) { return $i->foo(); });',
                 'error_message' => 'InvalidMethodCall',
+            ],
+            'arrayFindOfAnImpossibleDocblockTypeIsADocblockContradiction' => [
+                'code' => '<?php
+                    /** @psalm-assert-if-true string $value */
+                    function isString(mixed $value): bool {
+                        return is_string($value);
+                    }
+
+                    /** @param list<int> $list */
+                    function f(array $list): void {
+                        $found = array_find($list, isString(...));
+                        if ($found !== null) {
+                            echo "found";
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'arrayFilterThirdArgWillNotBeUsedWhenSecondNull' => [
                 'code' => '<?php

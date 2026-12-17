@@ -74,6 +74,8 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
             $found_type = Type::combineUnionTypes($found_type, $part);
         }
 
+        $from_docblock = $found_type->from_docblock;
+
         if ($callback_arg) {
             // the callback takes the value, then the key
             $found_type = ArrayFilterReturnTypeProvider::narrowByPredicate(
@@ -89,7 +91,7 @@ final class ArrayFindReturnTypeProvider implements FunctionReturnTypeProviderInt
 
         // no element may satisfy the callback
         $found_type = $found_type->isNever()
-            ? Type::getNull()->getBuilder()
+            ? Type::getNull($from_docblock)->getBuilder()
             : $found_type->getBuilder()->addType(new TNull);
 
         if ($statements_source->getCodebase()->config->ignore_internal_nullable_issues) {
