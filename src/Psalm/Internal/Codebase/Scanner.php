@@ -160,7 +160,7 @@ final class Scanner
     private array $scanned_files = [];
 
     /**
-     * The xxh128 hash of the contents of each deep-scanned file, as scanned
+     * The xxh128 hash of the contents of each scanned file, as scanned
      *
      * @var array<string, string>
      */
@@ -787,10 +787,7 @@ final class Scanner
         }
 
         $this->scanned_files[$file_path] = $will_analyze;
-
-        if ($will_analyze) {
-            $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
-        }
+        $this->scanned_file_hashes[$file_path] = hash('xxh128', $file_contents);
 
         $file_storage = $this->file_storage_provider->get($file_path);
         $shallow_storage = null;
@@ -974,6 +971,14 @@ final class Scanner
     }
 
     /**
+     * @psalm-mutation-free
+     */
+    public function getScannedFileHash(string $file_path): ?string
+    {
+        return $this->scanned_file_hashes[$file_path] ?? null;
+    }
+
+    /**
      * The files that were queued for the scan and gone when their turn came
      *
      * @return array<string, true>
@@ -990,14 +995,10 @@ final class Scanner
      */
     public function changedSinceScan(string $file_path): bool
     {
-        if (!isset($this->scanned_files[$file_path])) {
-            return true;
-        }
-
         $hash = $this->scanned_file_hashes[$file_path] ?? null;
 
         if ($hash === null) {
-            return false;
+            return true;
         }
 
         try {
