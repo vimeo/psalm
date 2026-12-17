@@ -674,6 +674,7 @@ class FileAnalyzer extends SourceAnalyzer
         Reflection::clearCache();
         Functions::clearCache();
         IssueBuffer::clearCache();
+        /** @psalm-suppress ImpureMethodCall resets the static state of the buffer, which declares it */
         FileManipulationBuffer::clearCache();
         FunctionLikeAnalyzer::clearCache();
         ClassLikeStorageProvider::deleteAll();

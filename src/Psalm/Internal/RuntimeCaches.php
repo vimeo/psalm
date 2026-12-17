@@ -36,6 +36,7 @@ abstract class RuntimeCaches
         Functions::clearCache();
         TypeTokenizer::clearCache();
         FileReferenceProvider::clearCache();
+        /** @psalm-suppress ImpureMethodCall resets the static state of the buffer, which declares it */
         FileManipulationBuffer::clearCache();
         ClassDocblockManipulator::clearCache();
         FunctionDocblockManipulator::clearCache();

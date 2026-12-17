@@ -729,6 +729,34 @@ final class PsalterEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString("\n       2 files changed        \n", $process->getOutput());
     }
 
+    public function testPsalterKeepsACastAnotherWorkerFindsNeeded(): void
+    {
+        $this->runPsalmInit();
+        $psalmXml = file_get_contents(self::$tmpDir . '/psalm.xml');
+        $psalmXml = str_replace('<psalm', '<psalm runTaintAnalysis="false"', (string)$psalmXml);
+        file_put_contents(self::$tmpDir . '/psalm.xml', $psalmXml);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+        // the first two files go to two workers, each analysing the trait for its class
+        file_put_contents(
+            self::$tmpDir . '/src/A.php',
+            "<?php\n\nfinal class A\n{\n    use T;\n\n    public int \$v = 0;\n}\n",
+        );
+        file_put_contents(
+            self::$tmpDir . '/src/B.php',
+            "<?php\n\nfinal class B\n{\n    use T;\n\n    public string \$v = '';\n}\n",
+        );
+        $trait = "<?php\n\ntrait T\n{\n    public function get(): int\n    {\n        return (int) \$this->v;\n    }\n}\n";
+        file_put_contents(self::$tmpDir . '/src/T.php', $trait);
+
+        self::newProcess(
+            [PHP_BINARY, $this->psalter, '--no-cache', '--issues=RedundantCast', '--threads=2', 'src'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        )->run();
+
+        $this->assertSame($trait, file_get_contents(self::$tmpDir . '/src/T.php'));
+    }
+
     public function testPsalterPrintsTheDiffOfARealRun(): void
     {
         $process = $this->runPsalterOnAFileWithAMissingReturnType([]);

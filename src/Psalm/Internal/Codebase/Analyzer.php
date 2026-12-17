@@ -94,6 +94,7 @@ use const PHP_INT_MAX;
  *      mixed_counts: array<string, array{0: int, 1: int}>,
  *      mixed_member_names: array<string, array<string, bool>>,
  *      file_manipulations: array<string, FileManipulation[]>,
+ *      file_manipulation_vetoes: array<string, array<string, true>>,
  *      method_dependencies: array<string, array<string,bool>>,
  *      method_param_uses: array<string, array<int, array<string, string>>>,
  *      analyzed_methods: array<string, array<string, int>>,
@@ -632,6 +633,8 @@ final class Analyzer
                 }
             }
         }
+
+        FileManipulationBuffer::addVetoes($pool_data['file_manipulation_vetoes']);
 
         foreach ($pool_data['file_manipulations'] as $file_path => $manipulations) {
             FileManipulationBuffer::add($file_path, $manipulations);
