@@ -263,6 +263,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
+                'code' => '<?php
+                    function f(string $state): string {
+                        return sodium_crypto_secretstream_xchacha20poly1305_push(
+                            $state,
+                            "m",
+                            "",
+                            3,
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
                 'code' => '<?php
                     $file = fopen("php://memory", "r+");
@@ -1544,6 +1558,46 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $full = string */
                         /** @psalm-check-type-exact $full_numeric = numeric-string */
                         /** @psalm-check-type-exact $special = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarSanitizingAFloatMayGiveANonNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric $n */
+                    function f(float $f, int $i, $n): void {
+                        $float = filter_var($f, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $default = filter_var($f);
+                        $encoded = filter_var($f, FILTER_SANITIZE_ENCODED);
+                        $email = filter_var($f, FILTER_SANITIZE_EMAIL);
+                        $url = filter_var($f, FILTER_SANITIZE_URL);
+                        $numeric = filter_var($n, FILTER_SANITIZE_ADD_SLASHES);
+                        $int = filter_var($i, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $literal = filter_var(1.5, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $literal_email = filter_var(1.5, FILTER_SANITIZE_EMAIL);
+                        $infinite = filter_var(1e400, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number = filter_var(NAN, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number_email = filter_var(NAN, FILTER_SANITIZE_EMAIL);
+                        $exponent = filter_var(1e25, FILTER_SANITIZE_ENCODED);
+                        $exponent_special = filter_var(1e25, FILTER_SANITIZE_SPECIAL_CHARS);
+
+                        /** @psalm-check-type-exact $float = non-empty-string */
+                        /** @psalm-check-type-exact $default = non-empty-string */
+                        /** @psalm-check-type-exact $encoded = non-empty-string */
+                        /** @psalm-check-type-exact $email = non-empty-string */
+                        /** @psalm-check-type-exact $url = non-empty-string */
+                        /** @psalm-check-type-exact $numeric = non-empty-string */
+                        /** @psalm-check-type-exact $int = numeric-string */
+                        /** @psalm-check-type-exact $literal = numeric-string */
+                        /** @psalm-check-type-exact $literal_email = numeric-string */
+                        /** @psalm-check-type-exact $infinite = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number_email = non-empty-string */
+                        /** @psalm-check-type-exact $exponent = non-empty-string */
+                        /** @psalm-check-type-exact $exponent_special = numeric-string */
                     }
                     PHP,
                 'assertions' => [],
@@ -8356,6 +8410,15 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'pgFieldPrtlenRejectsANullRowBeforePhp83' => [
+                'code' => '<?php
+                    function f(PgSql\Result $result, int $i): int|false {
+                        return pg_field_prtlen($result, null, $i);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:57',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
                 'code' => '<?php
                     function f(float $price): string { return (string) str_replace(".", ",", $price); }',

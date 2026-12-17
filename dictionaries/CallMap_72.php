@@ -83275,7 +83275,7 @@ return array (
     '&w state' => 'string',
     'string' => 'string',
     'string_3=' => 'string',
-    'long=' => 'string',
+    'long=' => 'int',
     -2 => 'none',
   ),
   'sodium_crypto_secretstream_xchacha20poly1305_rekey' => 
