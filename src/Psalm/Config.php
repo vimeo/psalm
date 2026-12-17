@@ -508,6 +508,8 @@ final class Config
 
     public bool $ensure_array_int_offsets_exist = false;
 
+    public bool $ensure_string_offsets_exist = false;
+
     public bool $strict_optional_callable_params = false;
 
     public bool $ensure_override_attribute = true;
@@ -1488,6 +1490,7 @@ final class Config
             'includePhpVersionsInErrorBaseline' => 'include_php_versions_in_error_baseline',
             'ensureArrayStringOffsetsExist' => 'ensure_array_string_offsets_exist',
             'ensureArrayIntOffsetsExist' => 'ensure_array_int_offsets_exist',
+            'ensureStringOffsetsExist' => 'ensure_string_offsets_exist',
             'strictOptionalCallableParams' => 'strict_optional_callable_params',
             'ensureOverrideAttribute' => 'ensure_override_attribute',
             'suggestPurityAnnotations' => 'suggest_purity_annotations',
@@ -3059,7 +3062,7 @@ final class Config
             return null;
         }
 
-        if ($issue_type === 'PossiblyUndefinedArrayOffset') {
+        if ($issue_type === 'PossiblyUndefinedArrayOffset' || $issue_type === 'PossiblyUndefinedStringOffset') {
             return null;
         }
 
