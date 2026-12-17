@@ -494,6 +494,7 @@ final class TemplateStandinTypeReplacer
     /**
      * @param array<string, Atomic> $original_atomic_types
      * @param list<Atomic> $atomic_types
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function buildReplacedUnion(
         Union $union_type,
