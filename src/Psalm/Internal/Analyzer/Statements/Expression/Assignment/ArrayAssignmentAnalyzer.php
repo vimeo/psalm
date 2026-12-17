@@ -909,7 +909,7 @@ final class ArrayAssignmentAnalyzer
                 // the key the item is under, as an assignment to it has it
                 $key_type = Type::getArrayKey();
 
-                if ($key[0] === '$'
+                if (str_starts_with($key, '$')
                     && isset($context->vars_in_scope[$key])
                     && !$context->vars_in_scope[$key]->hasMixed()
                 ) {
@@ -1002,7 +1002,7 @@ final class ArrayAssignmentAnalyzer
             return (int) $offset;
         }
 
-        if ($offset[0] !== '\'' && $offset[0] !== '"') {
+        if (!str_starts_with($offset, '\'') && !str_starts_with($offset, '"')) {
             return null;
         }
 
@@ -1138,7 +1138,7 @@ final class ArrayAssignmentAnalyzer
      */
     private static function getKeyValuesOfOffset(Context $context, string $offset): array
     {
-        if ($offset[0] === '\'' || $offset[0] === '"') {
+        if (str_starts_with($offset, '\'') || str_starts_with($offset, '"')) {
             $key_value = Type::getAtomicStringFromLiteral(ExpressionIdentifier::unquoteOffset($offset));
 
             return $key_value instanceof TLiteralString ? [$key_value] : [];
@@ -1148,7 +1148,7 @@ final class ArrayAssignmentAnalyzer
             return [new TLiteralInt((int) $offset)];
         }
 
-        if ($offset[0] !== '$' || !isset($context->vars_in_scope[$offset])) {
+        if (!str_starts_with($offset, '$') || !isset($context->vars_in_scope[$offset])) {
             return [];
         }
 
@@ -1528,6 +1528,8 @@ final class ArrayAssignmentAnalyzer
 
         $has_matching_objectlike_property = false;
         $has_matching_string = false;
+        // an array of no shape is written by adding the offset, whatever the other types match
+        $has_unwritten_array = false;
 
         $changed = false;
         $had_null = false;
@@ -1617,6 +1619,8 @@ final class ArrayAssignmentAnalyzer
                     count($key_values) === 1 ? $offsets[0] : null,
                     $current_type,
                 );
+            } elseif ($type instanceof TArray) {
+                $has_unwritten_array = true;
             } elseif (!$type instanceof TString && self::isWrittenAsAString($type)) {
                 foreach ($key_values as $key_value) {
                     if ($key_value instanceof TLiteralInt) {
@@ -1632,7 +1636,7 @@ final class ArrayAssignmentAnalyzer
             $child_stmt_type = $child_stmt_type->getBuilder()->setTypes($types)->freeze();
         }
 
-        $adds_offset = !$has_matching_objectlike_property && !$has_matching_string;
+        $adds_offset = $has_unwritten_array || (!$has_matching_objectlike_property && !$has_matching_string);
 
         if (!$adds_offset && !$had_null) {
             return $child_stmt_type;
@@ -3017,7 +3021,8 @@ final class ArrayAssignmentAnalyzer
                 $new_child_type->possibly_missing_offset = false;
                 $new_child_type = $new_child_type->freeze();
             }
-            if (!$child_stmt_type->hasObjectType()) {
+            // an object the item may be is written through its offsetSet() and stays as it is in the new type
+            if (!$child_stmt_type->hasObjectType() || $child_stmt_type->hasArray()) {
                 $child_stmt_type = $new_child_type;
                 $statements_analyzer->node_data->setType($child_stmt, $new_child_type);
             }
@@ -3081,7 +3086,13 @@ final class ArrayAssignmentAnalyzer
         $analyzed = ExpressionAnalyzer::analyze($statements_analyzer, $dim, $context);
         $context->inside_general_use = $was_inside_general_use;
 
-        return $analyzed ? $statements_analyzer->node_data->getType($dim) : null;
+        if (!$analyzed) {
+            return null;
+        }
+
+        // an expression that was reported (a property an interface can't have, a method that doesn't exist) gives no
+        // type: the key is of any type, and what is written under it is still written
+        return $statements_analyzer->node_data->getType($dim) ?? Type::getMixed();
     }
 
     private static function markExternalReferenceAsUsed(
