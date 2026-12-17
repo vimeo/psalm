@@ -645,7 +645,7 @@ final class CacheTest extends TestCase
         $mtime = filemtime($path);
         self::assertNotFalse($mtime);
         try {
-            touch($path, $mtime - 10);
+            self::assertTrue(touch($path, $mtime - 10));
             clearstatcache();
 
             self::assertContains($cache, $this->readableCaches());
@@ -655,7 +655,10 @@ final class CacheTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{string, string}> */
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
     public static function providerFilesOfPsalmThatKeyACache(): iterable
     {
         yield 'statements' => ['Internal/Provider/StatementsProvider.php', 'statements'];
