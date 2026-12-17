@@ -555,6 +555,54 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * Two workers' sinks with the same id keep the taints of both, whichever graph is merged first
+     *
+     * @param list<int> $taints_of_the_workers
+     */
+    #[DataProvider('providerTaintsOfTwoSources')]
+    public function testSinksOfTheSameIdAreMergedWithTheTaintsOfBoth(array $taints_of_the_workers): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $graph = new TaintFlowGraph();
+
+        foreach ($taints_of_the_workers as $taints) {
+            $codebase->taint_flow_graph = $worker = new TaintFlowGraph();
+            $source = DataFlowNode::getForTaint('source', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+            $worker->addSource($source);
+            $sink = $codebase->addTaintSink('sink', $location, $taints);
+            self::assertNotNull($sink);
+            $worker->addPath($source, $sink, '=');
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $issues[] = $issue->type . ':' . $issue->line_from;
+        }
+        sort($issues);
+
+        $this->assertSame(['TaintedHtml:2', 'TaintedSql:2'], $issues);
+    }
+
+    /**
      * Two workers' sources with the same id keep the taints of both, whichever graph is merged first
      *
      * @param list<int> $taints_of_the_workers
