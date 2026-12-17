@@ -71,7 +71,7 @@ final class BreakAnalyzer
 
             if ($ends_this_loop) {
                 $loop_scope->addBreak($context);
-                $loop_scope->references_in_scope_at_breaks[] = $context->references_in_scope;
+                $loop_scope->references_in_scope_at_exits[] = $context->references_in_scope;
             }
 
             // what a `break 2` or more redefines is seen after the loop it targets, not in the loops it passes through
@@ -133,7 +133,7 @@ final class BreakAnalyzer
                 $target_scope->final_actions[] = ScopeAnalyzer::ACTION_BREAK;
                 $target_scope->addJump($context);
                 $target_scope->addBreak($context);
-                $target_scope->references_in_scope_at_breaks[] = $context->references_in_scope;
+                $target_scope->references_in_scope_at_exits[] = $context->references_in_scope;
 
                 $target_redefined_vars = $context->getRedefinedVars(
                     $target_scope->loop_parent_context->vars_in_scope,
@@ -162,15 +162,7 @@ final class BreakAnalyzer
 
             if ($context->finally_scope) {
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (isset($context->finally_scope->vars_in_scope[$var_id])) {
-                        $context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                            $context->finally_scope->vars_in_scope[$var_id],
-                            $type,
-                            $statements_analyzer->getCodebase(),
-                        );
-                    } else {
-                        $context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                    }
+                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
             }
         }

@@ -92,6 +92,7 @@ final class ContinueAnalyzer
                 $loop_scope->final_actions[] = ScopeAnalyzer::ACTION_CONTINUE;
                 $loop_scope->addJump($context);
                 $loop_scope->addContinue($context);
+                $loop_scope->references_in_scope_at_iteration_ends[] = $context->references_in_scope;
             }
 
             $redefined_vars = $context->getRedefinedVars($loop_scope->loop_parent_context->vars_in_scope);
@@ -129,15 +130,7 @@ final class ContinueAnalyzer
 
             if ($context->finally_scope) {
                 foreach ($context->vars_in_scope as $var_id => $type) {
-                    if (isset($context->finally_scope->vars_in_scope[$var_id])) {
-                        $context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                            $context->finally_scope->vars_in_scope[$var_id],
-                            $type,
-                            $statements_analyzer->getCodebase(),
-                        );
-                    } else {
-                        $context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
-                    }
+                    $context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
             }
         }

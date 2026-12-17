@@ -9,6 +9,7 @@ use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
 use Psalm\Internal\Type\TemplateResult;
+use Psalm\Internal\TypeVisitor\TypeVariableResolver;
 use Psalm\Type;
 use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
@@ -166,6 +167,32 @@ final class KeyedArrayComparator
                             );
                         }
                     }
+
+                    continue;
+                }
+
+                // an unsealed input may hold the key, with a value of the type of its other items (a sealed
+                // container compares them as a whole below)
+                if (!$container_sealed
+                    && $input_type_part instanceof TKeyedArray
+                    && $input_type_part->fallback_params !== null
+                    && UnionTypeComparator::isContainedBy(
+                        $codebase,
+                        is_string($key) ? Type::getString($key) : Type::getInt(false, $key),
+                        $input_type_part->fallback_params[0],
+                    )
+                    && !self::isPartContainedBy(
+                        $codebase,
+                        $input_type_part->fallback_params[1],
+                        $container_property_type,
+                        $allow_interface_equality,
+                        $atomic_comparison_result,
+                        false,
+                        $named_shape,
+                        $key,
+                    )
+                ) {
+                    $all_types_contain = false;
                 }
 
                 continue;
@@ -853,7 +880,7 @@ final class KeyedArrayComparator
                     $key,
                     $named_shape,
                     $container_part,
-                    $input_part,
+                    TypeVariableResolver::resolveForMessage($input_part, $codebase),
                     $part_comparison->mismatch_reasons === [] ? null : $part_comparison->mismatch_reasons,
                 );
             }

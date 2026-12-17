@@ -24,8 +24,8 @@ autoloader (`composer dump-autoload`) or add the directory to `<extraFiles>`.
 
 Code using a function or class of an extension `composer.json` doesn't declare is
 `MissingExtensionRequirement`. Add the extension to `require` (`"ext-mbstring": "*"`), or to `suggest` when the
-code checks `extension_loaded()` first. An extension a declared one requires (`libxml` for `dom`, `pdo` for
-`pdo_mysql`) needs no declaration.
+code checks `extension_loaded()`, or `instanceof` a class of the extension, first. An extension a declared one
+requires (`libxml` for `dom`, `pdo` for `pdo_mysql`) needs no declaration.
 In a monorepo, a file of a package takes the nearest `composer.json` above it: declare the extension in that one.
 
 Psalm loads the precise stubs of an extension (`pdo`, `redis`, `mongodb`, `imagick`, …) when the code uses one
@@ -53,6 +53,14 @@ anyway.
 `<globals><var name="x" type="int|null"/></globals>` declares the type of a global variable. In a function,
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
+
+## Classes compared by value
+
+PHP's `==` compares every pair of objects of the same class by value.
+`<classesComparedByValue><class name="Money\Money"/></classesComparedByValue>` lists the classes where that is intended,
+with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of them,
+nullable ones included (`$money == null` is reported). `DateTimeInterface`, `DateTimeZone`, `GMP` and
+`BcMath\Number` are always listed.
 
 ## Forbidden functions and methods
 
