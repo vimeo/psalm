@@ -6,6 +6,7 @@ namespace Psalm\Tests;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
@@ -55,6 +56,66 @@ final class SwitchTypeTest extends TestCase
         self::assertSame(
             ['ParadoxicalCondition'],
             array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testGroupOfImpossibleCasesIsReportedOnce(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @param bool|null $a */
+                function nonNumericStrings($a): string {
+                    if (is_bool($a)) {
+                        return "bool";
+                    }
+                    switch ($a) {
+                        case "on":
+                        case "yes":
+                            return "on";
+                    }
+                    return "auto";
+                }
+
+                /** @param 1|2 $a */
+                function withStatements(int $a): void {
+                    switch ($a) {
+                        case 5:
+                            echo 5;
+                        case 6:
+                            echo 6;
+                        case 7:
+                            echo 7;
+                    }
+                }
+
+                /** @param 1|2 $a */
+                function looselyCompared(int $a): void {
+                    switch ($a) {
+                        case "5":
+                        case "6":
+                            echo 6;
+                    }
+                }',
+        );
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $this->assertSame(
+            [
+                "8 DocblockTypeContradiction: 'on' does not contain null",
+                '18 DocblockTypeContradiction: 5 does not contain 1|2',
+                '20 DocblockTypeContradiction: 6 does not contain 1|2',
+                '30 TypeDoesNotContainType: Type never for $a is never ~string(5)',
+            ],
+            array_map(
+                static fn(IssueData $issue): string =>
+                    $issue->line_from . ' ' . $issue->type . ': ' . $issue->message,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
         );
     }
 
