@@ -67,6 +67,7 @@ use function array_combine;
 use function array_diff;
 use function array_fill_keys;
 use function array_filter;
+use function array_flip;
 use function array_key_first;
 use function array_keys;
 use function array_map;
@@ -92,6 +93,7 @@ use function preg_match;
 use function rename;
 use function str_contains;
 use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
 use function strlen;
 use function strpos;
@@ -99,6 +101,7 @@ use function strtolower;
 use function substr;
 use function usort;
 
+use const DIRECTORY_SEPARATOR;
 use const PHP_EOL;
 use const STDERR;
 
@@ -530,7 +533,16 @@ final class ProjectAnalyzer
             && $this->project_cache_provider->canDiffFiles()
         ) {
             $deleted_files = $this->file_reference_provider->getDeletedReferencedFiles();
-            $diff_files = [...$deleted_files, ...$this->getDiffFiles()];
+            $changed_files = $this->getDiffFiles();
+
+            if ($changed_files === null) {
+                // any analysis of the previous run may be out of date: a run without diff, which reuses none of it
+                $this->file_reference_provider->unloadReferenceCache();
+                $this->codebase->diff_methods = false;
+                $this->codebase->analyzer->analyzes_part_of_the_project = false;
+            } else {
+                $diff_files = [...$deleted_files, ...$changed_files];
+            }
         }
 
         $diff_no_files = false;
@@ -1200,9 +1212,11 @@ final class ProjectAnalyzer
     }
 
     /**
-     * @return list<string>
+     * The files changed since the previous run, or null if a diff run can't tell what the changes affect
+     *
+     * @return list<string>|null
      */
-    private function getDiffFiles(): array
+    private function getDiffFiles(): ?array
     {
         if (!$this->parser_cache_provider || !$this->project_cache_provider) {
             throw new UnexpectedValueException('Parser cache provider cannot be null here');
@@ -1220,14 +1234,69 @@ final class ProjectAnalyzer
             }
         }
 
-        // the project files that depend on an extra file are analysed again, not the extra file itself; it is only
-        // scanned, and neither the parser cache nor the storage cache keeps every one of them (none in a vendor
+        // A stub can change what any code means, also through the functions and constants it declares, whose uses the
+        // references don't record: a stub that is new, changed or deleted makes a full run. The stubs of the config are
+        // known now, those of Psalm and of the plugins from the scan of the previous run.
+        $config_stub_files = [
+            ...$this->config->getStubFiles(),
+            ...$this->config->getPreloadedStubFiles(),
+            ...$this->config->getPhpStormMetaFiles(),
+        ];
+
+        foreach ($config_stub_files as $file_path) {
+            // the path the scan gets, see Config::visitStubFiles()
+            $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file_path);
+
+            if (!$this->file_reference_provider->hasFile($file_path)) {
+                $this->progress->debug('New stub file ' . $file_path . ': analysing every file' . PHP_EOL);
+
+                return null;
+            }
+        }
+
+        $deleted_files = array_flip($this->file_reference_provider->getDeletedReferencedFiles());
+
+        // The project files that depend on any other file the previous run scanned (an extra file, a file of a
+        // Composer package, which can change without composer.lock) are analysed again, not that file itself: it is
+        // only scanned, and neither the parser cache nor the storage cache keeps every one of them (none in a vendor
         // directory, none declaring a class declared elsewhere too)
+        foreach ($this->file_reference_provider->getFiles() as $file_path) {
+            if (isset($project_files[$file_path])) {
+                continue;
+            }
+
+            $is_stub = $this->file_reference_provider->isStubFile($file_path);
+
+            // a deleted file is a diff file already
+            if (isset($deleted_files[$file_path])) {
+                if ($is_stub) {
+                    $this->progress->debug('Deleted stub file ' . $file_path . ': analysing every file' . PHP_EOL);
+
+                    return null;
+                }
+
+                continue;
+            }
+
+            $hash = $this->file_provider->getContentsHash($file_path);
+
+            if ($hash === $this->file_reference_provider->getScannedFileHash($file_path)) {
+                continue;
+            }
+
+            if ($is_stub) {
+                $this->progress->debug('Changed stub file ' . $file_path . ': analysing every file' . PHP_EOL);
+
+                return null;
+            }
+
+            $diff_files[] = $file_path;
+            // the run may not scan the file again: no file it analyses again uses it any more
+            $this->file_reference_provider->setScannedFileHash($file_path, $hash);
+        }
+
         foreach ($this->extra_files as $file_path) {
-            if (!isset($project_files[$file_path])
-                && $this->file_reference_provider->getScannedFileHash($file_path)
-                    !== $this->file_provider->getContentsHash($file_path)
-            ) {
+            if (!isset($project_files[$file_path]) && !$this->file_reference_provider->hasFile($file_path)) {
                 $diff_files[] = $file_path;
             }
         }
