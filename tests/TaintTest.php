@@ -19,6 +19,7 @@ use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
 use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
+use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
 use Psalm\Context;
@@ -28,6 +29,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\CacheMode;
 use Psalm\Internal\Codebase\HardcodedSecretSearch;
+use Psalm\Internal\Codebase\TaintFlowGraph;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\Provider\FakeFileProvider;
@@ -2999,22 +3001,7 @@ final class TaintTest extends TestCase
      */
     public function testAnActionAddedByAPluginFollowsItsMethodToAParentAfterAChange(): void
     {
-        $this->file_provider = new FakeFileProvider();
-        $config = new TestConfig();
-        $config->throw_exception = false;
-        $this->project_analyzer = new ProjectAnalyzer(
-            $config,
-            new Providers(
-                $this->file_provider,
-                new ParserCacheProvider($config, '', CacheMode::Memory),
-                null,
-                null,
-                new FileReferenceCacheProvider($config, '', CacheMode::Memory),
-                new ProjectCacheProvider(),
-            ),
-        );
-        $this->project_analyzer->trackTaintedInputs();
-        $codebase = $this->project_analyzer->getCodebase();
+        $codebase = $this->getCodebaseThatReloadsFiles();
 
         $file_path = self::$src_dir_path . 'somefile.php';
         $this->file_provider->registerFile($file_path, '<?php
@@ -3067,6 +3054,91 @@ final class TaintTest extends TestCase
                 )),
             ),
         );
+    }
+
+    /**
+     * The language server analyses again after a change; here a class a registered action goes through is gone
+     */
+    public function testAnActionAddedByAPluginThroughAClassThatIsGoneIsNoAction(): void
+    {
+        $codebase = $this->getCodebaseThatReloadsFiles();
+
+        $parent_path = self::$src_dir_path . 'parent.php';
+        $other_path = self::$src_dir_path . 'other.php';
+        $this->file_provider->registerFile($parent_path, '<?php
+            class ParentController {
+                public function show(string $slug): void {
+                    echo $slug;
+                }
+            }
+        ');
+        $this->file_provider->registerFile(
+            self::$src_dir_path . 'child.php',
+            '<?php final class ChildController extends ParentController {}',
+        );
+        $this->file_provider->registerFile($other_path, '<?php
+            final class OtherController {
+                public function run(string $query): void {
+                    echo $query;
+                }
+            }
+        ');
+        $codebase->reloadFiles(
+            $this->project_analyzer,
+            [$parent_path, self::$src_dir_path . 'child.php', $other_path],
+        );
+
+        self::assertTrue($codebase->addTaintAction('ChildController::show'));
+        self::assertTrue($codebase->addTaintAction('OtherController::run'));
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        IssueBuffer::clearCache();
+        $codebase->file_reference_provider->setAnalyzedMethods([]);
+        $codebase->taint_flow_graph = new TaintFlowGraph();
+        $codebase->invalidateInformationForFile($parent_path);
+        $codebase->reloadFiles($this->project_analyzer, [$other_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [4, 'TaintedHtml'],
+                [4, 'TaintedTextWithQuotes'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($other_path),
+                    static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+                )),
+            ),
+        );
+    }
+
+    /**
+     * A codebase whose analysis can be run again after its files change, as the language server does
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function getCodebaseThatReloadsFiles(): Codebase
+    {
+        $this->file_provider = new FakeFileProvider();
+        $config = new TestConfig();
+        $config->throw_exception = false;
+        $this->project_analyzer = new ProjectAnalyzer(
+            $config,
+            new Providers(
+                $this->file_provider,
+                new ParserCacheProvider($config, '', CacheMode::Memory),
+                null,
+                null,
+                new FileReferenceCacheProvider($config, '', CacheMode::Memory),
+                new ProjectCacheProvider(),
+            ),
+        );
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+
+        return $codebase;
     }
 
     #[DataProvider('providerTrackUnusedVariables')]

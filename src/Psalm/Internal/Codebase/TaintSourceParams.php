@@ -228,17 +228,24 @@ final class TaintSourceParams
         // the class whose analysis of the body gives the sources, and the name the method has there
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
 
-        if ($declaring_method_id === null || $appearing_method_id === null) {
+        // in a long-running process, a class the method came from may be gone since: the request waits for a later
+        // population
+        if ($declaring_method_id === null
+            || $appearing_method_id === null
+            || !$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)
+            || !$codebase->classlike_storage_provider->has($appearing_method_id->fq_class_name)
+        ) {
             return null;
         }
 
-        $method = $codebase->methods->getStorage($declaring_method_id);
         $appearing_class = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name);
         $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $method = $declaring_class->methods[$declaring_method_id->method_name] ?? null;
 
         // the body is analysed for the class it appears in, also when a trait of a dependency declares it, but not
         // for a class that only takes a trait method under an alias, as it declares a method of the original name
-        if ($method->is_static
+        if ($method === null
+            || $method->is_static
             || $method->abstract
             || $declaring_class->is_interface
             || $appearing_class->location === null
