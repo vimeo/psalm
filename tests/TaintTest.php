@@ -9087,6 +9087,28 @@ final class TaintTest extends TestCase
                     }',
                 'php_version' => '8.3',
             ],
+            'taintSourceParamsLeaveOutTheAliasAParentGivesATraitMethodTheClassUses' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    trait Visits {
+                        public function visit(string $id): void {
+                            track($id);
+                        }
+                    }
+
+                    class Framework {
+                        use Visits { visit as public frameworkVisit; }
+                    }
+
+                    /** @psalm-taint-source-params tracking_id except visit */
+                    interface Action {}
+
+                    final class VisitController extends Framework implements Action {
+                        use Visits;
+                    }',
+            ],
             'taintSourceParamsLeaveOutAMethodOneOfTwoAnnotatedClassLikesExcepts' => [
                 'code' => '<?php
                     /** @psalm-taint-sink tracking_id $id */

@@ -375,6 +375,7 @@ final class TaintSourceParams
         }
 
         $defining_class_lc = strtolower($defining_class->name);
+        $class_lc = strtolower($class_storage->name);
         $taints = 0;
 
         // the names the class has the method under: its own, and the aliases of the traits, also of the traits used by
@@ -382,6 +383,8 @@ final class TaintSourceParams
         foreach ($class_storage->declaring_method_ids as $name => $declaring_method_id) {
             if ($declaring_method_id->method_name === $method_name
                 && strtolower($declaring_method_id->fq_class_name) === $defining_class_lc
+                // not an alias a parent gives the method: its body is analysed for that parent
+                && strtolower($class_storage->appearing_method_ids[$name]->fq_class_name ?? '') === $class_lc
             ) {
                 $taints |= $this->ofBinding(
                     $codebase,
