@@ -163,6 +163,13 @@ final class Analyzer
     private array $changed_files = [];
 
     /**
+     * The files of a diff run that changed since the previous run, which still exist
+     *
+     * @var list<string>
+     */
+    private array $files_changed_since_previous_run = [];
+
+    /**
      * The contents that the files changed by a dry run have on disk
      *
      * @var array<string, string>
@@ -246,6 +253,15 @@ final class Analyzer
     public function addFilesToShowResults(array $files_to_analyze): void
     {
         $this->files_with_analysis_results += $files_to_analyze;
+    }
+
+    /**
+     * @param list<string> $file_paths
+     * @psalm-external-mutation-free
+     */
+    public function setFilesChangedSincePreviousRun(array $file_paths): void
+    {
+        $this->files_changed_since_previous_run = $file_paths;
     }
 
     /**
@@ -829,6 +845,23 @@ final class Analyzer
             }
 
             $code_use_graph->removeReferencesFromFile($deleted_file);
+        }
+
+        // the members a changed file changed are known only from comparing its statements with those the previous run
+        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), and of none
+        // without the cache of the previous run: any of its members may have changed
+        $diff_map = $statements_provider->getDiffMap();
+
+        foreach ($this->files_changed_since_previous_run as $changed_file) {
+            if (isset($diff_map[$changed_file])) {
+                continue;
+            }
+
+            foreach ($project_analyzer->getReferencedFilesFromDiff([$changed_file]) as $dependent_file) {
+                foreach ($this->analyzed_methods[$dependent_file] ?? [] as $trait_safe_method_id => $_) {
+                    $newly_invalidated_methods[explode('&', $trait_safe_method_id)[0]] = true;
+                }
+            }
         }
 
         foreach ($newly_invalidated_methods as $method_id => $_) {
