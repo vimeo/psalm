@@ -95,11 +95,11 @@ use function array_shift;
 use function array_values;
 use function count;
 use function end;
-use function explode;
 use function file_exists;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_int;
 use function is_string;
 use function ltrim;
 use function pathinfo;
@@ -115,6 +115,7 @@ use function strtolower;
 use function substr;
 use function trim;
 use function usort;
+use function var_export;
 
 use const PATHINFO_EXTENSION;
 use const PREG_SPLIT_DELIM_CAPTURE;
@@ -1385,7 +1386,10 @@ final class ClassLikeNodeScanner
                     true,
                 );
 
-                $converted_aliases[$key] = new ClassTypeAlias(array_values($union->getAtomicTypes()));
+                $converted_aliases[$key] = new ClassTypeAlias(
+                    array_values($union->getAtomicTypes()),
+                    $union->int_mask_bits,
+                );
             } catch (TypeParseTreeException $e) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(
                     '@psalm-type ' . $key . ' contains invalid reference: ' . $e->getMessage(),
@@ -1721,36 +1725,23 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * The taints of `@psalm-taint-source` of a constant or an enum case
+     * The taints of `@psalm-taint-source` of a constant, an enum case or a property (see getDeclarationTaintSources())
      */
     private function getTaintSources(
         ParsedDocblock $docblock,
         ClassLikeStorage $storage,
         CodeLocation $location,
-    ): int {
-        $taints = 0;
-
-        foreach ($docblock->tags['psalm-taint-source'] ?? [] as $source) {
-            $taint_type = explode(' ', trim($source))[0];
-
-            if ($taint_type === '' || $taint_type[0] === '(') {
-                $storage->docblock_issues[] = new InvalidDocblock(
-                    '@psalm-taint-source of a constant expects a taint',
-                    $location,
-                );
-
-                continue;
-            }
-
-            $taints |= FunctionLikeDocblockParser::registerTaint(
-                $this->codebase,
-                $taint_type,
-                $location,
-                $this->file_storage->scan_issues,
-            ) ?? 0;
-        }
-
-        return $taints;
+        string $declaration,
+    ): ?int {
+        return FunctionLikeDocblockParser::getDeclarationTaintSources(
+            $this->codebase,
+            $docblock,
+            $location,
+            $declaration,
+            $declaration === 'property',
+            $storage->docblock_issues,
+            $this->file_storage->scan_issues,
+        );
     }
 
     /**
@@ -1832,7 +1823,8 @@ final class ClassLikeNodeScanner
                 $comments,
                 $storage,
                 new CodeLocation($this->file_scanner, $stmt, null, true),
-            );
+                'constant',
+            ) ?? 0;
 
             try {
                 $var_comments = CommentAnalyzer::getTypeFromComment(
@@ -1858,7 +1850,22 @@ final class ClassLikeNodeScanner
             }
         }
 
+        // the value a stub gives to a constant is the one of the build it was written for: its docblock type is
+        // what the constant holds (as for a global constant of a stub)
+        $declared_by_stub = $var_comment !== null
+            && $var_comment->type !== null
+            && $this->codebase->register_stub_files
+            && $this->codebase->scanner->isStubFile($this->file_path);
+
         foreach ($stmt->consts as $const) {
+            // a stub gives a reflected constant the type its docblock declares: the value is the one of the running PHP
+            if ($declared_by_stub
+                && isset($storage->constants[$const->name->name])
+                && $storage->constants[$const->name->name]->location === null
+            ) {
+                unset($storage->constants[$const->name->name]);
+            }
+
             if (isset($storage->constants[$const->name->name])
                 || isset($storage->enum_cases[$const->name->name])
             ) {
@@ -1918,6 +1925,11 @@ final class ClassLikeNodeScanner
             } else {
                 $const_type = $inferred_type;
             }
+
+            if ($declared_by_stub) {
+                $inferred_type = $const_type;
+            }
+
             $suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
 
             $attributes = [];
@@ -2154,7 +2166,7 @@ final class ClassLikeNodeScanner
                         $deprecated = true;
                     }
 
-                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location);
+                    $taint_source_types = $this->getTaintSources($comments, $storage, $case_location, 'constant') ?? 0;
                 } catch (DocblockParseException $e) {
                     $storage->docblock_issues[] = new InvalidDocblock(
                         $e->getMessage(),
@@ -2217,6 +2229,7 @@ final class ClassLikeNodeScanner
     ): void {
         $comment = $stmt->getDocComment();
         $var_comment = null;
+        $taint_source_types = null;
 
         $property_is_initialized = false;
 
@@ -2231,6 +2244,15 @@ final class ClassLikeNodeScanner
                 $storage->docblock_issues[] = new InvalidDocblock(
                     '@property is valid only in docblocks for class',
                     new CodeLocation($this->file_scanner, $stmt, null, true),
+                );
+            }
+
+            if (str_contains($comment->getText(), '@psalm-taint-source')) {
+                $taint_source_types = $this->getTaintSources(
+                    DocComment::parsePreservingLength($comment, true),
+                    $storage,
+                    new CodeLocation($this->file_scanner, $stmt, null, true),
+                    'property',
                 );
             }
 
@@ -2339,6 +2361,9 @@ final class ClassLikeNodeScanner
             $property_storage->location = new CodeLocation($this->file_scanner, $property->name);
             $property_storage->stmt_location = new CodeLocation($this->file_scanner, $stmt);
             $property_storage->has_default = (bool)$property->default;
+            $property_storage->literal_default = $property->default
+                ? self::getLiteralDefaultId($property->default)
+                : null;
             $property_storage->deprecated = $var_comment ? $var_comment->deprecated : false;
             $property_storage->since_php_version_id = $comment
                 ? DocComment::parsePreservingLength($comment, true)->parseSincePhpVersionId($this->file_path)
@@ -2362,6 +2387,7 @@ final class ClassLikeNodeScanner
                 && $property->default !== null;
             $property_storage->allow_private_mutation = $var_comment ? $var_comment->allow_private_mutation : false;
             $property_storage->description = $var_comment ? $var_comment->description : null;
+            $property_storage->taint_source_types = $taint_source_types;
 
             if (!$signature_type && $storage->readonly) {
                 $this->file_storage->scan_issues[] = new MissingPropertyType(
@@ -3145,5 +3171,80 @@ final class ClassLikeNodeScanner
             $this->class_template_types,
             $this->type_aliases,
         );
+    }
+
+    /**
+     * @psalm-mutation-free
+     */
+    private static function getLiteralDefaultId(PhpParser\Node\Expr $expr): ?string
+    {
+        if ($expr instanceof PhpParser\Node\Scalar\String_) {
+            return 's' . strlen($expr->value) . ':' . $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\Int_) {
+            return 'i:' . $expr->value;
+        }
+
+        if ($expr instanceof PhpParser\Node\Scalar\Float_) {
+            return self::getFloatId($expr->value);
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\UnaryMinus) {
+            if ($expr->expr instanceof PhpParser\Node\Scalar\Int_) {
+                return 'i:' . -$expr->expr->value;
+            }
+
+            if ($expr->expr instanceof PhpParser\Node\Scalar\Float_) {
+                return self::getFloatId(-$expr->expr->value);
+            }
+        }
+
+        if ($expr instanceof PhpParser\Node\Expr\ConstFetch) {
+            $name = strtolower($expr->name->toString());
+
+            return $name === 'true' || $name === 'false' || $name === 'null' ? $name : null;
+        }
+
+        if (!$expr instanceof PhpParser\Node\Expr\Array_) {
+            return null;
+        }
+
+        $items = [];
+
+        foreach ($expr->items as $item) {
+            $value = $item->unpack || $item->byRef ? null : self::getLiteralDefaultId($item->value);
+
+            if ($value === null) {
+                return null;
+            }
+
+            if ($item->key === null) {
+                $items[] = $value;
+            } elseif ($item->key instanceof PhpParser\Node\Scalar\String_
+                || $item->key instanceof PhpParser\Node\Scalar\Int_
+            ) {
+                $items[$item->key->value] = $value;
+            } else {
+                return null;
+            }
+        }
+
+        $id = '[';
+
+        foreach ($items as $key => $value) {
+            $id .= (is_int($key) ? 'i' . $key : 's' . strlen($key) . ':' . $key) . '=>' . $value . ',';
+        }
+
+        return $id . ']';
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function getFloatId(float $value): string
+    {
+        // PHP folds -0.0 into 0.0
+        return 'f:' . var_export($value === 0.0 ? 0.0 : $value, true);
     }
 }

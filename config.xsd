@@ -211,8 +211,15 @@
 
     <xs:complexType name="UnsuppressibleIssuesType">
         <xs:sequence>
-            <xs:element name="issue" maxOccurs="unbounded" type="NameAttributeType" />
+            <xs:element name="issue" maxOccurs="unbounded" type="UnsuppressibleIssueType" />
         </xs:sequence>
+        <xs:anyAttribute processContents="skip" />
+    </xs:complexType>
+
+    <xs:complexType name="UnsuppressibleIssueType">
+        <xs:attribute name="name" type="xs:string" use="required" />
+        <xs:attribute name="allowSuppressions" type="xs:boolean" default="false" />
+        <xs:attribute name="allowBaseline" type="xs:boolean" default="false" />
         <xs:anyAttribute processContents="skip" />
     </xs:complexType>
 
@@ -297,6 +304,7 @@
             <xs:element name="DuplicateMethod" type="MethodIssueHandlerType" minOccurs="0" />
             <xs:element name="DuplicateParam" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="DuplicateProperty" type="PropertyIssueHandlerType" minOccurs="0" />
+            <xs:element name="DynamicPropertyAssignment" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="EmptyArrayAccess" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="ExtensionRequirementViolation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="FalsableReturnStatement" type="IssueHandlerType" minOccurs="0" />
@@ -523,6 +531,7 @@
             <xs:element name="TaintedEval" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedExtract" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedFile" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="TaintedHardcodedSecret" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedHeader" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedHtml" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedHtmlAttribute" type="IssueHandlerType" minOccurs="0" />
@@ -531,6 +540,7 @@
             <xs:element name="TaintedLdap" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedLlmPrompt" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedNosql" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="TaintedPii" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedRedirect" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedShell" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="TaintedSleep" type="IssueHandlerType" minOccurs="0" />

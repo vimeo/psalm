@@ -1362,7 +1362,7 @@ final class ValueTest extends TestCase
                         if ($a !== $b) {
                             return;
                         }
-                        /** @psalm-check-type-exact $a = non-empty-literal-string */
+                        /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
                         /** @psalm-check-type-exact $b = non-falsy-string */
                     }
                     /**
@@ -1381,7 +1381,7 @@ final class ValueTest extends TestCase
                      */
                     function nonFalsyLowercase(string $a, string $b): void {
                         if ($a === $b) {
-                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
                             /** @psalm-check-type-exact $b = lowercase-string&non-falsy-string */
                         }
                     }
@@ -1391,8 +1391,8 @@ final class ValueTest extends TestCase
                      */
                     function nullable(string $a, ?string $b): void {
                         if ($a === $b) {
-                            /** @psalm-check-type-exact $a = non-empty-literal-string */
-                            /** @psalm-check-type-exact $b = non-falsy-string */
+                            /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                            /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
                         }
                     }
                     /** @param literal-string $a */
@@ -1425,6 +1425,89 @@ final class ValueTest extends TestCase
                         if ($a === $b) {
                             /** @psalm-check-type-exact $a = non-empty-literal-string */
                             /** @psalm-check-type-exact $b = non-empty-lowercase-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'truthyLiteralStringIsANonFalsyLiteralString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string $a
+                     * @param non-empty-literal-string $b
+                     * @param non-empty-literal-string $c
+                     * @param literal-string $d
+                     */
+                    function f(string $a, string $b, string $c, string $d): void {
+                        if ($a) {
+                            /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                        } else {
+                            /** @psalm-check-type-exact $a = ''|'0' */
+                        }
+                        if ($b) {
+                            /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
+                        } else {
+                            /** @psalm-check-type-exact $b = '0' */
+                        }
+                        if ($c !== '0') {
+                            /** @psalm-check-type-exact $c = literal-string&non-falsy-string */
+                        }
+                        if ($d !== '0') {
+                            /** @psalm-check-type-exact $d = literal-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'nonEmptyStringThatIsNotZeroIsNonFalsy' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-string $a
+                     * @param non-empty-lowercase-string $b
+                     * @param numeric-string $c
+                     * @param lowercase-string&numeric-string $d
+                     * @param lowercase-string $e
+                     * @param non-empty-string|int $f
+                     */
+                    function f(string $a, string $b, string $c, string $d, string $e, $f): void {
+                        if ($a !== '0') {
+                            /** @psalm-check-type-exact $a = non-falsy-string */
+                        }
+                        if ($b !== '0') {
+                            /** @psalm-check-type-exact $b = lowercase-string&non-falsy-string */
+                        }
+                        if ($c !== '0') {
+                            /** @psalm-check-type-exact $c = non-falsy-string&numeric-string */
+                        }
+                        if ($d !== '0') {
+                            /** @psalm-check-type-exact $d = lowercase-string&non-falsy-string&numeric-string */
+                        }
+                        if ($e !== '0') {
+                            /** @psalm-check-type-exact $e = lowercase-string */
+                        }
+                        if ($f !== '0') {
+                            /** @psalm-check-type-exact $f = int|non-falsy-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'numericNonFalsyLiteralStringIsANonFalsyNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string&non-falsy-string $a
+                     * @param non-empty-literal-string $b
+                     * @param literal-string $c
+                     */
+                    function f(string $a, string $b, string $c): void {
+                        if (is_numeric($a)) {
+                            /** @psalm-check-type-exact $a = non-falsy-string&numeric-string */
+                        }
+                        if (is_numeric($b)) {
+                            /** @psalm-check-type-exact $b = numeric-string */
+                        }
+                        if (is_numeric($c)) {
+                            /** @psalm-check-type-exact $c = numeric-string */
                         }
                     }
                     PHP,
@@ -1879,6 +1962,38 @@ final class ValueTest extends TestCase
                 'assertions' => [
                     '$sc===' => 'null|scalar',
                     '$n===' => 'null|numeric',
+                ],
+            ],
+            'negativeZeroIsIdenticalToZero' => [
+                'code' => '<?php
+                    /** @param -0.0|1.5 $refund */
+                    function describe(float $refund): string {
+                        if ($refund === 0.0) {
+                            return "no refund";
+                        }
+
+                        return "refund";
+                    }
+
+                    /** @param -0.0|1.5 $refund */
+                    function describeRefund(float $refund): string {
+                        if ($refund !== 0.0) {
+                            return "refund";
+                        }
+
+                        return "no refund";
+                    }
+
+                    $refund = rand(0, 1) ? -0.0 : 1.5;
+                    if ($refund === 0.0) {
+                        exit;
+                    }
+
+                    $refunds = [-0.0, 1.5];
+                    $found = in_array(0.0, $refunds, true);',
+                'assertions' => [
+                    '$refund===' => 'float(1.5)',
+                    '$found===' => 'bool',
                 ],
             ],
             'notIdenticalToNumericKeepsWiderTypes' => [
