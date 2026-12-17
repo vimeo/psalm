@@ -316,13 +316,13 @@ final class ClassLikes
     {
         $matching_classes = [];
 
-        if ($stub[0] === '*') {
+        if (str_starts_with($stub, '*')) {
             $stub = substr($stub, 1);
         }
 
         $fully_qualified = false;
 
-        if ($stub[0] === '\\') {
+        if (str_starts_with($stub, '\\')) {
             $fully_qualified = true;
             $stub = substr($stub, 1);
         } else {
@@ -603,12 +603,11 @@ final class ClassLikes
             return true;
         }
 
+        // only an alias can resolve to another name than the one checked above
         foreach ($class_storage->class_implements as $implementing_interface_lc => $_) {
-            $aliased_interface_lc = strtolower(
-                $this->getUnAliasedName($implementing_interface_lc),
-            );
-
-            if ($aliased_interface_lc === $interface_id) {
+            if (isset($this->classlike_aliases_map[$implementing_interface_lc])
+                && strtolower($this->getUnAliasedName($implementing_interface_lc)) === $interface_id
+            ) {
                 return true;
             }
         }
@@ -820,7 +819,8 @@ final class ClassLikes
     /** @psalm-mutation-free */
     public function getUnAliasedName(string $alias_name): string
     {
-        if ($this->classlike_aliases_map === []) {
+        // a name that is no alias is its own: the loop below would return it too
+        if ($this->classlike_aliases_map === [] || !isset($this->classlike_aliases_map[strtolower($alias_name)])) {
             return $alias_name;
         }
 
@@ -2102,7 +2102,7 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassLikeReference(
         string $fq_class_name,
@@ -2143,7 +2143,7 @@ final class ClassLikes
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|read-globals|write-globals
      */
     public function airliftClassDefinedDocblockType(
         Union $type,
@@ -3325,19 +3325,25 @@ final class ClassLikes
             }
 
             if ($constant_storage->unresolved_node) {
-                $resolved_from_calculation = false;
-                $resolved_atomic = ConstantTypeResolver::resolve(
+                $resolved_type = ConstantTypeResolver::resolveUnion(
                     $this,
                     $constant_storage->unresolved_node,
                     $statements_analyzer,
                     $visited_constant_ids,
-                    $resolved_from_calculation,
                 );
+
+                $resolved_atomics = [];
+                foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
+                    $resolved_atomics[] = $this->convertIntForFloatConstant(
+                        $resolved_atomic,
+                        $constant_storage->signature_type,
+                    );
+                }
 
                 /** @psalm-suppress InaccessibleProperty Lazy resolution */
                 $constant_storage->inferred_type = new Union(
-                    [$this->convertIntForFloatConstant($resolved_atomic, $constant_storage->signature_type)],
-                    ['from_calculation' => $resolved_from_calculation],
+                    $resolved_atomics,
+                    ['from_calculation' => $resolved_type->from_calculation],
                 );
 
                 if ($constant_storage->type === null || !$constant_storage->type->from_docblock) {

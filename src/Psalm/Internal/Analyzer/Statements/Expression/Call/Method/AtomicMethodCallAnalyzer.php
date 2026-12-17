@@ -20,6 +20,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\FunctionCallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\UnionReceiverAssertions;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\GlobalStateAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\InternalCallMapHandler;
@@ -1106,7 +1107,9 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                             . ' on the left hand side of this expression' . $known_type;
 
                         if ($lhs_var_id) {
-                            $message = 'Cannot determine ' . $what . ' ' . $lhs_var_id . $known_type;
+                            $message = 'Cannot determine ' . $what . ' '
+                                . NullsafeAnalyzer::getDisplayName($lhs_var_id, $statements_analyzer->getFilePath())
+                                . $known_type;
 
                             if ($stmt->name instanceof PhpParser\Node\Identifier) {
                                 $message .= ' when calling method ' . $stmt->name->name;
@@ -1251,6 +1254,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $class_storage,
             $lhs_type_part,
             static function (ClassLikeStorage $mixin_storage) use (
+                $codebase,
                 $method_exists,
                 $method_name_lc,
                 $is_interface,
@@ -1261,7 +1265,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
                 // an interface has no __call(): a `@method` of its mixin goes through the mixin's
                 return $mixin_method_exists
-                    || (isset($mixin_storage->pseudo_methods[$method_name_lc])
+                    || (MissingMethodCallHandler::findPseudoMethodAndClassStorages(
+                        $codebase,
+                        $mixin_storage,
+                        $method_name_lc,
+                    ) !== null
                         && ($is_interface ? isset($mixin_storage->declaring_method_ids['__call']) : $has_magic_call));
             },
             $self_call,

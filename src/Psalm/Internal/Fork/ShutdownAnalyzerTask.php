@@ -53,6 +53,7 @@ final class ShutdownAnalyzerTask implements Task
             'method_param_uses'                          => $file_reference_provider->getAllMethodParamUses(),
             'mixed_member_names'                         => $analyzer->getMixedMemberNames(),
             'file_manipulations'                         => FileManipulationBuffer::getAll(),
+            'file_manipulation_vetoes'                   => FileManipulationBuffer::getVetoes(),
             'mixed_counts'                               => $analyzer->getMixedCounts(),
             'analyzed_methods'                           => $analyzer->getAnalyzedMethods(),
             'file_maps'                                  => $analyzer->getFileMaps(),
