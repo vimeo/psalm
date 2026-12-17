@@ -294,7 +294,7 @@ final class NamedFunctionCallHandler
             return;
         }
 
-        if (in_array($function_id, ['is_file', 'file_exists']) && $first_arg) {
+        if (in_array($function_id, ['is_file', 'file_exists'], true) && $first_arg) {
             $var_id = ExpressionIdentifier::getExtendedVarId($first_arg->value, null)
                 ?? IncludeAnalyzer::getConstantPhantomFileId($first_arg->value);
 

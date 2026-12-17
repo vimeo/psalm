@@ -58,6 +58,7 @@ use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalFunction;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidFunctionCall;
+use Psalm\Issue\MissingStrictParameter;
 use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
@@ -944,6 +945,12 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $builtin_id = strtolower($function_call_info->function_id);
 
             if (isset(self::LOOSE_SEARCH_ARGS[$builtin_id])) {
+                self::checkStrictParameter(
+                    $statements_analyzer,
+                    $stmt,
+                    $builtin_id,
+                    self::LOOSE_SEARCH_ARGS[$builtin_id][1],
+                );
                 self::chargeLooseSearchNeedleToString(
                     $statements_analyzer,
                     $stmt,
@@ -3268,6 +3275,39 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $context->clauses = $simplified_clauses;
+    }
+
+    /**
+     * @param array{int, string} $needle_param
+     */
+    private static function checkStrictParameter(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        array $needle_param,
+    ): void {
+        $args = $stmt->getArgs();
+
+        foreach ($args as $arg) {
+            if ($arg->unpack) {
+                return;
+            }
+        }
+
+        // array_keys() without a search value doesn't compare
+        if (!ArgumentsAnalyzer::getArgByPositionOrName($args, ...$needle_param)
+            || ArgumentsAnalyzer::getArgByPositionOrName($args, 2, 'strict')
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MissingStrictParameter(
+                $function_id . '() is called without $strict, so it compares with ==',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**
