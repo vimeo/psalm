@@ -784,6 +784,96 @@ final class IssueSuppressionTest extends TestCase
                     }
                 ',
             ],
+            'undefinedDocblockClassAtPropertyLevelOfAClassWithAClosure' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+
+                        public function one(): int {
+                            return (fn(): int => 1)();
+                        }
+                    }',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfAParentClass' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+                    }
+
+                    final class B extends A {}',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfATrait' => [
+                'code' => '<?php
+                    trait T {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+                    }
+
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'undefinedDocblockClassAtPropertyLevelOfAPromotedProperty' => [
+                'code' => '<?php
+                    final class A {
+                        /** @psalm-suppress UndefinedDocblockClass */
+                        public function __construct(
+                            /**
+                             * @psalm-suppress UndefinedDocblockClass
+                             * @var list<Missing>
+                             */
+                            public array $items,
+                        ) {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'severalIssuesAtPropertyLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-suppress MissingTemplateParam, InvalidTemplateParam because reasons
+                         * @var ArrayObject<stdClass>|null
+                         */
+                        public ?ArrayObject $items = null;
+                    }',
+            ],
+            'mismatchingDocblockPropertyTypeAtPropertyLevel' => [
+                'code' => '<?php
+                    final class A {
+                        /**
+                         * @psalm-suppress MismatchingDocblockPropertyType
+                         * @var string
+                         */
+                        public ?int $value = null;
+                    }',
+            ],
+            'undefinedNativeClassAtPropertyLevel' => [
+                'code' => '<?php
+                    class A {
+                        /** @psalm-suppress UndefinedClass */
+                        public ?Missing $item = null;
+                    }
+
+                    final class B extends A {
+                        /** @return Closure(): int */
+                        public function one(): Closure {
+                            return fn(): int => 1;
+                        }
+                    }',
+            ],
             'suppressUnusedSuppression' => [
                 'code' => '<?php
                     class Foo {
@@ -918,6 +1008,26 @@ final class IssueSuppressionTest extends TestCase
                     }
                 ',
                 'error_message' => 'UnusedPsalmSuppress',
+            ],
+            'suppressionOfAPropertyDoesNotApplyToTheNextOne' => [
+                'code' => '<?php
+                    class A {
+                        /**
+                         * @psalm-suppress UndefinedDocblockClass
+                         * @var list<Missing>
+                         */
+                        public array $items = [];
+
+                        /** @var list<Missing> */
+                        public array $others = [];
+                    }
+
+                    final class B extends A {
+                        public function one(): int {
+                            return (fn(): int => 1)();
+                        }
+                    }',
+                'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:34',
             ],
             'unusedInaccessibleMethodSuppressionIsReported' => [
                 'code' => '<?php
