@@ -38153,7 +38153,7 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'Detected tainted tracking_id in path: $id (',
             ],
-            'taintSourceParamsOfTwoTagsAddUp' => [
+            'taintSourceParamsOfTwoTagsAddUpTheFirstTaint' => [
                 'code' => '<?php
                     /** @psalm-taint-sink tracking_id $id */
                     function track(string $id): void {}
@@ -38170,6 +38170,26 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsOfTwoTagsAddUpTheSecondTaint' => [
+                'code' => '<?php
+                    final class DB {
+                        /** @psalm-taint-sink sql $query */
+                        public static function select(string $query): array { return []; }
+                    }
+
+                    /**
+                     * @psalm-taint-source-params tracking_id
+                     * @psalm-taint-source-params sql
+                     */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function show(string $id): array {
+                            return DB::select($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted SQL in path: $id (',
             ],
             'customTaintSourceOnAProperty' => [
                 'code' => '<?php
