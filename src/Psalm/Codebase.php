@@ -96,7 +96,7 @@ use UnexpectedValueException;
 
 use function array_combine;
 use function array_diff_key;
-use function array_intersect;
+use function array_filter;
 use function array_key_exists;
 use function array_keys;
 use function array_pop;
@@ -198,6 +198,11 @@ final class Codebase
      * @var array<string, string>
      */
     private array $autoloaded_files = [];
+
+    /**
+     * Whether an autoloaded file was invalidated, so that another declaration of its symbols may be the global one
+     */
+    private bool $autoloaded_symbols_changed = false;
 
     /**
      * Whether to log functions just at the file level or globally (for stubs)
@@ -1114,10 +1119,15 @@ final class Codebase
 
         $referenced_files = array_combine($referenced_files, $referenced_files);
 
-        $changed_autoloaded_files = array_intersect($this->autoloaded_files, $diff_files);
+        // also those that were deleted and are back, which may not be among the candidates, or have the same contents
+        $autoloaded_files_to_scan = array_filter(
+            $this->autoloaded_files,
+            fn(string $file_path): bool => !$this->file_storage_provider->has($file_path)
+                && $this->file_provider->fileExists($file_path),
+        );
 
-        if ($changed_autoloaded_files !== []) {
-            $this->scanAutoloadedFiles($changed_autoloaded_files);
+        if ($autoloaded_files_to_scan !== [] || $this->autoloaded_symbols_changed) {
+            $this->scanAutoloadedFiles($autoloaded_files_to_scan);
             $this->restoreAutoloadedSymbols();
         }
 
@@ -1163,6 +1173,8 @@ final class Codebase
      */
     private function restoreAutoloadedSymbols(): void
     {
+        $this->autoloaded_symbols_changed = false;
+
         foreach (FileStorageProvider::getAll() as $file_storage) {
             if (!$this->scanner->isStubFile($file_storage->file_path)) {
                 continue;
@@ -1170,7 +1182,7 @@ final class Codebase
 
             foreach ($file_storage->constants as $const_id => $type) {
                 if (!$type->isMixed() || !defined($const_id)) {
-                    $this->addGlobalConstantType($const_id, $type);
+                    $this->addGlobalConstantOfFile($const_id, $type, $file_storage);
                 }
             }
         }
@@ -1198,9 +1210,25 @@ final class Codebase
                 if ($type->isMixed()) {
                     $this->config->restorePredefinedConstant($const_id);
                 } else {
-                    $this->addGlobalConstantType($const_id, $type);
+                    $this->addGlobalConstantOfFile($const_id, $type, $file_storage);
                 }
             }
+        }
+    }
+
+    /**
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    private function addGlobalConstantOfFile(string $const_id, Union $type, FileStorage $file_storage): void
+    {
+        $this->addGlobalConstantType($const_id, $type);
+
+        if (isset($file_storage->deprecated_constants[$const_id])) {
+            $this->addDeprecatedGlobalConstant($const_id);
+        }
+
+        if (isset($file_storage->unresolved_constants[$const_id])) {
+            $this->addUnresolvedGlobalConstant($const_id, $file_storage->unresolved_constants[$const_id]);
         }
     }
 
@@ -2001,6 +2029,7 @@ final class Codebase
         $is_autoloaded = isset($this->autoloaded_files[$file_path]);
 
         if ($is_autoloaded) {
+            $this->autoloaded_symbols_changed = true;
             $this->functions->removeGlobalFunctionsOfFile($file_storage);
             $this->config->forgetPredefinedSymbols(
                 array_keys($file_storage->functions),

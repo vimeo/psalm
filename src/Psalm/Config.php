@@ -3911,6 +3911,7 @@ final class Config
      * A constant the autoloader defined in this process, see forgetPredefinedSymbols()
      *
      * @internal
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function restorePredefinedConstant(string $const_name): void
     {
@@ -3925,6 +3926,7 @@ final class Config
      * @internal
      * @param list<string> $function_names
      * @param list<string> $const_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function forgetPredefinedSymbols(array $function_names, array $const_names): void
     {
