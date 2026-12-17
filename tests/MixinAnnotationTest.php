@@ -1509,6 +1509,31 @@ final class MixinAnnotationTest extends TestCase
                 'ignored_issues' => ['UndefinedMagicMethod'],
                 'php_version' => '8.1',
             ],
+            'neverArgumentExitsWithoutTheMethod' => [
+                'code' => '<?php
+                    function stop(): never { throw new RuntimeException(); }
+                    final class C {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed { return null; }
+                    }
+                    /** @method static void run(mixed $x) */
+                    final class P {
+                        /** @param list<mixed> $args */
+                        public static function __callStatic(string $name, array $args): mixed { return null; }
+                    }
+                    function f(): int {
+                        C::run(stop());
+                        nonexistent_function();
+                        return 3;
+                    }
+                    function g(): int {
+                        P::run(stop());
+                        nonexistent_function();
+                        return 3;
+                    }',
+                'ignored_issues' => ['UndefinedMagicMethod'],
+                'php_version' => '8.1',
+            ],
             'staticCallThroughAMixinIsTheInstanceCall' => [
                 'code' => '<?php
                     /** @template TModel of Model */

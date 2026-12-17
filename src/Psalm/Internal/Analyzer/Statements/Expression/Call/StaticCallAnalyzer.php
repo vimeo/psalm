@@ -422,6 +422,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $had_returned = $context->has_returned;
         $all_targets_exited = true;
         $found_any_target = false;
+        $arguments_exited = false;
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
@@ -458,6 +459,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 if ($found_method) {
                     $found_any_target = true;
                     $all_targets_exited = $all_targets_exited && $target_exited;
+                } elseif ($target_exited) {
+                    // a target without the method runs only the arguments, so their exit is the exit of the call
+                    $arguments_exited = true;
                 }
 
                 $fq_class_name = match (true) {
@@ -501,7 +505,9 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
-        $context->has_returned = $had_returned || ($found_any_target && $all_targets_exited);
+        $context->has_returned = $had_returned
+            || $arguments_exited
+            || ($found_any_target && $all_targets_exited);
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
