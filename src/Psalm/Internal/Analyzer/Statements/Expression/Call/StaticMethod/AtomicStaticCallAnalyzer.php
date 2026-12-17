@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\StaticMethod;
 
+use Closure;
 use Exception;
 use PhpParser;
 use Psalm\CodeLocation;
@@ -430,11 +431,26 @@ final class AtomicStaticCallAnalyzer
 
         // a `@method static` of the class or of its interfaces, or a return type a provider of the class gives the
         // call through __callStatic(), wins over its mixins
-        if ((!$naive_method_exists || $hidden_by_magic_call)
+        $mixins_take_call = (!$naive_method_exists || $hidden_by_magic_call) && $provided_return_type === null;
+        // for taints, the call of a `@method static` is also the call __callStatic() forwards to the mixin
+        $forwarded_method_id = null;
+
+        if ($mixins_take_call
             && self::findPseudoMethodAndClassStorages($codebase, $class_storage, $method_name_lc, $method_id, false)
-                === null
-            && $provided_return_type === null
+                !== null
         ) {
+            $forwarded_method_id = !$stmt->isFirstClassCallable()
+                && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+                    ? self::findForwardedMethod(
+                        $statements_analyzer,
+                        $context,
+                        $class_storage,
+                        $receiver,
+                        $lhs_type_part,
+                        $method_name_lc,
+                    )
+                    : null;
+        } elseif ($mixins_take_call) {
             $has_member = static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methodExists(
                 new MethodIdentifier($mixin_storage->name, $method_name_lc),
                 $context->calling_method_id,
@@ -449,25 +465,8 @@ final class AtomicStaticCallAnalyzer
                 $context->insideUse(),
             );
 
-            // a `@mixin T` the class-string binds to what lacks the method (`Host<A|B>`) is looked up through `T`'s
-            // bound, as without template params, at its place among the mixins
-            $mixin = MixinLookup::findMember(
-                $codebase,
-                $class_storage,
-                $receiver,
-                $has_member,
-                false,
-                $receiver !== $lhs_type_part ? $lhs_type_part : null,
-            );
-
-            // as is a template the class-string binds further down (`@mixin Wrapper<T>`)
-            if ($mixin === null && $receiver !== $lhs_type_part) {
-                $mixin = MixinLookup::findMember($codebase, $class_storage, $lhs_type_part, $has_member);
-
-                if ($mixin !== null) {
-                    $receiver = $lhs_type_part;
-                }
-            }
+            [$mixin, $receiver] = self::findMixin($codebase, $class_storage, $receiver, $lhs_type_part, $has_member)
+                ?? [null, $receiver];
 
             // the call goes to the mixin; through a generic mixin it is analysed as the instance call on the class,
             // which binds the mixin's type arguments (`Builder<static>`) for the class and asks the providers of the
@@ -763,14 +762,14 @@ final class AtomicStaticCallAnalyzer
                     if ($return_type_candidate) {
                         $args_analyzed = true;
 
-                        MissingMethodCallHandler::checkMagicCallArgs(
+                        $selected_pseudo_method_storage = MissingMethodCallHandler::checkMagicCallArgs(
                             $statements_analyzer,
                             $codebase,
                             $stmt,
                             $method_id,
                             $context,
                             $found_method_and_class_storage
-                                ? static fn(): array|false => self::analyzePseudoMethodArgs(
+                                ? static fn(): ?MethodStorage => self::analyzePseudoMethodArgs(
                                     $statements_analyzer,
                                     $stmt,
                                     $method_id,
@@ -780,7 +779,7 @@ final class AtomicStaticCallAnalyzer
                                     $lhs_type_part,
                                     $found_method_and_class_storage[0],
                                     $context,
-                                )
+                                )[0] ?? null
                                 : null,
                         );
 
@@ -798,7 +797,17 @@ final class AtomicStaticCallAnalyzer
                             $stmt->name,
                         );
 
-                        $statements_analyzer->node_data->setType($stmt, $return_type_candidate);
+                        $statements_analyzer->node_data->setType(
+                            $stmt,
+                            $forwarded_method_id !== null && $found_method_and_class_storage !== null
+                                ? $return_type_candidate->addParentNodes(MagicCallTaints::taintForwardedCall(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $forwarded_method_id,
+                                    $selected_pseudo_method_storage ?? $found_method_and_class_storage[0],
+                                ))
+                                : $return_type_candidate,
+                        );
 
                         return true;
                     }
@@ -821,6 +830,7 @@ final class AtomicStaticCallAnalyzer
                         $pseudo_method_storage,
                         $context,
                         $callstatic_mutations,
+                        $forwarded_method_id,
                     ) === false
                     ) {
                         return false;
@@ -884,6 +894,7 @@ final class AtomicStaticCallAnalyzer
                     $pseudo_method_storage,
                     $context,
                     null,
+                    $forwarded_method_id,
                 ) === false
                 ) {
                     return false;
@@ -1254,6 +1265,7 @@ final class AtomicStaticCallAnalyzer
     /**
      * @param  list<PhpParser\Node\Arg> $args
      * @param CapabilitySet|null $magic_method_capabilities
+     * @param ?MethodIdentifier $forwarded_method_id the method of a mixin __callStatic() forwards the call to
      * @return false|null
      */
     private static function checkPseudoMethod(
@@ -1268,6 +1280,7 @@ final class AtomicStaticCallAnalyzer
         MethodStorage $pseudo_method_storage,
         Context $context,
         ?int $magic_method_capabilities,
+        ?MethodIdentifier $forwarded_method_id,
     ): ?bool {
         $codebase = $statements_analyzer->getCodebase();
 
@@ -1288,6 +1301,15 @@ final class AtomicStaticCallAnalyzer
         }
 
         [$pseudo_method_storage, $template_result] = $analyzed;
+
+        $forwarded_call_nodes = $forwarded_method_id !== null
+            ? MagicCallTaints::taintForwardedCall(
+                $statements_analyzer,
+                $stmt,
+                $forwarded_method_id,
+                $pseudo_method_storage,
+            )
+            : [];
 
         // what `__callStatic` does (if it implements the pseudo-method), and what the purity
         // templates of the pseudo-method (`@method static int run(Closure[_](): int $f)`) are bound to
@@ -1379,13 +1401,93 @@ final class AtomicStaticCallAnalyzer
             $statements_analyzer->node_data->setType(
                 $stmt,
                 Type::combineUnionTypes(
-                    $return_type_candidate,
+                    $return_type_candidate->addParentNodes($forwarded_call_nodes),
                     $stmt_type,
                 ),
             );
         }
 
         return null;
+    }
+
+    /**
+     * The mixin a static call on the class goes to (see MixinLookup::findMember()), and the receiver it is bound for
+     *
+     * @param Atomic $receiver the class the call is made on (see getReceiver())
+     * @param Closure(ClassLikeStorage): bool $has_member
+     * @return array{
+     *     array{type: TNamedObject, storage: ClassLikeStorage, declared: TNamedObject|TTemplateParam},
+     *     Atomic,
+     * }|null
+     */
+    private static function findMixin(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        Atomic $receiver,
+        Atomic $lhs_type_part,
+        Closure $has_member,
+    ): ?array {
+        // a `@mixin T` the class-string binds to what lacks the method (`Host<A|B>`) is looked up through `T`'s
+        // bound, as without template params, at its place among the mixins
+        $mixin = MixinLookup::findMember(
+            $codebase,
+            $class_storage,
+            $receiver,
+            $has_member,
+            false,
+            $receiver !== $lhs_type_part ? $lhs_type_part : null,
+        );
+
+        if ($mixin !== null) {
+            return [$mixin, $receiver];
+        }
+
+        // as is a template the class-string binds further down (`@mixin Wrapper<T>`)
+        if ($receiver !== $lhs_type_part) {
+            $mixin = MixinLookup::findMember($codebase, $class_storage, $lhs_type_part, $has_member);
+
+            if ($mixin !== null) {
+                return [$mixin, $lhs_type_part];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The method of the mixin that __callStatic() forwards the call of a `@method static` to: the mixin the call goes
+     * to without the `@method`
+     *
+     * @param Atomic $receiver the class the call is made on (see getReceiver())
+     * @param lowercase-string $method_name_lc
+     */
+    private static function findForwardedMethod(
+        StatementsAnalyzer $statements_analyzer,
+        Context $context,
+        ClassLikeStorage $class_storage,
+        Atomic $receiver,
+        Atomic $lhs_type_part,
+        string $method_name_lc,
+    ): ?MethodIdentifier {
+        $codebase = $statements_analyzer->getCodebase();
+        $existence_provider = $codebase->methods->existence_provider;
+        $source = !$context->collect_initializations ? $statements_analyzer : null;
+
+        // the mixins with the method as for the call without the `@method`, without recording references
+        $found = self::findMixin(
+            $codebase,
+            $class_storage,
+            $receiver,
+            $lhs_type_part,
+            static fn(ClassLikeStorage $mixin_storage): bool => ($existence_provider->has($mixin_storage->name)
+                ? $existence_provider->doesMethodExist($mixin_storage->name, $method_name_lc, $source)
+                : null)
+                ?? $codebase->methods->getDeclaringMethodId(
+                    new MethodIdentifier($mixin_storage->name, $method_name_lc),
+                ) !== null,
+        );
+
+        return $found !== null ? new MethodIdentifier($found[0]['storage']->name, $method_name_lc) : null;
     }
 
     public static function handleNonObjectCall(

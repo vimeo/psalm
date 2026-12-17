@@ -540,6 +540,8 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         $mixin_method_id = null;
         // the mixin whose `@method` is called
         $pseudo_method_mixin = null;
+        // for taints, the call of a `@method` of the class is also the call __call() forwards to the mixin
+        $forwarded_method_id = null;
         // the class using the mixin has no __call(): the method runs on the object as the mixin, which the object may
         // not be
         $runs_on_mixin = false;
@@ -584,12 +586,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             // adds to the class, or a return type a provider of the class gives the call through __call(), wins over
             // its mixins, and so does a method another member of an intersection receiver declares, as PHP calls it
             // without reaching __call()
-            if (!$fake_method_exists
-                && MissingMethodCallHandler::findPseudoMethodAndClassStorages(
-                    $codebase,
-                    $class_storage,
-                    $method_name_lc,
-                ) === null
+            $mixins_take_call = !$fake_method_exists
                 && $provided_return_type === null
                 && !self::hasVisibleIntersectionMethod(
                     $statements_analyzer,
@@ -597,8 +594,26 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $context,
                     $method_id,
                     [...$intersection_siblings, ...array_values($intersection_types)],
-                )
+                );
+
+            if ($mixins_take_call
+                && MissingMethodCallHandler::findPseudoMethodAndClassStorages(
+                    $codebase,
+                    $class_storage,
+                    $method_name_lc,
+                ) !== null
             ) {
+                $forwarded_method_id = !$stmt->isFirstClassCallable()
+                    && $statements_analyzer->getTaintFlowGraphWithSuppressed()
+                        ? self::findForwardedMethod(
+                            $codebase,
+                            $class_storage,
+                            $lhs_type_part,
+                            $method_name_lc,
+                            $lhs_var_id === '$this',
+                        )
+                        : null;
+            } elseif ($mixins_take_call) {
                 [$mixin, $mixin_method_exists] = self::findMixinWithMethod(
                     $statements_analyzer,
                     $stmt,
@@ -737,6 +752,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                     $provided_return_type,
                     $return_type_provider_asked,
                     $runs_on_mixin,
+                    $forwarded_method_id,
                 );
 
                 if ($new_call_context) {
@@ -804,6 +820,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
                 $cased_method_id,
                 $result,
                 $lhs_type_part,
+                $forwarded_method_id,
             );
 
             return;
@@ -936,6 +953,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $result->check_visibility = $intersection_result->check_visibility;
             $result->too_many_arguments = $intersection_result->too_many_arguments;
             $result->magic_call_classes += $intersection_result->magic_call_classes;
+            $result->forwarded_call_nodes += $intersection_result->forwarded_call_nodes;
 
             $all_intersection_existent_method_ids = array_merge(
                 $all_intersection_existent_method_ids,
@@ -1246,8 +1264,6 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
         }
 
         $mixin_method_exists = false;
-        $is_interface = $class_storage->is_interface;
-        $has_magic_call = isset($class_storage->declaring_method_ids['__call']);
 
         $mixin = MixinLookup::findMember(
             $codebase,
@@ -1255,27 +1271,66 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $lhs_type_part,
             static function (ClassLikeStorage $mixin_storage) use (
                 $codebase,
+                $class_storage,
                 $method_exists,
                 $method_name_lc,
-                $is_interface,
-                $has_magic_call,
                 &$mixin_method_exists,
             ): bool {
                 $mixin_method_exists = $method_exists($mixin_storage);
 
-                // an interface has no __call(): a `@method` of its mixin goes through the mixin's
                 return $mixin_method_exists
-                    || (MissingMethodCallHandler::findPseudoMethodAndClassStorages(
-                        $codebase,
-                        $mixin_storage,
-                        $method_name_lc,
-                    ) !== null
-                        && ($is_interface ? isset($mixin_storage->declaring_method_ids['__call']) : $has_magic_call));
+                    || self::reachesPseudoMethodOfMixin($codebase, $class_storage, $mixin_storage, $method_name_lc);
             },
             $self_call,
         );
 
         return [$mixin, $mixin_method_exists];
+    }
+
+    /**
+     * Whether a call on the class reaches a `@method` of its mixin: through the __call() of the class, or of the mixin
+     * if the class is an interface, which has none
+     *
+     * @param lowercase-string $method_name_lc
+     * @psalm-capabilities read-props
+     */
+    private static function reachesPseudoMethodOfMixin(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $mixin_storage,
+        string $method_name_lc,
+    ): bool {
+        return MissingMethodCallHandler::findPseudoMethodAndClassStorages($codebase, $mixin_storage, $method_name_lc)
+                !== null
+            && isset(($class_storage->is_interface ? $mixin_storage : $class_storage)->declaring_method_ids['__call']);
+    }
+
+    /**
+     * The method of the mixin that __call() forwards the call of a `@method` to: the mixin the call goes to without
+     * the `@method` (see findMixinWithMethod())
+     *
+     * @param lowercase-string $method_name_lc
+     */
+    private static function findForwardedMethod(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        TNamedObject $lhs_type_part,
+        string $method_name_lc,
+        bool $self_call,
+    ): ?MethodIdentifier {
+        // the mixins with the method as for the call without the `@method`, without recording references
+        $mixin = MixinLookup::findMember(
+            $codebase,
+            $class_storage,
+            $lhs_type_part,
+            static fn(ClassLikeStorage $mixin_storage): bool => $codebase->methods->getDeclaringMethodId(
+                new MethodIdentifier($mixin_storage->name, $method_name_lc),
+            ) !== null
+                || self::reachesPseudoMethodOfMixin($codebase, $class_storage, $mixin_storage, $method_name_lc),
+            $self_call,
+        );
+
+        return $mixin !== null ? new MethodIdentifier($mixin['storage']->name, $method_name_lc) : null;
     }
 
     private static function handleCallableObject(

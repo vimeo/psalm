@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Analyzer\Statements\Expression\Call\Method;
 
+use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Type\Union;
@@ -62,6 +63,14 @@ final class AtomicMethodCallAnalysisResult
      * @var array<string, string>
      */
     public array $magic_call_classes = [];
+
+    /**
+     * The nodes of what the calls of mixin methods that __call() forwards calls of `@method`s to return (see
+     * MagicCallTaints::taintForwardedCall())
+     *
+     * @var array<string, DataFlowNode>
+     */
+    public array $forwarded_call_nodes = [];
 
     public bool $check_visibility = true;
 

@@ -16,6 +16,7 @@ use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_key_exists;
 use function array_keys;
 use function count;
@@ -47,8 +48,11 @@ final class TaintedCall
     /**
      * @param string $cased_function_id the id the body of the function-like keys the nodes of its parameters and of
      *                                  its return by (see FunctionLikeAnalyzer::getCasedBodyMethodId())
-     * @param list<list<DataFlowNode>> $argument_nodes the nodes each argument comes from, by position
+     * @param array<int, list<DataFlowNode>> $argument_nodes the nodes each argument comes from, by position; a
+     *                                                       parameter no argument is given to takes its default
      * @param array<int, Union> $argument_types the types of the arguments, by position
+     * @param array<int, true> $undecided_params the parameters the call may give something else than $argument_types
+     *     say, by offset: a conditional sink or escape with a condition on one isn't applied
      * @return DataFlowNode the node of what the call returns
      */
     public static function wire(
@@ -59,6 +63,7 @@ final class TaintedCall
         array $argument_nodes,
         array $argument_types,
         CodeLocation $call_location,
+        array $undecided_params = [],
     ): DataFlowNode {
         $input_taints = $codebase->getInputTaints();
         $event_dispatcher = $codebase->config->eventDispatcher;
@@ -150,6 +155,8 @@ final class TaintedCall
             $cased_function_id,
             $call_location,
             $nodes_by_param,
+            [],
+            $undecided_params,
         );
 
         $return_node = DataFlowNode::getForMethodReturn($cased_function_id, $storage, $specialization_location);
@@ -204,7 +211,14 @@ final class TaintedCall
                 $argument_types,
             );
         }
-        $graph->addPath($return_node, $call_node, 'arg', $added_taints, $removed_taints);
+
+        // what an escape with a condition on an undecided parameter removes isn't known: the call returns nothing
+        if ($undecided_params === [] || !array_any(
+            $storage->conditionally_removed_taints,
+            static fn(Union $escape): bool => ConditionalTaintSinks::hasConditionOn($escape, $undecided_params),
+        )) {
+            $graph->addPath($return_node, $call_node, 'arg', $added_taints, $removed_taints);
+        }
 
         // what a handler adds to the call is there whatever the call is given
         if (($added_taints & ~$removed_taints) !== 0) {
@@ -220,7 +234,7 @@ final class TaintedCall
      *
      * @psalm-mutation-free
      */
-    private static function getParameterOffset(FunctionLikeStorage $storage, int $offset): ?int
+    public static function getParameterOffset(FunctionLikeStorage $storage, int $offset): ?int
     {
         if (isset($storage->params[$offset])) {
             return $offset;

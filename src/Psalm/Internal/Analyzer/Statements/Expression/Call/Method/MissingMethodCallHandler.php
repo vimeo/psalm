@@ -13,6 +13,7 @@ use Psalm\Context;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\CallPurityResolver;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\MagicCallTaints;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\OverloadSelector;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -140,6 +141,8 @@ final class MissingMethodCallHandler
      *     the mixin, bound for the receiver, whose `@method` the call goes to
      * @param bool $return_type_provider_asked whether the return type provider of the class was asked already, for
      *     $provided_return_type
+     * @param ?MethodIdentifier $forwarded_method_id the method of a mixin __call() forwards the call of the `@method`
+     *     of the class to
      */
     public static function handleMagicMethod(
         StatementsAnalyzer $statements_analyzer,
@@ -157,6 +160,7 @@ final class MissingMethodCallHandler
         ?Union $provided_return_type = null,
         bool $return_type_provider_asked = false,
         bool $runs_on_mixin = false,
+        ?MethodIdentifier $forwarded_method_id = null,
     ): ?AtomicCallContext {
         $fq_class_name = $method_id->fq_class_name;
         $method_name_lc = $method_id->method_name;
@@ -230,14 +234,14 @@ final class MissingMethodCallHandler
                 $result->has_valid_method_call_type = true;
                 $result->existent_method_ids[$method_id->__toString()] = true;
 
-                self::checkMagicCallArgs(
+                $selected_pseudo_method_storage = self::checkMagicCallArgs(
                     $statements_analyzer,
                     $codebase,
                     $stmt,
                     $method_id,
                     $context,
                     $found_method_and_class_storage !== null
-                        ? static fn(): array => self::analyzePseudoMethodArgs(
+                        ? static fn(): MethodStorage => self::analyzePseudoMethodArgs(
                             $statements_analyzer,
                             $codebase,
                             $stmt,
@@ -249,9 +253,18 @@ final class MissingMethodCallHandler
                             $found_method_and_class_storage[1],
                             $lhs_type_part,
                             $mixin_type,
-                        )
+                        )[0]
                         : null,
                 );
+
+                if ($forwarded_method_id !== null && $found_method_and_class_storage !== null) {
+                    $result->forwarded_call_nodes += MagicCallTaints::taintForwardedCall(
+                        $statements_analyzer,
+                        $stmt,
+                        $forwarded_method_id,
+                        $selected_pseudo_method_storage ?? $found_method_and_class_storage[0],
+                    );
+                }
 
                 $call_template_params = ClassTemplateParamCollector::addMagicCallParams(
                     $codebase,
@@ -302,6 +315,15 @@ final class MissingMethodCallHandler
                 $lhs_type_part,
                 $mixin_type,
             );
+
+            if ($forwarded_method_id !== null) {
+                $result->forwarded_call_nodes += MagicCallTaints::taintForwardedCall(
+                    $statements_analyzer,
+                    $stmt,
+                    $forwarded_method_id,
+                    $pseudo_method_storage,
+                );
+            }
 
             self::analyzePseudoMethodPurity(
                 $statements_analyzer,
@@ -707,8 +729,9 @@ final class MissingMethodCallHandler
      * or else the `@method` the call goes through, gives their parameters. A method the class declares and the caller
      * can't access isn't the one called: only a params provider gives its parameters.
      *
-     * @param (Closure(): mixed)|null $analyze_pseudo_method_args checks the arguments against the `@method` the call
-     *     goes through, as a call the provider doesn't type does
+     * @param (Closure(): ?MethodStorage)|null $analyze_pseudo_method_args checks the arguments against the `@method`
+     *     the call goes through, as a call the provider doesn't type does, and returns the overload it selects
+     * @return ?MethodStorage the `@method` overload the arguments were checked against
      */
     public static function checkMagicCallArgs(
         StatementsAnalyzer $statements_analyzer,
@@ -717,7 +740,7 @@ final class MissingMethodCallHandler
         MethodIdentifier $method_id,
         Context $context,
         ?Closure $analyze_pseudo_method_args = null,
-    ): void {
+    ): ?MethodStorage {
         $code_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
         if ($analyze_pseudo_method_args === null
@@ -733,7 +756,7 @@ final class MissingMethodCallHandler
                 $statements_analyzer,
             );
 
-            return;
+            return null;
         }
 
         $params = $codebase->methods->params_provider->has($method_id->fq_class_name)
@@ -748,9 +771,7 @@ final class MissingMethodCallHandler
             : null;
 
         if ($params === null && $analyze_pseudo_method_args !== null) {
-            $analyze_pseudo_method_args();
-
-            return;
+            return $analyze_pseudo_method_args();
         }
 
         if (ArgumentsAnalyzer::analyze(
@@ -762,7 +783,7 @@ final class MissingMethodCallHandler
         ) === false
             || $params === null
         ) {
-            return;
+            return null;
         }
 
         ArgumentsAnalyzer::checkArgumentsMatch(
@@ -776,10 +797,14 @@ final class MissingMethodCallHandler
             $code_location,
             $context,
         );
+
+        return null;
     }
 
     /**
      * @param array<string, bool> $all_intersection_existent_method_ids
+     * @param ?MethodIdentifier $forwarded_method_id the method of a mixin the call of the `@method` of the class is
+     *     forwarded to
      */
     public static function handleMissingOrMagicMethod(
         StatementsAnalyzer $statements_analyzer,
@@ -795,6 +820,7 @@ final class MissingMethodCallHandler
         string $cased_method_id,
         AtomicMethodCallAnalysisResult $result,
         ?Atomic $lhs_type_part,
+        ?MethodIdentifier $forwarded_method_id = null,
     ): void {
         $fq_class_name = $method_id->fq_class_name;
         $method_name_lc = $method_id->method_name;
@@ -911,6 +937,15 @@ final class MissingMethodCallHandler
                 new CodeLocation($statements_analyzer, $stmt->name),
                 $context,
             );
+
+            if ($forwarded_method_id !== null) {
+                $result->forwarded_call_nodes += MagicCallTaints::taintForwardedCall(
+                    $statements_analyzer,
+                    $stmt,
+                    $forwarded_method_id,
+                    $pseudo_method_storage,
+                );
+            }
 
             if ($pseudo_method_storage->return_type) {
                 $return_type_candidate = MethodCallReturnTypeFetcher::replaceTemplateTypes(

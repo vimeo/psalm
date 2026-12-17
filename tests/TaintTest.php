@@ -2606,6 +2606,70 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A call of a `@method` that a return type provider of the class types still goes to the mixin method `__call()`
+     * or `__callStatic()` forwards it to.
+     */
+    public function testPseudoMethodCallAReturnTypeProviderTypesTakesTheSinksOfItsMixinMethod(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface Output {
+                /** @psalm-taint-sink html $message */
+                public function render(string $message): string;
+            }
+
+            interface StaticOutput {
+                /** @psalm-taint-sink sql $message */
+                public function render(string $message): string;
+            }
+
+            /**
+             * @mixin Output
+             * @method string render(string $message)
+             * @method string render(int $mode)
+             */
+            final class Proxy {
+                public function __call(string $name, array $arguments): mixed { return null; }
+            }
+
+            /**
+             * @mixin StaticOutput
+             * @method static string render(string $message)
+             * @method static string render(int $mode)
+             */
+            final class StaticProxy {
+                public static function __callStatic(string $name, array $arguments): mixed { return null; }
+            }
+
+            (new Proxy())->render((string) $_GET["a"]);
+            StaticProxy::render((string) $_GET["a"]);
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $return_type_provider = $this->project_analyzer->getCodebase()->methods->return_type_provider;
+        foreach (['Proxy', 'StaticProxy'] as $class) {
+            $return_type_provider->registerClosure(
+                $class,
+                static fn(): Union => Type::getString(),
+            );
+        }
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = array_values(array_filter(
+            IssueBuffer::getIssuesDataForFile($file_path),
+            static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+        ));
+
+        self::assertEqualsCanonicalizing(
+            [[4, 'TaintedHtml'], [9, 'TaintedSql']],
+            array_map(static fn(IssueData $issue): array => [$issue->line_from, $issue->type], $issues),
+        );
+    }
+
+    /**
      * What a plugin removes from the result of a call applies wherever the result flows, not only where the call is
      * itself an argument.
      */
@@ -15924,6 +15988,357 @@ final class TaintTest extends TestCase
                         return $l->label("a");
                     }',
             ],
+            'pseudoMethodTakesNoSinkOfAMixinWithoutTheMethod' => [
+                'code' => '<?php
+                    interface Other {
+                        public function other(): void;
+                    }
+
+                    /**
+                     * @mixin Other
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+            ],
+            'pseudoMethodTakesTheSinksOfTheFirstMixinWithTheMethodOnly' => [
+                'code' => '<?php
+                    interface Plain {
+                        public function render(string $message): void;
+                    }
+
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Plain
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+            ],
+            'inheritedPseudoMethodTakesNoSinkOfTheMixinOfAnotherSubclass' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    interface Plain {
+                        public function render(string $message): void;
+                    }
+
+                    /** @method static void render(string $message) */
+                    class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    /** @mixin Output */
+                    final class OutputProxy extends Proxy {}
+
+                    /** @mixin Plain */
+                    final class PlainProxy extends Proxy {}
+
+                    OutputProxy::render("safe");
+                    Proxy::render((string) $_GET["a"]);
+                    PlainProxy::render((string) $_GET["a"]);',
+            ],
+            'pseudoMethodGivesNoArgumentToAMixinParamOfAnotherName' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $title, string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"], "safe");
+                    Proxy::render("safe", (string) $_GET["a"]);',
+            ],
+            'pseudoMethodGivesANamedArgumentToTheMixinParamOfItsNameOnly' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message, string $title = ""): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message, string $title = "")
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(title: (string) $_GET["a"], message: "safe");',
+            ],
+            'pseudoMethodGivesNoArgumentToAVariadicMixinParamOfAnotherOffset' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $messages */
+                        public function render(string ...$messages): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $messages, string $more)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render("a", (string) $_GET["a"]);',
+            ],
+            'pseudoMethodGivesNoUnpackedArgumentToAMixinParam' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(...[(string) $_GET["a"]]);',
+            ],
+            'pseudoMethodTakesNoSinkOfAMixinAfterOneWithAPseudoMethod' => [
+                'code' => '<?php
+                    /** @method void render(string $message) */
+                    final class Plain {
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Plain
+                     * @mixin Output
+                     * @method void render(string $message)
+                     */
+                    final class Proxy {
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    (new Proxy())->render((string) $_GET["a"]);',
+            ],
+            'pseudoMethodOfARealMethodTakesNoSinkOfAMixin' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function render(string $message): void {}
+
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+            ],
+            'pseudoMethodReturnsWhatItsMixinMethodEscapes' => [
+                'code' => '<?php
+                    interface Text {
+                        /**
+                         * @psalm-flow ($s) -> return
+                         * @psalm-taint-escape html
+                         * @psalm-taint-escape has_quotes
+                         */
+                        public function clean(string $s): string;
+                    }
+
+                    /**
+                     * @mixin Text
+                     * @method static string clean(string $s)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    echo Proxy::clean((string) $_GET["a"]);',
+            ],
+            'pseudoMethodReturnsNothingAMixinMethodEscapesWithAnArgumentOfAnotherParam' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink html $s */
+                    function output(string $s): void {}
+
+                    interface Text {
+                        /**
+                         * @psalm-flow ($s) -> return
+                         * @psalm-taint-escape ($escape is true ? "html" : null)
+                         */
+                        public function clean(string $s, bool $escape = false): string;
+                    }
+
+                    /**
+                     * @mixin Text
+                     * @method static string clean(string $s, bool $doEscape = false)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    output(Proxy::clean((string) $_GET["a"], true));',
+            ],
+            'pseudoMethodTakesNoSinkOfAPrivateMixinMethodCalledFromItsClass' => [
+                'code' => '<?php
+                    final class Output {
+                        /** @psalm-taint-sink html $message */
+                        private function render(string $message): void {}
+
+                        public function __call(string $name, array $arguments): mixed { return null; }
+
+                        public function run(): void {
+                            Proxy::render((string) $_GET["a"]);
+                        }
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }',
+            ],
+            'pseudoMethodTakesNoSinkOfAMixinMethodATraitAdaptationMakesPrivate' => [
+                'code' => '<?php
+                    trait Renders {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void {}
+                    }
+
+                    final class Output {
+                        use Renders { render as private; }
+
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+            ],
+            'pseudoMethodTakesNoSinkOfAMixinMethodTheCallerCannotAccess' => [
+                'code' => '<?php
+                    /** @method void render(string $message) */
+                    final class Output {
+                        /** @psalm-taint-sink html $message */
+                        private function render(string $message): void {}
+
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+            ],
+            'pseudoMethodLeavesTheDefaultToAMixinParamItGivesNoArgument' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink ($trusted is true ? null : "html") $message */
+                        public function render(bool $trusted = true, string $message = ""): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(bool $trusted = true, string $message = "")
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(message: (string) $_GET["a"]);',
+            ],
+            'pseudoMethodDecidesNoConditionalSinkWithAnArgumentOfAnotherParam' => [
+                'code' => '<?php
+                    final class Output {
+                        /** @psalm-taint-sink ($trusted is true ? null : "html") $message */
+                        public function render(string $message, bool $trusted = false): void {}
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message, bool $safe = false)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"], true);',
+            ],
+            'pseudoMethodDecidesNoConditionalSinkWithAnUnpackedArgument' => [
+                'code' => '<?php
+                    final class Output {
+                        /** @psalm-taint-sink ($trusted is true ? null : "html") $message */
+                        public function render(string $message, bool $trusted = false): void {}
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message, bool $trusted = false)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"], ...[true]);',
+            ],
+            'pseudoMethodGivesNoArgumentToAVariadicMixinParamOfAnotherDeclaredOffset' => [
+                'code' => '<?php
+                    interface Output {
+                        /** @psalm-taint-sink html $messages */
+                        public function render(string ...$messages): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $prefix, string ...$messages)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render("safe", (string) $_GET["a"]);',
+            ],
             'specializeInferredPureFunction' => [
                 'code' => '<?php
                     function id(string $s): string {
@@ -19972,6 +20387,361 @@ final class TaintTest extends TestCase
 
                     Magic::run((string) $_GET["a"]);',
                 'error_message' => 'TaintedShell',
+            ],
+            'magicStaticCallOfAPseudoMethodTakesTheSinksOfItsMixinMethod' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAPseudoMethodTakesTheSinksOfItsMixinMethod' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method void render(string $message)
+                     */
+                    final class Proxy {
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    (new Proxy())->render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAPseudoMethodOfAnInterfaceTakesTheSinksOfTheMixinMethodOfTheClass' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /** @method void render(string $message) */
+                    interface Renders {}
+
+                    /** @mixin Output */
+                    final class Proxy implements Renders {
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    (new Proxy())->render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callOfAPseudoMethodOfAnInterfaceTakesTheSinksOfTheMixinMethodOfTheInterface' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method void render(string $message)
+                     */
+                    interface Renders {}
+
+                    function render(Renders $renders): void {
+                        $renders->render((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'callOfAPseudoMethodOfTheSecondTypeOfAnIntersectionReturnsTheSourceOfItsMixinMethod' => [
+                'code' => '<?php // --taint-analysis
+                    interface Input {
+                        /** @psalm-taint-source html */
+                        public function read(): string;
+                    }
+
+                    /**
+                     * @mixin Input
+                     * @method string read()
+                     */
+                    interface Renders {}
+
+                    interface Marker {}
+
+                    function read(Marker&Renders $renders): void {
+                        echo $renders->read();
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'magicStaticCallOfAPseudoMethodOfAnInterfaceTakesTheSinksOfTheMixinMethodOfTheClass' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /** @method static void render(string $message) */
+                    interface Renders {}
+
+                    /** @mixin Output */
+                    final class Proxy implements Renders {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAnInheritedPseudoMethodTakesTheSinksOfTheMixinMethodOfTheSubclass' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /** @method static void render(string $message) */
+                    class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    /** @mixin Output */
+                    final class OutputProxy extends Proxy {}
+
+                    OutputProxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodTakesTheSinksOfTheMixinMethodOfTheParentClass' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /** @mixin Output */
+                    class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    /** @method static void render(string $message) */
+                    final class HtmlProxy extends Proxy {}
+
+                    HtmlProxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodTakesTheSinksOfTheFirstMixinWithTheMethod' => [
+                'code' => '<?php // --taint-analysis
+                    interface Other {
+                        public function other(): void;
+                    }
+
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @mixin Other
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodGivesANamedArgumentToTheParamOfItsName' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message, string $title = ""): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message, string $title = "")
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(title: "a", message: (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodDecidesAConditionalSinkWithANamedArgumentAfterAnUnpackedOne' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink ($trusted is true ? null : "html") $message */
+                        public function render(bool $trusted = true, string $message = "", int $other = 0): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(bool $trusted = true, string $message = "", int $other = 0)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(...["other" => 1], trusted: false, message: (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'magicStaticCallOfAPseudoMethodGivesItsVariadicArgumentsToTheVariadicParam' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $messages */
+                        public function render(string ...$messages): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string ...$messages)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render("a", (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodGivesANamedArgumentToTheVariadicParamOfItsName' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $messages */
+                        public function render(string ...$messages): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string ...$messages)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render(messages: (string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodGivesTheVariadicParamItsArgumentsBeforeANamedOne' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $messages */
+                        public function render(string ...$messages): void;
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string ...$messages)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"], messages: "safe");',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAPseudoMethodTakesTheSinksOfTheMethodOfATemplateMixin' => [
+                'code' => '<?php // --taint-analysis
+                    interface Output {
+                        /** @psalm-taint-sink html $message */
+                        public function render(string $message): void;
+                    }
+
+                    /**
+                     * @template T
+                     * @mixin T
+                     * @method void render(string $message)
+                     */
+                    final class Wrapper {
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    /** @param Wrapper<Output> $wrapper */
+                    function render(Wrapper $wrapper): void {
+                        $wrapper->render((string) $_GET["a"]);
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodTakesTheSinksOfTheMethodOfAGenericMixin' => [
+                'code' => '<?php // --taint-analysis
+                    /** @template TModel */
+                    final class Builder {
+                        /** @psalm-taint-sink sql $query */
+                        public function whereRaw(string $query): void {}
+                    }
+
+                    /**
+                     * @mixin Builder<static>
+                     * @method static void whereRaw(string $query)
+                     */
+                    final class Model {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Model::whereRaw((string) $_GET["a"]);',
+                'error_message' => 'TaintedSql',
+            ],
+            'magicStaticCallOfAPseudoMethodRunsItsMixinMethod' => [
+                'code' => '<?php // --taint-analysis
+                    final class Output {
+                        public function render(string $message): void { echo $message; }
+                    }
+
+                    /**
+                     * @mixin Output
+                     * @method static void render(string $message)
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    Proxy::render((string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicStaticCallOfAPseudoMethodReturnsTheSourceOfItsMixinMethod' => [
+                'code' => '<?php // --taint-analysis
+                    interface Input {
+                        /** @psalm-taint-source html */
+                        public function read(): string;
+                    }
+
+                    /**
+                     * @mixin Input
+                     * @method static string read()
+                     */
+                    final class Proxy {
+                        public static function __callStatic(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    echo Proxy::read();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'magicCallOfAPseudoMethodWithoutReturnTypeReturnsTheSourceOfItsMixinMethod' => [
+                'code' => '<?php // --taint-analysis
+                    interface Input {
+                        /** @psalm-taint-source html */
+                        public function read(): string;
+                    }
+
+                    /**
+                     * @mixin Input
+                     * @method read()
+                     */
+                    final class Proxy {
+                        public function __call(string $name, array $arguments): mixed { return null; }
+                    }
+
+                    echo (new Proxy())->read();',
+                'error_message' => 'TaintedHtml',
             ],
             'magicStaticCallFromAnObjectRunsCall' => [
                 'code' => '<?php // --taint-analysis

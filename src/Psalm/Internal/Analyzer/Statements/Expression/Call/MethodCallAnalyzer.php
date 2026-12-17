@@ -293,6 +293,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $literal_method_names,
         );
 
+        if ($result->forwarded_call_nodes !== []) {
+            $result->return_type = $result->return_type?->addParentNodes($result->forwarded_call_nodes);
+        }
+
         MethodCallPurityAnalyzer::keepPropertiesNotWrittenForEveryReceiverType($codebase, $context, $result);
 
         if ($method_var_id !== null) {
