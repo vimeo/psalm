@@ -820,7 +820,7 @@ final class NewAnalyzer extends CallAnalyzer
             null,
             self::resolveStaticPropertyAssertionClasses(
                 self::getAssertionsOnArgs(
-                    $method_storage->assertions,
+                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt),
                     $method_storage,
                     $args,
                     $statements_analyzer->node_data,

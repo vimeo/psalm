@@ -1882,6 +1882,10 @@ abstract class CallAnalyzer
             );
         }
 
+        $assertions = self::markUnknownClasses($assertions, $template_result, $stmt);
+        $if_true_assertions = self::markUnknownClasses($if_true_assertions, $template_result, $stmt);
+        $if_false_assertions = self::markUnknownClasses($if_false_assertions, $template_result, $stmt);
+
         if (!$assertions && !$if_true_assertions && !$if_false_assertions) {
             return;
         }
@@ -2055,7 +2059,8 @@ abstract class CallAnalyzer
      */
     private static function namesUnknownClass(Atomic $type, TemplateResult $template_result): bool
     {
-        $collector = new TemplateTypeCollector(true);
+        // a template bounded by a marked one may still be known: `U` of `@template U of T` bound by an argument
+        $collector = new TemplateTypeCollector(true, false);
         $collector->traverseArray([$type]);
 
         foreach ($collector->getTemplateTypes() as $template) {
@@ -2197,7 +2202,7 @@ abstract class CallAnalyzer
                 ),
                 self::resolveStaticPropertyAssertionClasses(
                     self::getAssertionsOnArgs(
-                        self::markUnknownClasses($assertions, $template_result, $stmt),
+                        $assertions,
                         $method_storage,
                         $args,
                         $statements_analyzer->node_data,
