@@ -16,7 +16,9 @@ use Psalm\Exception\InvalidMethodOverrideException;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\NewAnalyzer;
+use Psalm\Internal\Analyzer\Statements\ReturnAnalyzer;
 use Psalm\Internal\Codebase\DatabaseTaints;
 use Psalm\Internal\Codebase\DecodingCalls;
 use Psalm\Internal\Codebase\ReceiverPropertyTaints;
@@ -501,10 +503,21 @@ final class FunctionLikeDocblockScanner
     ): void {
         $param_names = [];
         foreach ($storage->params as $param_storage) {
-            $param_names[$param_storage->name] = true;
+            $param_names[$param_storage->name] = $param_storage;
         }
 
         $invalid_annotations = self::addTaintSinkParams($docblock_info, $storage, $param_names);
+
+        foreach ($docblock_info->taint_source_params as $taint_source_param) {
+            $param_storage = $param_names[substr($taint_source_param['name'], 1)] ?? null;
+
+            if ($param_storage === null) {
+                $invalid_annotations[] = '@psalm-taint-source names ' . $taint_source_param['name']
+                    . ', which is not a parameter';
+            } else {
+                $param_storage->taint_source_types |= $taint_source_param['taint'];
+            }
+        }
 
         // merge taints from doc block to storage, enforce uniqueness and having consecutive index keys
         $storage->taint_source_types |= $docblock_info->taint_source_types;
@@ -525,6 +538,7 @@ final class FunctionLikeDocblockScanner
                 $removed_taint,
                 $location,
                 $file_storage->scan_issues,
+                true,
             );
             if ($t !== null) {
                 $storage->removed_taints |= TaintFlowGraph::withSecretKeys($t);
@@ -599,7 +613,7 @@ final class FunctionLikeDocblockScanner
     }
 
     /**
-     * @param array<string, true> $param_names
+     * @param array<string, FunctionLikeParameter> $param_names
      * @return list<string> the invalid annotations
      */
     private static function addTaintSinkParams(
@@ -871,7 +885,7 @@ final class FunctionLikeDocblockScanner
      * @param  array<string, TypeAlias>|null   $type_aliases
      * @param  array<string, non-empty-array<string, Union>> $function_template_types
      * @return array{
-     *     array<int, array{0: string, 1: int, 2?: string}>,
+     *     array<int, array{0: string, 1: int, 2?: string, 3?: string}>,
      *     array<string, non-empty-array<string, Union>>
      * }
      */
@@ -1314,6 +1328,18 @@ final class FunctionLikeDocblockScanner
                     $new_param_type = Type::combineUnionTypes($new_param_type, $storage_param->default_type);
                 }
 
+                // a part the native type has too is declared by the signature, not only by the docblock
+                if ($storage_param->type && !$storage_param->type->hasMixed()) {
+                    $native_atomic_types = $storage_param->type->getAtomicTypes();
+
+                    foreach ($new_param_type->getAtomicTypes() as $key => $type) {
+                        if (isset($native_atomic_types[$key])) {
+                            /** @psalm-suppress InaccessibleProperty We just created this type */
+                            $type->from_docblock = false;
+                        }
+                    }
+                }
+
                 $storage_param->type = $new_param_type;
                 $storage_param->type_location = $docblock_type_location;
                 continue;
@@ -1456,6 +1482,40 @@ final class FunctionLikeDocblockScanner
                     && TypeParser::hasThisUnionMember(array_values($fixed_type_tokens))
                         ? $docblock_return_type
                         : null;
+
+                $storage->conditional_this_return_type = null;
+                $storage->conditional_this_docblock_return_type = null;
+
+                if (!$fake_method
+                    && !$storage->is_static
+                    && $storage->return_type->isSingleAtomic()
+                    && $storage->return_type->getSingleAtomic() instanceof TConditional
+                    && array_any($fixed_type_tokens, static fn(array $token): bool => $token[0] === '$this')
+                ) {
+                    $receiver_template = MethodCallPurityAnalyzer::RECEIVER_TEMPLATE;
+                    $conditional_this_return_type = TypeParser::parseTokens(
+                        array_map(
+                            static function (array $token) use ($receiver_template): array {
+                                if ($token[0] === '$this') {
+                                    $token[0] = $receiver_template;
+                                }
+
+                                return $token;
+                            },
+                            array_values($fixed_type_tokens),
+                        ),
+                        null,
+                        $function_template_types + $class_template_types
+                            + [$receiver_template => [$receiver_template => Type::getObject()]],
+                        $type_aliases,
+                        true,
+                    );
+
+                    if (ReturnAnalyzer::hasThisBranch($conditional_this_return_type)) {
+                        $storage->conditional_this_return_type = $conditional_this_return_type;
+                        $storage->conditional_this_docblock_return_type = $docblock_return_type;
+                    }
+                }
             }
 
             if ($storage->signature_return_type) {
@@ -1563,14 +1623,14 @@ final class FunctionLikeDocblockScanner
         // we make sure we only add ignore flag for internal stubs if the config is set to true
         if ($docblock_info->ignore_nullable_return
             && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs, true))
         ) {
             $ignored_issues['ignore_nullable_issues'] = true;
         }
 
         if ($docblock_info->ignore_falsable_return
             && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs, true))
         ) {
             $ignored_issues['ignore_falsable_issues'] = true;
         }
@@ -1906,7 +1966,7 @@ final class FunctionLikeDocblockScanner
      * What is wrong with the `@psalm-flow` annotation $flow: it is malformed (see TaintFlowAnnotation), it names a
      * parameter (`$name`) that isn't one of $param_names, or a property of `$this` in a function-like without it
      *
-     * @param array<string, true> $param_names
+     * @param array<string, FunctionLikeParameter> $param_names
      * @return non-empty-string|null
      * @psalm-pure
      */

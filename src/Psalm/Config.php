@@ -441,6 +441,20 @@ final class Config
      */
     private array $unsuppressible_issue_types = [];
 
+    /**
+     * The classes of the issues a baseline can't hold (see isBaselinable())
+     *
+     * @var list<string>
+     */
+    public array $unbaselinable_issues = [];
+
+    /**
+     * The names of the issues a baseline can't hold, and of the classes of issues it can't hold all of
+     *
+     * @var array<string, true>
+     */
+    private array $unbaselinable_issue_types = [];
+
 
     public bool $use_phpdoc_method_without_magic_or_parent = false;
 
@@ -608,6 +622,13 @@ final class Config
     /** @var array<string, mixed> */
     private array $predefined_constants = [];
 
+    /**
+     * The predefined constants as collected, whatever forgetPredefinedConstants() removed since
+     *
+     * @var array<string, mixed>
+     */
+    private array $collected_constants = [];
+
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 
@@ -768,8 +789,9 @@ final class Config
     ];
 
     /**
-     * A list of php extensions described in CallMap Psalm files
-     * as opposite to stub files loaded by condition (see stubs/extensions dir).
+     * A list of php extensions described in CallMap Psalm files, by their Composer name (without `ext-`),
+     * as opposite to stub files loaded by condition (see stubs/extensions dir): those of
+     * dictionaries/autogen/CallMapExtensions_*.php, and those that declare no symbol, like mysqlnd.
      *
      * @see https://www.php.net/manual/en/extensions.membership.php
      * @var list<non-empty-string>
@@ -778,61 +800,88 @@ final class Config
     public array $php_extensions_supported_by_psalm_callmaps = [
         'apache',
         'bcmath',
-        'bzip2',
+        'bz2',
         'calendar',
+        'core',
         'ctype',
         'curl',
+        'date',
+        'dba',
         'dom',
         'enchant',
+        'ev',
+        'event',
         'exif',
+        'fileinfo',
         'filter',
+        'ftp',
         'gd',
         'gettext',
         'gmp',
+        'grpc',
         'hash',
         'ibm_db2',
         'iconv',
+        'igbinary',
         'imap',
         'intl',
         'json',
         'ldap',
         'libxml',
         'mbstring',
+        'mhash',
         'mysqli',
         'mysqlnd',
-        'mhash',
         'oci8',
+        'odbc',
         'opcache',
         'openssl',
         'pcntl',
-        'PDO',
+        'pcre',
+        'pdo',
+        'pdo_dblib',
+        'pdo_firebird',
         'pdo_mysql',
-        'pdo-sqlite',
-        'pdo-pgsql',
+        'pdo_oci',
+        'pdo_odbc',
+        'pdo_pgsql',
+        'pdo_sqlite',
         'pgsql',
-        'pspell',
         'phar',
         'phpdbg',
         'posix',
-        'redis',
+        'pspell',
         'readline',
+        'redis',
+        'reflection',
         'session',
-        'sockets',
-        'sqlite3',
+        'shmop',
         'snmp',
         'soap',
+        'sockets',
         'sodium',
-        'shmop',
+        'spl',
+        'sqlite3',
+        'ssh2',
+        'standard',
+        'swoole',
+        'sysvmsg',
         'sysvsem',
+        'sysvshm',
         'tidy',
         'tokenizer',
-        'uodbc',
+        'uri',
+        'uv',
         'xml',
         'xmlreader',
+        'xmlrpc',
         'xmlwriter',
         'xsl',
+        'zend-opcache',
         'zip',
         'zlib',
+        'zmq',
+        'zookeeper',
     ];
 
     /**
@@ -1473,10 +1522,7 @@ final class Config
         foreach ($booleanAttributes as $xmlName => $internalName) {
             if (isset($config_xml[$xmlName])) {
                 $attribute_text = (string) $config_xml[$xmlName];
-                $config->setBooleanAttribute(
-                    $internalName,
-                    $attribute_text === 'true' || $attribute_text === '1',
-                );
+                $config->$internalName = $attribute_text === 'true' || $attribute_text === '1';
             }
         }
 
@@ -1866,7 +1912,13 @@ final class Config
 
         if (isset($config_xml->unsuppressibleIssues) && isset($config_xml->unsuppressibleIssues->issue)) {
             foreach ($config_xml->unsuppressibleIssues->issue as $unsuppressible_issue) {
-                $config->addUnsuppressibleIssue((string) $unsuppressible_issue['name']);
+                $allow_suppressions = (string) $unsuppressible_issue['allowSuppressions'];
+                $allow_baseline = (string) $unsuppressible_issue['allowBaseline'];
+                $config->addUnsuppressibleIssue(
+                    (string) $unsuppressible_issue['name'],
+                    $allow_suppressions === 'true' || $allow_suppressions === '1',
+                    $allow_baseline === 'true' || $allow_baseline === '1',
+                );
             }
         }
 
@@ -2121,8 +2173,9 @@ final class Config
     }
 
     /**
-     * @throws ConfigException if a taint's name isn't one, is a built-in taint's or is declared twice, or if an alias
-     *  isn't one of those of the built-in taints
+     * @throws ConfigException if a taint's name isn't one, is a built-in taint's (but for a declaration of pii or log
+     *  alone, which only gives a warning) or is declared twice, or if an alias isn't one of those of the built-in
+     *  taints
      */
     private function loadCustomTaints(SimpleXMLElement $taints): void
     {
@@ -2142,6 +2195,14 @@ final class Config
             }
 
             if (isset(TaintKind::TAINT_NAMES[$name])) {
+                // a declaration from before these taints were built-in, which only named it
+                if (!isset($taint->alias) && ($name === 'pii' || $name === 'log')) {
+                    $this->config_warnings[] = 'The taint "' . $name . '" is built-in: remove its declaration from'
+                        . ' <taintAnalysis><taints> in the config';
+
+                    continue;
+                }
+
                 throw new ConfigException('The custom taint "' . $name . '" has the name of a built-in taint');
             }
 
@@ -2746,21 +2807,33 @@ final class Config
     }
 
     /**
-     * Makes the issues of $name, and those of its subclasses, unsuppressible (see isSuppressible()). $name is the
-     * name of an issue (TaintedHtml), of a class or interface issues extend (TaintedInput, MixedIssue, ...), or the
-     * fully qualified name of the class of a plugin issue.
+     * Makes the issues of $name, and those of its subclasses, unsuppressible (see isSuppressible()), unless
+     * $allow_suppressions, and keeps them out of the baseline (see isBaselinable()), unless $allow_baseline. $name is
+     * the name of an issue (TaintedHtml), of a class or interface issues extend (TaintedInput, MixedIssue, ...), or
+     * the fully qualified name of the class of a plugin issue.
      *
-     * @throws ConfigException if $name names no issue
+     * @throws ConfigException if $name names no issue, or if the entry allows both
      */
-    public function addUnsuppressibleIssue(string $name): void
-    {
+    public function addUnsuppressibleIssue(
+        string $name,
+        bool $allow_suppressions = false,
+        bool $allow_baseline = false,
+    ): void {
+        if ($allow_suppressions && $allow_baseline) {
+            throw new ConfigException(
+                'The entry of ' . $name . ' in <unsuppressibleIssues> allows both suppressions and the baseline',
+            );
+        }
+
+        $issue_types = [];
+
         $issue_class = str_contains($name, '\\') ? ltrim($name, '\\') : 'Psalm\\Issue\\' . $name;
 
         if (class_exists($issue_class) || interface_exists($issue_class)) {
             // the issues of Psalm it is a class of, and the classes they and it extend, which can't all be suppressed
             foreach (IssueHandler::getAllIssueTypes() as $issue_type) {
                 if (is_a('Psalm\\Issue\\' . $issue_type, $issue_class, true)) {
-                    $this->unsuppressible_issue_types[$issue_type] = true;
+                    $issue_types[$issue_type] = true;
                 }
             }
 
@@ -2773,23 +2846,31 @@ final class Config
             ];
 
             foreach ($classes as $class) {
-                $this->unsuppressible_issue_types[self::getShortName($class)] = true;
+                $issue_types[self::getShortName($class)] = true;
             }
         } elseif (str_contains($name, '\\')) {
             // the class of a plugin issue may only be loaded with the plugin
-            $this->unsuppressible_issue_types[self::getShortName($issue_class)] = true;
+            $issue_types[self::getShortName($issue_class)] = true;
         } else {
             throw new ConfigException('Unknown issue type ' . $name . ' in <unsuppressibleIssues>');
         }
 
-        $this->unsuppressible_issues[] = $issue_class;
+        if (!$allow_suppressions) {
+            $this->unsuppressible_issues[] = $issue_class;
+            $this->unsuppressible_issue_types += $issue_types;
+        }
+
+        if (!$allow_baseline) {
+            $this->unbaselinable_issues[] = $issue_class;
+            $this->unbaselinable_issue_types += $issue_types;
+        }
     }
 
     /**
      * Whether $issue, or the issues of the type $issue names, can be suppressed, by `@psalm-suppress`,
-     * <issueHandlers>, the error level or the baseline: they can't if <unsuppressibleIssues> names their class or
-     * one it extends. $issue can also name a class issues extend (TaintedInput, ...): its issues can't all be
-     * suppressed if <unsuppressibleIssues> names one of them.
+     * <issueHandlers> or the error level: they can't if <unsuppressibleIssues> names their class or one it extends,
+     * unless the entry allows suppressions. $issue can also name a class issues extend (TaintedInput, ...): its
+     * issues can't all be suppressed if <unsuppressibleIssues> names one of them.
      *
      * Only the suppressions of the user are concerned: those Psalm adds around the code it analyses itself, which
      * the user didn't write (see StatementsSource::addSuppressedIssues()), still apply.
@@ -2798,22 +2879,45 @@ final class Config
      */
     public function isSuppressible(CodeIssue|string $issue): bool
     {
-        if ($this->unsuppressible_issues === []) {
-            return true;
+        return !self::isIssueOf($issue, $this->unsuppressible_issues, $this->unsuppressible_issue_types);
+    }
+
+    /**
+     * Whether the baseline can hold $issue, or the issues of the type $issue names: it can't if
+     * <unsuppressibleIssues> names their class or one it extends, unless the entry allows the baseline
+     *
+     * @psalm-mutation-free
+     */
+    public function isBaselinable(CodeIssue|string $issue): bool
+    {
+        return !self::isIssueOf($issue, $this->unbaselinable_issues, $this->unbaselinable_issue_types);
+    }
+
+    /**
+     * Whether $issue is of one of $classes, or names one of $issue_types
+     *
+     * @param list<string> $classes
+     * @param array<string, true> $issue_types
+     * @psalm-pure
+     */
+    private static function isIssueOf(CodeIssue|string $issue, array $classes, array $issue_types): bool
+    {
+        if ($classes === []) {
+            return false;
         }
 
         if ($issue instanceof CodeIssue) {
             // the issue of a plugin can extend a class of issues <unsuppressibleIssues> names
-            foreach ($this->unsuppressible_issues as $unsuppressible_class) {
-                if ($issue instanceof $unsuppressible_class) {
-                    return false;
+            foreach ($classes as $class) {
+                if ($issue instanceof $class) {
+                    return true;
                 }
             }
 
             $issue = $issue::class;
         }
 
-        return !isset($this->unsuppressible_issue_types[self::getShortName($issue)]);
+        return isset($issue_types[self::getShortName($issue)]);
     }
 
     /**
@@ -3805,7 +3909,51 @@ final class Config
 
     public function collectPredefinedConstants(): void
     {
-        $this->predefined_constants = get_defined_constants();
+        $this->collected_constants = get_defined_constants();
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function restorePredefinedConstants(): void
+    {
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * The autoloader defined these constants in this process, but no file declares them any more
+     *
+     * @internal
+     * @param list<string> $const_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedConstants(array $const_names): void
+    {
+        $user_constants = get_defined_constants(true)['user'] ?? [];
+
+        foreach ($const_names as $const_name) {
+            if (array_key_exists($const_name, $user_constants)) {
+                unset($this->predefined_constants[$const_name]);
+            }
+        }
+    }
+
+    /**
+     * The autoloader declared these functions in this process, but the file it included has changed
+     *
+     * @internal
+     * @param list<string> $function_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedFunctions(array $function_names): void
+    {
+        foreach ($function_names as $function_name) {
+            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+                unset($this->predefined_functions[$function_name]);
+            }
+        }
     }
 
     /**
@@ -4179,25 +4327,18 @@ final class Config
         );
 
         if ($autoload_included_files) {
-            $codebase->register_autoload_files = true;
-
-            // what the plugins queued is scanned with the project's files, in parallel, not here
-            $queued = $codebase->scanner->takeQueue();
-
             $progress->debug('Registering autoloaded files' . "\n");
+
+            $file_paths = [];
             foreach ($autoload_included_files as $file_path) {
                 $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file_path);
                 $progress->debug('   ' . $file_path . "\n");
-                $codebase->scanner->addFileToDeepScan($file_path);
+                $file_paths[$file_path] = $file_path;
             }
 
-            $codebase->scanner->scanFiles($codebase->classlikes);
-
-            $codebase->scanner->restoreQueue($queued);
+            $codebase->scanAutoloadedFiles($file_paths);
 
             $progress->debug('Finished registering autoloaded files' . "\n");
-
-            $codebase->register_autoload_files = false;
         }
     }
 
@@ -4435,14 +4576,6 @@ final class Config
     public function getPhpVersionFromConfig(): ?string
     {
         return $this->configured_php_version;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    private function setBooleanAttribute(string $name, bool $value): void
-    {
-        $this->$name = $value;
     }
 
     /**

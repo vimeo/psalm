@@ -266,97 +266,7 @@ final class FunctionLikeNodeScanner
             } elseif (str_starts_with($stmt->name->name, 'assert')
                 && $stmt->stmts
             ) {
-                $var_assertions = [];
-
-                // from where a condition assigns a parameter, what is said of it is no longer about the argument; what
-                // is said of a property of $this still holds for the caller
-                $assigned_var_ids = [];
-
-                foreach ($stmt->stmts as $function_stmt) {
-                    if ($function_stmt instanceof PhpParser\Node\Stmt\If_) {
-                        $final_actions = ScopeAnalyzer::getControlActions(
-                            $function_stmt->stmts,
-                            null,
-                            [],
-                            false,
-                        );
-
-                        if ($final_actions !== [ScopeAnalyzer::ACTION_END]) {
-                            $var_assertions = [];
-                            break;
-                        }
-
-                        $cond_id = spl_object_id($function_stmt->cond);
-
-                        $if_clauses = FormulaGenerator::getFormula(
-                            $cond_id,
-                            $cond_id,
-                            $function_stmt->cond,
-                            $this->classlike_storage->name ?? null,
-                            $this->file_scanner,
-                            null,
-                        );
-
-                        $assigned_var_ids += FormulaGenerator::getAssignedVarIds(
-                            $function_stmt->cond,
-                            $this->classlike_storage->name ?? null,
-                            null,
-                        );
-
-                        try {
-                            $negated_formula = FormulaGenerator::getNegatedFormula(
-                                $if_clauses,
-                                $function_stmt->cond,
-                                $cond_id,
-                                $this->classlike_storage->name ?? null,
-                                $this->file_scanner,
-                                null,
-                            );
-                        } catch (ComplicatedExpressionException) {
-                            $var_assertions = [];
-                            break;
-                        }
-
-                        $rules = Algebra::getTruthsFromFormula($negated_formula);
-
-                        if (!$rules) {
-                            $var_assertions = [];
-                            break;
-                        }
-
-                        foreach ($rules as $var_id => $rule) {
-                            if (isset($existing_params[$var_id], $assigned_var_ids[$var_id])) {
-                                continue;
-                            }
-
-                            foreach ($rule as $rule_part) {
-                                if (count($rule_part) > 1) {
-                                    $var_assertions = [];
-                                    continue 2;
-                                }
-
-                                if (isset($existing_params[$var_id])) {
-                                    $param_offset = $existing_params[$var_id];
-
-                                    $var_assertions[] = new Possibilities(
-                                        $param_offset,
-                                        $rule_part,
-                                    );
-                                } elseif (str_starts_with($var_id, '$this->')) {
-                                    $var_assertions[] = new Possibilities(
-                                        $var_id,
-                                        $rule_part,
-                                    );
-                                }
-                            }
-                        }
-                    } else {
-                        $var_assertions = [];
-                        break;
-                    }
-                }
-
-                $storage->assertions = $var_assertions;
+                $storage->assertions = $this->inferAssertions($stmt->stmts, $existing_params);
             }
 
             if ($stmt instanceof PhpParser\Node\Stmt\ClassMethod
@@ -514,11 +424,15 @@ final class FunctionLikeNodeScanner
 
             if ($docblock_info) {
                 if ($docblock_info->since_php_major_version && !$this->aliases->namespace) {
-                    // Keep the stubbed signature loaded on every version for analysis, but record
-                    // the version that introduced the function so its use is reported as undefined
-                    // when analysing an older PHP version without a polyfill.
-                    $storage->since_php_version_id = $docblock_info->since_php_major_version * 10_000
-                        + $docblock_info->since_php_minor_version * 100;
+                    $previous_function = $stmt instanceof PhpParser\Node\Stmt\Function_ && $function_id !== null
+                        ? ($this->file_storage->functions[$function_id] ?? null)
+                        : null;
+
+                    // Only the first declaration dates the function, even when its signature changes.
+                    $storage->since_php_version_id = $previous_function
+                        ? $previous_function->since_php_version_id
+                        : $docblock_info->since_php_major_version * 10_000
+                            + $docblock_info->since_php_minor_version * 100;
                 }
 
                 FunctionLikeDocblockScanner::addDocblockInfo(
@@ -692,6 +606,10 @@ final class FunctionLikeNodeScanner
                 $property_storage->readonly = $property_storage->native_readonly;
                 $fq_classlike_name = $classlike_storage->name;
                 $property_storage->attributes = $param_storage->attributes;
+                // a promoted property is a source if the docblock of its parameter says so, a name in the docblock of
+                // the constructor only makes the parameter one
+                $property_storage->taint_source_types = $this->getTaintSources($param, $storage, true);
+                $param_storage->taint_source_types |= $property_storage->taint_source_types ?? 0;
                 self::applyPromotedPropertyDocblockAndAttributes($property_storage, $fq_classlike_name, $var_comment);
                 $param_storage->promoted_property = true;
                 $property_storage->is_promoted = true;
@@ -910,6 +828,28 @@ final class FunctionLikeNodeScanner
     }
 
     /**
+     * The taints of `@psalm-taint-source` in the docblock of $param, the property of a $promoted one taking `none`
+     */
+    private function getTaintSources(PhpParser\Node\Param $param, FunctionLikeStorage $storage, bool $promoted): ?int
+    {
+        $doc_comment = $param->getDocComment();
+
+        if ($doc_comment === null || !str_contains($doc_comment->getText(), '@psalm-taint-source')) {
+            return null;
+        }
+
+        return FunctionLikeDocblockParser::getDeclarationTaintSources(
+            $this->codebase,
+            DocComment::parsePreservingLength($doc_comment, true),
+            new CodeLocation($this->file_scanner, $param, null, true),
+            $promoted ? 'property' : 'parameter',
+            $promoted,
+            $storage->docblock_issues,
+            $this->file_storage->scan_issues,
+        );
+    }
+
+    /**
      * The `@var` docblock of a promoted parameter, which documents its property
      */
     private function getPromotedPropertyComment(
@@ -1086,6 +1026,104 @@ final class FunctionLikeNodeScanner
         );
     }
 
+    /**
+     * What an `assert*` function made only of `if (...) { throw ...; }` statements proves once it returns
+     *
+     * @param array<PhpParser\Node\Stmt> $stmts
+     * @param array<string, int> $existing_params the offsets of the parameters by variable id
+     * @return list<Possibilities>
+     */
+    private function inferAssertions(array $stmts, array $existing_params): array
+    {
+        $var_assertions = [];
+
+        // from where a condition assigns a parameter, what is said of it is no longer about the argument; what
+        // is said of a property of $this still holds for the caller
+        $assigned_var_ids = [];
+
+        foreach ($stmts as $function_stmt) {
+            if ($function_stmt instanceof PhpParser\Node\Stmt\If_) {
+                $final_actions = ScopeAnalyzer::getControlActions(
+                    $function_stmt->stmts,
+                    null,
+                    [],
+                    false,
+                );
+
+                if ($final_actions !== [ScopeAnalyzer::ACTION_END]) {
+                    return [];
+                }
+
+                $cond_id = spl_object_id($function_stmt->cond);
+
+                $if_clauses = FormulaGenerator::getFormula(
+                    $cond_id,
+                    $cond_id,
+                    $function_stmt->cond,
+                    $this->classlike_storage->name ?? null,
+                    $this->file_scanner,
+                    null,
+                );
+
+                $assigned_var_ids += FormulaGenerator::getAssignedVarIds(
+                    $function_stmt->cond,
+                    $this->classlike_storage->name ?? null,
+                    null,
+                );
+
+                try {
+                    $negated_formula = FormulaGenerator::getNegatedFormula(
+                        $if_clauses,
+                        $function_stmt->cond,
+                        $cond_id,
+                        $this->classlike_storage->name ?? null,
+                        $this->file_scanner,
+                        null,
+                    );
+                } catch (ComplicatedExpressionException) {
+                    return [];
+                }
+
+                $rules = Algebra::getTruthsFromFormula($negated_formula);
+
+                if (!$rules) {
+                    return [];
+                }
+
+                foreach ($rules as $var_id => $rule) {
+                    if (isset($existing_params[$var_id], $assigned_var_ids[$var_id])) {
+                        continue;
+                    }
+
+                    foreach ($rule as $rule_part) {
+                        if (count($rule_part) > 1) {
+                            $var_assertions = [];
+                            continue 2;
+                        }
+
+                        if (isset($existing_params[$var_id])) {
+                            $param_offset = $existing_params[$var_id];
+
+                            $var_assertions[] = new Possibilities(
+                                $param_offset,
+                                $rule_part,
+                            );
+                        } elseif (str_starts_with($var_id, '$this->')) {
+                            $var_assertions[] = new Possibilities(
+                                $var_id,
+                                $rule_part,
+                            );
+                        }
+                    }
+                }
+            } else {
+                return [];
+            }
+        }
+
+        return $var_assertions;
+    }
+
     private function inferPropertyTypeFromConstructor(
         PhpParser\Node\Stmt\ClassMethod $stmt,
         MethodStorage $storage,
@@ -1167,7 +1205,7 @@ final class FunctionLikeNodeScanner
         $param_type = null;
 
         $is_nullable = $param->default instanceof PhpParser\Node\Expr\ConstFetch &&
-            strtolower($param->default->name->getFirst()) === 'null';
+            $param->default->name->toLowerString() === 'null';
 
         $param_typehint = $param->type;
 
@@ -1388,19 +1426,31 @@ final class FunctionLikeNodeScanner
                     && ($this->codebase->register_stub_files
                         || !$this->codebase->functions->hasStubbedFunction($function_id))
                 ) {
-                    // see the polyfill rule where the function is first registered
-                    if ($this->codebase->register_stub_files
-                        || !InternalCallMapHandler::isNativeFunction($function_id)
+                    $doc_comment = $stmt->getDocComment();
+                    $since_php_version_id = $doc_comment
+                        && $this->codebase->register_stub_files
+                        && $this->codebase->scanner->isStubFile($this->file_path)
+                        ? DocComment::parsePreservingLength($doc_comment, true)
+                            ->parseSincePhpVersionId($this->file_path)
+                        : null;
+
+                    if ($since_php_version_id === null
+                        || $since_php_version_id > $this->codebase->analysis_php_version_id
                     ) {
-                        $this->codebase->functions->addGlobalFunction(
-                            $function_id,
-                            $this->file_storage->functions[$function_id],
-                        );
+                        // see the polyfill rule where the function is first registered
+                        if ($this->codebase->register_stub_files
+                            || !InternalCallMapHandler::isNativeFunction($function_id)
+                        ) {
+                            $this->codebase->functions->addGlobalFunction(
+                                $function_id,
+                                $this->file_storage->functions[$function_id],
+                            );
+                        }
+
+                        $storage = $this->storage = $this->file_storage->functions[$function_id];
+
+                        return [$function_id, $storage, null, null, null, null, false, null, true];
                     }
-
-                    $storage = $this->storage = $this->file_storage->functions[$function_id];
-
-                    return [$function_id, $storage, null, null, null, null, false, null, true];
                 }
             } else {
                 if (isset($this->file_storage->functions[$function_id])) {
@@ -1488,8 +1538,7 @@ final class FunctionLikeNodeScanner
                 // skip methods based on @since docblock tag: version-specific stubs declare the
                 // same method more than once with per-version signatures, and only the one whose
                 // @since matches the analysed version must be registered (registering the others
-                // would collide). Unlike classes/functions, this is signature selection rather
-                // than an availability gate.
+                // would collide).
                 $doc_comment = $stmt->getDocComment();
                 $docblock_info = null;
 
@@ -1718,6 +1767,11 @@ final class FunctionLikeNodeScanner
 
             $param_storage->may_keep_reference = KeptReferenceVisitor::mayKeepReference($stmt, $param);
 
+            // the docblock of a promoted parameter is its property's, see start()
+            if ($param->flags === 0) {
+                $param_storage->taint_source_types = $this->getTaintSources($param, $storage, false) ?? 0;
+            }
+
             if (isset($overridden_params[$param_storage->name])) {
                 $overridden_param = $overridden_params[$param_storage->name];
                 $param_storage->sinks = $overridden_param->sinks;
@@ -1741,7 +1795,7 @@ final class FunctionLikeNodeScanner
             }
 
             if ($param_storage->name === 'haystack'
-                && in_array($this->file_path, $this->codebase->config->internal_stubs)
+                && in_array($this->file_path, $this->codebase->config->internal_stubs, true)
             ) {
                 $param_storage->expect_variable = true;
             }

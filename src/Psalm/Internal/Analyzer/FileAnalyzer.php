@@ -22,7 +22,6 @@ use Psalm\Internal\Provider\ClassLikeStorageProvider;
 use Psalm\Internal\Provider\FileReferenceProvider;
 use Psalm\Internal\Provider\FileStorageProvider;
 use Psalm\Internal\Provider\NodeDataProvider;
-use Psalm\Internal\Type\TypeAlias\LinkableTypeAlias;
 use Psalm\Internal\Type\TypeTokenizer;
 use Psalm\Issue\InvalidTypeImport;
 use Psalm\Issue\UncaughtThrowInGlobalScope;
@@ -269,80 +268,76 @@ class FileAnalyzer extends SourceAnalyzer
         }
 
         // validate type imports
-        if ($file_storage->type_aliases) {
-            foreach ($file_storage->type_aliases as $alias) {
-                if ($alias instanceof LinkableTypeAlias) {
-                    $location = new DocblockTypeLocation(
-                        $this->getSource(),
-                        $alias->start_offset,
-                        $alias->end_offset,
-                        $alias->line_number,
-                    );
-                    $fq_source_classlike = $alias->declaring_fq_classlike_name;
-                    $is_source_classlike_valid = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
-                        $this->getSource(),
-                        $fq_source_classlike,
-                        $location,
-                        $file_context,
-                        $this->suppressed_issues,
-                        new ClassLikeNameOptions(
-                            true,
-                            true,
-                            true,
-                            true,
-                            true,
+        foreach ($file_storage->type_imports as $alias) {
+            $location = new DocblockTypeLocation(
+                $this->getSource(),
+                $alias->start_offset,
+                $alias->end_offset,
+                $alias->line_number,
+            );
+            $fq_source_classlike = $alias->declaring_fq_classlike_name;
+            $is_source_classlike_valid = ClassLikeAnalyzer::checkFullyQualifiedClassLikeName(
+                $this->getSource(),
+                $fq_source_classlike,
+                $location,
+                $file_context,
+                $this->suppressed_issues,
+                new ClassLikeNameOptions(
+                    true,
+                    true,
+                    true,
+                    true,
+                    true,
+                ),
+            );
+
+            if ($is_source_classlike_valid === false) {
+                continue;
+            }
+
+            $source_classlike = $codebase->classlikes->getUnAliasedName($fq_source_classlike);
+
+            if (!$codebase->classlike_storage_provider->has($source_classlike)) {
+                // `self`, `callable`… are valid names for the check, but not classes to import from
+                if ($is_source_classlike_valid) {
+                    IssueBuffer::maybeAdd(
+                        new UndefinedDocblockClass(
+                            'Docblock-defined class, interface or enum named ' . $fq_source_classlike
+                            . ' does not exist',
+                            $location,
+                            $fq_source_classlike,
                         ),
+                        $this->suppressed_issues,
                     );
-
-                    if ($is_source_classlike_valid === false) {
-                        continue;
-                    }
-
-                    $source_classlike = $codebase->classlikes->getUnAliasedName($fq_source_classlike);
-
-                    if (!$codebase->classlike_storage_provider->has($source_classlike)) {
-                        // `self`, `callable`… are valid names for the check, but not classes to import from
-                        if ($is_source_classlike_valid) {
-                            IssueBuffer::maybeAdd(
-                                new UndefinedDocblockClass(
-                                    'Docblock-defined class, interface or enum named ' . $fq_source_classlike
-                                    . ' does not exist',
-                                    $location,
-                                    $fq_source_classlike,
-                                ),
-                                $this->suppressed_issues,
-                            );
-                        }
-
-                        continue;
-                    }
-
-                    if ($alias->as_fq_classlike_name !== null
-                        && $codebase->classlikes->classOrInterfaceOrEnumExists($alias->as_fq_classlike_name)
-                    ) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidTypeImport(
-                                'Type alias ' . $alias->alias_name
-                                . ' imported from ' . $fq_source_classlike
-                                . ' is named like the class ' . $alias->as_fq_classlike_name
-                                . ', use `as` to rename it',
-                                $location,
-                            ),
-                        );
-                    }
-
-                    $referenced_class_storage = $codebase->classlike_storage_provider->get($source_classlike);
-                    if (!isset($referenced_class_storage->type_aliases[$alias->alias_name])) {
-                        IssueBuffer::maybeAdd(
-                            new InvalidTypeImport(
-                                'Type alias ' . $alias->alias_name
-                                . ' imported from ' . $fq_source_classlike
-                                . ' is not defined on the source class',
-                                $location,
-                            ),
-                        );
-                    }
                 }
+
+                continue;
+            }
+
+            if ($alias->as_fq_classlike_name !== null
+                && $codebase->classlikes->classOrInterfaceOrEnumExists($alias->as_fq_classlike_name)
+            ) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTypeImport(
+                        'Type alias ' . $alias->alias_name
+                        . ' imported from ' . $fq_source_classlike
+                        . ' is named like the class ' . $alias->as_fq_classlike_name
+                        . ', use `as` to rename it',
+                        $location,
+                    ),
+                );
+            }
+
+            $referenced_class_storage = $codebase->classlike_storage_provider->get($source_classlike);
+            if (!isset($referenced_class_storage->type_aliases[$alias->alias_name])) {
+                IssueBuffer::maybeAdd(
+                    new InvalidTypeImport(
+                        'Type alias ' . $alias->alias_name
+                        . ' imported from ' . $fq_source_classlike
+                        . ' is not defined on the source class',
+                        $location,
+                    ),
+                );
             }
         }
 
@@ -589,6 +584,7 @@ class FileAnalyzer extends SourceAnalyzer
         $call_context->initialized_methods = $this_context->initialized_methods;
         $call_context->include_location = $this_context->include_location;
         $call_context->calling_method_id = $this_context->calling_method_id;
+        $call_context->analysed_closures = $this_context->analysed_closures;
 
         foreach ($this_context->vars_possibly_in_scope as $var => $_) {
             if (str_starts_with($var, '$this->')) {

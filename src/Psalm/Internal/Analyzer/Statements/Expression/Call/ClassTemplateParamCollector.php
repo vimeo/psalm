@@ -6,6 +6,7 @@ namespace Psalm\Internal\Analyzer\Statements\Expression\Call;
 
 use AssertionError;
 use Psalm\Codebase;
+use Psalm\Internal\Analyzer\Statements\Expression\Fetch\ConstFetchAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\PurityArguments;
 use Psalm\Internal\Type\StarProjection;
@@ -520,7 +521,7 @@ final class ClassTemplateParamCollector
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function resolveTemplateParam(
         Codebase $codebase,
@@ -577,14 +578,14 @@ final class ClassTemplateParamCollector
                     }
                 }
             } else {
-                if ($template_result !== null) {
-                    $type_extends_atomic = $type_extends_atomic->replaceTemplateTypesWithArgTypes(
-                        $template_result,
-                        $codebase,
-                    );
-                }
                 $output_type_extends = Type::combineUnionTypes(
-                    new Union([$type_extends_atomic]),
+                    $template_result !== null
+                        ? TemplateInferredTypeReplacer::replace(
+                            new Union([$type_extends_atomic]),
+                            $template_result,
+                            $codebase,
+                        )
+                        : new Union([$type_extends_atomic]),
                     $output_type_extends,
                 );
             }
@@ -618,12 +619,15 @@ final class ClassTemplateParamCollector
                     $static_fq_class_name,
                     $static_template_types,
                 )];
-            } elseif ($type_extends_atomic instanceof TClassConstant) {
+            } elseif (ConstFetchAnalyzer::isConstantType($codebase, $type_extends_atomic)) {
+                $fq_classlike_name = $type_extends_atomic instanceof TClassConstant
+                    ? $type_extends_atomic->fq_classlike_name
+                    : null;
                 $expanded = TypeExpander::expandAtomic(
                     $codebase,
                     $type_extends_atomic,
-                    $type_extends_atomic->fq_classlike_name,
-                    $type_extends_atomic->fq_classlike_name,
+                    $fq_classlike_name,
+                    $fq_classlike_name,
                     null,
                     true,
                     true,

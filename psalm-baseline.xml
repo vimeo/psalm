@@ -698,7 +698,6 @@
       <code><![CDATA[$method_id]]></code>
       <code><![CDATA[$var_id]]></code>
       <code><![CDATA[$var_id]]></code>
-      <code><![CDATA[$var_id]]></code>
       <code><![CDATA[empty($statements_analyzer->getFQCLN())]]></code>
     </RiskyTruthyFalsyComparison>
   </file>
@@ -1556,9 +1555,6 @@
     </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Internal/PhpVisitor/Reflector/PseudoMethodParser.php">
-    <ImplicitToStringCast>
-      <code><![CDATA[$e]]></code>
-    </ImplicitToStringCast>
     <PossiblyUndefinedIntArrayOffset>
       <code><![CDATA[$method_tree->children[0]]]></code>
       <code><![CDATA[$method_tree->children[1]]]></code>
@@ -2626,7 +2622,9 @@
     <ImpureMethodCall>
       <code><![CDATA[TemplateInferredTypeReplacer::replace(
                 $type_param,
-                $template_result,
+                $this instanceof TGenericObject
+                    ? $this->getTypeParamTemplateResult($offset, $template_result, $codebase)
+                    : $template_result,
                 $codebase,
             )]]></code>
       <code><![CDATA[TemplateStandinTypeReplacer::getMappedGenericTypeParams(
@@ -2647,8 +2645,9 @@
                 $calling_class,
                 $calling_function,
                 $replace,
-                $contravariant ? !$add_lower_bound : $add_lower_bound,
+                $covariant_input_bound || ($contravariant ? !$add_lower_bound : $add_lower_bound),
                 !$contravariant
+                    && !$covariant_input_bound
                     && !($container_type_params_covariant[$offset] ?? true)
                     && $this instanceof TGenericObject
                     ? $this->value
@@ -2907,10 +2906,6 @@
     <ImmutableDependency>
       <code><![CDATA[#[Override]]]></code>
     </ImmutableDependency>
-    <RiskyTruthyFalsyComparison>
-      <code><![CDATA[!$namespace]]></code>
-      <code><![CDATA[$namespace]]></code>
-    </RiskyTruthyFalsyComparison>
   </file>
   <file src="src/Psalm/Type/Atomic/TLiteralFloat.php">
     <ImmutableDependency>
@@ -3019,6 +3014,12 @@
     <ImplicitToStringCast>
       <code><![CDATA[$this->type]]></code>
     </ImplicitToStringCast>
+  </file>
+  <file src="src/Psalm/Type/MutableUnion.php">
+    <PropertyTypeCoercion>
+      <code><![CDATA[$this->types[$literal_key]]]></code>
+      <code><![CDATA[$this->types[$type_string]]]></code>
+    </PropertyTypeCoercion>
   </file>
   <file src="src/Psalm/Type/Reconciler.php">
     <ImplicitToStringCast>

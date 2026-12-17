@@ -432,6 +432,20 @@ final class DoTest extends TestCase
                         return $i;
                     }',
             ],
+            'doWhileListExtendedByArrayMergeIsWidened' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        $l = [1, 2];
+                        do {
+                            $l = array_merge($l, [3, 4]);
+                        } while ($n-- > 0);
+                        /** @psalm-check-type-exact $l = list{1, 2, ...<3|4>} */;
+                        if (count($l) > 8) {
+                            return $l[8];
+                        }
+                        return 0;
+                    }',
+            ],
             'doWhileTrueVariableIsWhatTheBreaksLeave' => [
                 'code' => '<?php
                     function f(): void {
@@ -1848,6 +1862,19 @@ final class DoTest extends TestCase
                                 continue;
                             }
                         } while ($x < 5);
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'doWhileConditionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        do {
+                            $y = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($y);
+                        } while (print $y);
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
             ],

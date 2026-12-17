@@ -472,6 +472,159 @@ final class MagicMethodAnnotationTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace App {
+                        use Vendor\I18n\DateTime;
+
+                        /**
+                         * @method native(): \DateTime
+                         * @method nativeList(): list<\DateTime>
+                         * @method imported(): DateTime
+                         */
+                        final class Clock {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->native();
+                        $native_list = $clock->nativeList();
+                        $imported = $clock->imported();
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$native_list===' => 'list<DateTime>',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsIsATemplateOfTheClass' => [
+                'code' => '<?php
+                    namespace App {
+                        /**
+                         * @template T
+                         * @method get(): T
+                         * @method all(): list<T>
+                         * @method make(): \Closure(int): T
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @var Box<int> $box */
+                        $box = new Box();
+                        $get = $box->get();
+                        $all = $box->all();
+                        $make = $box->make();
+                    }',
+                'assertions' => [
+                    '$get===' => 'int',
+                    '$all===' => 'list<int>',
+                    '$make===' => 'Closure[impure](int):int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAClassInANamespaceNamedLikeATemplateAnImportShadows' => [
+                'code' => '<?php
+                    namespace Vendor\\Package\\Item {
+                        final class Marker {}
+                    }
+
+                    namespace Vendor\\Package {
+                        final class Item {}
+                    }
+
+                    namespace App\\T {
+                        final class Item {}
+                    }
+
+                    namespace App {
+                        use Vendor\\Package as T;
+
+                        /**
+                         * @template T
+                         * @method item(): \\App\\T\\Item
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $box = new Box();
+                        $item = $box->item();
+                    }',
+                'assertions' => [
+                    '$item===' => 'App\\T\\Item',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAClassNamedLikeATemplateOfTheClass' => [
+                'code' => '<?php
+                    namespace App {
+                        final class T {}
+
+                        /**
+                         * @template T
+                         * @method get(): \\App\\T
+                         */
+                        final class Box {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        /** @var Box<int> $box */
+                        $box = new Box();
+                        $got = $box->get();
+                    }',
+                'assertions' => [
+                    '$got===' => 'App\\T',
+                ],
+                'ignored_issues' => ['ReservedWord'],
+                'php_version' => '8.0',
+            ],
+            'returnTypeAfterTheParamsNamesAGlobalClassAnImportShadowsOutsideANamespace' => [
+                'code' => '<?php
+                    namespace Vendor\I18n {
+                        final class DateTime {}
+                    }
+
+                    namespace {
+                        use Vendor\I18n\DateTime;
+
+                        /**
+                         * @method native(): \DateTime
+                         * @method imported(): DateTime
+                         */
+                        final class Clock {
+                            public function __call(string $name, array $args): mixed {
+                                return null;
+                            }
+                        }
+
+                        $clock = new Clock();
+                        $native = $clock->native();
+                        $imported = $clock->imported();
+                    }',
+                'assertions' => [
+                    '$native===' => 'DateTime',
+                    '$imported===' => 'Vendor\I18n\DateTime',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'callKeepsTheByRefParamOfAMethodItsMethodTagDeclaresByValue' => [
                 'code' => '<?php
                     class Base {
@@ -535,6 +688,43 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata(stdClass::class)->foo();
                         $em->getClassMetadata("hello");
                     }',
+            ],
+            'callTakesTheParamsOfAMethodTagOfTheClassUsingTheTraitOfTheMethod' => [
+                'code' => '<?php
+                    trait FindsByClass {
+                        /** @param class-string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    /**
+                     * @method string find(string $name)
+                     */
+                    final class Finder {
+                        use FindsByClass;
+                    }
+
+                    (new Finder)->find("hello");',
+            ],
+            'callTakesTheWiderParamsOfAMethodImplementingAnInterfaceWithAMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(non-empty-string $name)
+                     */
+                    interface Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    final class Finder implements Finds {
+                        /** @param string $name */
+                        public function find(string $name): string {
+                            return $name;
+                        }
+                    }
+
+                    (new Finder)->find("");',
             ],
             'callToAMethodDeclaredInAParentKeepsItsParamWhenTheMethodTagUsesATemplateOfTheClass' => [
                 'code' => '<?php
@@ -1857,6 +2047,30 @@ final class MagicMethodAnnotationTest extends TestCase
                     test2(em()->getOtherMetadata());
                     test2(concreteEm()->getOtherMetadata());',
             ],
+            'firstClassCallableOfAnInterfacePseudoMethod' => [
+                'code' => '<?php
+                    /** @method int run(int $first, int $second) */
+                    interface Runner {}
+
+                    final class MagicRunner implements Runner
+                    {
+                        /** @param list<mixed> $args */
+                        public function __call(string $name, array $args): mixed
+                        {
+                            return null;
+                        }
+                    }
+
+                    function read(MagicRunner $runner): int
+                    {
+                        $run = $runner->run(...);
+
+                        return $run(1, 2);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'fullyQualifiedParam' => [
                 'code' => '<?php
                     namespace Foo {
@@ -3092,6 +3306,60 @@ final class MagicMethodAnnotationTest extends TestCase
                         $em->getClassMetadata("");
                     }',
                 'error_message' => 'InvalidArgument',
+            ],
+            'callIsCheckedAgainstTheParamsOfAMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    (new ForeignKey)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:13:48',
+            ],
+            'callIsCheckedAgainstTheParamsOfAParentMethodDeclaredNextToItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method ForeignKey onDelete(string $action)
+                     */
+                    class ForeignKey {
+                        /** @param "cascade"|"restrict" $action */
+                        public function onDelete(string $action): ForeignKey {
+                            echo $action;
+                            return $this;
+                        }
+                    }
+
+                    final class ForeignId extends ForeignKey {}
+
+                    (new ForeignId)->onDelete("cascad");',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:47',
+            ],
+            'callIsCheckedAgainstTheParamsOfAnInterfaceMethodDeclaredBelowItsMethodTag' => [
+                'code' => '<?php
+                    /**
+                     * @method string find(string $name)
+                     */
+                    interface Finds {
+                        public function find(string $name): string;
+                    }
+
+                    interface FindsByClass extends Finds {
+                        /** @param non-empty-string $name */
+                        public function find(string $name): string;
+                    }
+
+                    function f(FindsByClass $finder): void {
+                        $finder->find("");
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:15:39',
+                'error_levels' => ['MoreSpecificImplementedParamType'],
             ],
             'namedArgumentOfAMethodTagThatRenamesTheParamIsNotAParamOfTheMethod' => [
                 'code' => '<?php

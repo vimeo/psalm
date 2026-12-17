@@ -145,6 +145,7 @@ final class OrAnalyzer
             self::applyVarsOfLeftOperand($context, $left_context, $codebase);
 
             $context->null_array_offsets_read = $left_context->null_array_offsets_read;
+            $context->released_references = $left_context->released_references;
 
             $left_referenced_var_ids = $left_context->cond_referenced_var_ids;
             $left_context->cond_referenced_var_ids = [
@@ -200,7 +201,7 @@ final class OrAnalyzer
             $negated_left_clauses = array_values(
                 array_filter(
                     $negated_left_clauses,
-                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses),
+                    static fn(Clause $c): bool => !in_array($c->hash, $reconciled_expression_clauses, true),
                 ),
             );
 
@@ -314,7 +315,7 @@ final class OrAnalyzer
             return false;
         }
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->phantom_classes = array_merge($context->phantom_classes, $right_context->phantom_classes);
 
@@ -420,6 +421,7 @@ final class OrAnalyzer
         }
 
         $context->intersectNullArrayOffsets($right_context);
+        $context->intersectReleasedReferences($right_context);
 
         $context->cond_referenced_var_ids = [
             ...$right_context->cond_referenced_var_ids,
@@ -461,6 +463,10 @@ final class OrAnalyzer
             $if_body_context->null_array_offsets_read = array_intersect_key(
                 $left_context->null_array_offsets_read,
                 $right_context->null_array_offsets_read,
+            );
+            $if_body_context->released_references = array_intersect_key(
+                $left_context->released_references,
+                $right_context->released_references,
             );
 
             $if_body_context->cond_referenced_var_ids = [

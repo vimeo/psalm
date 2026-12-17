@@ -222,6 +222,23 @@ final class Functions
     }
 
     /**
+     * @psalm-capabilities read-props|read-globals|write-globals
+     */
+    public function removeGlobalFunctionsOfFile(FileStorage $file_storage): void
+    {
+        foreach ($file_storage->functions as $function_id => $_) {
+            $function_id_lc = strtolower($function_id);
+
+            // a stub may have replaced the function
+            if ((self::$stubbed_functions[$function_id_lc] ?? null)?->location?->file_path
+                === $file_storage->file_path
+            ) {
+                unset(self::$stubbed_functions[$function_id_lc]);
+            }
+        }
+    }
+
+    /**
      * The global functions of the storage of a file that was scanned again become those of its new storage
      *
      * @psalm-capabilities read-props|read-globals|write-globals
@@ -708,10 +725,7 @@ final class Functions
             null,
         );
 
-        if (!isset($function_callable->params)
-            || ($args !== null && count($args) === 0)
-            || ($function_callable->return_type && $function_callable->return_type->isVoid())
-        ) {
+        if (!isset($function_callable->params) || ($args !== null && count($args) === 0)) {
             return Capabilities::ALL;
         }
 
@@ -752,6 +766,11 @@ final class Functions
                 $must_use = false;
                 $writes_refs = true;
             }
+        }
+
+        // a function returning nothing is called for an effect: writing its by-reference arguments, or an unknown one
+        if (!$writes_refs && $function_callable->return_type && $function_callable->return_type->isVoid()) {
+            return Capabilities::ALL;
         }
 
         // what this costs depends on the argument: see ByRefArgumentAnalyzer
