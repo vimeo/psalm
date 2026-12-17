@@ -34,6 +34,7 @@ final class DeprecatedAnnotationTest extends TestCase
 
     /**
      * @return array<string, array{code: string, error_message: string}>
+     * @psalm-pure
      */
     public static function providerTypeInheritedByTheDeprecatedClassItNames(): array
     {
@@ -205,6 +206,40 @@ final class DeprecatedAnnotationTest extends TestCase
                     abstract class Old {
                         /** @param Old|null $previous */
                         public function link($previous): void {}
+                    }',
+            ],
+            'deprecatedClassInAPropertyOfATraitItUses' => [
+                'code' => '<?php
+                    trait HasPrevious {
+                        /** @var Old|null */
+                        public $previous = null;
+                    }
+
+                    /** @deprecated */
+                    abstract class Old {
+                        use HasPrevious;
+                    }
+
+                    /** @psalm-suppress DeprecatedClass */
+                    abstract class Middle extends Old {}
+
+                    final class Child extends Middle {}',
+            ],
+            'deprecatedClassInAPropertyOfATraitItUsesCheckedInAChildFirst' => [
+                'code' => '<?php
+                    final class Child extends Middle {}
+
+                    /** @psalm-suppress DeprecatedClass */
+                    abstract class Middle extends Old {}
+
+                    /** @deprecated */
+                    abstract class Old {
+                        use HasPrevious;
+                    }
+
+                    trait HasPrevious {
+                        /** @var Old|null */
+                        public $previous = null;
                     }',
             ],
             'deprecatedClassUsedInsideClassWithOtherCase' => [
@@ -703,6 +738,41 @@ final class DeprecatedAnnotationTest extends TestCase
 
                     function foo(DeprecatedClass $deprecatedClass): void {}',
                 'error_message' => 'DeprecatedClass',
+            ],
+            'deprecatedClassAsByRefParamInheritingItsOutType' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    final class Old {}
+
+                    abstract class Base {
+                        /**
+                         * @param-out int $x
+                         * @psalm-suppress DeprecatedClass
+                         */
+                        abstract public function set(?Old &$x): void;
+                    }
+
+                    final class Child extends Base {
+                        public function set(?Old &$x): void {
+                            $x = 1;
+                        }
+                    }',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:14:45',
+            ],
+            'deprecatedClassInAPropertyOfATraitUsedByAnotherClass' => [
+                'code' => '<?php
+                    /** @deprecated */
+                    final class Old {}
+
+                    trait HasPrevious {
+                        /** @var Old|null */
+                        public $previous = null;
+                    }
+
+                    final class User {
+                        use HasPrevious;
+                    }',
+                'error_message' => 'DeprecatedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
             'deprecatedStaticPropertyFetch' => [
                 'code' => '<?php

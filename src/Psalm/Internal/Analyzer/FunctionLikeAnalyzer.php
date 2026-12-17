@@ -2928,7 +2928,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $storage->suppressed_issues,
                             [],
                             false,
-                            $function_param !== $own_param,
+                            $function_param->type !== $own_param?->type,
                             $this->function instanceof ClassMethod
                                 && strtolower($this->function->name->name) !== '__construct'
                                 && $function_param === $own_param
