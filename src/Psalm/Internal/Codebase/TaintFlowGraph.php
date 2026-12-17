@@ -1022,7 +1022,7 @@ final class TaintFlowGraph extends DataFlowGraph
     public function addSource(DataFlowNode $node): void
     {
         $row = $this->sources[$node->id] ?? null;
-        $taints = self::withSecretKeys($node->taints | ($row === null ? 0 : $this->table->getTaints($row)));
+        $taints = self::withSecretKeys($node->taints) | ($row === null ? 0 : $this->table->getTaints($row));
         if ($taints !== $node->taints) {
             $node = $node->setTaints($taints);
         }
