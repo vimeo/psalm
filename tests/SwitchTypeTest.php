@@ -1762,6 +1762,65 @@ final class SwitchTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '7.4',
             ],
+            'switchOnAnIntCanMatchANonNumericStringBeforePhp8' => [
+                'code' => '<?php
+                    function isBar(int $x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'switchComparesNumericStringsNullBoolsAndFloatsLoosely' => [
+                'code' => '<?php
+                    function int(int $x): string {
+                        switch ($x) {
+                            case "1 ":
+                                return "one";
+                            case " 2":
+                                return "two";
+                            case "3.0":
+                                return "three";
+                            default:
+                                return "other";
+                        }
+                    }
+
+                    function nullableInt(?int $x): string {
+                        switch ($x) {
+                            case "":
+                                return "null";
+                            default:
+                                return "other";
+                        }
+                    }
+
+                    function bool(bool $x): string {
+                        switch ($x) {
+                            case "foo":
+                                return "true";
+                            default:
+                                return "false";
+                        }
+                    }
+
+                    function float(float $x): string {
+                        switch ($x) {
+                            case "INF":
+                                return "infinite";
+                            default:
+                                return "other";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'getClassConstArg' => [
                 'code' => '<?php
                     class A {
@@ -4497,6 +4556,49 @@ final class SwitchTypeTest extends TestCase
                             echo "impossible";
                     }',
                 'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:11',
+            ],
+            'nonNumericCaseOfAnInt' => [
+                'code' => '<?php
+                    function isBar(int $x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonNumericCaseOfANullableInt' => [
+                'code' => '<?php
+                    function isBar(?int $x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'error_message' => 'TypeDoesNotContainType - src' . DIRECTORY_SEPARATOR . 'somefile.php:4',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'nonNumericCaseOfADocblockInt' => [
+                'code' => '<?php
+                    /** @param int $x */
+                    function isBar($x): bool {
+                        switch ($x) {
+                            case "bar":
+                                return true;
+                            default:
+                                return false;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:5',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'impossibleCaseDefault' => [
                 'code' => '<?php
