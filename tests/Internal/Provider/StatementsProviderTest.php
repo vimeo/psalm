@@ -190,6 +190,7 @@ final class StatementsProviderTest extends TestCase
     #[TestWith(['<?php [[[[[[[[1]]]]]]]];', 18])]
     #[TestWith(['<?php f(f(f(f(f(f(f(f(1))))))));', 18])]
     #[TestWith(['<?php A;[[[[[[[[1]]]]]]]];', 18])]
+    #[TestWith(['<?php f(A);', 5])]
     public function testNestingIsComparedWithTheMaximum(string $code, int $nesting): void
     {
         $stmts = StatementsProvider::parseStatements($code, self::PHP_VERSION_ID);

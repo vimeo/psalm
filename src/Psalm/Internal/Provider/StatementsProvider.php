@@ -629,9 +629,6 @@ final class StatementsProvider
             {
             }
 
-            /**
-             * @psalm-capabilities read-props|write-this-props|write-refs
-             */
             #[Override]
             public function enterNode(Node $node): ?int
             {
@@ -642,8 +639,9 @@ final class StatementsProvider
                 }
 
                 // two nested nodes (an array item and the array in it) take at least one character more than what
-                // they hold, so most nodes are too short to nest that deep
-                return 2 * ($node->getEndFilePos() - $node->getStartFilePos()) < $this->max_nesting - $this->depth
+                // they hold, and the innermost one can hold two more (a constant and its name), so most nodes are too
+                // short to nest that deep
+                return 2 * ($node->getEndFilePos() - $node->getStartFilePos()) + 2 < $this->max_nesting - $this->depth
                     ? NodeVisitor::DONT_TRAVERSE_CHILDREN
                     : null;
             }

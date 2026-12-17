@@ -25,7 +25,7 @@ class ParserCacheProvider
      * Statements nesting deeper are not kept: serializing them can exhaust the 2 MiB stack of a fiber, and
      * unserializing them can exceed unserialize_max_depth (#11967)
      */
-    private const MAX_CACHED_NESTING = 512;
+    private const MAX_CACHED_NESTING = 256;
 
     /**
      * The statements of a file (null if they nest too deep to be kept), and the raw message and attributes of each
