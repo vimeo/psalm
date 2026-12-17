@@ -5618,6 +5618,220 @@ final class PropertyTypeTest extends TestCase
                     '$v===' => '5',
                 ],
             ],
+            'nonEmptyArrayPropertyRefilledAfterUnset' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): void {
+                            unset($this->types[$key]);
+                            $this->types["default"] = 1;
+                        }
+
+                        public function refillIfEmpty(string $key): void {
+                            unset($this->types[$key]);
+                            if (!$this->types) {
+                                $this->types = ["default" => 1];
+                            }
+                        }
+
+                        public function refillInFinally(string $key): int {
+                            try {
+                                unset($this->types[$key]);
+                                return 1;
+                            } finally {
+                                $this->types["default"] = 1;
+                            }
+                        }
+
+                        public function refillInAMethod(string $key): void {
+                            unset($this->types[$key]);
+                            $this->refill();
+                        }
+
+                        private function refill(): void {
+                            $this->types["default"] = 1;
+                        }
+                    }',
+            ],
+            'nonEmptyArrayPropertyThatUnsetMayEmptyBeforeAThrow' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): void {
+                            unset($this->types[$key]);
+                            if ($this->types === []) {
+                                throw new Exception();
+                            }
+                        }
+
+                        public function fail(string $key): never {
+                            unset($this->types[$key]);
+                            throw new Exception();
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unsetOfAPropertyOfSeveralElementsDoesNotEmptyIt' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): void {
+                            if (count($this->types) > 1) {
+                                unset($this->types[$key]);
+                            }
+                        }
+
+                        public function removeOfTwo(string $key): void {
+                            if (count($this->types) === 2) {
+                                unset($this->types[$key]);
+                            }
+                        }
+
+                        public function removeAllButOne(string $key): void {
+                            while (count($this->types) > 1) {
+                                unset($this->types[$key]);
+                            }
+                        }
+
+                        public function removeTwo(string $key, string $other): void {
+                            if (count($this->types) >= 3) {
+                                unset($this->types[$key], $this->types[$other]);
+                            }
+                        }
+
+                        public function removeValue(int $value): void {
+                            if (count($this->types) < 2) {
+                                return;
+                            }
+                            foreach ($this->types as $key => $type) {
+                                if ($type === $value) {
+                                    unset($this->types[$key]);
+                                    break;
+                                }
+                            }
+                        }
+
+                        public function removeAfterARefill(string $key, string $other): void {
+                            unset($this->types[$key]);
+                            $this->types[$key] = 1;
+                            if (count($this->types) > 1) {
+                                unset($this->types[$other]);
+                            }
+                        }
+                    }',
+            ],
+            'listPropertyReindexedAfterUnset' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [1, 2];
+
+                        public function remove(int $key): void {
+                            unset($this->types[$key]);
+                            $this->types = array_values($this->types);
+                        }
+                    }',
+            ],
+            'unsetOfAnOptionalKeyOfAShapeProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array{a: int, b?: int} */
+                        public array $types = ["a" => 1, "b" => 2];
+
+                        public function remove(): void {
+                            unset($this->types["b"]);
+                        }
+                    }',
+            ],
+            'emptiedArrayNestedInAPropertyIsRemoved' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array<string, non-empty-array<int, string>> */
+                        public array $types = [];
+
+                        public function remove(string $group, int $key): void {
+                            unset($this->types[$group][$key]);
+                            if (!$this->types[$group]) {
+                                unset($this->types[$group]);
+                            }
+                        }
+
+                        public function removeCounted(string $group, int $key): void {
+                            unset($this->types[$group][$key]);
+                            if (count($this->types[$group]) === 0) {
+                                unset($this->types[$group]);
+                            }
+                        }
+
+                        public function removeInAll(int $key): void {
+                            foreach ($this->types as $group => $_) {
+                                unset($this->types[$group][$key]);
+                                if ($this->types[$group] === []) {
+                                    unset($this->types[$group]);
+                                    return;
+                                }
+                            }
+                        }
+                    }',
+            ],
+            'unsetThatMayEmptyAPropertyIsSuppressedWhereItIs' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): void {
+                            /** @psalm-suppress PropertyTypeCoercion */
+                            unset($this->types[$key]);
+                        }
+
+                        public function removeAndReturn(string $key): int {
+                            /** @psalm-suppress PropertyTypeCoercion */
+                            unset($this->types[$key]);
+                            return 1;
+                        }
+                    }',
+            ],
+            'unsetOfAPropertyThatAlreadyHeldAWrongValueIsNotReported' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array<string, int> */
+                        public array $types = [];
+
+                        public function load(string $json): void {
+                            /** @psalm-suppress MixedPropertyTypeCoercion */
+                            $this->types = (array) json_decode($json, true);
+                            unset($this->types["version"]);
+                        }
+                    }',
+            ],
+            'unsetOfTheLastElementOfAListPropertyKeepsItAList' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [];
+
+                        public function removeLast(): void {
+                            if ($this->types) {
+                                unset($this->types[count($this->types) - 1]);
+                            }
+                        }
+
+                        public function removeLastKey(): void {
+                            if ($this->types) {
+                                unset($this->types[array_key_last($this->types)]);
+                            }
+                        }
+                    }',
+            ],
             'goodArrayProperties' => [
                 'code' => '<?php
                     interface I1 {}
@@ -11221,6 +11435,166 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'MixedPropertyTypeCoercion',
+            ],
+            'unsetMayEmptyANonEmptyArrayProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): void {
+                            unset($this->types[$key]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetMayEmptyANonEmptyArrayPropertyOfAnotherObject' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+
+                    }
+                    function remove(Registry $registry, string $key): void {
+                        unset($registry->types[$key]);
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php',
+            ],
+            'unsetMayEmptyANonEmptyArrayStaticProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public static array $types = ["a" => 1];
+
+                        public static function remove(string $key): void {
+                            unset(self::$types[$key]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetMayEmptyANonEmptyArrayNestedInAProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array{ids: non-empty-array<string, int>} */
+                        public array $types = ["ids" => ["a" => 1]];
+
+                        public function remove(string $key): void {
+                            unset($this->types["ids"][$key]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetMayEmptyANonEmptyArrayPropertyBeforeAnEarlyReturn' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key, bool $keep_empty): void {
+                            unset($this->types[$key]);
+                            if ($keep_empty) {
+                                return;
+                            }
+                            $this->types["default"] = 1;
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetMayEmptyANonEmptyArrayPropertyRefilledInOneBranch' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key, bool $refill): void {
+                            unset($this->types[$key]);
+                            if ($refill) {
+                                $this->types["default"] = 1;
+                            }
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetMayEmptyANonEmptyArrayPropertyInAClosure' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remover(): Closure {
+                            return function (string $key): void {
+                                unset($this->types[$key]);
+                            };
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:39',
+            ],
+            'unsetLeavesAHoleInAListProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [1, 2];
+
+                        public function remove(int $key): void {
+                            unset($this->types[$key]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetOfTheLastElementLeavesAnEarlierHoleInAListProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var list<int> */
+                        public array $types = [1, 2];
+
+                        public function remove(int $key): void {
+                            unset($this->types[$key]);
+                            unset($this->types[count($this->types) - 1]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var non-empty-list<int> */
+                        public array $types = [1];
+
+                        public function pop(): void {
+                            unset($this->types[count($this->types) - 1]);
+                        }
+                    }',
+                'error_message' => 'PropertyTypeCoercion',
+            ],
+            'unsetRemovesARequiredKeyOfAShapeProperty' => [
+                'code' => '<?php
+                    final class Registry {
+                        /** @var array{a: int, b: int} */
+                        public array $types = ["a" => 1, "b" => 2];
+
+                        public function remove(): void {
+                            unset($this->types["a"]);
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
+            ],
+            'unsetMayEmptyANonEmptyArrayPropertyOfATrait' => [
+                'code' => '<?php
+                    trait Types {
+                        /** @var non-empty-array<string, int> */
+                        public array $types = ["a" => 1];
+
+                        public function remove(string $key): bool {
+                            unset($this->types[$key]);
+                            return true;
+                        }
+                    }
+
+                    final class Registry {
+                        use Types;
+                    }',
+                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
             ],
             'possiblyBadAssignment' => [
                 'code' => '<?php
