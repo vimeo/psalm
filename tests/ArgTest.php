@@ -1327,6 +1327,16 @@ final class ArgTest extends TestCase
                         return strlen($s, ...$items);
                     }',
             ],
+            'unpackedArrayThatMayBeEmptyIsNotAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<int, int> $extra */
+                    function make(array $extra): void {
+                        new Foo(...$extra);
+                        new stdClass(...$extra);
+                    }',
+            ],
             'unpackedListBeyondTheDeclaredParametersFitsTheVariadic' => [
                 'code' => '<?php
                     function test(int $a, int $b, int ...$rest): void {
@@ -1581,6 +1591,20 @@ final class ArgTest extends TestCase
                         userFunction(1, 2, ...$items);
                     }',
                 'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfSeveralItemsIsSeveralArgumentsOfAUserFunction' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    userFunction(...[1, 2]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfAnItemIsAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo(...[1]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Class Foo has no __construct, but arguments were passed',
             ],
             'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
