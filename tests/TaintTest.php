@@ -2853,6 +2853,10 @@ final class TaintTest extends TestCase
                     echo $query;
                 }
             }
+
+            trait Greets {
+                public function greet(string $name): void {}
+            }
         ');
         // a trait of a dependency, whose body Psalm analyses for the project class using it
         $this->addFile(
@@ -2898,6 +2902,7 @@ final class TaintTest extends TestCase
                     'Programmatic::show' => $codebase->addTaintAction('Programmatic::show'),
                     'ChildPing::ping' => $codebase->addTaintAction('ChildPing::ping'),
                     'Finder::__search' => $codebase->addTaintAction('Finder::__search'),
+                    'Greets::greet' => $codebase->addTaintAction('Greets::greet'),
                 ];
             }
         };
@@ -2930,6 +2935,7 @@ final class TaintTest extends TestCase
                 'Programmatic::show' => true,
                 'ChildPing::ping' => true,
                 'Finder::__search' => true,
+                'Greets::greet' => false,
             ],
             $handler::$added,
         );
@@ -3032,13 +3038,7 @@ final class TaintTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        self::assertSame(
-            [],
-            array_values(array_filter(
-                IssueBuffer::getIssuesDataForFile($file_path),
-                static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
-            )),
-        );
+        self::assertSame([], self::getIssuesOfFile($file_path));
     }
 
     /**
@@ -3111,7 +3111,7 @@ final class TaintTest extends TestCase
         $parent_path = self::$src_dir_path . 'parent.php';
         $other_path = self::$src_dir_path . 'other.php';
         $this->file_provider->registerFile($parent_path, '<?php
-            class ParentController {
+            abstract class ParentController {
                 public function show(string $slug): void {
                     echo $slug;
                 }
@@ -3149,13 +3149,118 @@ final class TaintTest extends TestCase
                 [4, 'TaintedHtml'],
                 [4, 'TaintedTextWithQuotes'],
             ],
-            array_map(
-                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
-                array_values(array_filter(
-                    IssueBuffer::getIssuesDataForFile($other_path),
-                    static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
-                )),
-            ),
+            self::getIssuesOfFile($other_path),
+        );
+
+        // the parent comes back: the registration resolves again
+        IssueBuffer::clearCache();
+        $codebase->file_reference_provider->setAnalyzedMethods([]);
+        $codebase->taint_flow_graph = new TaintFlowGraph();
+        $codebase->reloadFiles($this->project_analyzer, [$parent_path, self::$src_dir_path . 'child.php']);
+        $codebase->addFilesToAnalyze([$parent_path => $parent_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [4, 'TaintedHtml'],
+                [4, 'TaintedTextWithQuotes'],
+            ],
+            self::getIssuesOfFile($parent_path),
+        );
+    }
+
+    /**
+     * An action registered on a class whose chain of parents is broken by a change is no action until it is whole
+     */
+    public function testAnActionAddedByAPluginThroughALostParentIsNoAction(): void
+    {
+        $codebase = $this->getCodebaseThatReloadsFiles();
+
+        $base_path = self::$src_dir_path . 'base.php';
+        $middle_path = self::$src_dir_path . 'middle.php';
+        $leaf_path = self::$src_dir_path . 'leaf.php';
+        $this->file_provider->registerFile($base_path, '<?php
+            class BaseController {
+                public function show(string $slug): void {
+                    echo $slug;
+                }
+            }
+        ');
+        $this->file_provider->registerFile($middle_path, '<?php class MiddleController extends BaseController {}');
+        $this->file_provider->registerFile($leaf_path, '<?php final class LeafController extends MiddleController {}');
+        $codebase->reloadFiles($this->project_analyzer, [$base_path, $middle_path, $leaf_path]);
+
+        self::assertTrue($codebase->addTaintAction('LeafController::show'));
+
+        $codebase->invalidateInformationForFile($middle_path);
+        $codebase->reloadFiles($this->project_analyzer, [$base_path]);
+        $codebase->addFilesToAnalyze([$base_path => $base_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        self::assertSame([], self::getIssuesOfFile($base_path));
+    }
+
+    /**
+     * Once the trait of a class with `@psalm-taint-source-params` is gone, its method no longer hides an action
+     */
+    public function testAnActionOfAClassWhoseParentLostItsTraitIsAnAction(): void
+    {
+        $codebase = $this->getCodebaseThatReloadsFiles();
+
+        $trait_path = self::$src_dir_path . 'helpers.php';
+        $controller_path = self::$src_dir_path . 'controller.php';
+        $post_path = self::$src_dir_path . 'post.php';
+        $this->file_provider->registerFile($trait_path, '<?php
+            trait Helpers {
+                private function show(string $slug): void {}
+            }
+        ');
+        $this->file_provider->registerFile($controller_path, '<?php
+            /** @psalm-taint-source-params input */
+            abstract class Controller {
+                use Helpers;
+            }
+        ');
+        $this->file_provider->registerFile($post_path, '<?php
+            final class PostController extends Controller {
+                public function show(string $slug): void {
+                    echo $slug;
+                }
+            }
+        ');
+        $codebase->reloadFiles($this->project_analyzer, [$trait_path, $controller_path, $post_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        IssueBuffer::clearCache();
+        $codebase->file_reference_provider->setAnalyzedMethods([]);
+        $codebase->taint_flow_graph = new TaintFlowGraph();
+        $codebase->invalidateInformationForFile($trait_path);
+        $codebase->reloadFiles($this->project_analyzer, [$post_path]);
+        $codebase->addFilesToAnalyze([$post_path => $post_path]);
+        $codebase->analyzer->analyzeFiles($this->project_analyzer, 1, false, true);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [4, 'TaintedHtml'],
+                [4, 'TaintedTextWithQuotes'],
+            ],
+            self::getIssuesOfFile($post_path),
+        );
+    }
+
+    /**
+     * The lines and types of the issues of $file_path, but those IGNORE lists
+     *
+     * @return list<array{int, string}>
+     */
+    private static function getIssuesOfFile(string $file_path): array
+    {
+        return array_map(
+            static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+            )),
         );
     }
 
@@ -8932,6 +9037,30 @@ final class TaintTest extends TestCase
                             body as public visit;
                         }
                     }',
+            ],
+            'taintSourceParamsLeaveOutAnOverrideOfATraitMethodAParentMakesPublic' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    trait Renders {
+                        private function render(string $id): void {}
+                    }
+
+                    class Framework {
+                        use Renders { render as public; }
+                    }
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller extends Framework {}
+
+                    final class PostController extends Controller {
+                        #[Override]
+                        public function render(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'php_version' => '8.3',
             ],
             'taintSourceParamsLeaveOutAMethodOneOfTwoAnnotatedClassLikesExcepts' => [
                 'code' => '<?php
@@ -38125,6 +38254,29 @@ final class TaintTest extends TestCase
 
                     final class VisitController extends Controller {
                         use Visits { body as public visit; }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsMakeThePublicAliasATraitUsedByTheClassGivesAnAction' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {}
+
+                    trait Visits {
+                        protected function body(string $id): void {
+                            track($id);
+                        }
+                    }
+
+                    trait VisitsPublicly {
+                        use Visits { body as public visit; }
+                    }
+
+                    final class VisitController extends Controller {
+                        use VisitsPublicly;
                     }',
                 'error_message' => 'Detected tainted tracking_id in path: $id (',
             ],

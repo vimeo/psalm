@@ -234,7 +234,11 @@ final class TaintSourceParams
 
         $method_id = MethodIdentifier::fromMethodIdReference($method_id);
 
-        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
+        // a trait's body is analysed only for the classes using it
+        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)
+            || $codebase->classlike_storage_provider->get($method_id->fq_class_name)->is_trait
+            || !self::hasAncestors($codebase, $codebase->classlike_storage_provider->get($method_id->fq_class_name))
+        ) {
             return null;
         }
 
@@ -353,7 +357,11 @@ final class TaintSourceParams
      */
     private function ofMethod(Codebase $codebase, ClassLikeStorage $class_storage, MethodStorage $method): int
     {
-        if ($method->is_static || $method->no_taint_source_params || $method->defining_fqcln === null) {
+        if ($method->is_static
+            || $method->no_taint_source_params
+            || $method->defining_fqcln === null
+            || !$codebase->classlike_storage_provider->has($method->defining_fqcln)
+        ) {
             return 0;
         }
 
@@ -367,19 +375,17 @@ final class TaintSourceParams
         $defining_class_lc = strtolower($defining_class->name);
         $taints = 0;
 
-        foreach ([$method_name => $method_name] + $class_storage->trait_alias_map as $name => $original_name) {
-            $declaring_method_id = $class_storage->declaring_method_ids[$name] ?? null;
-
-            if ($original_name === $method_name
-                && $declaring_method_id !== null
-                && $declaring_method_id->method_name === $method_name
+        // the names the class has the method under: its own, and the aliases of the traits, also of the traits used by
+        // the traits it uses
+        foreach ($class_storage->declaring_method_ids as $name => $declaring_method_id) {
+            if ($declaring_method_id->method_name === $method_name
                 && strtolower($declaring_method_id->fq_class_name) === $defining_class_lc
             ) {
                 $taints |= $this->ofBinding(
                     $codebase,
                     $class_storage,
                     $name,
-                    $class_storage->trait_visibility_map[$name] ?? $method->visibility,
+                    self::getVisibility($codebase, $class_storage, $name, $method),
                 );
             }
         }
@@ -483,6 +489,11 @@ final class TaintSourceParams
             return false;
         }
 
+        // a class-like a long-running process lost since the last change has no method
+        if (!$codebase->classlike_storage_provider->has($declaring_method_id->fq_class_name)) {
+            return false;
+        }
+
         $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
         $method = $declaring_class->methods[$declaring_method_id->method_name] ?? null;
 
@@ -490,7 +501,60 @@ final class TaintSourceParams
             && !$method->abstract
             && !$declaring_class->is_interface
             && ($declaring_class->is_trait
-                ? $ancestor->trait_visibility_map[$method_name] ?? $method->visibility
+                ? self::getVisibility($codebase, $ancestor, $method_name, $method)
                 : $method->visibility) !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
+    }
+
+    /**
+     * The visibility of the method of a trait that $class_storage has as $method_name: the one the class using the
+     * trait gives it (`use T { show as public; }`), also when $class_storage inherits it from that class
+     *
+     * @param lowercase-string $method_name
+     * @psalm-capabilities read-props
+     */
+    private static function getVisibility(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name,
+        MethodStorage $method,
+    ): int {
+        $appearing_method_id = $class_storage->appearing_method_ids[$method_name] ?? null;
+        $appearing_class = $appearing_method_id !== null
+            && $codebase->classlike_storage_provider->has($appearing_method_id->fq_class_name)
+                ? $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name)
+                : $class_storage;
+
+        return $appearing_class->trait_visibility_map[$appearing_method_id->method_name ?? $method_name]
+            ?? $class_storage->trait_visibility_map[$method_name]
+            ?? $method->visibility;
+    }
+
+    /**
+     * Whether the class-likes $class_storage extends and the traits it and they use are known: a long-running process
+     * may have lost one since the last change
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasAncestors(Codebase $codebase, ClassLikeStorage $class_storage): bool
+    {
+        foreach ($class_storage->used_traits as $trait_lc => $_) {
+            if (!$codebase->classlike_storage_provider->has($trait_lc)) {
+                return false;
+            }
+        }
+
+        foreach ($class_storage->parent_classes as $parent_lc => $_) {
+            if (!$codebase->classlike_storage_provider->has($parent_lc)) {
+                return false;
+            }
+
+            foreach ($codebase->classlike_storage_provider->get($parent_lc)->used_traits as $trait_lc => $_) {
+                if (!$codebase->classlike_storage_provider->has($trait_lc)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 }
