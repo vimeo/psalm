@@ -58,5 +58,10 @@ final class AssignmentMapVisitorTest extends TestCase
         yield 'variableReadByAConditionBeforeItsWriteFeeds'
             => ['if ($a === 1) {} elseif ($b === 1) {} switch ($c) {} $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
         yield 'variableReadByAConditionAfterItsWriteDoesNotFeed' => ['$a = 1; if ($a === 1) {}', []];
+        yield 'variableReadByATernaryOrAMatchBeforeItsWriteFeeds'
+            => ['echo $a ? 1 : 2; echo match ($b) { 1, $c => 2, default => 3 }; $a = $b = $c = 1;', ['$a', '$b', '$c']];
+        yield 'variableReadByALogicalOperatorBeforeItsWriteFeeds' => ['$a && f(); f() or $b; $a = $b = 1;', ['$a', '$b']];
+        yield 'variableReadByANestedLoopBeforeItsWriteFeeds'
+            => ['while ($a) {} for (; $b;) {} do {} while ($c); $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
     }
 }
