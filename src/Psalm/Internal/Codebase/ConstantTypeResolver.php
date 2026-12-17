@@ -365,7 +365,7 @@ final class ConstantTypeResolver
 
             if ($c instanceof UnresolvedDivisionOp) {
                 // a division by zero throws, so the constant has no value
-                if ($right->value == 0) {
+                if ((float) $right->value === 0.0) {
                     return new TNever();
                 }
 

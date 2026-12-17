@@ -426,7 +426,7 @@ final class Psalter
         }
 
         $codeowners_file = file_get_contents($codeowners_file_path);
-        assert($codeowners_file != false);
+        assert($codeowners_file !== false);
 
         $codeowner_lines = array_map(
             static function (string $line): array {

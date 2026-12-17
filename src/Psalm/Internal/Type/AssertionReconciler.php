@@ -3804,6 +3804,7 @@ final class AssertionReconciler extends Reconciler
         int $analysis_php_version_id,
     ): bool {
         if (is_string($a) && is_string($b)) {
+            /** @psalm-suppress LooseEqualityComparison compares two numeric strings as == does */
             return $a === $b
                 || (self::isNumericString($a, $analysis_php_version_id)
                     && self::isNumericString($b, $analysis_php_version_id)
@@ -3811,17 +3812,20 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($analysis_php_version_id < 8_00_00 && (is_string($a) || is_string($b))) {
-            return (float) $a == (float) $b;
+            return (float) $a === (float) $b;
         }
 
         if (is_float($a) && is_infinite($a) && is_string($b)) {
+            /** @psalm-suppress LooseEqualityComparison compares an infinite float and a string as == does */
             return $a == $b || self::canBeAnInfiniteFloatString($b, $a);
         }
 
         if (is_float($b) && is_infinite($b) && is_string($a)) {
+            /** @psalm-suppress LooseEqualityComparison compares an infinite float and a string as == does */
             return $a == $b || self::canBeAnInfiniteFloatString($a, $b);
         }
 
+        /** @psalm-suppress LooseEqualityComparison compares a number and a number or a string as == does */
         return $a == $b;
     }
 
@@ -3867,7 +3871,7 @@ final class AssertionReconciler extends Reconciler
         if ($type instanceof TResource || $type instanceof TClosedResource) {
             $number = is_string($scalar->value) ? (float) $scalar->value : $scalar->value;
 
-            return $number < 1 || $number != floor($number);
+            return $number < 1 || (float) $number !== floor($number);
         }
 
         // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric. As of PHP 8,

@@ -8,8 +8,8 @@ A stricter level (lower number) reports more issues as errors. A more lenient le
 
 | Level | Strictness | What changes compared to the level above |
 |-------|-----------|-------------------------------|
-| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType` as errors |
-| **2 (default)** | Most issues | `Mixed*` demoted to info |
+| 1 (strictest) | Everything is an error | Adds `Mixed*` issues, `LessSpecificReturnType`, `MissingStrictParameter`, `LooseEqualityComparison` as errors |
+| **2 (default)** | Most issues | `Mixed*`, `MissingStrictParameter`, `LooseEqualityComparison` demoted to info |
 | 3 | Moderate | `Deprecated*`, `MissingParamType`, `PropertyNotSetInConstructor` demoted to info |
 | 4 | Lenient | `Possibly*` issues demoted to info |
 | 5 | More lenient | `InvalidScalarArgument`, `RedundantCondition`, `TooManyArguments` demoted to info |
@@ -125,6 +125,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [InvalidClassConstantType](issues/InvalidClassConstantType.md)
  - [LessSpecificClassConstantType](issues/LessSpecificClassConstantType.md)
  - [LessSpecificReturnType](issues/LessSpecificReturnType.md)
+ - [LooseEqualityComparison](issues/LooseEqualityComparison.md)
  - [MissingStrictParameter](issues/MissingStrictParameter.md)
  - [MixedArgument](issues/MixedArgument.md)
  - [MixedArgumentTypeCoercion](issues/MixedArgumentTypeCoercion.md)
