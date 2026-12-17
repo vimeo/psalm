@@ -2835,6 +2835,15 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         $offset,
                         $arguments,
                     );
+
+                    // what the body gets in a parameter with `@psalm-taint-source` is a source, not the arguments of
+                    // the calls; without a body, nothing gets it
+                    $source_taints = $function_param->taint_source_types & ~$removed_taints;
+                    if ($source_taints !== 0 && $this->function->getStmts() !== null) {
+                        $statements_analyzer->getTaintFlowGraphWithSuppressed()?->addSource(
+                            $param_assignment->setTaints($source_taints),
+                        );
+                    }
                 }
 
                 if ($storage->variadic) {
