@@ -151,6 +151,16 @@ final class SimpleAssertionReconciler extends Reconciler
             return $loose_type;
         }
 
+        if ($assertion instanceof IsLooselyEqual
+            && $existing_var_type->hasMixed()
+            && ($loosely_equal_atomic = $assertion->getAtomicType())
+            && !$loosely_equal_atomic instanceof Scalar
+            && ($loosely_equal_atomic->isObjectType() || $loosely_equal_atomic instanceof TArray
+                || $loosely_equal_atomic instanceof TKeyedArray)
+        ) {
+            return self::getLooselyEqualNonScalarType($codebase, $loosely_equal_atomic);
+        }
+
         $reconciled_type = self::reconcileAssertion(
             $assertion,
             $codebase,
@@ -3761,6 +3771,30 @@ final class SimpleAssertionReconciler extends Reconciler
         }
 
         return $can_be_stringable;
+    }
+
+    /**
+     * The values loosely equal to a non-scalar: a string where it is an object with `__toString()`, true where it can
+     * be truthy, null and false where it is an array that can be empty
+     */
+    private static function getLooselyEqualNonScalarType(Codebase $codebase, Atomic $new_type_part): Union
+    {
+        $types = [$new_type_part];
+
+        if (self::canBeStringableObject($codebase, $new_type_part)) {
+            $types[] = new TString();
+        }
+
+        if (self::canBeLooselyEqualToTrue($new_type_part)) {
+            $types[] = new TTrue();
+        }
+
+        if (self::getLooselyEqualJuggledAtomic(new TNull(), $new_type_part)) {
+            $types[] = new TNull();
+            $types[] = new TFalse();
+        }
+
+        return TypeCombiner::combine($types, $codebase);
     }
 
     /**
