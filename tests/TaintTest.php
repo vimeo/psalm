@@ -3576,16 +3576,15 @@ final class TaintTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        self::assertSame(
-            ['TaintedSql 10', 'TaintedHtml 10'],
-            array_map(
-                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
-                array_values(array_filter(
-                    IssueBuffer::getIssuesDataForFile($file_path),
-                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
-                )),
-            ),
-        );
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ' ' . $issue->line_from;
+            }
+        }
+        sort($issues);
+
+        self::assertSame(['TaintedHtml 10', 'TaintedSql 10'], $issues);
     }
 
     /**
@@ -30420,6 +30419,34 @@ final class TaintTest extends TestCase
                     /** @psalm-cli-only */
                     final class ImportCommand {
                         use Imports;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodPrintingWhatOnlyAClassThatIsNotCliOnlyGivesIt' => [
+                'code' => '<?php
+                    trait Renders {
+                        abstract public function value(): string;
+
+                        public function render(): void {
+                            echo $this->value();
+                        }
+                    }
+
+                    final class Page {
+                        use Renders;
+
+                        public function value(): string {
+                            return (string) $_GET["text"];
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class Command {
+                        use Renders;
+
+                        public function value(): string {
+                            return "plain";
+                        }
                     }',
                 'error_message' => 'TaintedHtml',
             ],
