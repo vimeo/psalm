@@ -1303,6 +1303,47 @@ final class BinaryOperationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'shiftByANumberThatMayNotBeNegativeIsAnInt' => [
+                'code' => '<?php
+                    /** @param int<-3, 0> $range */
+                    function f(int $n, int $any, int $range, bool $b): void {
+                        $a = $n << $any;
+                        $c = $n << $range;
+                        $d = $n >> ($b ? -1 : 1);
+                        $e = $n << -0.5;
+                        echo $a, $c, $d, $e;
+                    }
+                    $a = random_int(1, 9) << ($argc > 1 ? -1 : 1);',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+                'ignored_issues' => ['ImplicitFloatToIntCast'],
+            ],
+            'intdivByANumberThatMayNotBeZeroIsAnInt' => [
+                'code' => '<?php
+                    /** @param int<min, 0> $range */
+                    function f(int $n, int $any, int $range, bool $b): void {
+                        $a = intdiv($n, $any);
+                        $c = intdiv($n, $range);
+                        $d = intdiv($n, $b ? 0 : 1);
+                        echo $a, $c, $d;
+                    }
+                    $a = intdiv(random_int(1, 9), 2);
+                    $b = intdiv(random_int(1, 9), random_int(0, 3));
+                    $i = 0;
+                    foreach ([1, 2] as $n) {
+                        try {
+                            $q = intdiv($n, $i);
+                            echo $q;
+                        } catch (DivisionByZeroError $_) {
+                        }
+                        $i++;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                ],
+            ],
             'shiftOfAnIntRangeInALoopIsNotBounded' => [
                 'code' => <<<'PHP'
                     <?php
@@ -5802,6 +5843,77 @@ final class BinaryOperationTest extends TestCase
                     function f(int $n, bool $b): void {
                         $z = $b ? 0 : 0.0;
                         $a = $n / $z;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftLeftOfANonLiteralByANegativeNumberIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n << -1;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftRightOfANonLiteralByANegativeNumberIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n >> -1;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'compoundShiftByANegativeNumberIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $n <<= -1;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftByANegativeIntRangeIsNever' => [
+                'code' => '<?php
+                    function f(int $n, int $b): void {
+                        if ($b < 0) {
+                            $a = $n << $b;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftOfAnIntRangeByANegativeIntRangeIsNever' => [
+                'code' => '<?php
+                    /** @param int<0, 5> $n
+                     *  @param int<-3, -1> $b */
+                    function f(int $n, int $b): void {
+                        $a = $n >> $b;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftByAUnionOfNegativeNumbersIsNever' => [
+                'code' => '<?php
+                    function f(int $n, bool $b): void {
+                        $s = $b ? -1 : -2;
+                        $a = $n << $s;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftByANegativeFloatIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n << -1.5;
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['ImplicitFloatToIntCast'],
+            ],
+            'intdivByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = intdiv($n, 0);
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'intdivByAVariableComparedToZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n, int $b): void {
+                        if ($b === 0) {
+                            $a = intdiv($n, $b);
+                        }
                     }',
                 'error_message' => 'NoValue',
             ],
