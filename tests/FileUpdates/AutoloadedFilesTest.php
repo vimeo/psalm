@@ -421,7 +421,7 @@ final class AutoloadedFilesTest extends TestCase
 
         return new ProjectAnalyzer($config, new Providers(
             new FileProvider(),
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
