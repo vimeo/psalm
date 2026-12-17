@@ -3720,12 +3720,12 @@ final class AssertionReconciler extends Reconciler
 
         if (is_float($a) && is_infinite($a) && is_string($b)) {
             /** @psalm-suppress LooseEqualityComparison compares an infinite float and a string as == does */
-            return $a == $b || self::canBeAnInfiniteFloatString($b);
+            return $a == $b || self::canBeAnInfiniteFloatString($b, $a);
         }
 
         if (is_float($b) && is_infinite($b) && is_string($a)) {
             /** @psalm-suppress LooseEqualityComparison compares an infinite float and a string as == does */
-            return $a == $b || self::canBeAnInfiniteFloatString($a);
+            return $a == $b || self::canBeAnInfiniteFloatString($a, $b);
         }
 
         /** @psalm-suppress LooseEqualityComparison compares a number and a number or a string as == does */
@@ -3733,14 +3733,15 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * Whether an infinite float cast to a string can be the string: as of PHP 8.1, the `precision` setting cuts it
-     * (`INF == 'I'` with a precision of 1, `-INF == '-'`)
+     * Whether the infinite float, of either sign when not given, cast to a string can be the string: as of PHP 8.1,
+     * the `precision` setting cuts it (`INF == 'I'` with a precision of 1, `-INF == '-'`)
      *
      * @psalm-pure
      */
-    private static function canBeAnInfiniteFloatString(string $value): bool
+    private static function canBeAnInfiniteFloatString(string $value, ?float $infinity = null): bool
     {
-        return in_array($value, ['I', 'IN', 'INF', '-', '-I', '-IN', '-INF'], true);
+        return ($infinity === null || $infinity > 0) && in_array($value, ['I', 'IN', 'INF'], true)
+            || ($infinity === null || $infinity < 0) && in_array($value, ['-', '-I', '-IN', '-INF'], true);
     }
 
     /**
