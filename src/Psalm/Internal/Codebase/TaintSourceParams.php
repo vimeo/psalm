@@ -109,13 +109,14 @@ final class TaintSourceParams
     }
 
     /**
-     * Whether $taint can name a taint: a word, or a complement of words (`~header`, `~(header|cookie)`)
+     * Whether $taint starts like the name of a taint, or of a complement of taints (`~header`, `~(header|cookie)`):
+     * with a letter, a digit or `_`, not with a mark like the `*` of a docblock line
      *
      * @psalm-pure
      */
     public static function isTaintName(string $taint): bool
     {
-        return preg_match('/^(?:[\w-]+|~[\w-]+|~\([\w-]+(?:\|[\w-]+)*\))$/D', $taint) === 1;
+        return preg_match('/^(?:~\(?)?\w/', $taint) === 1;
     }
 
     /**

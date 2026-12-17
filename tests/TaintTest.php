@@ -38429,6 +38429,21 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'Detected tainted SQL in path: $id (',
             ],
+            'taintSourceParamsOfATaintWhoseNameIsNoWord' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink request.id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params request.id */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function show(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted request.id in path: $id (',
+            ],
             'customTaintSourceOnAProperty' => [
                 'code' => '<?php
                     /** @psalm-taint-sink tracking_id $id */
