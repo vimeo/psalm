@@ -3008,6 +3008,40 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * Like the taint annotations of function-likes, which aren't read without docblock types
+     */
+    public function testTaintSourceParamsAreLeftOutWithoutDocblockTypes(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->testConfig->use_docblock_types = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @psalm-taint-source-params input */
+            abstract class Controller {}
+
+            final class PostController extends Controller {
+                public function show(string $slug): void {
+                    echo $slug;
+                }
+            }
+
+            /** @psalm-taint-source-params none */
+            function visit(string $slug): void {}
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            [],
+            array_values(array_filter(
+                IssueBuffer::getIssuesDataForFile($file_path),
+                static fn(IssueData $issue): bool => !in_array($issue->type, self::IGNORE, true),
+            )),
+        );
+    }
+
+    /**
      * The language server registers the actions once, then populates the codebase again after each change
      */
     public function testAnActionAddedByAPluginFollowsItsMethodToAParentAfterAChange(): void

@@ -1172,7 +1172,8 @@ final class ClassLikeNodeScanner
             }
             $storage->taint_property_bag = $docblock_info->taint_property_bag;
 
-            if ($docblock_info->taint_source_params !== []) {
+            // like the taint annotations of function-likes, which useDocblockTypes="false" leaves out
+            if ($docblock_info->taint_source_params !== [] && $this->config->use_docblock_types) {
                 $this->addTaintSourceParams(
                     $node,
                     $storage,
