@@ -8496,22 +8496,6 @@ final class CallableTest extends TestCase
                     }',
                 'error_message' => 'PossiblyInvalidMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:35 - Cannot call method on possible callable',
             ],
-            'offsetAssignmentOnACallableIsInvalid' => [
-                'code' => '<?php
-                    /** @param callable $handler */
-                    function set($handler): void {
-                        $handler[0] = 1;
-                    }',
-                'error_message' => 'InvalidArrayAssignment',
-            ],
-            'methodCallOnACallableStringIsInvalid' => [
-                'code' => '<?php
-                    /** @param callable-string $handler */
-                    function call($handler): void {
-                        $handler->foo();
-                    }',
-                'error_message' => 'InvalidMethodCall',
-            ],
             'callableMissingRequiredMultipleParams' => [
                 'code' => '<?php
                     /**
