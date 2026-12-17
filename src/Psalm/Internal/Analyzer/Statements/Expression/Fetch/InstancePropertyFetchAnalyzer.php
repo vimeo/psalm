@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\PropertyAccessAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -144,8 +145,9 @@ final class InstancePropertyFetchAnalyzer
             $statements_analyzer->getFQCLN(),
             $statements_analyzer,
         );
-        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_id, $stmt->var);
-        $var_id_in_message = $name_in_messages ?? $stmt_var_id;
+        $stmt_var_name = NullsafeAnalyzer::getDisplayName($stmt_var_id, $statements_analyzer->getFilePath());
+        $name_in_message = $name_in_messages ?? ExpressionIdentifier::getNameForMessage($stmt_var_name, $stmt->var);
+        $var_id_in_message = $name_in_messages ?? $stmt_var_name;
 
         if ($stmt->name instanceof PhpParser\Node\Identifier) {
             $var_id = $stmt_var_id !== null ? $stmt_var_id . '->' . $stmt->name->name : null;
@@ -167,6 +169,11 @@ final class InstancePropertyFetchAnalyzer
                 $stmt_var_id,
                 $in_assignment,
             );
+
+            // the target of an assignment is written, and a `$object::$property` read is StaticPropertyFetchAnalyzer's
+            if (!$in_assignment && !$is_static_access) {
+                AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
+            }
 
             return true;
         }
@@ -219,7 +226,7 @@ final class InstancePropertyFetchAnalyzer
 
             return !IssueBuffer::accepts(
                 new MixedPropertyFetch(
-                    'Cannot fetch property on empty var ' . $stmt_var_id,
+                    'Cannot fetch property on empty var ' . $stmt_var_name,
                     new CodeLocation($statements_analyzer->getSource(), $stmt),
                 ),
                 $statements_analyzer->getSuppressedIssues(),
@@ -457,6 +464,10 @@ final class InstancePropertyFetchAnalyzer
                     && self::isUndeclaredInterfaceProperty($codebase, $stmt_var_type, $stmt->name->name)))
         ) {
             $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed();
+        }
+
+        if (!$in_assignment && !$is_static_access) {
+            AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
         }
 
         return true;
@@ -937,5 +948,107 @@ final class InstancePropertyFetchAnalyzer
                 }
             }
         }
+
+        // the type in scope keeps where the value came from, the read itself is still a source, also of what a
+        // reference to the property takes
+        if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
+            $stmt_type = self::addDeclaredSources($statements_analyzer, $stmt, $context, $stmt_var_id, $stmt_type);
+
+            $statements_analyzer->node_data->setType($stmt, $stmt_type);
+            $context->vars_in_scope[$var_id] = $stmt_type;
+        }
+    }
+
+    /**
+     * Adds the sources of the declared properties a read of a property in scope reads (`@psalm-taint-source`), not of
+     * those an object reads through __get() instead
+     */
+    private static function addDeclaredSources(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Context $context,
+        ?string $stmt_var_id,
+        Union $stmt_type,
+    ): Union {
+        $prop_name = self::getPropertyName($statements_analyzer, $stmt);
+        $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
+
+        if ($prop_name === null || $stmt_var_type === null) {
+            return $stmt_type;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $lhs_type_parts = [];
+
+        foreach ($stmt_var_type->getAtomicTypes() as $atomic) {
+            // the object of a template type is one of its bound
+            foreach ($atomic instanceof TTemplateParam ? $atomic->as->getAtomicTypes() : [$atomic] as $object_type) {
+                if (!$object_type instanceof TNamedObject) {
+                    continue;
+                }
+
+                // of an intersection, the read is of the class declaring the property, as in
+                // AtomicPropertyFetchAnalyzer::analyze(), or else of the first type declaring it
+                $members = [$object_type, ...$object_type->getIntersectionTypes()];
+                $lhs_type_part = AtomicPropertyFetchAnalyzer::findClassWithProperty($codebase, $members, $prop_name);
+
+                foreach ($lhs_type_part === null ? $members : [] as $member) {
+                    if (!$member instanceof TNamedObject) {
+                        continue;
+                    }
+
+                    $member_storage = $codebase->classlikes->getStorageFor($member->value);
+
+                    if (isset($member_storage->declaring_property_ids[$prop_name])) {
+                        $lhs_type_part = $member;
+                        break;
+                    }
+                }
+
+                $lhs_type_parts[] = $lhs_type_part ?? $object_type;
+            }
+        }
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            if (!($class_storage = $codebase->classlikes->getStorageFor($lhs_type_part->value))) {
+                continue;
+            }
+
+            // an interface without the property has it through its mixin
+            if ($class_storage->is_interface && !isset($class_storage->declaring_property_ids[$prop_name])) {
+                $mixin = AtomicPropertyFetchAnalyzer::findMixinWithProperty($codebase, $lhs_type_part, $prop_name);
+                $class_storage = $mixin !== null ? $codebase->classlikes->getStorageFor($mixin->value) : null;
+
+                if ($class_storage === null) {
+                    continue;
+                }
+            }
+
+            if (isset($class_storage->declaring_method_ids['__get'])
+                && isset($class_storage->declaring_property_ids[$prop_name])
+                && PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $class_storage->name . '::$' . $prop_name,
+                    $class_storage->name,
+                    $stmt_var_id,
+                    false,
+                )
+            ) {
+                continue;
+            }
+
+            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $class_storage,
+                $prop_name,
+                $context,
+            );
+        }
+
+        return $stmt_type;
     }
 }

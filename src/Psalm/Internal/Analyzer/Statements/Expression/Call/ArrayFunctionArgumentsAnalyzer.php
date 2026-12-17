@@ -1129,6 +1129,15 @@ final class ArrayFunctionArgumentsAnalyzer
                 $context->removeDescendents($var_id, $array_type);
                 $context->vars_in_scope[$var_id] = $array_type;
                 $context->possibly_assigned_var_ids[$var_id] = true;
+
+                if ($arg->value instanceof PhpParser\Node\Expr\ArrayDimFetch) {
+                    AssignmentAnalyzer::assignArrayItemByRef(
+                        $statements_analyzer,
+                        $arg->value,
+                        $array_type,
+                        $context,
+                    );
+                }
             }
         }
     }
