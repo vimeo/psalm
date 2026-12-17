@@ -9080,6 +9080,28 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => ['PropertyNotSetInConstructor'],
                 'php_version' => '8.0',
             ],
+            'inheritedConstructorSuppressPropertyNotSetInConstructor' => [
+                'code' => '<?php
+                    class A {
+                        public function __construct() {}
+                    }
+
+                    class B extends A {
+                        public string $name;
+                    }
+
+                    final class C extends B {}',
+                'assertions' => [],
+                'ignored_issues' => ['PropertyNotSetInConstructor'],
+            ],
+            'abstractClassWithoutConstructorSuppressPropertyNotSetInConstructor' => [
+                'code' => '<?php
+                    abstract class A {
+                        public string $name;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['PropertyNotSetInConstructor'],
+            ],
             'issetOnATypedPropertyOfAClassWithoutAConstructorChecksWhetherItWasSet' => [
                 'code' => '<?php
                     final class Book {
@@ -11529,6 +11551,15 @@ final class PropertyTypeTest extends TestCase
                     }',
                 'error_message' => 'MissingConstructor',
             ],
+            'noConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public int $a;
+                    }
+                    echo (new A)->a;',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
             'abstractClassInheritsNoConstructor' => [
                 'code' => '<?php
                     abstract class A {
@@ -11538,6 +11569,29 @@ final class PropertyTypeTest extends TestCase
 
                     class B extends A {}',
                 'error_message' => 'MissingConstructor',
+            ],
+            'abstractClassInheritsNoConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    abstract class A {
+                        /** @var string */
+                        public $foo;
+                    }
+
+                    class B extends A {}',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
+            ],
+            'traitPropertyNoConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    trait T {
+                        public string $foo;
+                    }
+
+                    class A {
+                        use T;
+                    }',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'firstClassCallableOfParentConstructorDoesNotInitializePromotedProperty' => [
                 'code' => '<?php
@@ -11621,6 +11675,14 @@ final class PropertyTypeTest extends TestCase
                         public string $foo;
                     }',
                 'error_message' => 'MissingConstructor',
+            ],
+            'inheritedConstructorOfAStubbedBuiltinClassWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    final class E extends Exception {
+                        public string $foo;
+                    }',
+                'error_message' => 'MissingConstructor',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'abstractClassInheritsPrivateConstructor' => [
                 'code' => '<?php
@@ -13407,6 +13469,33 @@ final class PropertyTypeTest extends TestCase
                         public function __construct() {}
                     }',
                 'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'typedPropertyEmptyConstructorWithMissingConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        private ?bool $foo;
+
+                        public function __construct() {}
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+                'error_levels' => ['MissingConstructor'],
+            ],
+            'untypedPropertyEmptyConstructorWithPropertyNotSetInConstructorSuppressed' => [
+                'code' => '<?php
+                    class A {
+                        public $foo;
+                        public int $bar;
+
+                        public function __construct() {}
+
+                        public function fill(): void {
+                            $this->foo = "a";
+                            $this->bar = 1;
+                        }
+                    }',
+                'error_message' => 'MissingPropertyType - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                    . ' - Property A::$foo does not have a declared type - consider string',
+                'error_levels' => ['PropertyNotSetInConstructor'],
             ],
             'nullableTypedPropertyUseBeforeInitialised' => [
                 'code' => '<?php
