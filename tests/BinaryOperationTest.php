@@ -6152,6 +6152,69 @@ final class BinaryOperationTest extends TestCase
                     $a = ~new stdClass;',
                 'error_message' => 'InvalidOperand',
             ],
+            'possiblyInvalidOperandBetweenAnIntOrStringAndAnIntRange' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function f($x, string $s): void {
+                        $_r = $x + strlen($s);
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandBetweenARangeOrStringAndARange' => [
+                'code' => '<?php
+                    /** @param int<0, max>|string $x */
+                    function f($x, string $s): void {
+                        $_r = $x + strlen($s);
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandBetweenABoundedRangeOrStringAndARange' => [
+                'code' => '<?php
+                    /** @param int<0, 5>|string $x */
+                    function g($x): void {
+                        $_r = $x * rand(1, 3);
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandOfAShiftLeftInALoop' => [
+                'code' => '<?php
+                    /** @param int<1, max>|array $x */
+                    function f($x): void {
+                        for ($n = 1; $n < 5; $n++) {
+                            $_r = $x << $n;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandOfAShiftLeftInALoopReportsTheStringPart' => [
+                'code' => '<?php
+                    /** @param array|string $x */
+                    function f($x): void {
+                        for ($n = 1; $n < 5; $n++) {
+                            $_r = $x << $n;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:35 - Cannot perform a numeric operation with a non-numeric type string',
+            ],
+            'possiblyInvalidOperandOfAShiftLeftInALoopReportsTheObjectPart' => [
+                'code' => '<?php
+                    /** @param array|stdClass $x */
+                    function f($x): void {
+                        for ($n = 1; $n < 5; $n++) {
+                            $_r = $x << $n;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:35 - Cannot perform a numeric operation with a non-numeric type stdClass',
+            ],
+            'invalidOperandBetweenAStringAndAnIntRange' => [
+                'code' => '<?php
+                    function f(string $x, string $s): void {
+                        $_r = $x + strlen($s);
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31',
+            ],
             'possiblyInvalidBitwiseNot' => [
                 'code' => '<?php
                     $a = ~(rand(0, 1) ? 2 : null);',
