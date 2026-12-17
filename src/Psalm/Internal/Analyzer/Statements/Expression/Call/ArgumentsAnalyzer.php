@@ -807,10 +807,47 @@ final class ArgumentsAnalyzer
      */
     private static function getUnpackedShape(StatementsAnalyzer $statements_analyzer, PhpParser\Node\Arg $arg): array
     {
-        $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+        $unpacked_atomic = self::getSealedUnpackedShape(
+            $statements_analyzer->getCodebase(),
+            $statements_analyzer->node_data->getType($arg->value),
+        );
 
+        if (!$unpacked_atomic) {
+            return [null, null];
+        }
+
+        $values = self::getPassedValues($unpacked_atomic);
+
+        if ($values !== null) {
+            return [null, count($values)];
+        }
+
+        $keys = array_keys($unpacked_atomic->properties);
+
+        return [array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null, null];
+    }
+
+    /**
+     * The values a sealed unpacked list, or a shape with only definite integer keys, passes as arguments, in order. A
+     * value of a list may be possibly undefined. Null for what is not known.
+     *
+     * @return list<Union>|null
+     * @psalm-capabilities read-props|write-this-props
+     */
+    public static function getUnpackedValues(Codebase $codebase, ?Union $unpacked_type): ?array
+    {
+        $unpacked_atomic = self::getSealedUnpackedShape($codebase, $unpacked_type);
+
+        return $unpacked_atomic ? self::getPassedValues($unpacked_atomic) : null;
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private static function getSealedUnpackedShape(Codebase $codebase, ?Union $unpacked_type): ?TKeyedArray
+    {
         if ($unpacked_type) {
-            $unpacked_type = ArrayAnalyzer::getUnpackedType($statements_analyzer->getCodebase(), $unpacked_type);
+            $unpacked_type = ArrayAnalyzer::getUnpackedType($codebase, $unpacked_type);
         }
 
         if (!$unpacked_type
@@ -818,29 +855,33 @@ final class ArgumentsAnalyzer
             || !($unpacked_atomic = $unpacked_type->getSingleAtomic()) instanceof TKeyedArray
             || $unpacked_atomic->fallback_params !== null
         ) {
-            return [null, null];
+            return null;
         }
 
+        return $unpacked_atomic;
+    }
+
+    /**
+     * @return list<Union>|null
+     * @psalm-capabilities read-props
+     */
+    private static function getPassedValues(TKeyedArray $unpacked_atomic): ?array
+    {
         if ($unpacked_atomic->is_list) {
-            return [null, count($unpacked_atomic->properties)];
+            return array_values($unpacked_atomic->properties);
         }
-
-        $keys = array_keys($unpacked_atomic->properties);
 
         // integer keys that are not a list's pass as many arguments as there are keys, in the order of the shape
-        if (array_all($keys, static fn(int|string $key): bool => is_int($key))
+        if (array_all(array_keys($unpacked_atomic->properties), static fn(int|string $key): bool => is_int($key))
             && array_all(
                 $unpacked_atomic->properties,
                 static fn(Union $property): bool => !$property->possibly_undefined,
             )
         ) {
-            return [null, count($keys)];
+            return array_values($unpacked_atomic->properties);
         }
 
-        return [
-            array_all($keys, static fn(int|string $key): bool => is_string($key)) ? $keys : null,
-            null,
-        ];
+        return null;
     }
 
     /**

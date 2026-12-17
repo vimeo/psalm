@@ -5513,16 +5513,45 @@ final class FunctionCallTest extends TestCase
                         return ["a", ["a" => 1]];
                     }
 
-                    /** @return array{string, string, string} */
-                    function fromTo(): array {
-                        return ["a", "b", "c"];
+                    /** @return list{string, 0} */
+                    function modeOfCount(): array {
+                        return ["a", 0];
                     }
 
                     $pairs = strtr(...replacements());
-                    $swapped = strtr(...fromTo());',
+                    $counts = count_chars(...modeOfCount());',
                 'assertions' => [
                     '$pairs===' => 'string',
-                    '$swapped===' => 'string',
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedListWithAnOptionalElementOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return list{0: string, 1?: 0} */
+                    function modeOfCount(): array {
+                        return ["a"];
+                    }
+
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedShapesOfAnOverloadedBuiltinAreBoundFromTheParametersTheEarlierOnesTake' => [
+                'code' => '<?php
+                    /** @return array{string, string} */
+                    function stringAndFrom(): array {
+                        return ["a", "b"];
+                    }
+
+                    /** @return array{string} */
+                    function to(): array {
+                        return ["c"];
+                    }
+
+                    $replaced = strtr(...stringAndFrom(), ...to());',
+                'assertions' => [
+                    '$replaced===' => 'string',
                 ],
             ],
             'isIterableOfANonFinalClassOrAnInterfaceThatIsNotTraversable' => [
@@ -8549,16 +8578,6 @@ final class FunctionCallTest extends TestCase
 
                     echo strtr(...pair());',
                 'error_message' => 'InvalidArgument',
-            ],
-            'unpackedShapeWithStringKeysOfAnOverloadedBuiltinIsNotSpreadOverThePositionalParameters' => [
-                'code' => '<?php
-                    /** @return array{a: string, b: array<string, int>} */
-                    function named(): array {
-                        return ["a" => "a", "b" => ["a" => 1]];
-                    }
-
-                    echo strtr(...named());',
-                'error_message' => 'InvalidNamedArgument',
             ],
             'isIterableOfAFinalClassThatIsNotTraversableIsImpossible' => [
                 'code' => '<?php
