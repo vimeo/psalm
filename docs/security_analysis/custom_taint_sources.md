@@ -322,8 +322,8 @@ final class Counter extends Component {
 ```
 
 For the base class of a dependency, write the annotation in a [stub](../running_psalm/configuration.md#stubs). The
-annotation of the stub replaces the one of the class of the dependency. With `useDocblockTypes="false"`, Psalm reads
-neither this annotation nor the taint annotations of functions and methods.
+annotation of the stub replaces the one of the class of the dependency. With `useDocblockTypes="false"`, Psalm doesn't
+apply this annotation, nor the taint annotations of functions and methods, but may still report a malformed one.
 
 Psalm decides it for the class it analyses a body for. A class between the class-like with the annotation and the
 controller has actions too. A method that a class inherits from a parent that doesn't extend or implement the
