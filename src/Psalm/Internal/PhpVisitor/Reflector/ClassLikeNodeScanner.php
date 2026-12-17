@@ -731,13 +731,25 @@ final class ClassLikeNodeScanner
 
                     if (isset($docblock_info->purity_template_lower_bounds[$purity_template])) {
                         try {
+                            $lower_tokens = TypeTokenizer::getFullyQualifiedTokens(
+                                $docblock_info->purity_template_lower_bounds[$purity_template],
+                                $this->aliases,
+                                $storage->template_types,
+                                $this->type_aliases,
+                            );
+
+                            // the methods depending on the template would declare what it allows
+                            if (CapabilitiesExpressionResolver::excludes($lower_tokens)) {
+                                throw new TypeParseTreeException(
+                                    'The lower bound of the purity template ' . $purity_template
+                                    . ' cannot exclude capabilities ('
+                                    . $docblock_info->purity_template_lower_bounds[$purity_template]
+                                    . '): list the capabilities every value requires, as in read-props|io',
+                                );
+                            }
+
                             $lower = TypeParser::parseTokens(
-                                TypeTokenizer::getFullyQualifiedTokens(
-                                    $docblock_info->purity_template_lower_bounds[$purity_template],
-                                    $this->aliases,
-                                    $storage->template_types,
-                                    $this->type_aliases,
-                                ),
+                                $lower_tokens,
                                 null,
                                 $storage->template_types,
                                 $this->type_aliases,
@@ -1389,6 +1401,7 @@ final class ClassLikeNodeScanner
                 $converted_aliases[$key] = new ClassTypeAlias(
                     array_values($union->getAtomicTypes()),
                     $union->int_mask_bits,
+                    CapabilitiesExpressionResolver::excludes($type->replacement_tokens),
                 );
             } catch (TypeParseTreeException $e) {
                 $classlike_storage->docblock_issues[] = new InvalidDocblock(

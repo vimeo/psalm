@@ -750,6 +750,7 @@ final class FunctionLikeDocblockScanner
         }
 
         $storage->has_mutations_annotation = $docblock_info->has_mutations_annotation;
+        $storage->capabilities_excluded = $docblock_info->capabilities_excluded;
 
         if ($docblock_info->capabilities === Capabilities::NONE
             || $docblock_info->specialize_call
@@ -791,6 +792,7 @@ final class FunctionLikeDocblockScanner
                         $storage,
                         $classlike_storage,
                         $cased_function_id,
+                        $docblock_info->capabilities_excluded,
                     );
 
                     continue;
@@ -802,6 +804,7 @@ final class FunctionLikeDocblockScanner
                     $classlike_storage->template_types ?? [],
                     $type_aliases,
                     $classlike_storage?->name,
+                    $docblock_info->capabilities_excluded,
                 );
 
                 if ($resolved instanceof Union) {
@@ -837,6 +840,7 @@ final class FunctionLikeDocblockScanner
      * A conditional `@psalm-capabilities` value, over the parameters of the function-like: `($id is null ? io : pure)`
      *
      * @param array<string, TypeAlias> $type_aliases
+     * @param bool $excluded set when a branch gives the capabilities it excludes (`!io`)
      * @throws TypeParseTreeException
      */
     private static function getConditionalCapabilities(
@@ -846,6 +850,7 @@ final class FunctionLikeDocblockScanner
         FunctionLikeStorage $storage,
         ?ClassLikeStorage $classlike_storage,
         string $cased_function_id,
+        bool &$excluded,
     ): Union {
         $class_template_types = $classlike_storage->template_types ?? [];
 
@@ -859,6 +864,8 @@ final class FunctionLikeDocblockScanner
             $cased_function_id,
             $storage->template_types ?? [],
         );
+
+        $excluded = $excluded || CapabilitiesExpressionResolver::excludes($fixed_type_tokens);
 
         $type = TypeParser::parseTokens(
             array_values($fixed_type_tokens),

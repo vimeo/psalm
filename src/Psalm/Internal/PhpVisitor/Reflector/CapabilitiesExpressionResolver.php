@@ -13,7 +13,9 @@ use Psalm\Storage\Capabilities;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Union;
 
+use function array_any;
 use function preg_replace;
+use function str_starts_with;
 use function trim;
 
 /**
@@ -35,6 +37,8 @@ final class CapabilitiesExpressionResolver
     /**
      * @param array<string, non-empty-array<string, Union>> $template_types
      * @param array<string, TypeAlias> $type_aliases
+     * @param bool $excluded set when the expression, or a type alias of the file it names, gives the capabilities
+     *                       it excludes (`!io`)
      * @return CapabilitySet|Union the capabilities, or the purity type when it names imported type aliases
      *                   that can only be resolved once every class is scanned
      * @throws TypeParseTreeException
@@ -45,19 +49,24 @@ final class CapabilitiesExpressionResolver
         array $template_types,
         array $type_aliases,
         ?string $self_fqcln = null,
+        bool &$excluded = false,
     ): int|Union {
-        // the list separators are all unions of capabilities
-        $type_string = (string) preg_replace('/[\s,]+/', '|', trim($expression));
+        // the list separators are all unions of capabilities, but for the `&` joining the ones a set excludes
+        $type_string = (string) preg_replace(['/\s*&\s*/', '/[\s,]+/'], ['&', '|'], trim($expression));
         $type_string = trim($type_string, '|');
 
+        $type_tokens = TypeTokenizer::getFullyQualifiedTokens(
+            $type_string,
+            $aliases,
+            $template_types,
+            $type_aliases,
+            $self_fqcln,
+        );
+
+        $excluded = $excluded || self::excludes($type_tokens);
+
         $type = TypeParser::parseTokens(
-            TypeTokenizer::getFullyQualifiedTokens(
-                $type_string,
-                $aliases,
-                $template_types,
-                $type_aliases,
-                $self_fqcln,
-            ),
+            $type_tokens,
             null,
             $template_types,
             $type_aliases,
@@ -74,6 +83,18 @@ final class CapabilitiesExpressionResolver
         }
 
         return Capabilities::fromType($type);
+    }
+
+    /**
+     * Whether a type gives capabilities by the ones a set excludes (`!io`), as its tokens show once the type
+     * aliases of the file are replaced
+     *
+     * @param array<int, array{0: string, 1: int, 2?: string, 3?: string}> $type_tokens
+     * @psalm-pure
+     */
+    public static function excludes(array $type_tokens): bool
+    {
+        return array_any($type_tokens, static fn(array $type_token): bool => str_starts_with($type_token[0], '!'));
     }
 
     /**

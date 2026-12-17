@@ -99,6 +99,56 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
             ],
+            'excludingWriteGlobalsAllowsCallingWriteCachesCode' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key): string {
+                            return self::$values[$key] ??= strtoupper($key);
+                        }
+                    }
+
+                    final class Counter {
+                        public int $n = 0;
+                    }
+
+                    /** @psalm-capabilities !write-globals */
+                    function handle(Counter $counter): string {
+                        $counter->n++;
+                        echo time();
+                        return Memo::remember("k");
+                    }
+
+                    /** @psalm-capabilities !write-globals */
+                    final class Controller {
+                        private int $tenant = 0;
+
+                        public function switch(int $tenant): string {
+                            $this->tenant = $tenant;
+                            return Memo::remember("k");
+                        }
+
+                        /** @psalm-capabilities !write-globals */
+                        public function show(): string {
+                            echo $this->tenant;
+                            return Memo::remember("k");
+                        }
+                    }
+
+                    /** @psalm-capabilities !write-globals */
+                    function viaClosure(): string {
+                        $f =
+                            /** @psalm-capabilities !write-globals */
+                            function (): string {
+                                echo "x";
+                                return Memo::remember("k");
+                            };
+                        return $f();
+                    }',
+            ],
             'conditionalCapabilitiesOfAParameterWithADocblockType' => [
                 'code' => '<?php
                     final class Shower {
@@ -882,6 +932,23 @@ final class CapabilitiesTest extends TestCase
                     function caller(Ids $ids, int $seed): int {
                         $id = new Id($seed);
                         return makeId($seed) + $ids->make($seed) + Ids::makeStatic($seed) + $id->value;
+                    }',
+            ],
+            'conditionalCapabilitiesWithABranchExcludingCapabilities' => [
+                'code' => '<?php
+                    /** @psalm-capabilities ($seed is null ? !write-globals : pure) */
+                    function makeId(?int $seed = null): int {
+                        return $seed ?? random_int(0, 10);
+                    }
+
+                    /** @psalm-pure */
+                    function fromSeed(int $seed): int {
+                        return makeId($seed);
+                    }
+
+                    /** @psalm-capabilities !write-globals */
+                    function fresh(): int {
+                        return makeId();
                     }',
             ],
             'mongodbDriverCapabilities' => [
@@ -2077,6 +2144,66 @@ final class CapabilitiesTest extends TestCase
                         return $g();
                     }',
             ],
+            'closureAndCallableTypesExcludingCapabilities' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key): string {
+                            return self::$values[$key] ??= strtoupper($key);
+                        }
+                    }
+
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /**
+                     * @param Closure[!write-globals](): string $f
+                     * @psalm-capabilities !write-globals
+                     */
+                    function runClosure(Closure $f): string {
+                        return $f();
+                    }
+
+                    /**
+                     * @param callable[!io&!time](): void $f
+                     * @psalm-capabilities !io&!time
+                     */
+                    function runCallable(callable $f): void {
+                        $f();
+                    }
+
+                    function test(): string {
+                        runCallable(function (): void { State::$n = 1; });
+                        return runClosure(function (): string { echo "x"; return Memo::remember("k"); });
+                    }',
+            ],
+            'closureTypeWithWriteCaches' => [
+                'code' => '<?php
+                    final class Log {
+                        private static string $last = "";
+
+                        /** @psalm-capabilities write-caches */
+                        public static function add(string $line): void {
+                            self::$last = $line;
+                        }
+                    }
+
+                    /**
+                     * @param Closure[write-caches](): void $f
+                     * @psalm-capabilities write-caches
+                     */
+                    function run(Closure $f): void {
+                        $f();
+                    }
+
+                    function test(): void {
+                        run(function (): void { Log::add("x"); });
+                    }',
+            ],
             'callableObjectTypeWithPurity' => [
                 'code' => '<?php
                     /**
@@ -2847,6 +2974,63 @@ final class CapabilitiesTest extends TestCase
                     final class Counter {
                         public static int $n = 0;
                     }',
+            ],
+            'capabilitiesAliasExcludingCapabilities' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key): string {
+                            return self::$values[$key] ??= strtoupper($key);
+                        }
+                    }
+
+                    /**
+                     * @psalm-type RequestSafe = !write-globals
+                     * @psalm-capabilities RequestSafe
+                     */
+                    final class Policy {
+                        /** @psalm-capabilities RequestSafe */
+                        public function check(): string {
+                            echo "x";
+                            return Memo::remember("k");
+                        }
+                    }
+
+                    /** @psalm-import-type RequestSafe from Policy */
+                    final class Handler {
+                        /** @psalm-capabilities RequestSafe */
+                        public function handle(): string {
+                            echo "x";
+                            return Memo::remember("k");
+                        }
+
+                        /** @param Closure[RequestSafe](): string $f */
+                        public function run(Closure $f): string {
+                            return $f();
+                        }
+                    }
+
+                    function test(Handler $h): string {
+                        return $h->run(function (): string { echo "x"; return Memo::remember("k"); });
+                    }',
+            ],
+            'typeAliasNamedLikeACapabilityKeepsItsMeaning' => [
+                'code' => '<?php
+                    /** @psalm-type write-caches = int */
+                    final class A {
+                        /** @return write-caches */
+                        public function f() {
+                            return 1;
+                        }
+                    }
+
+                    $x = (new A())->f();',
+                'assertions' => [
+                    '$x===' => 'int',
+                ],
             ],
             'issetAndUnsetOnArrayAccessCallTheirOwnMethods' => [
                 'code' => '<?php
@@ -3669,6 +3853,43 @@ final class CapabilitiesTest extends TestCase
                         public function rewind(): void {}
                         /** @psalm-mutation-free */
                         public function valid(): bool { return $this->i < 3; }
+                    }',
+            ],
+            'purityTemplateBoundAndDefaultExcludingCapabilities' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-purity-template P(!write-globals&!io) <= !write-globals
+                     */
+                    final class Deferred {
+                        /** @var Closure[P](): T */
+                        private Closure $f;
+
+                        /** @param Closure[P](): T $f */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+
+                        /**
+                         * @return T
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template P
+                         */
+                        public function get() {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @param Deferred<int> $d
+                     * @psalm-capabilities !write-globals&!io
+                     */
+                    function take(Deferred $d): int {
+                        return $d->get();
+                    }
+
+                    function make(): int {
+                        return (new Deferred(function (): int { echo "x"; return 1; }))->get();
                     }',
             ],
             'iteratingAPureIterableIsPure' => [
@@ -4765,6 +4986,44 @@ final class CapabilitiesTest extends TestCase
                         return $b;
                     }',
             ],
+            'purityArgumentExcludingCapabilities' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-purity-template P
+                     */
+                    final class Deferred {
+                        /** @var Closure[P](): T */
+                        private Closure $f;
+
+                        /** @param Closure[P](): T $f */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+
+                        /**
+                         * @return T
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template P
+                         */
+                        public function get() {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @param Deferred[!write-globals]<int> $d
+                     * @psalm-capabilities !write-globals
+                     */
+                    function take(Deferred $d): int {
+                        return $d->get();
+                    }
+
+                    /** @psalm-capabilities !write-globals */
+                    function make(): int {
+                        return take(new Deferred(function (): int { echo "x"; return 1; }));
+                    }',
+            ],
             'appendingToAPropertyOfThisOrOfAFreshObject' => [
                 'code' => '<?php
                     /** @psalm-external-mutation-free */
@@ -5807,6 +6066,110 @@ final class CapabilitiesTest extends TestCase
                         public function put(string $value): void {}
                     }',
                 'error_message' => 'Store::put is write-caches, but Registry::put additionally requires write-globals',
+            ],
+            'functionExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /** @psalm-capabilities !write-globals */
+                    function handle(): void {
+                        State::$n = 1;
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'methodExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    final class Handler {
+                        private static int $n = 0;
+
+                        /** @psalm-capabilities !write-globals */
+                        public function handle(): void {
+                            self::$n = 1;
+                        }
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'closureExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    function test(): void {
+                        $f =
+                            /** @psalm-capabilities !write-globals */
+                            function (): void {
+                                State::$n = 1;
+                            };
+                        $f();
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'methodOfAClassExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !write-globals */
+                    final class Controller {
+                        private static ?int $tenant = null;
+
+                        public function switch(int $tenant): void {
+                            self::$tenant = $tenant;
+                        }
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'subclassOfAClassExcludingWriteGlobalsMustExcludeItToo' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !write-globals */
+                    abstract class Controller {}
+
+                    final class TenantController extends Controller {}',
+                'error_message' => 'Controller is marked with @psalm-capabilities !write-globals, but TenantController is not',
+            ],
+            'excludingWriteGlobalsAndWriteCachesForbidsCallingWriteCachesCode' => [
+                'code' => '<?php
+                    final class Memo {
+                        /** @var array<string, string> */
+                        private static array $values = [];
+
+                        /** @psalm-capabilities read-globals|write-caches */
+                        public static function remember(string $key): string {
+                            return self::$values[$key] ??= strtoupper($key);
+                        }
+                    }
+
+                    /** @psalm-capabilities !write-globals&!write-caches */
+                    function handle(): string {
+                        return Memo::remember("k");
+                    }',
+                'error_message' => 'The context is !write-globals&!write-caches but method Memo::remember requires read-globals|write-caches',
+            ],
+            'excludingWriteCachesExcludesWriteGlobalsToo' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /** @psalm-capabilities !write-caches */
+                    function handle(): void {
+                        State::$n = 1;
+                    }',
+                'error_message' => 'The context is !write-globals&!write-caches but writing a static property requires write-globals',
+            ],
+            'overrideOfAMethodExcludingWriteGlobalsCannotRequireIt' => [
+                'code' => '<?php
+                    interface Handler {
+                        /** @psalm-capabilities !write-globals */
+                        public function handle(): void;
+                    }
+
+                    final class Wider implements Handler {
+                        /** @psalm-impure */
+                        #[Override]
+                        public function handle(): void {}
+                    }',
+                'error_message' => 'Handler::handle is !write-globals, but Wider::handle additionally requires write-globals',
             ],
             'conditionalCapabilitiesOfAParameterWithADocblockTypeTakingAnObject' => [
                 'code' => '<?php
@@ -7829,6 +8192,19 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'The context is read-props but function call on random_int requires io',
             ],
+            'conditionalBranchExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /** @psalm-capabilities ($seed is null ? !write-globals : pure) */
+                    function makeId(?int $seed): int {
+                        State::$n = 1;
+                        return $seed ?? 1;
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
             'conditionalCapabilitiesMustBeAConditional' => [
                 'code' => '<?php
                     /** @psalm-capabilities (io) */
@@ -9013,6 +9389,46 @@ final class CapabilitiesTest extends TestCase
                         run(function (): void { echo "x"; });
                     }',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'closureTypeExcludingWriteGlobalsRejectsAClosureWritingGlobals' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /** @param Closure[!write-globals](): void $f */
+                    function run(Closure $f): void {}
+
+                    function test(): void {
+                        run(function (): void { State::$n = 1; });
+                    }',
+                'error_message' => 'Argument 1 of run expects Closure[read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches]():void',
+            ],
+            'callableTypeExcludingCapabilitiesRejectsAClosureUsingThem' => [
+                'code' => '<?php
+                    /** @param callable[!io&!time](): void $f */
+                    function run(callable $f): void {}
+
+                    function test(): void {
+                        run(function (): void { echo "x"; });
+                    }',
+                'error_message' => 'Argument 1 of run expects callable[read-props|write-this-props|write-props|read-globals|write-globals|write-refs]():void',
+            ],
+            'magicMethodWithAClosureTypeExcludingCapabilities' => [
+                'code' => '<?php
+                    /**
+                     * @method void run(Closure[!io&!time](): void $f)
+                     */
+                    final class Magic {
+                        /** @param array<mixed> $args */
+                        public function __call(string $name, array $args): void {}
+                    }
+
+                    function test(Magic $m): void {
+                        $m->run(function (): void {});
+                        $m->run(function (): void { echo "x"; });
+                    }',
+                'error_message' => 'Argument 1 of run expects Closure[read-props|write-this-props|write-props|read-globals|write-globals|write-refs]():void',
             ],
             'callingAnImpureClosureIsAnEffect' => [
                 'code' => '<?php
@@ -10270,6 +10686,75 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'InvalidDocblock',
             ],
+            'exclusionsJoinedWithABarAreRejected' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !io|!time */
+                    function f(): void {}',
+                'error_message' => 'Invalid capability set !io|!time: join the capabilities a set excludes with &, as in !io&!time',
+            ],
+            'exclusionsSeparatedByACommaAreRejected' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !io, !time */
+                    function f(): void {}',
+                'error_message' => 'Invalid capability set !io|!time: join the capabilities a set excludes with &, as in !io&!time',
+            ],
+            'allowedAndExcludedCapabilitiesCannotBeMixed' => [
+                'code' => '<?php
+                    /** @param Closure[read-props|!io](): void $f */
+                    function f(Closure $f): void {}',
+                'error_message' => 'Invalid capability set read-props|!io: a set lists either the capabilities it allows, separated by |, or the ones it excludes, each with ! and joined with &, as in !write-globals&!write-caches',
+            ],
+            'allowedAndExcludedCapabilitiesCannotBeIntersected' => [
+                'code' => '<?php
+                    /** @psalm-capabilities read-props&!io */
+                    function f(): void {}',
+                'error_message' => 'Invalid capability set read-props&!io: a set lists either the capabilities it allows',
+            ],
+            'excludingPureIsRejected' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !pure */
+                    function f(): void {}',
+                'error_message' => 'Invalid @psalm-capabilities tag: !pure excludes no capability: pure and impure are sets, write impure instead',
+            ],
+            'excludingImpureIsRejected' => [
+                'code' => '<?php
+                    /** @param Closure[!impure](): void $f */
+                    function f(Closure $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:32 - !impure excludes no capability: pure and impure are sets, write pure instead',
+            ],
+            'excludingATypeAliasIsRejected' => [
+                'code' => '<?php
+                    /** @psalm-type Storage = write-props|io */
+                    final class Repo {
+                        /** @psalm-capabilities !Storage */
+                        public function save(): void {}
+                    }',
+                'error_message' => 'Invalid capability set !Storage: ! only excludes a capability (read-props, write-this-props, write-props, read-globals, write-globals, write-refs, io, time, write-caches), not a type alias or template',
+            ],
+            'excludingAPurityTemplateIsRejected' => [
+                'code' => '<?php
+                    /** @psalm-purity-template P */
+                    final class Box {
+                        /** @param Closure[!P](): void $f */
+                        public function run(Closure $f): void {}
+                    }',
+                'error_message' => 'Invalid capability set !P: ! only excludes a capability',
+            ],
+            'excludingAnUnknownCapabilityIsRejected' => [
+                'code' => '<?php
+                    /** @psalm-capabilities !teleport */
+                    function f(): void {}',
+                'error_message' => 'Invalid capability set !teleport: ! only excludes a capability',
+            ],
+            'exclusionMustBeTheOnlyCapabilitiesTag' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-capabilities !io
+                     * @psalm-capabilities !time
+                     */
+                    function f(): void {}',
+                'error_message' => 'A set that excludes capabilities (!io) must be the only @psalm-capabilities tag: join them with &, as in !write-globals&!write-caches',
+            ],
             'capabilitiesAliasIsEnforced' => [
                 'code' => '<?php
                     /** @psalm-type Storage = write-props|io */
@@ -10298,6 +10783,35 @@ final class CapabilitiesTest extends TestCase
                         }
                     }',
                 'error_message' => 'ImpureStaticProperty',
+            ],
+            'capabilitiesAliasExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    /** @psalm-type RequestSafe = !write-globals */
+                    final class Handler {
+                        private static int $n = 0;
+
+                        /** @psalm-capabilities RequestSafe */
+                        public function handle(): void {
+                            self::$n = 1;
+                        }
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
+            ],
+            'importedCapabilitiesAliasExcludingWriteGlobalsCannotWriteAStaticProperty' => [
+                'code' => '<?php
+                    /** @psalm-type RequestSafe = !write-globals */
+                    final class Policy {
+                        public static int $n = 0;
+                    }
+
+                    /** @psalm-import-type RequestSafe from Policy */
+                    final class Handler {
+                        /** @psalm-capabilities RequestSafe */
+                        public function handle(): void {
+                            Policy::$n = 1;
+                        }
+                    }',
+                'error_message' => 'The context is !write-globals but writing a static property requires write-globals',
             ],
             'unsetOnArrayAccessCallsOffsetUnset' => [
                 'code' => '<?php
@@ -10863,6 +11377,68 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:23:41 - Argument 1 of sumGiven expects Generator[pure]<int, int, mixed, mixed>, but Generator[io]<int, int, mixed, mixed> provided',
             ],
+            'purityArgumentExcludingCapabilitiesIsEnforced' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @psalm-purity-template P
+                     */
+                    final class Deferred {
+                        /** @var Closure[P](): T */
+                        private Closure $f;
+
+                        /** @param Closure[P](): T $f */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+
+                        /**
+                         * @return T
+                         * @psalm-capabilities read-props
+                         * @psalm-purity-from-template P
+                         */
+                        public function get() {
+                            return ($this->f)();
+                        }
+                    }
+
+                    /**
+                     * @param Deferred[!write-globals]<int> $d
+                     * @psalm-capabilities !write-globals&!io
+                     */
+                    function take(Deferred $d): int {
+                        return $d->get();
+                    }',
+                'error_message' => 'The context is !write-globals&!io but method Deferred::get requires',
+            ],
+            'purityTemplateBoundExcludingCapabilitiesIsEnforced' => [
+                'code' => '<?php
+                    final class State {
+                        public static int $n = 0;
+                    }
+
+                    /** @psalm-purity-template P <= !write-globals */
+                    final class Task {
+                        /** @var Closure[P](): void */
+                        private Closure $f;
+
+                        /** @param Closure[P](): void $f */
+                        public function __construct(Closure $f) {
+                            $this->f = $f;
+                        }
+                    }
+
+                    function test(): Task {
+                        return new Task(function (): void { State::$n = 1; });
+                    }',
+                'error_message' => 'Argument 1 of Task::__construct expects Closure[read-props|write-this-props|write-props|read-globals|write-refs|io|time|write-caches]():void',
+            ],
+            'lowerBoundOfAPurityTemplateCannotExcludeCapabilities' => [
+                'code' => '<?php
+                    /** @psalm-purity-template !write-globals <= P(impure) */
+                    final class Task {}',
+                'error_message' => 'The lower bound of the purity template P cannot exclude capabilities (!write-globals): list the capabilities every value requires, as in read-props|io',
+            ],
             'iteratorMethodsMustFitTheBoundPurityTemplate' => [
                 'code' => '<?php
                     /** @implements Iterator[pure]<int, int> */
@@ -10977,6 +11553,21 @@ final class CapabilitiesTest extends TestCase
                         return $s;
                     }',
                 'error_message' => 'ImpureMethodCall - src' . DIRECTORY_SEPARATOR . 'somefile.php:8:34 - The context is write-props but iterating over iterable[read-props|io]<int, int> requires read-props|io',
+            ],
+            'iteratingAnIterableExcludingIoNeedsWhatItAllows' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-capabilities write-props
+                     * @param iterable[!io]<int, int> $xs
+                     */
+                    function sum(iterable $xs): int {
+                        $s = 0;
+                        foreach ($xs as $x) {
+                            $s += $x;
+                        }
+                        return $s;
+                    }',
+                'error_message' => 'The context is write-props but iterating over iterable[read-props|write-this-props|write-props|read-globals|write-globals|write-refs|time]<int, int> requires !io',
             ],
             'anImpureIteratorIsNotAPureIterable' => [
                 'code' => '<?php

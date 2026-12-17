@@ -367,8 +367,14 @@ final class Populator
             return;
         }
 
-        $storage->capabilities = $this->resolveCapabilitiesType($storage->capabilities_type) & $storage->capabilities;
+        $excluded = false;
+        $storage->capabilities = $this->resolveCapabilitiesType($storage->capabilities_type, 0, $excluded)
+            & $storage->capabilities;
         $storage->capabilities_type = null;
+
+        if ($excluded && $storage instanceof FunctionLikeStorage) {
+            $storage->capabilities_excluded = true;
+        }
     }
 
     /**
@@ -792,10 +798,11 @@ final class Populator
     }
 
     /**
+     * @param bool $excluded set when a type alias gives the capabilities it excludes (`!io`)
      * @return CapabilitySet
-     * @psalm-mutation-free
+     * @psalm-capabilities read-props|write-refs
      */
-    private function resolveCapabilitiesType(Union $type, int $depth = 0): int
+    private function resolveCapabilitiesType(Union $type, int $depth = 0, bool &$excluded = false): int
     {
         $capabilities = Capabilities::NONE;
 
@@ -817,9 +824,11 @@ final class Populator
                     return Capabilities::ALL;
                 }
 
+                $excluded = $excluded || $alias->excludes_capabilities;
                 $capabilities |= $this->resolveCapabilitiesType(
                     new Union($alias->replacement_atomic_types),
                     $depth + 1,
+                    $excluded,
                 );
             } else {
                 // not a set of capabilities: the most conservative reading

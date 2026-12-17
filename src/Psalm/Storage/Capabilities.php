@@ -12,10 +12,18 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTypeAlias;
 use Psalm\Type\Union;
 
+use function array_all;
 use function array_keys;
+use function count;
+use function explode;
 use function implode;
+use function preg_match;
 use function preg_split;
+use function str_contains;
+use function str_starts_with;
 use function strtolower;
+use function substr;
+use function substr_count;
 use function trim;
 
 /**
@@ -243,7 +251,8 @@ final class Capabilities
     }
 
     /**
-     * Parses the value of a `@psalm-capabilities` tag, e.g. `write-props, io` or `read-globals|io`.
+     * Parses the value of a `@psalm-capabilities` tag, e.g. `write-props, io` or `read-globals|io`, or
+     * `!write-globals&!write-caches` for every capability but those.
      *
      * @return CapabilitySet
      * @throws CapabilitiesParseException
@@ -251,6 +260,10 @@ final class Capabilities
      */
     public static function fromList(string $list): int
     {
+        if (str_contains($list, '!')) {
+            return self::fromExcluded(trim($list));
+        }
+
         $capabilities = self::NONE;
 
         foreach (preg_split('/[\s,|]+/', trim($list)) ?: [] as $name) {
@@ -259,6 +272,60 @@ final class Capabilities
             }
 
             $capabilities |= self::fromName(strtolower($name));
+        }
+
+        return $capabilities;
+    }
+
+    /**
+     * Every capability but the ones named, each with `!` and joined with `&`: the complement of each is the
+     * largest set that doesn't allow it, and `&` intersects them. `write-globals` includes `write-caches`, so
+     * `!write-globals` leaves `write-caches` and `!write-caches` excludes `write-globals` as well.
+     *
+     * @return CapabilitySet
+     * @throws CapabilitiesParseException
+     * @psalm-pure
+     */
+    private static function fromExcluded(string $list): int
+    {
+        $capabilities = self::ALL;
+
+        foreach (explode('&', $list) as $term) {
+            $term = trim($term);
+
+            if (!str_starts_with($term, '!') || preg_match('/[\s,|]/', $term) === 1) {
+                $terms = preg_split('/[\s,|&]+/', $list) ?: [];
+
+                throw new CapabilitiesParseException(
+                    'Invalid capability set ' . $list . ': '
+                    . (array_all($terms, static fn(string $term): bool => str_starts_with($term, '!'))
+                        ? 'join the capabilities a set excludes with &, as in ' . implode('&', $terms)
+                        : 'a set lists either the capabilities it allows, separated by |, or the ones it excludes,'
+                            . ' each with ! and joined with &, as in !write-globals&!write-caches'),
+                );
+            }
+
+            $excluded = self::NAMES[strtolower(substr($term, 1))] ?? null;
+
+            if ($excluded === null) {
+                throw new CapabilitiesParseException(
+                    'Invalid capability set ' . $term . ': ! only excludes a capability ('
+                    . implode(', ', self::BIT_NAMES) . '), not a type alias or template',
+                );
+            }
+
+            if ($excluded === self::NONE || $excluded === self::ALL) {
+                throw new CapabilitiesParseException(
+                    $term . ' excludes no capability: pure and impure are sets, write '
+                    . ($excluded === self::NONE ? 'impure' : 'pure') . ' instead',
+                );
+            }
+
+            $capabilities &= ~match ($excluded) {
+                self::WRITE_GLOBALS => self::WRITE_OTHER_GLOBALS,
+                self::WRITE_CACHES => self::WRITE_GLOBALS,
+                default => $excluded,
+            };
         }
 
         return $capabilities;
@@ -316,6 +383,29 @@ final class Capabilities
     }
 
     /**
+     * The name of a capability set for a message about a declaration or a context: {@see self::toString()}, or the
+     * capabilities the set lacks when they are fewer than those it has (`!write-globals`, `!io&!time`)
+     *
+     * @param CapabilitySet $capabilities
+     * @psalm-pure
+     */
+    public static function toShortString(int $capabilities): string
+    {
+        $allowed = self::toString($capabilities);
+        $excluded = [];
+
+        foreach (self::BIT_NAMES as $bits => $name) {
+            if (($capabilities & $bits) !== $bits) {
+                $excluded[] = '!' . $name;
+            }
+        }
+
+        return $excluded !== [] && count($excluded) < substr_count($allowed, '|') + 1
+            ? implode('&', $excluded)
+            : $allowed;
+    }
+
+    /**
      * The docblock annotation describing a capability set, without the leading `@`:
      * `@psalm-mutation-free` and `@psalm-external-mutation-free` are only accepted.
      *
@@ -330,6 +420,18 @@ final class Capabilities
             self::ALL => 'psalm-impure',
             default => 'psalm-capabilities ' . self::toString($capabilities),
         };
+    }
+
+    /**
+     * {@see self::toFunctionAnnotation()} for a message, with the set as {@see self::toShortString()} prints it
+     *
+     * @param CapabilitySet $capabilities
+     * @return non-empty-string
+     * @psalm-pure
+     */
+    public static function toShortFunctionAnnotation(int $capabilities): string
+    {
+        return self::shortenAnnotation(self::toFunctionAnnotation($capabilities), $capabilities);
     }
 
     /**
@@ -351,6 +453,31 @@ final class Capabilities
             self::ALL => 'psalm-mutable',
             default => 'psalm-capabilities ' . self::toString($capabilities),
         };
+    }
+
+    /**
+     * {@see self::toClassAnnotation()} for a message, with the set as {@see self::toShortString()} prints it
+     *
+     * @param CapabilitySet $capabilities
+     * @return non-empty-string
+     * @psalm-pure
+     */
+    public static function toShortClassAnnotation(int $capabilities): string
+    {
+        return self::shortenAnnotation(self::toClassAnnotation($capabilities), $capabilities);
+    }
+
+    /**
+     * @param non-empty-string $annotation
+     * @param CapabilitySet $capabilities
+     * @return non-empty-string
+     * @psalm-pure
+     */
+    private static function shortenAnnotation(string $annotation, int $capabilities): string
+    {
+        return str_starts_with($annotation, 'psalm-capabilities ')
+            ? 'psalm-capabilities ' . self::toShortString($capabilities)
+            : $annotation;
     }
 
     /**

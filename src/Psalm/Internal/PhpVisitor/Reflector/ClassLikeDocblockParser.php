@@ -25,8 +25,10 @@ use function array_fill_keys;
 use function array_key_first;
 use function count;
 use function explode;
+use function ltrim;
 use function preg_match;
 use function reset;
+use function str_starts_with;
 use function strlen;
 use function substr_count;
 use function trim;
@@ -225,6 +227,16 @@ final class ClassLikeDocblockParser
             $info->has_mutations_annotation = true;
 
             foreach ($parsed_docblock->tags['psalm-capabilities'] as $capabilities_line) {
+                // the tags are unioned, which would allow what each excludes
+                if (str_starts_with(ltrim($capabilities_line), '!')
+                    && count($parsed_docblock->tags['psalm-capabilities']) > 1
+                ) {
+                    throw new DocblockParseException(
+                        'A set that excludes capabilities (' . trim($capabilities_line) . ') must be the only'
+                        . ' @psalm-capabilities tag: join them with &, as in !write-globals&!write-caches',
+                    );
+                }
+
                 try {
                     $info->capabilities |= Capabilities::fromList($capabilities_line);
                 } catch (CapabilitiesParseException) {

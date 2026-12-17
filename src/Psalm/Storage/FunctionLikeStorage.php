@@ -282,6 +282,16 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
     public bool $has_mutations_annotation = false;
 
     /**
+     * Whether the annotation gives the capabilities the function-like excludes (`@psalm-capabilities !write-globals`),
+     * directly or through a type alias. Such a set names no capability: `write-caches` is among those its body may
+     * require from what it calls, not one it declares, so the body may not write global state as a function-like
+     * declaring `write-caches` may ({@see Capabilities::forBody()}).
+     *
+     * @internal
+     */
+    public bool $capabilities_excluded = false;
+
+    /**
      * A `@psalm-capabilities` value that names imported type aliases, resolved into
      * {@see self::$capabilities} by the populator once every class is scanned.
      */

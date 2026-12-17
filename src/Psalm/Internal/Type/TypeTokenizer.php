@@ -8,6 +8,7 @@ use Psalm\Aliases;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Type\TypeAlias\InlineTypeAlias;
+use Psalm\Storage\Capabilities;
 use Psalm\Type;
 
 use function array_pop;
@@ -27,6 +28,7 @@ use function str_starts_with;
 use function strcspn;
 use function strlen;
 use function strpos;
+use function strspn;
 use function strtolower;
 use function substr;
 
@@ -570,15 +572,10 @@ final class TypeTokenizer
                 throw new TypeParseTreeException("Backslash \"\\\" has to be part of class name.");
             }
 
-            $first_byte = $string_type_token[0][0];
-            if ($first_byte === '"' || $first_byte === '\''
-                || ($first_byte >= '0' && $first_byte <= '9')
-            ) {
-                continue;
-            }
-
-            if (($first_byte === '-' || $first_byte === '+' || $first_byte === '.')
-                && preg_match('/^[+-]?\.?[0-9]/', $string_type_token[0]) === 1
+            // literals and the capabilities a set excludes (`!io`) are no names
+            if (strspn($string_type_token[0], '"\'!0123456789', 0, 1) === 1
+                || (strspn($string_type_token[0], '+-.', 0, 1) === 1
+                    && preg_match('/^[+-]?\.?[0-9]/', $string_type_token[0]) === 1)
             ) {
                 continue;
             }
@@ -705,7 +702,8 @@ final class TypeTokenizer
                     $i += $diff;
                     $l += $diff;
                 }
-            } else {
+            } elseif (!isset(Capabilities::NAMES[$string_type_token[0]])) {
+                // a capability is no class name, unless a type alias has its name
                 $type_tokens[$i][0] = Type::getFQCLNFromString(
                     $string_type_token[0],
                     $aliases,

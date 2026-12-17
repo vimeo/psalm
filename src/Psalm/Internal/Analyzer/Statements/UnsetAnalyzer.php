@@ -152,7 +152,7 @@ final class UnsetAnalyzer
                     IssueBuffer::maybeAdd(
                         new ImpureVariable(
                             'Cannot modify global ' . $var_id . ' in a '
-                                . Capabilities::toString($context->capabilities) . ' context',
+                                . Capabilities::toShortString($context->capabilities) . ' context',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
                         ),
                         $statements_analyzer->getSuppressedIssues(),

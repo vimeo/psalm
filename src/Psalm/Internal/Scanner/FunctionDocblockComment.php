@@ -276,6 +276,13 @@ final class FunctionDocblockComment
      */
     public array $capabilities_expressions = [];
 
+    /**
+     * Whether a `@psalm-capabilities` tag gives the capabilities the function-like excludes (`!write-globals`)
+     *
+     * @see \Psalm\Storage\FunctionLikeStorage::$capabilities_excluded
+     */
+    public bool $capabilities_excluded = false;
+
     /** How the arguments can be passed */
     public ?NamedArguments $named_arguments = null;
 

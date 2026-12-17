@@ -787,7 +787,7 @@ final class MethodComparator
         ) {
             IssueBuffer::maybeAdd(
                 new ImmutableDependency(
-                    $cased_guide_method_id . ' is ' . Capabilities::toString($guide_capabilities)
+                    $cased_guide_method_id . ' is ' . Capabilities::toShortString($guide_capabilities)
                         . $for_some_arguments . ', but '
                         . $implementer_classlike_storage->name . '::'
                         . ($guide_method_storage->cased_name ?: '')

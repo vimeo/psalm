@@ -588,7 +588,10 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             );
         }
 
-        $context->capabilities = Capabilities::forBody($storage->capabilities, $storage->has_mutations_annotation);
+        $context->capabilities = Capabilities::forBody(
+            $storage->capabilities,
+            $storage->has_mutations_annotation && !$storage->capabilities_excluded,
+        );
         if ($storage instanceof MethodStorage) {
             if (
                 // Allow constructors to mutate (override immutability)
@@ -971,9 +974,9 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 IssueBuffer::maybeAdd(
                     new ImpureFunctionCall(
                         $storage->cased_name . ' is marked @'
-                            . Capabilities::toFunctionAnnotation($storage->capabilities)
+                            . Capabilities::toShortFunctionAnnotation($storage->capabilities)
                             . ' but its containing class allows fewer capabilities'
-                        .', @'.Capabilities::toClassAnnotation($storage->containing_class_capabilities),
+                        .', @'.Capabilities::toShortClassAnnotation($storage->containing_class_capabilities),
                         $storage->location,
                     ),
                     $storage->suppressed_issues,
