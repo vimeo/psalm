@@ -494,6 +494,10 @@ final class ProjectAnalyzer
         if (!$base_dir) {
             throw new InvalidArgumentException('Cannot work with empty base_dir');
         }
+
+        // in diff mode, the files that didn't change keep their results instead of being analysed
+        $this->codebase->analyzer->analyzes_part_of_the_project = $is_diff;
+
         $this->progress->write($this->generateAnalysisSetupMessage());
         $this->progress->startPhase(Phase::SCAN, $this->scanThreads);
         Perf\Collector::stage('scan.setup');
