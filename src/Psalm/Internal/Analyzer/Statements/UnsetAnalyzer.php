@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\DataFlow\DataFlowNode;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Issue\ImpureVariable;
 use Psalm\Issue\InvalidArrayAssignment;
@@ -42,6 +43,7 @@ use function count;
 use function is_int;
 use function max;
 use function strtok;
+use function strtolower;
 
 /**
  * @internal
@@ -207,18 +209,33 @@ final class UnsetAnalyzer
 
                 $key_type = $statements_analyzer->node_data->getType($var->dim);
                 if ($root_var_id && isset($context->vars_in_scope[$root_var_id]) && $key_type) {
+                    $old_type = $context->vars_in_scope[$root_var_id];
                     $context->vars_in_scope[$root_var_id] = self::taintUnsetOffset(
                         $statements_analyzer,
                         $var,
                         $root_var_id,
-                        $context->vars_in_scope[$root_var_id],
+                        $old_type,
                         new Union(self::removeOffset(
                             $statements_analyzer->getCodebase(),
-                            $context->vars_in_scope[$root_var_id],
+                            $old_type,
                             $key_type,
+                            self::isLastKeyOf($statements_analyzer, $var->dim, $root_var_id),
+                            self::getKnownCount(
+                                $context->loop_scope?->loop_parent_context->vars_in_scope[$root_var_id] ?? null,
+                            ),
                         )),
                         $key_type,
                     );
+
+                    self::recordPropertyUnset(
+                        $statements_analyzer,
+                        $var,
+                        $root_var_id,
+                        $old_type,
+                        $context->vars_in_scope[$root_var_id],
+                        $context,
+                    );
+
                     $context->possibly_assigned_var_ids[$root_var_id] = true;
 
                     $context->forgetFunctionCallsDependingOn($root_var_id);
@@ -237,8 +254,6 @@ final class UnsetAnalyzer
                         [$key_type],
                     );
                 }
-
-                self::recordPropertyUnset($statements_analyzer, $var, $context);
             }
         }
 
@@ -246,74 +261,116 @@ final class UnsetAnalyzer
     }
 
     /**
-     * An element removed from an array a property holds may leave the property with a value its type does not allow.
-     * The method may still give it an allowed one, so this is checked where the method returns
+     * An element removed from the array $array, of type $old_type, that a property holds may leave it with a value the
+     * type of the property does not allow. The method may still give it an allowed one, so this is checked where the
+     * method returns
      */
     private static function recordPropertyUnset(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $var,
+        string $array_var_id,
+        Union $old_type,
+        Union $new_type,
         Context $context,
     ): void {
         $source = $statements_analyzer->getSource();
 
-        if (!$source instanceof FunctionLikeAnalyzer
-            || $context->collect_initializations
-            || $context->collect_mutations
-        ) {
-            return;
-        }
-
-        $property = $var->var;
-        while ($property instanceof PhpParser\Node\Expr\ArrayDimFetch) {
-            $property = $property->var;
-        }
-
-        if (!$property instanceof PhpParser\Node\Expr\PropertyFetch
-            && !$property instanceof PhpParser\Node\Expr\StaticPropertyFetch
-        ) {
-            return;
-        }
-
-        $property_var_id = ExpressionIdentifier::getExtendedVarId(
-            $property,
-            $statements_analyzer->getFQCLN(),
-            $statements_analyzer,
-        );
-
-        if ($property_var_id === null || !isset($context->vars_in_scope[$property_var_id])) {
+        if (!$source instanceof FunctionLikeAnalyzer || $context->collect_initializations || $old_type->hasMixed()) {
             return;
         }
 
         $property_ids = [];
         $declared_type = AssignmentAnalyzer::getReferencedPropertyType(
             $statements_analyzer,
-            $property,
+            $var->var,
             $context,
             $property_ids,
         );
 
-        if ($declared_type !== null && !$declared_type->hasMixed() && $property_ids !== []) {
+        if ($declared_type === null || $declared_type->hasMixed() || $property_ids === []) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        if (UnionTypeComparator::isContainedBy($codebase, $old_type, $declared_type, true, true)
+            && !UnionTypeComparator::isContainedBy($codebase, $new_type, $declared_type, true, true)
+        ) {
             $source->recordPropertyUnset(
-                $property_var_id,
+                $array_var_id,
                 $property_ids[0],
                 $declared_type,
-                new CodeLocation($statements_analyzer->getSource(), $var),
+                new CodeLocation($source, $var),
+                $statements_analyzer->getSuppressedIssues(),
             );
         }
     }
 
     /**
-     * The atomic types of $array_type once its element under $key_type is unset
+     * How many elements an array that is no shape is known to have at least
      *
+     * @psalm-mutation-free
+     */
+    private static function getKnownCount(?Union $type): int
+    {
+        $array_type = $type?->getAtomicTypes()['array'] ?? null;
+
+        return $array_type instanceof TNonEmptyArray ? max($array_type->count, $array_type->min_count, 1) : 0;
+    }
+
+    /**
+     * Whether $key is `count($list) - 1` or `array_key_last($list)`, the list being the variable $list_var_id
+     */
+    private static function isLastKeyOf(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $key,
+        string $list_var_id,
+    ): bool {
+        $function_id = 'array_key_last';
+
+        if ($key instanceof PhpParser\Node\Expr\BinaryOp\Minus
+            && $key->right instanceof PhpParser\Node\Scalar\Int_
+            && $key->right->value === 1
+        ) {
+            $key = $key->left;
+            $function_id = 'count';
+        }
+
+        return $key instanceof PhpParser\Node\Expr\FuncCall
+            && $key->name instanceof PhpParser\Node\Name
+            && strtolower($key->name->getLast()) === $function_id
+            && count($key->args) === 1
+            && $key->args[0] instanceof PhpParser\Node\Arg
+            && ExpressionIdentifier::getExtendedVarId(
+                $key->args[0]->value,
+                $statements_analyzer->getFQCLN(),
+                $statements_analyzer,
+            ) === $list_var_id;
+    }
+
+    /**
+     * The atomic types of $array_type once its element under $key_type is unset, the last one when $is_last_key
+     *
+     * @param int $count_before_loop how many elements it was known to have where the loop the unset() is in starts
      * @return non-empty-list<Atomic>
      * @psalm-capabilities read-props|write-this-props
      */
-    private static function removeOffset(Codebase $codebase, Union $array_type, Union $key_type): array
-    {
+    private static function removeOffset(
+        Codebase $codebase,
+        Union $array_type,
+        Union $key_type,
+        bool $is_last_key = false,
+        int $count_before_loop = 0,
+    ): array {
         $root_types = [];
 
         foreach ($array_type->getAtomicTypes() as $atomic_root_type) {
-            if ($atomic_root_type instanceof TKeyedArray
+            if ($is_last_key && $atomic_root_type instanceof TKeyedArray && $atomic_root_type->is_list) {
+                $value_type = $atomic_root_type->getGenericValueType();
+                $root_types[] = $atomic_root_type->getMinCount() > 1
+                    ? Type::getNonEmptyListAtomic($value_type)
+                    : Type::getListAtomic($value_type);
+            } elseif ($atomic_root_type instanceof TKeyedArray
                 && $atomic_root_type->disjoint_shapes !== null
                 && ($key_type->isSingleIntLiteral() || $key_type->isSingleStringLiteral())
             ) {
@@ -405,9 +462,12 @@ final class UnsetAnalyzer
                     );
                 }
             } elseif ($atomic_root_type instanceof TNonEmptyArray) {
-                // one element at most is removed
-                $root_types []= max($atomic_root_type->count, $atomic_root_type->min_count) > 1
-                    ? new TNonEmptyArray($atomic_root_type->type_params)
+                // one element at most is removed, but each iteration of a loop removes another one: only a count
+                // checked in the iteration holds in it
+                $count = self::getKnownCount(new Union([$atomic_root_type]));
+                $min_count = $count - 1;
+                $root_types []= $min_count > 0 && $count > $count_before_loop
+                    ? new TNonEmptyArray($atomic_root_type->type_params, null, $min_count)
                     : new TArray($atomic_root_type->type_params);
             } elseif ($atomic_root_type instanceof TNonEmptyMixed) {
                 $root_types []= new TMixed();
