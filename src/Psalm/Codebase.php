@@ -258,6 +258,15 @@ final class Codebase
      */
     public array $global_constant_types_by_wildcard = [];
 
+    /**
+     * The names of the global constants, null until one is looked up since the files were last scanned
+     * (see ConstFetchAnalyzer::getDocblockConstant())
+     *
+     * @internal
+     * @var array<string, true>|null
+     */
+    public ?array $global_constant_names = null;
+
     public bool $server_mode = false;
 
     public bool $store_node_types = false;
@@ -652,7 +661,7 @@ final class Codebase
      * Used to register a taint, or to fetch the ID of an already registered taint by its alias.
      *
      * A complement, `~(kind|kind)` or `~kind`, is every taint but the kinds listed, including the custom taints and
-     * those not registered yet.
+     * those not registered yet, but for personal data (TaintKind::PII), which only a taint naming it has.
      *
      * Returns null and emits an issue if a code location is passed and there are no more taint slots.
      *
@@ -834,9 +843,24 @@ final class Codebase
     }
 
     /**
-     * Every taint but the kinds listed by the complement $taint_type (see getOrRegisterTaint())
+     * The taints an escape of $taint_type removes: those of getOrRegisterTaint(), but a complement has personal data
+     * too unless it lists it, so that an escape of every taint but a few (a hash: `~secret_key`) removes it
+     *
+     * @internal
+     * @return ($location is null ? int : int|null)
      */
-    private function getTaintComplement(string $taint_type, ?CodeLocation $location): ?int
+    public function getOrRegisterEscapedTaint(string $taint_type, ?CodeLocation $location = null): ?int
+    {
+        return str_starts_with($taint_type, '~')
+            ? $this->getTaintComplement($taint_type, $location, true)
+            : $this->getOrRegisterTaint($taint_type, $location);
+    }
+
+    /**
+     * Every taint but the kinds listed by the complement $taint_type, and but personal data unless $escaped (see
+     * getOrRegisterTaint() and getOrRegisterEscapedTaint())
+     */
+    private function getTaintComplement(string $taint_type, ?CodeLocation $location, bool $escaped = false): ?int
     {
         $kinds = substr($taint_type, 1);
 
@@ -867,7 +891,11 @@ final class Codebase
         }
 
         // a kind left out isn't given back by its shadow either, and the shadow of one that isn't stays with it
-        return TaintKind::ALL & ~($excluded_taints | TaintShadows::of($excluded_taints));
+        return TaintKind::ALL & ~(
+            $excluded_taints
+            | TaintShadows::of($excluded_taints)
+            | ($escaped ? 0 : TaintKind::PII)
+        );
     }
 
     private function reportTaintRegistrationError(string $err, ?CodeLocation $location): ?int
@@ -1088,6 +1116,7 @@ final class Codebase
         $this->populator->populateCodebase();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     /**
@@ -1141,6 +1170,21 @@ final class Codebase
             && isset($this->issues_to_fix[$issue_type])
             && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
             && $this->config->getReportingLevelForIssue($issue) !== Config::REPORT_SUPPRESS;
+    }
+
+    /**
+     * Whether Psalter was asked to fix the issue type, and neither $suppressed_issues nor an issue handler of the
+     * config suppresses it in the file
+     *
+     * @internal
+     * @param array<array-key, string> $suppressed_issues
+     */
+    public function shouldFixIssueType(string $issue_type, string $file_path, array $suppressed_issues): bool
+    {
+        return $this->alter_code
+            && isset($this->issues_to_fix[$issue_type])
+            && !$this->config->suppressesIssueType($suppressed_issues, $issue_type)
+            && $this->config->getReportingLevelForFile($issue_type, $file_path) !== Config::REPORT_SUPPRESS;
     }
 
     /**
@@ -1212,9 +1256,10 @@ final class Codebase
         if ($has_changes) {
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
-            $this->populator->populateCodebase();
+            $this->populator->populateCodebase(share_equal_values: $threads === 1);
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
+            $this->global_constant_names = null;
         }
 
         Perf\Collector::stage($previous_stage);
@@ -1884,6 +1929,7 @@ final class Codebase
 
         $this->file_storage_provider->remove($file_path);
         $this->global_constant_types_by_wildcard = [];
+        $this->global_constant_names = null;
     }
 
     public function getFunctionStorageForSymbol(string $file_path, string $symbol): ?FunctionLikeStorage
@@ -1959,7 +2005,6 @@ final class Codebase
                 );
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [, $symbol_name] = explode('::', $reference->symbol);
 
             //Class Property
@@ -2005,7 +2050,6 @@ final class Codebase
                 return null;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             [$fq_classlike_name, $const_name] = explode(
                 '::',
                 $reference->symbol,
@@ -2179,7 +2223,6 @@ final class Codebase
                     return $storage->location;
                 }
 
-                /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
                 [$fq_classlike_name, $const_name] = explode(
                     '::',
                     $reference->symbol,
@@ -2459,7 +2502,6 @@ final class Codebase
                 continue;
             }
 
-            /** @psalm-suppress PossiblyUndefinedIntArrayOffset */
             $num_whitespace_bytes = preg_match('/\G\s+/', $file_contents, $matches, 0, $end_pos_excluding_whitespace)
                 ? strlen($matches[0])
                 : 0;

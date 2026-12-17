@@ -7,6 +7,7 @@ namespace Psalm\Internal\Codebase;
 use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -84,8 +85,8 @@ final class InternalCallMapHandler
     /** see keepsStateBetweenCalls() */
     private const STATEFUL_FUNCTIONS = ['strtok' => true, 'inflate_add' => true];
 
-    private static ?int $loaded_php_major_version = null;
-    private static ?int $loaded_php_minor_version = null;
+    /** The PHP version of $call_map, without its patch number: 804 for PHP 8.4 */
+    private static ?int $loaded_php_version = null;
 
     /**
      * @var non-empty-array<lowercase-string, array<int|string,string>>|null
@@ -246,6 +247,10 @@ final class InternalCallMapHandler
                     || !($arg_type = $nodes->getType($arg->value))
                 ) {
                     continue;
+                }
+
+                if ($arg->unpack) {
+                    $arg_type = ArrayAnalyzer::getUnpackedType($codebase, $arg_type);
                 }
 
                 if ($arg_type->hasMixed()) {
@@ -441,17 +446,16 @@ final class InternalCallMapHandler
     public static function getCallMap(): array
     {
         $codebase = ProjectAnalyzer::getInstance()->getCodebase();
-        $analyzer_major_version = $codebase->getMajorAnalysisPhpVersion();
-        $analyzer_minor_version = $codebase->getMinorAnalysisPhpVersion();
+        $analyzer_version = intdiv($codebase->analysis_php_version_id, 100);
 
-        if (self::$call_map !== null
-            && $analyzer_major_version === self::$loaded_php_major_version
-            && $analyzer_minor_version === self::$loaded_php_minor_version
-        ) {
+        if (self::$call_map !== null && $analyzer_version === self::$loaded_php_version) {
             return self::$call_map;
         }
 
-        $analyzer_version_int = self::getCallMapVersion($analyzer_major_version, $analyzer_minor_version);
+        $analyzer_version_int = self::getCallMapVersion(
+            $codebase->getMajorAnalysisPhpVersion(),
+            $codebase->getMinorAnalysisPhpVersion(),
+        );
 
         /** @var non-empty-array<lowercase-string, array<int|string, string>> */
         $call_map = require(dirname(__DIR__, 4) . "/dictionaries/CallMap_$analyzer_version_int.php");
@@ -460,10 +464,7 @@ final class InternalCallMapHandler
         // the callables of the CallMap of another version
         self::$call_map_callables = [];
 
-        assert(!empty(self::$call_map));
-
-        self::$loaded_php_major_version = $analyzer_major_version;
-        self::$loaded_php_minor_version = $analyzer_minor_version;
+        self::$loaded_php_version = $analyzer_version;
 
         /**
          * @var non-empty-array<string, non-empty-list<int>>
@@ -967,5 +968,13 @@ final class InternalCallMapHandler
     public static function isNativeFunction(string $function_id): bool
     {
         return self::inCallMap($function_id) || self::getIntroducingPhpVersionId($function_id) !== null;
+    }
+
+    /**
+     * @psalm-capabilities write-globals
+     */
+    public static function clearCache(): void
+    {
+        self::$call_map_callables = [];
     }
 }

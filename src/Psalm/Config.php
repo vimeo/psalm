@@ -20,6 +20,7 @@ use InvalidArgumentException;
 use JsonException;
 use LogicException;
 use OutOfBoundsException;
+use PhpParser\ErrorHandler\Collecting;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\NodeFinder;
@@ -46,6 +47,7 @@ use Psalm\Internal\Perf;
 use Psalm\Internal\Provider\AddRemoveTaints\HtmlFunctionTainter;
 use Psalm\Internal\Provider\AddRemoveTaints\JsonFunctionTainter;
 use Psalm\Internal\Provider\FileStorageProvider;
+use Psalm\Internal\Provider\ParserCacheProvider;
 use Psalm\Internal\Scanner\ExtensionStubSymbols;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\ZstdSerializer;
@@ -114,6 +116,9 @@ use function getenv;
 use function glob;
 use function hash;
 use function hash_file;
+use function hash_final;
+use function hash_init;
+use function hash_update;
 use function implode;
 use function in_array;
 use function interface_exists;
@@ -314,6 +319,11 @@ final class Config
     public ?string $global_cache_directory = null;
 
     /**
+     * The global cache directory, as a search of the project's directories finds it, when it exists
+     */
+    private ?string $searched_cache_directory = null;
+
+    /**
      * Path to the autoader
      */
     public ?string $autoloader = null;
@@ -348,7 +358,7 @@ final class Config
     /**
      * @var array<string, class-string<FileScanner>>
      */
-    private array $filetype_scanners = [];
+    protected array $filetype_scanners = [];
 
     /**
      * @var array<string, class-string<FileAnalyzer>>
@@ -430,6 +440,20 @@ final class Config
      * @var array<string, true>
      */
     private array $unsuppressible_issue_types = [];
+
+    /**
+     * The classes of the issues a baseline can't hold (see isBaselinable())
+     *
+     * @var list<string>
+     */
+    public array $unbaselinable_issues = [];
+
+    /**
+     * The names of the issues a baseline can't hold, and of the classes of issues it can't hold all of
+     *
+     * @var array<string, true>
+     */
+    private array $unbaselinable_issue_types = [];
 
 
     public bool $use_phpdoc_method_without_magic_or_parent = false;
@@ -543,8 +567,8 @@ final class Config
     public ?string $library_stubs_dir = null;
 
     /**
-     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each
-     *     directory, with their class-likes and functions
+     * @var array<string, array<string, array{list<string>, list<lowercase-string>}>> the library stubs of each set of
+     *     stub files, by the hash of their paths and contents, with their class-likes and functions
      */
     private static array $library_stubs = [];
 
@@ -758,8 +782,9 @@ final class Config
     ];
 
     /**
-     * A list of php extensions described in CallMap Psalm files
-     * as opposite to stub files loaded by condition (see stubs/extensions dir).
+     * A list of php extensions described in CallMap Psalm files, by their Composer name (without `ext-`),
+     * as opposite to stub files loaded by condition (see stubs/extensions dir): those of
+     * dictionaries/autogen/CallMapExtensions_*.php, and those that declare no symbol, like mysqlnd.
      *
      * @see https://www.php.net/manual/en/extensions.membership.php
      * @var list<non-empty-string>
@@ -768,61 +793,88 @@ final class Config
     public array $php_extensions_supported_by_psalm_callmaps = [
         'apache',
         'bcmath',
-        'bzip2',
+        'bz2',
         'calendar',
+        'core',
         'ctype',
         'curl',
+        'date',
+        'dba',
         'dom',
         'enchant',
+        'ev',
+        'event',
         'exif',
+        'fileinfo',
         'filter',
+        'ftp',
         'gd',
         'gettext',
         'gmp',
+        'grpc',
         'hash',
         'ibm_db2',
         'iconv',
+        'igbinary',
         'imap',
         'intl',
         'json',
         'ldap',
         'libxml',
         'mbstring',
+        'mhash',
         'mysqli',
         'mysqlnd',
-        'mhash',
         'oci8',
+        'odbc',
         'opcache',
         'openssl',
         'pcntl',
-        'PDO',
+        'pcre',
+        'pdo',
+        'pdo_dblib',
+        'pdo_firebird',
         'pdo_mysql',
-        'pdo-sqlite',
-        'pdo-pgsql',
+        'pdo_oci',
+        'pdo_odbc',
+        'pdo_pgsql',
+        'pdo_sqlite',
         'pgsql',
-        'pspell',
         'phar',
         'phpdbg',
         'posix',
-        'redis',
+        'pspell',
         'readline',
+        'redis',
+        'reflection',
         'session',
-        'sockets',
-        'sqlite3',
+        'shmop',
         'snmp',
         'soap',
+        'sockets',
         'sodium',
-        'shmop',
+        'spl',
+        'sqlite3',
+        'ssh2',
+        'standard',
+        'swoole',
+        'sysvmsg',
         'sysvsem',
+        'sysvshm',
         'tidy',
         'tokenizer',
-        'uodbc',
+        'uri',
+        'uv',
         'xml',
         'xmlreader',
+        'xmlrpc',
         'xmlwriter',
         'xsl',
+        'zend-opcache',
         'zip',
         'zlib',
+        'zmq',
+        'zookeeper',
     ];
 
     /**
@@ -1064,7 +1116,6 @@ final class Config
 
             $old_dom_document = $dom_document;
             $old_file_contents = $old_dom_document->saveXML();
-            assert($old_file_contents !== false && $old_file_contents !== '');
             $dom_document = self::loadDomDocument($base_dir, $old_file_contents);
         }
 
@@ -1464,10 +1515,7 @@ final class Config
         foreach ($booleanAttributes as $xmlName => $internalName) {
             if (isset($config_xml[$xmlName])) {
                 $attribute_text = (string) $config_xml[$xmlName];
-                $config->setBooleanAttribute(
-                    $internalName,
-                    $attribute_text === 'true' || $attribute_text === '1',
-                );
+                $config->$internalName = $attribute_text === 'true' || $attribute_text === '1';
             }
         }
 
@@ -1566,6 +1614,14 @@ final class Config
         }
 
         $config->global_cache_directory = $config->cache_directory;
+
+        if ($config->global_cache_directory !== null) {
+            $searched_cache_directory = realpath(Path::makeAbsolute($config->global_cache_directory, $base_dir));
+
+            if ($searched_cache_directory !== false) {
+                $config->searched_cache_directory = $searched_cache_directory . DIRECTORY_SEPARATOR;
+            }
+        }
 
         if ($config->cache_directory !== null) {
             $config->cache_directory .= DIRECTORY_SEPARATOR . hash('xxh3', $base_dir);
@@ -1849,7 +1905,13 @@ final class Config
 
         if (isset($config_xml->unsuppressibleIssues) && isset($config_xml->unsuppressibleIssues->issue)) {
             foreach ($config_xml->unsuppressibleIssues->issue as $unsuppressible_issue) {
-                $config->addUnsuppressibleIssue((string) $unsuppressible_issue['name']);
+                $allow_suppressions = (string) $unsuppressible_issue['allowSuppressions'];
+                $allow_baseline = (string) $unsuppressible_issue['allowBaseline'];
+                $config->addUnsuppressibleIssue(
+                    (string) $unsuppressible_issue['name'],
+                    $allow_suppressions === 'true' || $allow_suppressions === '1',
+                    $allow_baseline === 'true' || $allow_baseline === '1',
+                );
             }
         }
 
@@ -2104,8 +2166,9 @@ final class Config
     }
 
     /**
-     * @throws ConfigException if a taint's name isn't one, is a built-in taint's or is declared twice, or if an alias
-     *  isn't one of those of the built-in taints
+     * @throws ConfigException if a taint's name isn't one, is a built-in taint's (but for a declaration of pii or log
+     *  alone, which only gives a warning) or is declared twice, or if an alias isn't one of those of the built-in
+     *  taints
      */
     private function loadCustomTaints(SimpleXMLElement $taints): void
     {
@@ -2125,6 +2188,14 @@ final class Config
             }
 
             if (isset(TaintKind::TAINT_NAMES[$name])) {
+                // a declaration from before these taints were built-in, which only named it
+                if (!isset($taint->alias) && ($name === 'pii' || $name === 'log')) {
+                    $this->config_warnings[] = 'The taint "' . $name . '" is built-in: remove its declaration from'
+                        . ' <taintAnalysis><taints> in the config';
+
+                    continue;
+                }
+
                 throw new ConfigException('The custom taint "' . $name . '" has the name of a built-in taint');
             }
 
@@ -2729,21 +2800,33 @@ final class Config
     }
 
     /**
-     * Makes the issues of $name, and those of its subclasses, unsuppressible (see isSuppressible()). $name is the
-     * name of an issue (TaintedHtml), of a class or interface issues extend (TaintedInput, MixedIssue, ...), or the
-     * fully qualified name of the class of a plugin issue.
+     * Makes the issues of $name, and those of its subclasses, unsuppressible (see isSuppressible()), unless
+     * $allow_suppressions, and keeps them out of the baseline (see isBaselinable()), unless $allow_baseline. $name is
+     * the name of an issue (TaintedHtml), of a class or interface issues extend (TaintedInput, MixedIssue, ...), or
+     * the fully qualified name of the class of a plugin issue.
      *
-     * @throws ConfigException if $name names no issue
+     * @throws ConfigException if $name names no issue, or if the entry allows both
      */
-    public function addUnsuppressibleIssue(string $name): void
-    {
+    public function addUnsuppressibleIssue(
+        string $name,
+        bool $allow_suppressions = false,
+        bool $allow_baseline = false,
+    ): void {
+        if ($allow_suppressions && $allow_baseline) {
+            throw new ConfigException(
+                'The entry of ' . $name . ' in <unsuppressibleIssues> allows both suppressions and the baseline',
+            );
+        }
+
+        $issue_types = [];
+
         $issue_class = str_contains($name, '\\') ? ltrim($name, '\\') : 'Psalm\\Issue\\' . $name;
 
         if (class_exists($issue_class) || interface_exists($issue_class)) {
             // the issues of Psalm it is a class of, and the classes they and it extend, which can't all be suppressed
             foreach (IssueHandler::getAllIssueTypes() as $issue_type) {
                 if (is_a('Psalm\\Issue\\' . $issue_type, $issue_class, true)) {
-                    $this->unsuppressible_issue_types[$issue_type] = true;
+                    $issue_types[$issue_type] = true;
                 }
             }
 
@@ -2756,23 +2839,31 @@ final class Config
             ];
 
             foreach ($classes as $class) {
-                $this->unsuppressible_issue_types[self::getShortName($class)] = true;
+                $issue_types[self::getShortName($class)] = true;
             }
         } elseif (str_contains($name, '\\')) {
             // the class of a plugin issue may only be loaded with the plugin
-            $this->unsuppressible_issue_types[self::getShortName($issue_class)] = true;
+            $issue_types[self::getShortName($issue_class)] = true;
         } else {
             throw new ConfigException('Unknown issue type ' . $name . ' in <unsuppressibleIssues>');
         }
 
-        $this->unsuppressible_issues[] = $issue_class;
+        if (!$allow_suppressions) {
+            $this->unsuppressible_issues[] = $issue_class;
+            $this->unsuppressible_issue_types += $issue_types;
+        }
+
+        if (!$allow_baseline) {
+            $this->unbaselinable_issues[] = $issue_class;
+            $this->unbaselinable_issue_types += $issue_types;
+        }
     }
 
     /**
      * Whether $issue, or the issues of the type $issue names, can be suppressed, by `@psalm-suppress`,
-     * <issueHandlers>, the error level or the baseline: they can't if <unsuppressibleIssues> names their class or
-     * one it extends. $issue can also name a class issues extend (TaintedInput, ...): its issues can't all be
-     * suppressed if <unsuppressibleIssues> names one of them.
+     * <issueHandlers> or the error level: they can't if <unsuppressibleIssues> names their class or one it extends,
+     * unless the entry allows suppressions. $issue can also name a class issues extend (TaintedInput, ...): its
+     * issues can't all be suppressed if <unsuppressibleIssues> names one of them.
      *
      * Only the suppressions of the user are concerned: those Psalm adds around the code it analyses itself, which
      * the user didn't write (see StatementsSource::addSuppressedIssues()), still apply.
@@ -2781,22 +2872,45 @@ final class Config
      */
     public function isSuppressible(CodeIssue|string $issue): bool
     {
-        if ($this->unsuppressible_issues === []) {
-            return true;
+        return !self::isIssueOf($issue, $this->unsuppressible_issues, $this->unsuppressible_issue_types);
+    }
+
+    /**
+     * Whether the baseline can hold $issue, or the issues of the type $issue names: it can't if
+     * <unsuppressibleIssues> names their class or one it extends, unless the entry allows the baseline
+     *
+     * @psalm-mutation-free
+     */
+    public function isBaselinable(CodeIssue|string $issue): bool
+    {
+        return !self::isIssueOf($issue, $this->unbaselinable_issues, $this->unbaselinable_issue_types);
+    }
+
+    /**
+     * Whether $issue is of one of $classes, or names one of $issue_types
+     *
+     * @param list<string> $classes
+     * @param array<string, true> $issue_types
+     * @psalm-pure
+     */
+    private static function isIssueOf(CodeIssue|string $issue, array $classes, array $issue_types): bool
+    {
+        if ($classes === []) {
+            return false;
         }
 
         if ($issue instanceof CodeIssue) {
             // the issue of a plugin can extend a class of issues <unsuppressibleIssues> names
-            foreach ($this->unsuppressible_issues as $unsuppressible_class) {
-                if ($issue instanceof $unsuppressible_class) {
-                    return false;
+            foreach ($classes as $class) {
+                if ($issue instanceof $class) {
+                    return true;
                 }
             }
 
             $issue = $issue::class;
         }
 
-        return !isset($this->unsuppressible_issue_types[self::getShortName($issue)]);
+        return isset($issue_types[self::getShortName($issue)]);
     }
 
     /**
@@ -2831,7 +2945,9 @@ final class Config
      */
     public function isInProjectDirs(string $file_path): bool
     {
-        return $this->project_files && $this->project_files->allows($file_path);
+        return $this->project_files
+            && $this->project_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**
@@ -2839,7 +2955,9 @@ final class Config
      */
     public function isInExtraDirs(string $file_path): bool
     {
-        return $this->extra_files && $this->extra_files->allows($file_path);
+        return $this->extra_files
+            && $this->extra_files->allows($file_path)
+            && $file_path !== $this->searched_cache_directory;
     }
 
     /**
@@ -3305,6 +3423,20 @@ final class Config
             return;
         }
 
+        // what a preloaded stub overrides is scanned first, as it is before the other stubs: the original isn't scanned
+        // once the stub declared it
+        $overridden = false;
+        foreach ($this->preloaded_stub_files as $file_path) {
+            foreach (self::getOverridingClassLikes($file_path) as $fq_classlike_name) {
+                $codebase->scanner->queueClassLikeForScanning($fq_classlike_name, false, false);
+                $overridden = true;
+            }
+        }
+
+        if ($overridden) {
+            $codebase->scanFiles(1, 'scan.stubs');
+        }
+
         $user_stub_paths = [];
         foreach ($stub_files as $file_path) {
             $is_user_stub = isset($this->preloaded_stub_files[$file_path]);
@@ -3347,6 +3479,7 @@ final class Config
             ? self::getLibraryStubs(
                 $this->library_stubs_dir
                     ?? $dir_lvl_2 . DIRECTORY_SEPARATOR . 'stubs' . DIRECTORY_SEPARATOR . 'libraries',
+                $codebase->statements_provider->parser_cache_provider,
             )
             : [];
         foreach ($available_library_stubs as $library_stub => [$classlikes, $functions]) {
@@ -3567,14 +3700,9 @@ final class Config
      *
      * @return array<string, array{list<string>, list<lowercase-string>}>
      */
-    private static function getLibraryStubs(string $dir): array
+    private static function getLibraryStubs(string $dir, ?ParserCacheProvider $parser_cache_provider): array
     {
-        if (array_key_exists($dir, self::$library_stubs)) {
-            return self::$library_stubs[$dir];
-        }
-
-        $parser = (new ParserFactory())->createForHostVersion();
-        $library_stubs = [];
+        $contents = [];
         // scandir() rather than glob(), which doesn't list the files of a phar
         $vendors = is_dir($dir) ? scandir($dir) : false;
         foreach ($vendors === false ? [] : $vendors as $vendor) {
@@ -3585,35 +3713,92 @@ final class Config
 
             $files = scandir($vendor_dir);
             foreach ($files === false ? [] : $files as $file) {
-                if (!str_ends_with($file, '.phpstub')) {
-                    continue;
-                }
-
-                $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
-                $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+                if (str_ends_with($file, '.phpstub')) {
+                    $path = $vendor_dir . DIRECTORY_SEPARATOR . $file;
                     // without the lock safeFileGetContents() takes, which a file of a phar can't be given
-                    $parser->parse((string) file_get_contents($path)) ?? [],
-                );
-
-                $classlikes = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
-                    if ($classlike->namespacedName !== null) {
-                        $classlikes[] = $classlike->namespacedName->toString();
-                    }
+                    $contents[$path] = (string) file_get_contents($path);
                 }
-
-                $functions = [];
-                foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
-                    if ($function->namespacedName !== null) {
-                        $functions[] = strtolower($function->namespacedName->toString());
-                    }
-                }
-
-                $library_stubs[$path] = [$classlikes, $functions];
             }
         }
 
-        return self::$library_stubs[$dir] = $library_stubs;
+        // parsing them takes ~6 % of a warm run on a small project: the index of the same files is read from the cache
+        $hash = hash_init('xxh128');
+        foreach ($contents as $path => $file_contents) {
+            hash_update($hash, $path . "\0" . strlen($file_contents) . "\0" . $file_contents);
+        }
+        $hash = hash_final($hash);
+
+        if (array_key_exists($hash, self::$library_stubs)) {
+            return self::$library_stubs[$hash];
+        }
+
+        $cached = $parser_cache_provider?->loadLibraryStubIndex($dir, $hash);
+        if ($cached !== null) {
+            return self::$library_stubs[$hash] = $cached;
+        }
+
+        $parser = (new ParserFactory())->createForHostVersion();
+        $library_stubs = [];
+        foreach ($contents as $path => $file_contents) {
+            $stmts = (new NodeTraverser(new NameResolver()))->traverse($parser->parse($file_contents) ?? []);
+
+            $classlikes = [];
+            foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+                if ($classlike->namespacedName !== null) {
+                    $classlikes[] = $classlike->namespacedName->toString();
+                }
+            }
+
+            $functions = [];
+            foreach ((new NodeFinder())->findInstanceOf($stmts, Function_::class) as $function) {
+                if ($function->namespacedName !== null) {
+                    $functions[] = strtolower($function->namespacedName->toString());
+                }
+            }
+
+            $library_stubs[$path] = [$classlikes, $functions];
+        }
+
+        $parser_cache_provider?->saveLibraryStubIndex($dir, $hash, $library_stubs);
+
+        return self::$library_stubs[$hash] = $library_stubs;
+    }
+
+    /**
+     * The class-likes a stub marks `@psalm-stub-override`, itself or one of its methods
+     *
+     * @return list<string>
+     */
+    private static function getOverridingClassLikes(string $file_path): array
+    {
+        $stmts = (new NodeTraverser(new NameResolver()))->traverse(
+            // as when the stub is scanned, a syntax error leaves what parses
+            (new ParserFactory())->createForHostVersion()->parse(
+                (string) file_get_contents($file_path),
+                new Collecting(),
+            ) ?? [],
+        );
+
+        $classlikes = [];
+        foreach ((new NodeFinder())->findInstanceOf($stmts, ClassLike::class) as $classlike) {
+            if ($classlike->namespacedName === null) {
+                continue;
+            }
+
+            foreach ([$classlike, ...$classlike->getMethods()] as $node) {
+                $doc_comment = $node->getDocComment();
+
+                if ($doc_comment !== null
+                    // an unknown `@psalm-` tag is reported when the stub is scanned
+                    && isset(DocComment::parsePreservingLength($doc_comment, true)->tags['psalm-stub-override'])
+                ) {
+                    $classlikes[] = $classlike->namespacedName->toString();
+                    break;
+                }
+            }
+        }
+
+        return $classlikes;
     }
 
     /**
@@ -4347,14 +4532,6 @@ final class Config
     public function getPhpVersionFromConfig(): ?string
     {
         return $this->configured_php_version;
-    }
-
-    /**
-     * @psalm-external-mutation-free
-     */
-    private function setBooleanAttribute(string $name, bool $value): void
-    {
-        $this->$name = $value;
     }
 
     /**
