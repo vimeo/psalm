@@ -3224,6 +3224,7 @@ final class Codebase
      * A source with the id of another source for the same expression adds its taints to that source's, whichever is
      * added first. Give a plugin's sources ids of its own (e.g. `my-plugin:User::$email`) rather than ids Psalm
      * generates, which may change, and use the returned type as the expression's type (it keeps its other sources).
+     * To add taints to an expression such as a property read, a plugin can implement `AddTaintsInterface` instead.
      *
      * @param ?int $taints the taints of the source, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
