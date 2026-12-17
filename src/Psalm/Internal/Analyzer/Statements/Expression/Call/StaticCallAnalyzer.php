@@ -421,6 +421,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $targets_vars = CallTargetsVars::startCall($context, $target_count);
         $had_returned = $context->has_returned;
         $all_targets_exited = true;
+        $found_any_target = false;
 
         foreach ($lhs_type_parts as $lhs_type_part) {
             foreach ($method_names as $method_name) {
@@ -454,7 +455,10 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 // An exit in a forwarded call belongs to that target until all targets have been analysed.
                 $target_exited = $context->has_returned && !$had_returned;
                 $context->has_returned = $had_returned;
-                $all_targets_exited = $all_targets_exited && $target_exited;
+                if ($found_method) {
+                    $found_any_target = true;
+                    $all_targets_exited = $all_targets_exited && $target_exited;
+                }
 
                 $fq_class_name = match (true) {
                     $lhs_type_part instanceof TNamedObject => $lhs_type_part->value,
@@ -497,7 +501,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         }
 
         $targets_vars?->endCall($context, $statements_analyzer->getCodebase());
-        $context->has_returned = $had_returned || $all_targets_exited;
+        $context->has_returned = $had_returned || ($found_any_target && $all_targets_exited);
 
         $union_receiver_assertions?->endCall($context, $statements_analyzer->getCodebase());
 
