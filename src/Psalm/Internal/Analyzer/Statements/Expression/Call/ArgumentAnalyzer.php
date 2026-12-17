@@ -2343,9 +2343,8 @@ final class ArgumentAnalyzer
     }
 
     /**
-     * What the handlers add to and remove from an argument, and what it can't carry: the HTML of what code running
-     * from the command line prints, and, where taint analysis runs, what the call taint handlers remove and what its
-     * type can't hold
+     * What is added to and removed from an argument: the HTML of what code running from the command line prints, and,
+     * where taint analysis runs, what the handlers add and remove and what its type can't hold
      *
      * @return array{int, int}
      */
