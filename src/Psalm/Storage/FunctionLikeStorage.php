@@ -144,6 +144,8 @@ abstract class FunctionLikeStorage implements HasAttributesInterface, Stringable
 
     /**
      * Whether `$template_types` was inferred for a closure from a generic callable expectation.
+     *
+     * @internal
      */
     public bool $template_types_inferred = false;
 
