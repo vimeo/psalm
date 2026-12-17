@@ -117,6 +117,7 @@ use function array_values;
 use function assert;
 use function count;
 use function floor;
+use function in_array;
 use function is_finite;
 use function is_float;
 use function is_infinite;
@@ -126,7 +127,6 @@ use function is_string;
 use function ltrim;
 use function reset;
 use function rtrim;
-use function str_starts_with;
 use function strtolower;
 
 /**
@@ -3736,7 +3736,7 @@ final class AssertionReconciler extends Reconciler
      */
     private static function canBeAnInfiniteFloatString(string $value): bool
     {
-        return $value !== '' && (str_starts_with('INF', $value) || str_starts_with('-INF', $value));
+        return in_array($value, ['I', 'IN', 'INF', '-', '-I', '-IN', '-INF'], true);
     }
 
     /**
