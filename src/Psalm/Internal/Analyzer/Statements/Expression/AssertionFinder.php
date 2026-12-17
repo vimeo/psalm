@@ -1006,7 +1006,7 @@ final class AssertionFinder
      * string literal and a string (two numeric strings are compared as numbers: `"1" == "01"`), null or, as of PHP 8,
      * an int (before, the string is cast to an int: `0 == "a"`)
      *
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     public static function isLooseComparisonStrict(Union $a, Union $b, int $analysis_php_version_id): bool
     {
@@ -1017,7 +1017,7 @@ final class AssertionFinder
     }
 
     /**
-     * @psalm-mutation-free
+     * @psalm-pure
      */
     private static function isNeverJuggledToLiteral(Union $type, Union $literal, int $analysis_php_version_id): bool
     {

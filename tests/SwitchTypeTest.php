@@ -3628,6 +3628,22 @@ final class SwitchTypeTest extends TestCase
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
             ],
+            'groupedCasesWithALabelAnIntOrStringCannotBe' => [
+                'code' => '<?php
+                    /** @param "a"|"b"|int $s */
+                    function f(int|string $s): void {
+                        switch ($s) {
+                            case "a":
+                            case "z":
+                            case "b":
+                                echo $s;
+                                break;
+                        }
+                    }',
+                'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:34',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'groupedCasesOnAPropertyRepeatingALabelOfAnEarlierGroup' => [
                 'code' => '<?php
                     final class P {
