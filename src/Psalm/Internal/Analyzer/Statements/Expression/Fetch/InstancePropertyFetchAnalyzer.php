@@ -10,7 +10,6 @@ use Psalm\Codebase;
 use Psalm\Context;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
-use Psalm\Internal\Analyzer\InheritedMethodTaints;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
@@ -21,7 +20,6 @@ use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\Statements\UnsetAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Codebase\DynamicPropertyTaints;
-use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Type\ArrayType;
 use Psalm\Internal\Type\TypeExpander;
 use Psalm\Internal\TypeVisitor\TypeVariableResolver;
@@ -32,6 +30,7 @@ use Psalm\Issue\PossiblyInvalidPropertyFetch;
 use Psalm\Issue\PossiblyNullPropertyFetch;
 use Psalm\Issue\UninitializedProperty;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Type;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TClassStringMap;
@@ -159,6 +158,23 @@ final class InstancePropertyFetchAnalyzer
             );
         }
 
+        $added_taints = 0;
+        $removed_taints = 0;
+
+        // the plugins see a read of a property by name once each time it is analysed, whatever the types of the object;
+        // DynamicPropertyTaints dispatches a read by a computed name, StaticPropertyFetchAnalyzer one of
+        // `$object::$property`
+        if ($statements_analyzer->data_flow_graph
+            && !$is_static_access
+            && $prop_names !== []
+            && $prop_names !== ['']
+        ) {
+            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        }
+
         if ($var_id && $context->hasVariable($var_id)) {
             self::handleScopedProperty(
                 $context,
@@ -168,6 +184,8 @@ final class InstancePropertyFetchAnalyzer
                 $codebase,
                 $stmt_var_id,
                 $in_assignment,
+                $added_taints,
+                $removed_taints,
             );
 
             return true;
@@ -345,6 +363,8 @@ final class InstancePropertyFetchAnalyzer
                     $prop_name,
                     $has_valid_fetch_type,
                     $invalid_fetch_types,
+                    $added_taints,
+                    $removed_taints,
                     $is_static_access,
                     $missing_in_isset,
                 );
@@ -459,6 +479,16 @@ final class InstancePropertyFetchAnalyzer
                     && self::isUndeclaredInterfaceProperty($codebase, $stmt_var_type, $stmt->name->name)))
         ) {
             $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed();
+        }
+
+        if (!$in_assignment && ($stmt_type = $statements_analyzer->node_data->getType($stmt))) {
+            $statements_analyzer->node_data->setType($stmt, AtomicPropertyFetchAnalyzer::addDynamicReadTaints(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $added_taints,
+                $removed_taints,
+            ));
         }
 
         return true;
@@ -626,6 +656,8 @@ final class InstancePropertyFetchAnalyzer
         Codebase $codebase,
         ?string $stmt_var_id,
         bool $in_assignment,
+        int $added_taints,
+        int $removed_taints,
     ): void {
         $stmt_type = $context->vars_in_scope[$var_id];
 
@@ -786,51 +818,27 @@ final class InstancePropertyFetchAnalyzer
                         $statements_analyzer,
                         $stmt,
                         $stmt_type,
-                        InheritedMethodTaints::getPropertyIdInBody($codebase, $context, $stmt, $property_id),
+                        $property_id,
                         $class_storage,
                         $in_assignment,
+                        $context,
+                        $added_taints,
+                        $removed_taints,
                     );
 
-                    // a property read through __get() holds what the call returns, whatever narrowed its type
-                    if (!$in_assignment
-                        && $statements_analyzer->data_flow_graph
-                        && !isset($class_storage->pseudo_property_get_types['$' . $stmt->name->name])
-                        && ($codebase->properties->propertyExists($codebase, $property_id, true)
-                            ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
-                                $statements_analyzer,
-                                $stmt,
-                                $context,
-                                $property_id,
-                                $lhs_type_part->value,
-                                $stmt_var_id,
-                                false,
-                            )
-                            : !PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
-                                $statements_analyzer,
-                                $stmt,
-                                $context,
-                                $lhs_type_part->value,
-                                $stmt->name->name,
-                                false,
-                            ))
-                        && PropertyAccessAnalyzer::magicMethodExists(
-                            $statements_analyzer,
-                            $stmt,
-                            $context,
-                            new MethodIdentifier($lhs_type_part->value, '__get'),
-                        )
-                    ) {
-                        $getter_type = AtomicPropertyFetchAnalyzer::analyzeMagicGetterCall(
+                    if (!$in_assignment) {
+                        $stmt_type = AtomicPropertyFetchAnalyzer::addMagicGetterReturn(
                             $statements_analyzer,
                             $stmt,
                             $context,
                             $lhs_type_part,
+                            $stmt_var_id,
+                            $class_storage,
                             $stmt->name->name,
+                            $stmt_type,
+                            $added_taints,
+                            $removed_taints,
                         );
-
-                        if ($getter_type) {
-                            $stmt_type = $stmt_type->addParentNodes($getter_type->parent_nodes);
-                        }
                     }
 
                     $context->vars_in_scope[$var_id] = $stmt_type;
@@ -943,10 +951,24 @@ final class InstancePropertyFetchAnalyzer
         // the type in scope keeps where the value came from, the read itself is still a source, also of what a
         // reference to the property takes
         if (!$in_assignment && $statements_analyzer->taint_flow_graph) {
-            $stmt_type = self::addDeclaredSources($statements_analyzer, $stmt, $context, $stmt_var_id, $stmt_type);
+            $stmt_type = self::addDeclaredSources(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $stmt_var_id,
+                $stmt_type,
+                $removed_taints,
+            );
 
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
             $context->vars_in_scope[$var_id] = $stmt_type;
+
+            $statements_analyzer->node_data->setType($stmt, AtomicPropertyFetchAnalyzer::addDynamicReadTaints(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $added_taints,
+                $removed_taints,
+            ));
         }
     }
 
@@ -960,6 +982,7 @@ final class InstancePropertyFetchAnalyzer
         Context $context,
         ?string $stmt_var_id,
         Union $stmt_type,
+        int $removed_taints,
     ): Union {
         $prop_name = self::getPropertyName($statements_analyzer, $stmt);
         $stmt_var_type = $statements_analyzer->node_data->getType($stmt->var);
@@ -1030,7 +1053,6 @@ final class InstancePropertyFetchAnalyzer
                 continue;
             }
 
-            // the plugins have yet to see the read
             $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
                 $statements_analyzer,
                 $stmt,
@@ -1038,7 +1060,7 @@ final class InstancePropertyFetchAnalyzer
                 $class_storage,
                 $prop_name,
                 $context,
-                null,
+                $removed_taints,
             );
         }
 

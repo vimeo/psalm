@@ -59,6 +59,7 @@ use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
 use Psalm\Type\Atomic\TString;
+use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Union;
 
 use function array_flip;
@@ -77,6 +78,8 @@ final class AtomicPropertyFetchAnalyzer
 {
     /**
      * @param array<string> $invalid_fetch_types $invalid_fetch_types
+     * @param int $added_taints the taints the plugins add to the read
+     * @param int $removed_taints the taints the plugins remove from the read
      * @psalm-suppress ComplexMethod Unavoidably complex method.
      */
     public static function analyze(
@@ -91,6 +94,8 @@ final class AtomicPropertyFetchAnalyzer
         string $prop_name,
         bool &$has_valid_fetch_type,
         array &$invalid_fetch_types,
+        int $added_taints,
+        int $removed_taints,
         bool $is_static_access = false,
         bool &$missing_in_isset = false,
         bool $intersected_with_class = false,
@@ -281,6 +286,8 @@ final class AtomicPropertyFetchAnalyzer
                     $var_id,
                     $has_valid_fetch_type,
                     $missing_in_isset,
+                    $added_taints,
+                    $removed_taints,
                 );
             }
 
@@ -348,6 +355,8 @@ final class AtomicPropertyFetchAnalyzer
                         $prop_name,
                         $has_valid_fetch_type,
                         $invalid_fetch_types,
+                        $added_taints,
+                        $removed_taints,
                         $is_static_access,
                     );
 
@@ -363,6 +372,8 @@ final class AtomicPropertyFetchAnalyzer
                             $class_storage,
                             $in_assignment,
                             $context,
+                            $added_taints,
+                            $removed_taints,
                         );
 
                         $statements_analyzer->node_data->setType($stmt, $shape_type);
@@ -437,6 +448,8 @@ final class AtomicPropertyFetchAnalyzer
                         $prop_name,
                         $intersection_has_property,
                         $invalid_fetch_types,
+                        $added_taints,
+                        $removed_taints,
                         $is_static_access,
                         $missing_in_isset,
                         $class_exists,
@@ -477,6 +490,8 @@ final class AtomicPropertyFetchAnalyzer
             $get_method_id,
             $in_assignment,
             $has_valid_fetch_type,
+            $added_taints,
+            $removed_taints,
         ) === false) {
             return;
         }
@@ -517,6 +532,8 @@ final class AtomicPropertyFetchAnalyzer
                 $var_id,
                 $has_valid_fetch_type,
                 $missing_in_isset,
+                $added_taints,
+                $removed_taints,
             );
 
             return;
@@ -671,7 +688,7 @@ final class AtomicPropertyFetchAnalyzer
             $unset_charged,
         );
 
-        $removed_taints = self::processTaints(
+        self::processTaints(
             $statements_analyzer,
             $stmt,
             $class_property_type,
@@ -679,6 +696,8 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage,
             $in_assignment,
             $context,
+            $added_taints,
+            $removed_taints,
         );
 
         // PHP reads the property through __get() where it can't read it
@@ -772,6 +791,85 @@ final class AtomicPropertyFetchAnalyzer
         return Type::getMixed()->setParentNodes([$property_node->id => $property_node]);
     }
 
+    /**
+     * What a read of a property gives, with the taints the plugins add to and remove from it, when the object may be
+     * mixed, an object of no class, a template or a universal object crate: no node of a class's property relinks such
+     * a read (see processTaints()), and the value in scope may be one an assertion or an assignment gave. The value in
+     * scope stays without the taints, as the plugins may give the next read others.
+     */
+    public static function addDynamicReadTaints(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Union $type,
+        int $added_taints,
+        int $removed_taints,
+    ): Union {
+        if (($added_taints === 0 && $removed_taints === 0)
+            || !$stmt->name instanceof PhpParser\Node\Identifier
+            || !($stmt_var_type = $statements_analyzer->node_data->getType($stmt->var))
+        ) {
+            return $type;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+
+        foreach ($stmt_var_type->getAtomicTypes() as $lhs_type_part) {
+            if ($lhs_type_part instanceof TMixed
+                || $lhs_type_part instanceof TObject
+                || $lhs_type_part instanceof TTemplateParam
+                || ($lhs_type_part instanceof TNamedObject
+                    && $codebase->classlikes->isUniversalObjectCrate($lhs_type_part->value, $stmt->name->name))
+            ) {
+                return self::addReadTaints($statements_analyzer, $stmt, $type, $added_taints, $removed_taints);
+            }
+        }
+
+        return $type;
+    }
+
+    /**
+     * What a read of a property gives, through a node of the read that has the taints the plugins add to and remove
+     * from it
+     */
+    public static function addReadTaints(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch $stmt,
+        Union $type,
+        int $added_taints,
+        int $removed_taints,
+    ): Union {
+        if (($added_taints === 0 && $removed_taints === 0)
+            || !$statements_analyzer->taint_flow_graph
+            || !($graph = $statements_analyzer->getDataFlowGraphWithSuppressed())
+        ) {
+            return $type;
+        }
+
+        $var_property_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? 'property';
+
+        $read_node = DataFlowNode::getForAssignment(
+            $var_property_id . ' read',
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            null,
+            self::getNodeLabel($statements_analyzer, $var_property_id),
+        );
+        $graph->addNode($read_node);
+
+        foreach ($type->parent_nodes as $parent_node) {
+            // what __get() returned went through the node already
+            if ($parent_node->id !== $read_node->id) {
+                $graph->addPath($parent_node, $read_node, 'plugin-taints', $added_taints, $removed_taints);
+            }
+        }
+
+        $taints = $added_taints & ~$removed_taints;
+        if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
+            $graph->addSource($read_node->setTaints($taints));
+        }
+
+        return $type->setParentNodes([$read_node->id => $read_node]);
+    }
+
     private static function propertyFetchCanBeAnalyzed(
         StatementsAnalyzer $statements_analyzer,
         Codebase $codebase,
@@ -792,6 +890,8 @@ final class AtomicPropertyFetchAnalyzer
         MethodIdentifier $get_method_id,
         bool $in_assignment,
         bool &$has_valid_fetch_type,
+        int $added_taints,
+        int $removed_taints,
     ): bool {
         // the private property of the class the code is in is read directly, whatever the child has for __get()
         if (!$is_property_of_self_on_child
@@ -822,6 +922,8 @@ final class AtomicPropertyFetchAnalyzer
                     $declaring_property_class,
                     $property_id,
                     $in_assignment,
+                    $added_taints,
+                    $removed_taints,
                     through_magic_getter: true,
                 );
 
@@ -844,7 +946,16 @@ final class AtomicPropertyFetchAnalyzer
                     $stmt,
                     self::keepIssetOfMagicPropertyOpen(
                         $context,
-                        Type::combineUnionTypes($fake_method_call_type, $stmt_type),
+                        Type::combineUnionTypes(
+                            self::addReadTaints(
+                                $statements_analyzer,
+                                $stmt,
+                                $fake_method_call_type,
+                                $added_taints,
+                                $removed_taints,
+                            ),
+                            $stmt_type,
+                        ),
                     ),
                 );
             } else {
@@ -879,6 +990,67 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Adds to what a read in scope of a property gives what __get() returns, when PHP reads the property through it,
+     * whatever narrowed the type in scope, with the taints the plugins add to and remove from the read
+     */
+    public static function addMagicGetterReturn(
+        StatementsAnalyzer $statements_analyzer,
+        PropertyFetch $stmt,
+        Context $context,
+        TNamedObject $lhs_type_part,
+        ?string $stmt_var_id,
+        ClassLikeStorage $class_storage,
+        string $prop_name,
+        Union $type,
+        int $added_taints,
+        int $removed_taints,
+    ): Union {
+        $codebase = $statements_analyzer->getCodebase();
+        $property_id = $lhs_type_part->value . '::$' . $prop_name;
+
+        if (!$statements_analyzer->data_flow_graph
+            || isset($class_storage->pseudo_property_get_types['$' . $prop_name])
+            || !($codebase->properties->propertyExists($codebase, $property_id, true)
+                ? PropertyAccessAnalyzer::isInaccessibleFromOutside(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $property_id,
+                    $lhs_type_part->value,
+                    $stmt_var_id,
+                    false,
+                )
+                : !PropertyAccessAnalyzer::isPropertyOfSelfOnChild(
+                    $statements_analyzer,
+                    $stmt,
+                    $context,
+                    $lhs_type_part->value,
+                    $prop_name,
+                    false,
+                ))
+            || !PropertyAccessAnalyzer::magicMethodExists(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                new MethodIdentifier($lhs_type_part->value, '__get'),
+            )
+            || !($getter_type = self::analyzeMagicGetterCall(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $lhs_type_part,
+                $prop_name,
+            ))
+        ) {
+            return $type;
+        }
+
+        $getter_type = self::addReadTaints($statements_analyzer, $stmt, $getter_type, $added_taints, $removed_taints);
+
+        return $type->addParentNodes($getter_type->parent_nodes);
     }
 
     /**
@@ -1087,9 +1259,6 @@ final class AtomicPropertyFetchAnalyzer
         return $class_property_type;
     }
 
-    /**
-     * @return int the taints the plugins remove from what the read gives
-     */
     public static function processTaints(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -1097,10 +1266,12 @@ final class AtomicPropertyFetchAnalyzer
         string $property_id,
         ClassLikeStorage $class_storage,
         bool $in_assignment,
-        ?Context $context = null,
-    ): int {
+        Context $context,
+        int $added_taints,
+        int $removed_taints,
+    ): void {
         if (!$statements_analyzer->data_flow_graph) {
-            return 0;
+            return;
         }
 
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
@@ -1109,17 +1280,6 @@ final class AtomicPropertyFetchAnalyzer
             $stmt,
             $property_id,
         );
-
-        $added_taints = 0;
-        $removed_taints = 0;
-
-        if ($context) {
-            $codebase = $statements_analyzer->getCodebase();
-            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-        }
 
         if (!$class_storage->specialize_instance) {
             if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
@@ -1145,7 +1305,7 @@ final class AtomicPropertyFetchAnalyzer
                 );
             }
 
-            return $removed_taints;
+            return;
         }
 
         // The assignment node is keyed by location, so a temporary receiver needs only a label.
@@ -1168,7 +1328,7 @@ final class AtomicPropertyFetchAnalyzer
             if ($var_type) {
                 $statements_analyzer->node_data->setType($stmt->var, $var_type->setParentNodes([]));
             }
-            return $removed_taints;
+            return;
         }
 
         $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
@@ -1222,15 +1382,13 @@ final class AtomicPropertyFetchAnalyzer
             $taint_source = $var_node->setTaints($taints);
             $graph->addSource($taint_source);
         }
-
-        return $removed_taints;
     }
 
     /**
      * Adds to what a read of the property $prop_name of an object of $class_storage gives the source of the taints the
      * property is a source of (see ClassLikeStorage::$property_taint_sources), in a taint analysis. Like any source,
-     * it has only the taints the native type of the property can hold, and none the plugins remove from the read:
-     * $removed_taints, or those they return for it if null.
+     * it has only the taints the native type of the property can hold, and none the plugins remove from the read
+     * ($removed_taints).
      */
     public static function addDeclaredSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1239,7 +1397,7 @@ final class AtomicPropertyFetchAnalyzer
         ?ClassLikeStorage $class_storage,
         string $prop_name,
         Context $context,
-        ?int $removed_taints,
+        int $removed_taints,
     ): Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
         if ($graph === null || $class_storage === null) {
@@ -1263,10 +1421,6 @@ final class AtomicPropertyFetchAnalyzer
         if ($source_taints === 0) {
             return $type;
         }
-
-        $removed_taints ??= $codebase->config->eventDispatcher->dispatchRemoveTaints(
-            new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase),
-        );
 
         $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
         $property = $declaring_class !== null
@@ -1299,6 +1453,56 @@ final class AtomicPropertyFetchAnalyzer
         return $statements_analyzer->taint_flow_graph
             ? NullsafeAnalyzer::getDisplayName($var_id, $statements_analyzer->getFilePath())
             : $var_id;
+    }
+
+    /**
+     * What a read of a static property gives: $type, with what flows into the property ($property_id, null if the read
+     * has no id), the source the property is, and the taints the plugins add to and remove from the read
+     */
+    public static function processStaticTaints(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
+        Union $type,
+        ?string $property_id,
+        ?ClassLikeStorage $class_storage,
+        string $prop_name,
+    ): Union {
+        $added_taints = 0;
+        $removed_taints = 0;
+
+        // the target of an assignment is written: StaticPropertyAssignmentAnalyzer dispatches for it
+        if ($statements_analyzer->data_flow_graph
+            && $stmt->getAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE) !== true
+        ) {
+            $codebase = $statements_analyzer->getCodebase();
+            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        }
+
+        if ($property_id !== null) {
+            self::processUnspecialTaints(
+                $statements_analyzer,
+                $stmt,
+                $type,
+                $property_id,
+                false,
+                $added_taints,
+                $removed_taints,
+            );
+        }
+
+        return self::addDeclaredSource(
+            $statements_analyzer,
+            $stmt,
+            $type,
+            $class_storage,
+            $prop_name,
+            $context,
+            $removed_taints,
+        );
     }
 
     public static function processUnspecialTaints(
@@ -1375,14 +1579,16 @@ final class AtomicPropertyFetchAnalyzer
                     $prop_name,
                 ) as $ancestor) {
                     $inherited_property_node = DataFlowNode::getForInheritedProperty($ancestor . '::$' . $prop_name);
+                    // the paths between the properties of the ancestors are those of every read, not this one
+                    $is_read_path = $inheriting_node === $localized_property_node;
 
                     $statements_analyzer->taint_flow_graph->addNode($inherited_property_node);
                     $statements_analyzer->taint_flow_graph->addPath(
                         $inherited_property_node,
                         $inheriting_node,
-                        $inheriting_node === $localized_property_node ? 'property-fetch' : 'property-assignment',
-                        $added_taints,
-                        $removed_taints,
+                        $is_read_path ? 'property-fetch' : 'property-assignment',
+                        $is_read_path ? $added_taints : 0,
+                        $is_read_path ? $removed_taints : 0,
                     );
 
                     $inheriting_node = $inherited_property_node;
@@ -1894,6 +2100,8 @@ final class AtomicPropertyFetchAnalyzer
         ?string $declaring_property_class,
         string $property_id,
         bool $in_assignment,
+        int $added_taints,
+        int $removed_taints,
         bool $through_magic_getter = false,
     ): void {
         $stmt_type = self::getPseudoPropertyReadType(
@@ -1912,6 +2120,8 @@ final class AtomicPropertyFetchAnalyzer
             $class_storage,
             $in_assignment,
             $context,
+            $added_taints,
+            $removed_taints,
         );
 
         $combined_type = Type::combineUnionTypes($stmt_type, $statements_analyzer->node_data->getType($stmt));
@@ -1939,6 +2149,8 @@ final class AtomicPropertyFetchAnalyzer
         ?string $var_id,
         bool &$has_valid_fetch_type,
         bool &$missing_in_isset,
+        int $added_taints,
+        int $removed_taints,
     ): void {
         if (($config->use_phpdoc_property_without_magic_or_parent
             || $class_storage->hasAttributeIncludingParents('AllowDynamicProperties', $codebase))
@@ -1955,6 +2167,8 @@ final class AtomicPropertyFetchAnalyzer
                 $declaring_property_class,
                 $property_id,
                 $in_assignment,
+                $added_taints,
+                $removed_taints,
             );
 
             $has_valid_fetch_type = true;

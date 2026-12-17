@@ -223,27 +223,15 @@ final class StaticPropertyFetchAnalyzer
         );
 
         if ($var_id && $context->hasVariable($var_id)) {
-            $stmt_type = $context->vars_in_scope[$var_id];
-
-            AtomicPropertyFetchAnalyzer::processUnspecialTaints(
-                $statements_analyzer,
-                $stmt,
-                $stmt_type,
-                $property_id,
-                false,
-                0,
-                0,
-            );
-
             // the type in scope keeps where the value came from, the read itself is still a source
-            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+            $stmt_type = AtomicPropertyFetchAnalyzer::processStaticTaints(
                 $statements_analyzer,
                 $stmt,
-                $stmt_type,
+                $context,
+                $context->vars_in_scope[$var_id],
+                $property_id,
                 $referenced_class_storage,
                 $prop_name,
-                $context,
-                0,
             );
 
             $context->vars_in_scope[$var_id] = $stmt_type;
@@ -451,28 +439,18 @@ final class StaticPropertyFetchAnalyzer
             }
 
             $stmt_type = $context->vars_in_scope[$var_id];
-
-            AtomicPropertyFetchAnalyzer::processUnspecialTaints(
-                $statements_analyzer,
-                $stmt,
-                $stmt_type,
-                $property_id,
-                false,
-                0,
-                0,
-            );
         } else {
             $stmt_type = Type::getMixed();
         }
 
-        $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+        $stmt_type = AtomicPropertyFetchAnalyzer::processStaticTaints(
             $statements_analyzer,
             $stmt,
+            $context,
             $stmt_type,
+            $var_id !== null ? $property_id : null,
             $referenced_class_storage,
             $prop_name,
-            $context,
-            0,
         );
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
