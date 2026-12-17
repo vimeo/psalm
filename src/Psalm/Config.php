@@ -276,6 +276,18 @@ final class Config
     private array $universal_object_crates;
 
     /**
+     * The classes and interfaces whose instances `==` compares by value, where `===` compares the instances
+     *
+     * @var list<lowercase-string>
+     */
+    private array $value_compared_classes = [
+        'datetimeinterface',
+        'datetimezone',
+        'gmp',
+        'bcmath\number',
+    ];
+
+    /**
      * @var static|null
      */
     private static $instance;
@@ -1877,6 +1889,12 @@ final class Config
             foreach ($config_xml->universalObjectCrates->class as $universal_object_crate) {
                 $classString = (string) $universal_object_crate['name'];
                 $config->addUniversalObjectCrate($classString);
+            }
+        }
+
+        if (isset($config_xml->valueComparedClasses->class)) {
+            foreach ($config_xml->valueComparedClasses->class as $value_compared_class) {
+                $config->addValueComparedClass((string) $value_compared_class['name']);
             }
         }
 
@@ -4727,6 +4745,26 @@ final class Config
     public function getUniversalObjectCrates(): array
     {
         return $this->universal_object_crates;
+    }
+
+    /**
+     * Unlike a universal object crate, the class doesn't have to be loadable: an extension or an autoloader the
+     * project's code needs may be missing in the process running Psalm
+     *
+     * @psalm-external-mutation-free
+     */
+    public function addValueComparedClass(string $class): void
+    {
+        $this->value_compared_classes[] = strtolower(ltrim($class, '\\'));
+    }
+
+    /**
+     * @return list<lowercase-string>
+     * @psalm-mutation-free
+     */
+    public function getValueComparedClasses(): array
+    {
+        return $this->value_compared_classes;
     }
 
     /**

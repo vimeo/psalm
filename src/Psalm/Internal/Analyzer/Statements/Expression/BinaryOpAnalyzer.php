@@ -264,6 +264,12 @@ final class BinaryOpAnalyzer
 
             IntMaskComparisonAnalyzer::analyzeBinaryOp($statements_analyzer, $stmt);
 
+            if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
+                || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual
+            ) {
+                LooseEqualityAnalyzer::analyze($statements_analyzer, $stmt, $stmt_left_type, $stmt_right_type);
+            }
+
             if (!$statements_analyzer->getCodebase()->config->allow_string_standin_for_class
                 && ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal
                     || $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual

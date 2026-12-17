@@ -4985,6 +4985,45 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         );
     }
 
+    public function testValueComparedClassesAreComparedWithoutAnIssue(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <valueComparedClasses>
+                        <class name="\App\Money" />
+                        <class name="App\NotAutoloadable" />
+                    </valueComparedClasses>
+                    <issueHandlers>
+                        <LooseEqualityComparison errorLevel="error" />
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App;
+                class Money {}
+                final class Euro extends Money {}
+                function f(Money $a, Euro $b): bool { return $a == $b; }
+                function g(Euro $a): bool { return $a == null; }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessage('LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
     public function testInferPropertyTypesFromConstructorIsRead(): void
     {
         $cfg = Config::loadFromXML(

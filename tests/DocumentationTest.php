@@ -292,6 +292,10 @@ final class DocumentationTest extends TestCase
 
         $this->project_analyzer->getConfig()->ensure_override_attribute = $error_message === 'MissingOverrideAttribute';
 
+        if ($error_message === 'LooseEqualityComparison') {
+            $this->project_analyzer->getConfig()->setCustomErrorLevel($error_message, Config::REPORT_ERROR);
+        }
+
         // reported only for a project with a composer.json
         if ($error_message === 'MissingExtensionRequirement') {
             $this->project_analyzer->getConfig()->declared_extensions = [];

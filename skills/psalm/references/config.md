@@ -54,6 +54,12 @@ anyway.
 `global $x` gives `$x` that type, whatever the file scope assigned to it; an inline `@var` or a `@global` tag of
 the function wins over it. At file scope, `$x` keeps the type it was assigned.
 
+## Classes compared by value
+
+`<valueComparedClasses><class name="Money\Money"/></valueComparedClasses>` lists classes whose objects `==` compares
+by value, with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of
+them (or null). `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always listed.
+
 ## Forbidden functions and methods
 
 `<forbiddenFunctions>` reports each call of a listed function as `ForbiddenCode`. A method is written

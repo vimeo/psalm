@@ -125,6 +125,7 @@
  - [LessSpecificReturnType](issues/LessSpecificReturnType.md)
  - [LiteralKeyUnshapedArray](issues/LiteralKeyUnshapedArray.md)
  - [LoopInvalidation](issues/LoopInvalidation.md)
+ - [LooseEqualityComparison](issues/LooseEqualityComparison.md)
  - [MethodSignatureMismatch](issues/MethodSignatureMismatch.md)
  - [MethodSignatureMustOmitReturnType](issues/MethodSignatureMustOmitReturnType.md)
  - [MethodSignatureMustProvideReturnType](issues/MethodSignatureMustProvideReturnType.md)

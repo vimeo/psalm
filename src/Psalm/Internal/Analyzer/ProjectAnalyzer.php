@@ -33,6 +33,7 @@ use Psalm\Issue\InvalidNullableReturnType;
 use Psalm\Issue\InvalidReturnType;
 use Psalm\Issue\LegacySyntax;
 use Psalm\Issue\LessSpecificReturnType;
+use Psalm\Issue\LooseEqualityComparison;
 use Psalm\Issue\MismatchingDocblockParamType;
 use Psalm\Issue\MismatchingDocblockReturnType;
 use Psalm\Issue\MissingClosureReturnType;
@@ -178,6 +179,7 @@ final class ProjectAnalyzer
         InvalidReturnType::class,
         LegacySyntax::class,
         LessSpecificReturnType::class,
+        LooseEqualityComparison::class,
         MismatchingDocblockParamType::class,
         MismatchingDocblockReturnType::class,
         MissingClosureReturnType::class,

@@ -1,0 +1,425 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Psalm\Tests;
+
+use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Psalm\Config;
+use Psalm\Context;
+use Psalm\IssueBuffer;
+use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
+use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
+
+use function array_map;
+
+use const DIRECTORY_SEPARATOR;
+
+final class LooseEqualityComparisonTest extends TestCase
+{
+    use InvalidCodeAnalysisTestTrait;
+    use ValidCodeAnalysisTestTrait;
+
+    #[Override]
+    protected function makeConfig(): Config
+    {
+        $config = parent::makeConfig();
+        $config->setCustomErrorLevel('LooseEqualityComparison', Config::REPORT_ERROR);
+        $config->addValueComparedClass('Money');
+        $config->addValueComparedClass('\Amount');
+
+        return $config;
+    }
+
+    /**
+     * @param list<string> $expected each `line:column message` reported, in order
+     */
+    #[DataProvider('providerReportedOnce')]
+    public function testReportedOnce(string $code, array $expected, string $php_version = '8.1'): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion($php_version, 'tests');
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, $code);
+        $this->analyzeFile($file_path, new Context());
+
+        $this->assertSame(
+            $expected,
+            array_map(
+                static fn($issue): string => $issue->type === 'LooseEqualityComparison'
+                    ? $issue->line_from . ':' . $issue->column_from . ' ' . $issue->message
+                    : $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
+    /**
+     * @return iterable<string, array{code: string, expected: list<string>, php_version?: string}>
+     * @psalm-pure
+     */
+    public static function providerReportedOnce(): iterable
+    {
+        return [
+            'loopBodyAndConditionAnalysedSeveralTimes' => [
+                'code' => '<?php
+                    function f(int $n): int {
+                        $a = 0;
+                        $s = "";
+                        for ($i = 0; $i != $n; $i++) {
+                            if ($a == 1) {
+                                $s .= "x";
+                            }
+                            while ($s <> "xxx") {
+                                $s .= "x";
+                            }
+                            $a = $a + 1;
+                        }
+                        return $a;
+                    }',
+                'expected' => [
+                    '5:38 != compares its operands after type juggling',
+                    '6:33 == compares its operands after type juggling',
+                    '9:36 <> compares its operands after type juggling',
+                ],
+            ],
+            'nestedConditionsAssertTernaryAndClosures' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f(int $a, string $b, $m, float $e): bool {
+                        assert($e == 1.5);
+                        $t = $b == "x" ?: null;
+                        $c = static fn(int $x): bool => $x == $a;
+                        $d = function (string $y) use ($b): bool { return $y != $b; };
+                        if (($a == 2 && $b == "y") || !($m == 3)) {
+                            return $c(1) || $d("z") || $t;
+                        } elseif ($m == $a) {
+                            return true;
+                        }
+                        return $a == 5 ? true : ($b == "q");
+                    }',
+                'expected' => [
+                    '4:32 == compares its operands after type juggling',
+                    '5:30 == compares its operands after type juggling',
+                    '6:57 == compares its operands after type juggling',
+                    '7:75 != compares its operands after type juggling',
+                    '8:30 == compares its operands after type juggling',
+                    '8:41 == compares its operands after type juggling',
+                    '8:57 == compares its operands after type juggling',
+                    '10:35 == compares its operands after type juggling',
+                    '13:32 == compares its operands after type juggling',
+                    '13:50 == compares its operands after type juggling',
+                ],
+            ],
+            'assignmentInConditionAndMatchArm' => [
+                'code' => '<?php
+                    /** @param list<int|string> $xs */
+                    function f(array $xs, int $n): int {
+                        foreach ($xs as $v) {
+                            if (($y = $v) == 1) {} elseif ($y == 2) {}
+                        }
+                        return match (true) { $n == 3 => 1, default => 2 };
+                    }',
+                'expected' => [
+                    '5:33 == compares its operands after type juggling',
+                    '5:60 == compares its operands after type juggling',
+                    '7:47 == compares its operands after type juggling',
+                ],
+            ],
+            'switchIsNotReportedButAComparisonWrittenInACaseIs' => [
+                'code' => '<?php
+                    function f(int $a, string $b): int {
+                        switch ($a) {
+                            case 1:
+                            case 2:
+                                return 1;
+                            default:
+                                break;
+                        }
+                        switch (true) {
+                            case $b == "x":
+                                return 2;
+                            case $a === 3:
+                                return 3;
+                        }
+                        return match ($a) {
+                            4 => 4,
+                            default => 0,
+                        };
+                    }',
+                'expected' => [
+                    '11:34 == compares its operands after type juggling',
+                ],
+            ],
+            'traitMethodAnalysedForEachClass' => [
+                'code' => '<?php
+                    trait T {
+                        public function isOne(): bool {
+                            return $this->v == 1;
+                        }
+                    }
+                    final class A {
+                        use T;
+                        public int $v = 0;
+                    }
+                    final class B {
+                        use T;
+                        public string $v = "";
+                    }',
+                'expected' => [
+                    '4:36 == compares its operands after type juggling',
+                ],
+            ],
+            'classConstantPropertyDefaultAndParamDefault' => [
+                'code' => '<?php
+                    const ONE = 1;
+                    final class A {
+                        public const IS_ONE = ONE == 1;
+                        public bool $p = self::IS_ONE != false;
+                        public function f(bool $q = ONE == 2): bool {
+                            return $q;
+                        }
+                    }',
+                'expected' => [
+                    '6:53 == compares its operands after type juggling',
+                    'TypeDoesNotContainType 6',
+                    '4:47 == compares its operands after type juggling',
+                    '5:42 != compares its operands after type juggling',
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    public static function providerValidCodeParse(): iterable
+    {
+        return [
+            'strictComparison' => [
+                'code' => '<?php
+                    function f(int $a, string $b): bool {
+                        return $a === 1 || $b !== "x";
+                    }',
+            ],
+            'switch' => [
+                'code' => '<?php
+                    function f(int $a): int {
+                        switch ($a) {
+                            case 1:
+                                return 1;
+                            case 2:
+                            case 3:
+                                return 2;
+                        }
+                        return 0;
+                    }',
+            ],
+            'nativeValueComparedObjects' => [
+                'code' => '<?php
+                    function f(
+                        DateTimeImmutable $a,
+                        DateTime $b,
+                        DateTimeInterface $c,
+                        DateTimeZone $z,
+                        GMP $g
+                    ): bool {
+                        return $a == $b || $b != $c || $z == $z || $g == $g || $a <> $c;
+                    }',
+            ],
+            'bcMathNumber' => [
+                'code' => '<?php
+                    function f(BcMath\Number $a, BcMath\Number $b): bool {
+                        return $a == $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'valueComparedUnionsNullablesSubclassesAndStatic' => [
+                'code' => '<?php
+                    class MyDate extends DateTimeImmutable {
+                        public function same(self $other): bool {
+                            return $this == $other;
+                        }
+                        /** @return static */
+                        public function me() {
+                            return $this;
+                        }
+                    }
+                    interface Timestamp extends DateTimeInterface {}
+                    /**
+                     * @param DateTime|DateTimeImmutable $a
+                     */
+                    function f($a, ?MyDate $b, ?DateTimeInterface $c, Timestamp $t, MyDate $m): bool {
+                        return $a == $b || $b == $c || $t != $m || $m->me() == $m;
+                    }',
+            ],
+            'valueComparedTemplateAndIntersection' => [
+                'code' => '<?php
+                    interface Tagged {}
+                    /**
+                     * @template T of DateTimeInterface
+                     * @param T $a
+                     * @param T $b
+                     * @param DateTimeInterface&Tagged $c
+                     * @param Tagged&DateTimeImmutable $d
+                     */
+                    function f($a, $b, $c, $d): array {
+                        return [$a == $b, $c == $a, $d == $c];
+                    }',
+            ],
+            'configuredValueComparedClassAndInterface' => [
+                'code' => '<?php
+                    class Money {
+                        public int $amount = 0;
+                    }
+                    final class Price extends Money {}
+                    interface Amount {}
+                    final class Total implements Amount {}
+                    function f(Money $a, Price $b, Amount $c, Total $d): bool {
+                        return $a == $b && $c != $d;
+                    }',
+            ],
+            'suppressedByDocblock' => [
+                'code' => '<?php
+                    function f(int $a, string $b): bool {
+                        /** @psalm-suppress LooseEqualityComparison */
+                        return $a == $b;
+                    }',
+            ],
+            'suppressedByIssueHandler' => [
+                'code' => '<?php
+                    function f(int $a, string $b): bool {
+                        return $a == $b;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['LooseEqualityComparison'],
+            ],
+        ];
+    }
+
+    /**
+     * @psalm-pure
+     */
+    #[Override]
+    public static function providerInvalidCodeParse(): iterable
+    {
+        return [
+            'equal' => [
+                'code' => '<?php
+                    function f(int $a, string $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                    . ' - == compares its operands after type juggling',
+            ],
+            'notEqual' => [
+                'code' => '<?php
+                    function f(int $a, int $b): bool {
+                        return $a != $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                    . ' - != compares its operands after type juggling',
+            ],
+            'notEqualSpelledWithAngleBrackets' => [
+                'code' => '<?php
+                    function f(int $a, int $b): bool {
+                        return $a /* != */ <> $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
+                    . ' - <> compares its operands after type juggling',
+            ],
+            'switchSubject' => [
+                'code' => '<?php
+                    function f(int $a, int $b): void {
+                        switch ($a == $b) {
+                            case true:
+                                break;
+                        }
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'valueComparedObjectAndNull' => [
+                'code' => '<?php
+                    function f(?DateTimeImmutable $a): bool {
+                        return $a == null;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'valueComparedObjectAndString' => [
+                'code' => '<?php
+                    function f(DateTimeImmutable $a): bool {
+                        return $a == "2020-01-01";
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'valueComparedObjectAndMixed' => [
+                'code' => '<?php
+                    /** @param mixed $b */
+                    function f(DateTimeImmutable $a, $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'valueComparedObjectAndOtherObject' => [
+                'code' => '<?php
+                    function f(DateTimeImmutable $a, stdClass $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'valueComparedObjectAndUnionWithOtherObject' => [
+                'code' => '<?php
+                    /** @param DateTimeImmutable|stdClass $b */
+                    function f(DateTimeImmutable $a, $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'bothNull' => [
+                'code' => '<?php
+                    function f(?DateTimeImmutable $a): bool {
+                        return $a === null && $a == null;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'unknownClass' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-suppress UndefinedDocblockClass
+                     * @param NoSuchDate $a
+                     * @param NoSuchDate $b
+                     */
+                    function f($a, $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'classNotConfiguredAsValueCompared' => [
+                'code' => '<?php
+                    final class Point {
+                        public int $x = 0;
+                    }
+                    function f(Point $a, Point $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+            'templateNotBoundToAValueComparedClass' => [
+                'code' => '<?php
+                    /**
+                     * @template T of object
+                     * @param T $a
+                     */
+                    function f($a, DateTimeImmutable $b): bool {
+                        return $a == $b;
+                    }',
+                'error_message' => 'LooseEqualityComparison',
+            ],
+        ];
+    }
+}
