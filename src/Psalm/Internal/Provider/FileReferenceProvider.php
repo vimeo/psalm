@@ -247,7 +247,7 @@ final class FileReferenceProvider
     /**
      * The xxh128 hash of the contents of the file that the run recording the references scanned
      *
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-globals
      */
     public function getScannedFileHash(string $file): ?string
     {
