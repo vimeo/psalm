@@ -58,7 +58,8 @@ the function wins over it. At file scope, `$x` keeps the type it was assigned.
 
 `<valueComparedClasses><class name="Money\Money"/></valueComparedClasses>` lists classes whose objects `==` compares
 by value, with their subclasses and implementations: `LooseEqualityComparison` isn't reported for `==` between two of
-them (or null). `DateTimeInterface`, `DateTimeZone`, `GMP` and `BcMath\Number` are always listed.
+them, nullable ones included (`$money == null` is reported). `DateTimeInterface`, `DateTimeZone`, `GMP` and
+`BcMath\Number` are always listed.
 
 ## Forbidden functions and methods
 
