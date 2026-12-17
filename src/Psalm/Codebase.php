@@ -2656,7 +2656,7 @@ final class Codebase
 
                     $had = [];
                     foreach ($method_storages as $method_storage) {
-                        if (!in_array($method_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($method_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($method_storage->cased_name !== null) {
@@ -2732,7 +2732,7 @@ final class Codebase
                             continue;
                         }
 
-                        if (!in_array($property_storage->visibility, $allow_visibilities)) {
+                        if (!in_array($property_storage->visibility, $allow_visibilities, true)) {
                             continue;
                         }
                         if ($property_storage->is_static === ($gap === '::')) {
@@ -2777,7 +2777,7 @@ final class Codebase
                         ) as $scope) {
                             foreach ($scope->getMixins() as $mixin) {
                                 if (!$mixin instanceof TNamedObject
-                                    || in_array($mixin->value, $ignore_fq_class_names)
+                                    || in_array($mixin->value, $ignore_fq_class_names, true)
                                 ) {
                                     continue;
                                 }

@@ -412,6 +412,7 @@
             <xs:element name="MissingAbstractPureAnnotation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingPureAnnotation" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingReturnType" type="IssueHandlerType" minOccurs="0" />
+            <xs:element name="MissingStrictParameter" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingTemplateParam" type="IssueHandlerType" minOccurs="0" />
             <xs:element name="MissingThrowsDocblock" type="ClassIssueHandlerType" minOccurs="0" />
             <xs:element name="MixedArgument" type="ArgumentIssueHandlerType" minOccurs="0" />

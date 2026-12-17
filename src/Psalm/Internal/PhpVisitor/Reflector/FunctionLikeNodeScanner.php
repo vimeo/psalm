@@ -1795,7 +1795,7 @@ final class FunctionLikeNodeScanner
             }
 
             if ($param_storage->name === 'haystack'
-                && in_array($this->file_path, $this->codebase->config->internal_stubs)
+                && in_array($this->file_path, $this->codebase->config->internal_stubs, true)
             ) {
                 $param_storage->expect_variable = true;
             }

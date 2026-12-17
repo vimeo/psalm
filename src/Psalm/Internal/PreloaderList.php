@@ -1447,6 +1447,7 @@ final class PreloaderList {
         \Psalm\Issue\MissingPropertyType::class,
         \Psalm\Issue\MissingPureAnnotation::class,
         \Psalm\Issue\MissingReturnType::class,
+        \Psalm\Issue\MissingStrictParameter::class,
         \Psalm\Issue\MissingTemplateParam::class,
         \Psalm\Issue\MissingThrowsDocblock::class,
         \Psalm\Issue\MixedArgument::class,

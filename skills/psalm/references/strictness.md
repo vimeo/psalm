@@ -105,6 +105,9 @@ Fix in this order and rerun the preview between the steps: each step removes iss
    property name has side effects: the `?->` is what skips them for a null `$a`.
 5. `DynamicPropertyAssignment` (level 1): make the type of the name a union of the property names (`"id"|"name"`), or
    assign each property by its name.
+6. `MissingStrictParameter` (level 1): pass `true` as the `$strict` argument of `in_array()`, `array_search()` and
+   `array_keys()` when the needle and the values have the same type, and `false` where the code relies on `==`
+   (an int needle matching numeric strings).
 
 One type at a time: `php scripts/summary.php <report> --type=<Type> --snippets`.
 
