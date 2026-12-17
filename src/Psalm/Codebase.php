@@ -290,19 +290,11 @@ final class Codebase
     public bool $diff_methods = false;
 
     /**
-     * The taints and the `except` lists addTaintSourceParams() gave to class-likes
+     * What addTaintSourceParams() and addTaintAction() registered
      *
-     * @var array<lowercase-string, array{int, list<lowercase-string>}>
+     * @internal
      */
-    private array $taint_source_params = [];
-
-    /**
-     * The taints of the actions addTaintAction() added, by `class::method` of their bodies (see
-     * FunctionLikeAnalyzer::getBodyMethodId())
-     *
-     * @var array<lowercase-string, int>
-     */
-    private array $taint_actions = [];
+    public readonly TaintSourceParams $taint_source_params;
 
     /** whether or not we only checked a part of the codebase */
     public bool $diff_run = false;
@@ -422,6 +414,7 @@ final class Codebase
         $this->file_reference_provider = $providers->file_reference_provider;
         $this->statements_provider = $providers->statements_provider;
         $this->code_use_graph = $providers->file_reference_provider->code_use_graph;
+        $this->taint_source_params = new TaintSourceParams();
 
         self::$stubbed_constants = [];
         self::$unresolved_stubbed_constants = [];
@@ -3252,97 +3245,31 @@ final class Codebase
      */
     public function addTaintSourceParams(string $fq_classlike_name, ?int $taints = null, array $except = []): bool
     {
-        $selectors = [];
-        foreach ($except as $selector) {
-            if (!TaintSourceParams::isSelector($selector)) {
-                throw new InvalidArgumentException('"' . $selector . '" names no method');
-            }
-
-            $selectors[] = strtolower($selector);
-        }
-
-        if (!$this->classlike_storage_provider->has($fq_classlike_name)) {
-            return false;
-        }
-
-        $storage = $this->classlike_storage_provider->get($fq_classlike_name);
-        if ($storage->is_trait || $storage->is_enum) {
-            return false;
-        }
-
-        $fq_classlike_name_lc = strtolower($storage->name);
-        [$registered_taints, $registered_except] = $this->getRegisteredTaintSourceParams($fq_classlike_name_lc);
-        $this->taint_source_params[$fq_classlike_name_lc] = [
-            $registered_taints | ($taints ?? $this->getInputTaints()),
-            [...$registered_except, ...$selectors],
-        ];
-
-        return true;
+        return $this->taint_source_params->addClassLike(
+            $this,
+            $fq_classlike_name,
+            $taints ?? $this->getInputTaints(),
+            $except,
+        );
     }
 
     /**
      * Makes the method $method_id (`Class::method`) an action, as if it were one of a class below a class-like with
      * `@psalm-taint-source-params`: for a controller that extends no such class, like one a route names. Its
-     * parameters are sources in its body if it is public and not static, or `__invoke()`, but not those
-     * `@psalm-taint-source-params none` names or whose native type takes objects. Call it before the analysis, e.g.
-     * from an AfterCodebasePopulatedInterface handler.
+     * parameters are sources in its body, but not those `@psalm-taint-source-params none` names or whose native type
+     * takes objects. The `except` lists of the class-likes above it don't leave it out, but
+     * `@psalm-taint-source-params none` on the method does. Call it before the analysis, e.g. from an
+     * AfterCodebasePopulatedInterface handler.
      *
      * @api
      * @param ?int $taints the taints of the sources, those of user input (see getInputTaints()) if null
-     * @return bool false if there is no such method, or it has no body
+     * @return bool false if there is no such method, or it can't be an action: one that is static, isn't public, is
+     *              magic but `__invoke()`, or has no body that Psalm analyses
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function addTaintAction(string $method_id, ?int $taints = null): bool
     {
-        if (!MethodIdentifier::isValidMethodIdReference($method_id)) {
-            return false;
-        }
-
-        $method_id = MethodIdentifier::fromMethodIdReference($method_id);
-
-        if (!$this->classlike_storage_provider->has($method_id->fq_class_name)) {
-            return false;
-        }
-
-        $declaring_method_id = $this->methods->getDeclaringMethodId($method_id);
-        if ($declaring_method_id === null
-            || $this->classlike_storage_provider->get($declaring_method_id->fq_class_name)->is_interface
-            || $this->methods->getStorage($declaring_method_id)->abstract
-        ) {
-            return false;
-        }
-
-        $body_method_id = FunctionLikeAnalyzer::getBodyMethodId($this, $method_id);
-        $key = strtolower($body_method_id->fq_class_name) . '::' . $body_method_id->method_name;
-        $this->taint_actions[$key] = ($this->taint_actions[$key] ?? 0) | ($taints ?? $this->getInputTaints());
-
-        return true;
-    }
-
-    /**
-     * The taints and the `except` list addTaintSourceParams() gave to the class-like $fq_classlike_name_lc
-     *
-     * @internal
-     * @return array{int, list<lowercase-string>}
-     * @psalm-mutation-free
-     */
-    public function getRegisteredTaintSourceParams(string $fq_classlike_name_lc): array
-    {
-        return $this->taint_source_params[$fq_classlike_name_lc] ?? [0, []];
-    }
-
-    /**
-     * The taints addTaintAction() gave to the parameters of the method $method_name_lc, whose body is analysed for
-     * $fq_class_name
-     *
-     * @internal
-     * @psalm-mutation-free
-     */
-    public function getTaintActionTaints(string $fq_class_name, string $method_name_lc): int
-    {
-        return $this->taint_actions === []
-            ? 0
-            : $this->taint_actions[strtolower($fq_class_name) . '::' . $method_name_lc] ?? 0;
+        return $this->taint_source_params->addAction($this, $method_id, $taints ?? $this->getInputTaints());
     }
 
     /**

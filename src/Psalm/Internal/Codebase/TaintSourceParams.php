@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace Psalm\Internal\Codebase;
 
+use InvalidArgumentException;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\MethodIdentifier;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\MethodStorage;
 
 use function explode;
+use function implode;
+use function ltrim;
 use function preg_match;
+use function preg_replace;
 use function str_ends_with;
 use function str_starts_with;
 use function strtolower;
@@ -19,15 +24,53 @@ use function substr;
 use function trim;
 
 /**
- * The actions of the classes below a class-like with `@psalm-taint-source-params` (or one registered with
- * Codebase::addTaintSourceParams()): the methods a framework calls with the request, whose parameters are sources in
- * their bodies.
+ * The actions of the classes below a class-like with `@psalm-taint-source-params` (or one Codebase::
+ * addTaintSourceParams() registered), and the methods Codebase::addTaintAction() registered: the methods a framework
+ * calls with the request, whose parameters are sources in their bodies.
  *
  * @internal
- * @psalm-immutable
  */
 final class TaintSourceParams
 {
+    private const NAME = '[A-Za-z_\x80-\xff][\w\x80-\xff]*';
+
+    /**
+     * The taints and the `except` lists Codebase::addTaintSourceParams() gave to class-likes
+     *
+     * @var array<lowercase-string, array{int, list<lowercase-string>}>
+     */
+    private array $class_likes = [];
+
+    /**
+     * The taints of the actions Codebase::addTaintAction() added, by `class::method` of the class whose body is
+     * analysed and the name the method has there
+     *
+     * @var array<lowercase-string, int>
+     */
+    private array $actions = [];
+
+    /**
+     * The text of a tag, with its continuation lines up to a blank line
+     *
+     * @psalm-pure
+     */
+    public static function getTagText(string $tag): string
+    {
+        $words = [];
+
+        foreach (explode("\n", trim($tag)) as $line) {
+            $line = trim((string) preg_replace('/^\s*\*?/', '', $line));
+
+            if ($line === '') {
+                break;
+            }
+
+            $words[] = $line;
+        }
+
+        return implode(' ', $words);
+    }
+
     /**
      * Whether $selector names methods in an `except` list: a method name, or its start followed by `*`
      *
@@ -62,56 +105,92 @@ final class TaintSourceParams
     }
 
     /**
-     * The taints the parameters of $method are sources of in its body analysed for $class_storage. A public instance
-     * method, or `__invoke()`, gets those of each class-like $class_storage extends or implements that has
-     * `@psalm-taint-source-params`, unless that class-like declares or inherits the method with a body, and those
-     * Codebase::addTaintAction() gives it. `@psalm-taint-source-params none` on the method leaves out all of them, and
-     * an `except` list naming it those of the class-likes.
+     * See Codebase::addTaintSourceParams()
      *
-     * @psalm-capabilities read-props
+     * @param list<string> $except
+     * @throws InvalidArgumentException if $except holds something else than method names
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private static function ofMethod(Codebase $codebase, ClassLikeStorage $class_storage, MethodStorage $method): int
+    public function addClassLike(Codebase $codebase, string $fq_classlike_name, int $taints, array $except): bool
     {
-        $method_name = strtolower((string) $method->cased_name);
+        $selectors = [];
+        foreach ($except as $selector) {
+            if (!self::isSelector($selector)) {
+                throw new InvalidArgumentException('"' . $selector . '" names no method');
+            }
+
+            $selectors[] = strtolower($selector);
+        }
+
+        $fq_classlike_name = ltrim($fq_classlike_name, '\\');
+
+        if (!$codebase->classlike_storage_provider->has($fq_classlike_name)) {
+            return false;
+        }
+
+        $storage = $codebase->classlike_storage_provider->get($fq_classlike_name);
+        if ($storage->is_trait || $storage->is_enum) {
+            return false;
+        }
+
+        $fq_classlike_name_lc = strtolower($storage->name);
+        [$registered_taints, $registered_except] = $this->class_likes[$fq_classlike_name_lc] ?? [0, []];
+        $this->class_likes[$fq_classlike_name_lc] = [
+            $registered_taints | $taints,
+            [...$registered_except, ...$selectors],
+        ];
+
+        return true;
+    }
+
+    /**
+     * See Codebase::addTaintAction()
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addAction(Codebase $codebase, string $method_id, int $taints): bool
+    {
+        $method_id = ltrim($method_id, '\\');
+
+        if (preg_match('/^' . self::NAME . '(?:\\\\' . self::NAME . ')*::' . self::NAME . '$/D', $method_id) !== 1) {
+            return false;
+        }
+
+        $method_id = MethodIdentifier::fromMethodIdReference($method_id);
+
+        if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
+            return false;
+        }
+
+        $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
+        // the class whose analysis of the body gives the sources, and the name the method has there
+        $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
+
+        if ($declaring_method_id === null || $appearing_method_id === null) {
+            return false;
+        }
+
+        $method = $codebase->methods->getStorage($declaring_method_id);
+        $appearing_class = $codebase->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+        $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
 
         if ($method->is_static
-            || $method->no_taint_source_params
-            || (str_starts_with($method_name, '__') && $method_name !== '__invoke')
-            || ($class_storage->trait_visibility_map[$method_name] ?? $method->visibility)
-                !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
+            || $method->abstract
+            || $declaring_class->is_interface
+            || $method->location === null
+            || !$codebase->config->isInProjectDirs($method->location->file_path)
+            || !self::isActionName($appearing_method_id->method_name)
+            || ($declaring_class->is_trait
+                ? $appearing_class->trait_visibility_map[$appearing_method_id->method_name] ?? $method->visibility
+                : $method->visibility) !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
         ) {
-            return 0;
+            return false;
         }
 
-        $action_taints = $codebase->getTaintActionTaints($class_storage->name, $method_name);
-        $taints = 0;
+        $key = strtolower($appearing_class->name) . '::' . $appearing_method_id->method_name;
+        $this->actions[$key] = ($this->actions[$key] ?? 0) | $taints;
 
-        foreach ([$class_storage->parent_classes, $class_storage->class_implements] as $ancestors) {
-            foreach ($ancestors as $ancestor_lc => $_) {
-                if (!$codebase->classlike_storage_provider->has($ancestor_lc)) {
-                    continue;
-                }
-
-                $ancestor = $codebase->classlike_storage_provider->get($ancestor_lc);
-                [$registered_taints, $registered_except] = $codebase->getRegisteredTaintSourceParams($ancestor_lc);
-
-                if ($ancestor->taint_source_params === 0 && $registered_taints === 0) {
-                    continue;
-                }
-
-                if (self::excepts($ancestor->taint_source_params_except, $method_name)
-                    || self::excepts($registered_except, $method_name)
-                ) {
-                    return $action_taints;
-                }
-
-                if (!self::declaresConcreteMethod($codebase, $ancestor, $method_name)) {
-                    $taints |= $ancestor->taint_source_params | $registered_taints;
-                }
-            }
-        }
-
-        return $taints | $action_taints;
+        return true;
     }
 
     /**
@@ -124,13 +203,13 @@ final class TaintSourceParams
      * @return list<FunctionLikeParameter>
      * @psalm-capabilities read-props
      */
-    public static function addToParams(
+    public function addToParams(
         Codebase $codebase,
         ClassLikeStorage $class_storage,
         MethodStorage $method,
         array $params,
     ): array {
-        $action_taints = self::ofMethod($codebase, $class_storage, $method);
+        $action_taints = $this->ofMethod($codebase, $class_storage, $method);
 
         if ($action_taints === 0) {
             return $params;
@@ -154,6 +233,111 @@ final class TaintSourceParams
     }
 
     /**
+     * The taints the parameters of $method are sources of in its body analysed for $class_storage, by each name the
+     * method has there: a method of a trait also by the names the class gives it (`use T { body as public action; }`).
+     * `@psalm-taint-source-params none` on the method leaves out all of them.
+     *
+     * @psalm-capabilities read-props
+     */
+    private function ofMethod(Codebase $codebase, ClassLikeStorage $class_storage, MethodStorage $method): int
+    {
+        if ($method->is_static || $method->no_taint_source_params || $method->defining_fqcln === null) {
+            return 0;
+        }
+
+        $method_name = strtolower((string) $method->cased_name);
+        $defining_class = $codebase->classlike_storage_provider->get($method->defining_fqcln);
+
+        if (!$defining_class->is_trait) {
+            return $this->ofBinding($codebase, $class_storage, $method_name, $method->visibility);
+        }
+
+        $defining_class_lc = strtolower($defining_class->name);
+        $taints = 0;
+
+        foreach ([$method_name => $method_name] + $class_storage->trait_alias_map as $name => $original_name) {
+            $declaring_method_id = $class_storage->declaring_method_ids[$name] ?? null;
+
+            if ($original_name === $method_name
+                && $declaring_method_id !== null
+                && $declaring_method_id->method_name === $method_name
+                && strtolower($declaring_method_id->fq_class_name) === $defining_class_lc
+            ) {
+                $taints |= $this->ofBinding(
+                    $codebase,
+                    $class_storage,
+                    $name,
+                    $class_storage->trait_visibility_map[$name] ?? $method->visibility,
+                );
+            }
+        }
+
+        return $taints;
+    }
+
+    /**
+     * The taints the parameters of a method named $method_name in $class_storage are sources of: a public method, or
+     * `__invoke()`, gets those of each class-like $class_storage extends or implements that has
+     * `@psalm-taint-source-params`, unless that class-like has a method of that name with a body or an `except` list
+     * names it, and those Codebase::addTaintAction() gives it
+     *
+     * @param lowercase-string $method_name
+     * @psalm-capabilities read-props
+     */
+    private function ofBinding(
+        Codebase $codebase,
+        ClassLikeStorage $class_storage,
+        string $method_name,
+        int $visibility,
+    ): int {
+        if ($visibility !== ClassLikeAnalyzer::VISIBILITY_PUBLIC || !self::isActionName($method_name)) {
+            return 0;
+        }
+
+        $action_taints = $this->actions === []
+            ? 0
+            : $this->actions[strtolower($class_storage->name) . '::' . $method_name] ?? 0;
+        $taints = 0;
+
+        foreach ([$class_storage->parent_classes, $class_storage->class_implements] as $ancestors) {
+            foreach ($ancestors as $ancestor_lc => $_) {
+                if (!$codebase->classlike_storage_provider->has($ancestor_lc)) {
+                    continue;
+                }
+
+                $ancestor = $codebase->classlike_storage_provider->get($ancestor_lc);
+                [$registered_taints, $registered_except] = $this->class_likes[$ancestor_lc] ?? [0, []];
+
+                if ($ancestor->taint_source_params === 0 && $registered_taints === 0) {
+                    continue;
+                }
+
+                if (self::excepts($ancestor->taint_source_params_except, $method_name)
+                    || self::excepts($registered_except, $method_name)
+                ) {
+                    return $action_taints;
+                }
+
+                if (!self::declaresConcreteMethod($codebase, $ancestor, $method_name)) {
+                    $taints |= $ancestor->taint_source_params | $registered_taints;
+                }
+            }
+        }
+
+        return $taints | $action_taints;
+    }
+
+    /**
+     * Whether a method of that name may be an action: of the magic methods, only `__invoke()`
+     *
+     * @psalm-pure
+     */
+    private static function isActionName(string $method_name_lc): bool
+    {
+        return !str_starts_with($method_name_lc, '__') || $method_name_lc === '__invoke';
+    }
+
+    /**
      * @param list<lowercase-string> $selectors
      * @psalm-pure
      */
@@ -172,8 +356,9 @@ final class TaintSourceParams
     }
 
     /**
-     * Whether $ancestor declares or inherits a method $method_name with a body: that method, or an override of it, is
-     * the framework's, but an implementation of an abstract or interface method is an action
+     * Whether $ancestor declares or inherits a method $method_name with a body, which the descendants inherit or
+     * override: that method is the framework's, but an implementation of an abstract or interface method is an
+     * action, and a private method is no method of the descendants
      *
      * @psalm-capabilities read-props
      */
@@ -189,8 +374,13 @@ final class TaintSourceParams
         }
 
         $declaring_class = $codebase->classlike_storage_provider->get($declaring_method_id->fq_class_name);
+        $method = $declaring_class->methods[$declaring_method_id->method_name] ?? null;
 
-        return !$declaring_class->is_interface
-            && !($declaring_class->methods[$declaring_method_id->method_name]->abstract ?? true);
+        return $method !== null
+            && !$method->abstract
+            && !$declaring_class->is_interface
+            && ($declaring_class->is_trait
+                ? $ancestor->trait_visibility_map[$method_name] ?? $method->visibility
+                : $method->visibility) !== ClassLikeAnalyzer::VISIBILITY_PRIVATE;
     }
 }

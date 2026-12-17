@@ -145,7 +145,7 @@ final class ClassLikeDocblockComment
     public ?string $taint_property_bag = null;
 
     /**
-     * The first line of each `@psalm-taint-source-params` tag
+     * The text of each `@psalm-taint-source-params` tag
      *
      * @var list<string>
      */

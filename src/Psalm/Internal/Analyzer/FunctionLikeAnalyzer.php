@@ -37,7 +37,6 @@ use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
 use Psalm\Internal\Codebase\PhpDeprecations;
 use Psalm\Internal\Codebase\TaintFlowGraph;
-use Psalm\Internal\Codebase\TaintSourceParams;
 use Psalm\Internal\Codebase\TaintStore;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -608,7 +607,12 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
             && $storage instanceof MethodStorage
             && $appearing_class_storage !== null
         ) {
-            $params = TaintSourceParams::addToParams($codebase, $appearing_class_storage, $storage, $params);
+            $params = $codebase->taint_source_params->addToParams(
+                $codebase,
+                $appearing_class_storage,
+                $storage,
+                $params,
+            );
         }
 
         $check_stmts = $this->processParams(

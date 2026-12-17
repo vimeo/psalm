@@ -2782,6 +2782,32 @@ final class TaintTest extends TestCase
                 public function helper(string $text): void {
                     echo $text;
                 }
+
+                public static function make(string $text): void {
+                    echo $text;
+                }
+
+                protected function render(string $text): void {
+                    echo $text;
+                }
+
+                public function __construct(string $text = "") {
+                    echo $text;
+                }
+            }
+
+            trait ReadsBody {
+                protected function body(string $text): void {
+                    echo $text;
+                }
+            }
+
+            final class Aliased {
+                use ReadsBody { body as public action; }
+            }
+
+            function stamp(DateTime $date): string {
+                return $date->format("c");
             }
         ');
         $this->project_analyzer->setPhpVersion('8.0', 'tests');
@@ -2801,8 +2827,15 @@ final class TaintTest extends TestCase
 
                 self::$added = [
                     'Controller' => $codebase->addTaintSourceParams('Controller', null, ['middleware']),
-                    'Ping::handle' => $codebase->addTaintAction('Ping::handle'),
+                    '\\Ping::handle' => $codebase->addTaintAction('\\Ping::handle'),
+                    'Ping::handle::more' => $codebase->addTaintAction('Ping::handle::more'),
                     'Ping::missing' => $codebase->addTaintAction('Ping::missing'),
+                    'Ping::make' => $codebase->addTaintAction('Ping::make'),
+                    'Ping::render' => $codebase->addTaintAction('Ping::render'),
+                    'Ping::__construct' => $codebase->addTaintAction('Ping::__construct'),
+                    'DateTime::format' => $codebase->addTaintAction('DateTime::format'),
+                    'Aliased::body' => $codebase->addTaintAction('Aliased::body'),
+                    'Aliased::action' => $codebase->addTaintAction('Aliased::action'),
                 ];
             }
         };
@@ -2819,13 +2852,29 @@ final class TaintTest extends TestCase
 
         $this->analyzeFile($file_path, new Context(), false);
 
-        self::assertSame(['Controller' => true, 'Ping::handle' => true, 'Ping::missing' => false], $handler::$added);
+        self::assertSame(
+            [
+                'Controller' => true,
+                '\\Ping::handle' => true,
+                'Ping::handle::more' => false,
+                'Ping::missing' => false,
+                'Ping::make' => false,
+                'Ping::render' => false,
+                'Ping::__construct' => false,
+                'DateTime::format' => false,
+                'Aliased::body' => false,
+                'Aliased::action' => true,
+            ],
+            $handler::$added,
+        );
         self::assertEqualsCanonicalizing(
             [
                 [6, 'TaintedHtml'],
                 [6, 'TaintedTextWithQuotes'],
                 [16, 'TaintedHtml'],
                 [16, 'TaintedTextWithQuotes'],
+                [38, 'TaintedHtml'],
+                [38, 'TaintedTextWithQuotes'],
             ],
             array_map(
                 static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
@@ -7895,6 +7944,67 @@ final class TaintTest extends TestCase
                             track((string) $request);
                             track((string) $post);
                             track((string) $title);
+                        }
+                    }',
+            ],
+            'taintSourceParamsFollowTheNameAndVisibilityATraitMethodHasInTheClass' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id except visit */
+                    abstract class Controller {}
+
+                    trait Visits {
+                        public function hidden(string $id): void {
+                            track($id);
+                        }
+
+                        protected function body(string $id): void {
+                            track($id);
+                        }
+                    }
+
+                    final class VisitController extends Controller {
+                        use Visits {
+                            hidden as protected;
+                            body as public visit;
+                        }
+                    }',
+            ],
+            'taintSourceParamsLeaveOutAMethodOneOfTwoAnnotatedClassLikesExcepts' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    interface Action {}
+
+                    /** @psalm-taint-source-params tracking_id except middleware */
+                    abstract class Controller implements Action {}
+
+                    final class PostController extends Controller {
+                        public function middleware(string $id): void {
+                            track($id);
+                        }
+                    }',
+            ],
+            'taintSourceParamsReadAnExceptListOverSeveralLines' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @psalm-taint-source-params tracking_id except callAction,
+                     *     middleware
+                     *
+                     * The controllers of the application
+                     */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function middleware(string $id): void {
+                            track($id);
                         }
                     }',
             ],
@@ -36982,6 +37092,99 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'Detected tainted SQL in path: $title (',
+            ],
+            'taintSourceParamsMakeAPublicMethodNamedAsAPrivateMethodOfTheClassAnAction' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {
+                        private function show(string $id): void {}
+                    }
+
+                    final class PostController extends Controller {
+                        public function show(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsMakeTheImplementationOfAnAbstractMethodOfTheClassAnAction' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {
+                        abstract public function show(string $id): void;
+                    }
+
+                    final class PostController extends Controller {
+                        #[Override]
+                        public function show(string $id): void {
+                            track($id);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+                'php_version' => '8.3',
+            ],
+            'taintSourceParamsMakeThePublicAliasOfAProtectedTraitMethodAnAction' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {}
+
+                    trait Visits {
+                        protected function body(string $id): void {
+                            track($id);
+                        }
+                    }
+
+                    final class VisitController extends Controller {
+                        use Visits { body as public visit; }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $id (',
+            ],
+            'taintSourceParamsReadTheTaintBeforeAnExceptListOverSeveralLines' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /**
+                     * @psalm-taint-source-params tracking_id except callAction,
+                     *     middleware
+                     */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        public function show(string $slug): void {
+                            track($slug);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $slug (',
+            ],
+            'taintSourceParamsNoneOverSeveralLinesLeavesOutOnlyTheParametersItNames' => [
+                'code' => '<?php
+                    /** @psalm-taint-sink tracking_id $id */
+                    function track(string $id): void {}
+
+                    /** @psalm-taint-source-params tracking_id */
+                    abstract class Controller {}
+
+                    final class PostController extends Controller {
+                        /**
+                         * @psalm-taint-source-params none
+                         *     $locale
+                         */
+                        public function show(string $locale, string $slug): void {
+                            track($locale);
+                            track($slug);
+                        }
+                    }',
+                'error_message' => 'Detected tainted tracking_id in path: $slug (',
             ],
             'customTaintSourceOnAProperty' => [
                 'code' => '<?php

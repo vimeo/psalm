@@ -12,6 +12,7 @@ use Psalm\DocComment;
 use Psalm\Exception\DocblockParseException;
 use Psalm\Exception\IncorrectDocblockException;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
+use Psalm\Internal\Codebase\TaintSourceParams;
 use Psalm\Internal\Scanner\DocblockParser;
 use Psalm\Internal\Scanner\FunctionDocblockComment;
 use Psalm\Internal\Scanner\ParsedDocblock;
@@ -487,7 +488,7 @@ final class FunctionLikeDocblockParser
         CodeLocation $code_location,
         string $cased_function_id,
     ): void {
-        $words = preg_split('/\s+/', explode("\n", trim($tag), 2)[0], -1, PREG_SPLIT_NO_EMPTY);
+        $words = preg_split('/\s+/', TaintSourceParams::getTagText($tag), -1, PREG_SPLIT_NO_EMPTY);
 
         if ($words === false || ($words[0] ?? '') !== 'none') {
             $info->docblock_issues[] = new InvalidDocblock(
