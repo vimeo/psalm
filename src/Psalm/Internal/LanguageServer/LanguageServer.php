@@ -318,7 +318,7 @@ final class LanguageServer extends Dispatcher
         if ($inMemory) {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
+                new ParserCacheProvider($config, CacheMode::Memory),
                 new FileStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
                 new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir), CacheMode::Memory),
@@ -327,7 +327,7 @@ final class LanguageServer extends Dispatcher
         } else {
             $providers = new Providers(
                 new FileProvider,
-                new ParserCacheProvider($config, Composer::getLockFile($base_dir)),
+                new ParserCacheProvider($config),
                 new FileStorageCacheProvider($config, Composer::getLockFile($base_dir)),
                 new ClassLikeStorageCacheProvider($config, Composer::getLockFile($base_dir)),
                 new FileReferenceCacheProvider($config, Composer::getLockFile($base_dir)),
