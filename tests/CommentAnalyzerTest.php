@@ -400,6 +400,34 @@ final class CommentAnalyzerTest extends BaseTestCase
                 'doc_line' => 'string <code>$value</code> as text',
                 'expected' => ['string', '<code>$value</code>', 'as', 'text'],
             ],
+            'descriptionStartingWithHtmlTagEndingTheLine' => [
+                'doc_line' => "int <p>\n     * The code point.\n     * </p>",
+                'expected' => ['int', '<p>', 'The', 'code', 'point.', '</p>'],
+            ],
+            'descriptionStartingWithUpperCaseHtmlTagEndingTheLine' => [
+                'doc_line' => "int|null <P> \n     * The code point.</p>",
+                'expected' => ['int|null', '<P>', 'The', 'code', 'point.</p>'],
+            ],
+            'descriptionStartingWithNestedHtmlTagEndingTheLine' => [
+                'doc_line' => "Foo <b>\n     * <b>bold</b>\n     * </b>",
+                'expected' => ['Foo', '<b>', '<b>bold</b>', '</b>'],
+            ],
+            'genericWithSpaceEndingTheLineBeforeHtmlTagOfTheSameName' => [
+                'doc_line' => "Box <Code>\n     * Wraps a <code>Code</code> object.",
+                'expected' => ['Box <Code>', 'Wraps', 'a', '<code>Code</code>', 'object.'],
+            ],
+            'genericWithSpaceEndingTheLineBeforeDescription' => [
+                'doc_line' => "Foo <T>\n     * the <T> of </p>",
+                'expected' => ['Foo <T>', 'the', '<T>', 'of', '</p>'],
+            ],
+            'genericWithSpaceBeforeParameterAndHtmlDescription' => [
+                'doc_line' => 'Foo <b> $x <b>bold</b>',
+                'expected' => ['Foo <b>', '$x', '<b>bold</b>'],
+            ],
+            'genericWithSpaceBeforeUnionAndHtmlDescription' => [
+                'doc_line' => "Foo <b> | null\n     * <b>bold</b>",
+                'expected' => ['Foo <b> | null', '<b>bold</b>'],
+            ],
             'descriptionStartingWithLink' => [
                 'doc_line' => 'string <https://example.org>',
                 'expected' => ['string', '<https://example.org>'],

@@ -504,7 +504,7 @@ final class Psalter
             $matched_file = false;
 
             foreach ($codeowner_files as $file_path => $owners) {
-                if (in_array(strtolower($desired_codeowner), $owners)) {
+                if (in_array(strtolower($desired_codeowner), $owners, true)) {
                     $paths_to_check[] = $file_path;
                     $matched_file = true;
                 }

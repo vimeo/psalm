@@ -12396,7 +12396,7 @@ final class TaintTest extends TestCase
                     foreach (array_keys($values) as $key) {
                         echo $key;
                     }
-                    echo (string) array_search("x", $values);',
+                    echo (string) array_search("x", $values, false);',
             ],
             'dontTaintTheOtherKeysOfTheElementsArrayMapReturns' => [
                 'code' => '<?php // --taint-analysis

@@ -248,7 +248,7 @@ final class AtomicPropertyFetchAnalyzer
 
         $property_id = $fq_class_name . '::$' . $prop_name;
 
-        if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name))) {
+        if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)) {
             if ($prop_name === 'value' && !$class_storage->is_enum) {
                 $has_valid_fetch_type = true;
                 $statements_analyzer->node_data->setType(
@@ -1905,7 +1905,7 @@ final class AtomicPropertyFetchAnalyzer
                 } elseif ($intersection_type instanceof TNamedObject
                     && (in_array($intersection_type->value, ['UnitEnum', 'BackedEnum'], true)
                         || ($codebase->interfaceExists($intersection_type->value)
-                            && in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value)))
+                            && in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value), true))
                         || $codebase->classlikes->enumExists($intersection_type->value))
                 ) {
                     $intersects_with_enum = true;
@@ -1926,7 +1926,7 @@ final class AtomicPropertyFetchAnalyzer
 
             // In PHP Core enum interfaces have properties
             $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
-                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name))
+                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
                 || $intersects_with_enum;
 
             if ($hook_interface !== null) {

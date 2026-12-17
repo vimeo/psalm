@@ -125,6 +125,7 @@ At the default level (2), these are reported as info. Set `errorLevel="1"` to tr
  - [InvalidClassConstantType](issues/InvalidClassConstantType.md)
  - [LessSpecificClassConstantType](issues/LessSpecificClassConstantType.md)
  - [LessSpecificReturnType](issues/LessSpecificReturnType.md)
+ - [MissingStrictParameter](issues/MissingStrictParameter.md)
  - [MixedArgument](issues/MixedArgument.md)
  - [MixedArgumentTypeCoercion](issues/MixedArgumentTypeCoercion.md)
  - [MixedArrayAccess](issues/MixedArrayAccess.md)

@@ -925,7 +925,7 @@ final class CliUtils
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
                         // compact is also the default format under an AI agent, which needs the hint as much
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM], true)
                             || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
                         ) {
                             fwrite(

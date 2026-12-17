@@ -58,6 +58,7 @@ use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalFunction;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidFunctionCall;
+use Psalm\Issue\MissingStrictParameter;
 use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
@@ -267,7 +268,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 return CloneAnalyzer::analyzeFuncCall($statements_analyzer, $stmt, $context);
             }
 
-            if ($original_function_id === 'call_user_func') {
+            $calls_builtin_caller = ($original_function_id === 'call_user_func'
+                    || $original_function_id === 'call_user_func_array')
+                && self::callsGlobalFunction($statements_analyzer, $function_name, $original_function_id);
+
+            if ($calls_builtin_caller && $original_function_id === 'call_user_func') {
                 $other_args = array_slice($args, 1);
 
                 $function_name = $args[0]->value;
@@ -279,7 +284,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 );
             }
 
-            if ($original_function_id === 'call_user_func_array' && isset($args[1])) {
+            if ($calls_builtin_caller && $original_function_id === 'call_user_func_array' && isset($args[1])) {
                 $function_name = $args[0]->value;
 
                 $list = $args[1]->value;
@@ -937,6 +942,26 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $context,
         );
 
+        if (!$stmt->isFirstClassCallable()) {
+            // the builtin called by name, and those a called closure was made from (`$f = in_array(...)`)
+            $callee_ids = $function_call_info->callable_ids;
+
+            if ($function_call_info->in_call_map && $function_call_info->function_id !== null) {
+                $callee_ids[strtolower($function_call_info->function_id)] = true;
+            }
+
+            foreach ($callee_ids as $callee_id => $_) {
+                if (isset(self::LOOSE_SEARCH_ARGS[$callee_id])) {
+                    self::checkStrictParameter(
+                        $statements_analyzer,
+                        $stmt,
+                        $callee_id,
+                        self::LOOSE_SEARCH_ARGS[$callee_id][1],
+                    );
+                }
+            }
+        }
+
         if ($function_call_info->in_call_map
             && $function_call_info->function_id !== null
             && !$stmt->isFirstClassCallable()
@@ -967,7 +992,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     null,
                     self::resolveStaticPropertyAssertionClasses(
                         self::getAssertionsOnArgs(
-                            $function_storage->assertions,
+                            self::markUnknownClasses($function_storage->assertions, $template_result, $written_stmt),
                             $function_storage,
                             $stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -992,7 +1017,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
-                            $function_storage->if_true_assertions,
+                            self::markUnknownClasses(
+                                $function_storage->if_true_assertions,
+                                $template_result,
+                                $written_stmt,
+                            ),
                             $function_storage,
                             $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -1009,7 +1038,11 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                         static fn(Possibilities $assertion): Possibilities =>
                             $assertion->getUntemplatedCopy($template_result, null, $codebase),
                         self::getAssertionsOnArgs(
-                            $function_storage->if_false_assertions,
+                            self::markUnknownClasses(
+                                $function_storage->if_false_assertions,
+                                $template_result,
+                                $written_stmt,
+                            ),
                             $function_storage,
                             $written_stmt->getArgs(),
                             $statements_analyzer->node_data,
@@ -3271,6 +3304,71 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * @param array{int, string} $needle_param
+     */
+    private static function checkStrictParameter(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        array $needle_param,
+    ): void {
+        $positional_count = 0;
+        $names = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            if (!$arg->unpack) {
+                if ($arg->name === null) {
+                    ++$positional_count;
+                } else {
+                    $names[$arg->name->name] = true;
+                }
+
+                continue;
+            }
+
+            // a sealed shape unpacks one argument per key (`call_user_func_array('in_array', [$n, $h])`)
+            $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+            $shape = $unpacked_type !== null && $unpacked_type->isSingleAtomic()
+                ? $unpacked_type->getSingleAtomic()
+                : null;
+
+            if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null) {
+                return;
+            }
+
+            foreach ($shape->properties as $key => $property) {
+                if ($property->possibly_undefined) {
+                    return;
+                }
+
+                if (is_int($key)) {
+                    ++$positional_count;
+                } else {
+                    $names[$key] = true;
+                }
+            }
+        }
+
+        [$needle_position, $needle_name] = $needle_param;
+
+        // array_keys() without a search value doesn't compare
+        if (($positional_count <= $needle_position && !isset($names[$needle_name]))
+            || $positional_count > 2
+            || isset($names['strict'])
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MissingStrictParameter(
+                $function_id . '() is called without $strict, so it compares with ==',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
+    }
+
+    /**
      * A loose search converts with its __toString an object needle compared to strings, and object values compared to
      * a string needle
      *
@@ -3932,6 +4030,27 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         return true;
+    }
+
+    /**
+     * Whether the name calls the global function, resolved as handleNamedFunction() resolves it: not a function of
+     * the namespace or one `use function` imports under that name
+     */
+    private static function callsGlobalFunction(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Name $function_name,
+        string $global_function_id,
+    ): bool {
+        $functions = $statements_analyzer->getCodebase()->functions;
+        $function_id = strtolower(
+            $function_name->isFullyQualified()
+                ? $function_name->toString()
+                : $functions->getFullyQualifiedFunctionNameFromString($function_name->toString(), $statements_analyzer),
+        );
+
+        return $function_id === $global_function_id
+            || (self::canBeGlobalFunction($statements_analyzer, $function_name)
+                && !$functions->functionExists($statements_analyzer, $function_id));
     }
 
     /**

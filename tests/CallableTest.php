@@ -2227,7 +2227,7 @@ final class CallableTest extends TestCase
                     $all = $keys($array);
                     $all_non_empty = $keys($non_empty);
                     $named = $keys(array: $non_empty);
-                    $filtered = $keys($non_empty, 1);
+                    $filtered = $keys($non_empty, 1, false);
                     $unpacked = $keys(...$args);
                     $env = getenv(...);
                     $vars = $env();

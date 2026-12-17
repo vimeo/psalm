@@ -1027,6 +1027,7 @@ final class IssueBuffer
             if (in_array(
                 $project_analyzer->stdout_report_options->format,
                 [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM],
+                true,
             )) {
                 echo "\n";
             }
@@ -1183,6 +1184,7 @@ final class IssueBuffer
         $prints_to_console = in_array(
             $project_analyzer->stdout_report_options->format,
             [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM, Report::TYPE_GITHUB_ACTIONS],
+            true,
         );
         $prints_performance_summary = false;
         $performance_summary_to_stderr = false;

@@ -1623,14 +1623,14 @@ final class FunctionLikeDocblockScanner
         // we make sure we only add ignore flag for internal stubs if the config is set to true
         if ($docblock_info->ignore_nullable_return
             && ($codebase->config->ignore_internal_nullable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs, true))
         ) {
             $ignored_issues['ignore_nullable_issues'] = true;
         }
 
         if ($docblock_info->ignore_falsable_return
             && ($codebase->config->ignore_internal_falsable_issues
-                || !in_array($file_storage->file_path, $codebase->config->internal_stubs))
+                || !in_array($file_storage->file_path, $codebase->config->internal_stubs, true))
         ) {
             $ignored_issues['ignore_falsable_issues'] = true;
         }
