@@ -3116,8 +3116,6 @@ final class TaintTest extends TestCase
 
     /**
      * A codebase whose analysis can be run again after its files change, as the language server does
-     *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private function getCodebaseThatReloadsFiles(): Codebase
     {
