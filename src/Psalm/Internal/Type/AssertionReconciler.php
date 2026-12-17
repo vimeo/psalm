@@ -118,6 +118,7 @@ use function is_string;
 use function ltrim;
 use function reset;
 use function rtrim;
+use function str_starts_with;
 use function strtolower;
 
 /**
@@ -2701,7 +2702,7 @@ final class AssertionReconciler extends Reconciler
             return null;
         }
 
-        if ($literal->value[0] !== '\\') {
+        if (!str_starts_with($literal->value, '\\')) {
             return new TLiteralClassString($literal->value);
         }
 

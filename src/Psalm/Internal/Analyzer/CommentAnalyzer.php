@@ -232,7 +232,7 @@ final class CommentAnalyzer
                     $var_line_number = $line_number;
 
                     if (count($line_parts) > 1) {
-                        if ($line_parts[1][0] === '$') {
+                        if (str_starts_with($line_parts[1], '$')) {
                             $var_id = $line_parts[1];
                             $description = trim(substr($var_line, $type_end - $type_start + strlen($var_id) + 2));
                         } else {

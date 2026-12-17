@@ -692,7 +692,7 @@ final class Codebase
             return $this->registerTaintViaParent($this->taint_registration_channel, $taint_type, $location);
         }
 
-        if ($taint_type[0] === '(') {
+        if (str_starts_with($taint_type, '(')) {
             return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
@@ -810,7 +810,7 @@ final class Codebase
      */
     private function registerTaintViaParent(Channel $channel, string $taint_type, ?CodeLocation $location): ?int
     {
-        if ($taint_type[0] === '(') {
+        if (str_starts_with($taint_type, '(')) {
             return $this->reportTaintRegistrationError('Conditional taints cannot be used in this context', $location);
         }
 
@@ -1969,7 +1969,7 @@ final class Codebase
         Reference $reference,
     ): ?PHPMarkdownContent {
         //Direct Assignment
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             return new PHPMarkdownContent(
                 (string) preg_replace(
                     '/^[^:]*:/',
@@ -2173,7 +2173,7 @@ final class Codebase
 
     public function getSymbolLocationByReference(Reference $reference): ?CodeLocation
     {
-        if (is_numeric($reference->symbol[0])) {
+        if (is_numeric($reference->symbol[0] ?? '')) {
             $symbol = (string) preg_replace('/:.*/', '', $reference->symbol);
             $symbol_parts = explode('-', $symbol);
 

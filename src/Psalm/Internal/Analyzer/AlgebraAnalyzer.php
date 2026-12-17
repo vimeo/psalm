@@ -43,6 +43,7 @@ use function preg_match;
 use function preg_quote;
 use function reset;
 use function spl_object_id;
+use function str_starts_with;
 use function strpbrk;
 
 /**
@@ -182,7 +183,7 @@ final class AlgebraAnalyzer
 
         return $assertion !== null
             && $assertion[1] instanceof IsIsset
-            && $assertion[0][0] === '$'
+            && str_starts_with($assertion[0], '$')
             && strpbrk($assertion[0], '[-:') === false
                 ? $assertion[0]
                 : null;
