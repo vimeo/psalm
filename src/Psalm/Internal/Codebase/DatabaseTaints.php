@@ -188,7 +188,7 @@ final class DatabaseTaints
                 $word = substr($word, 3);
             }
 
-            if ($word[0] === '$') {
+            if (str_starts_with($word, '$')) {
                 $offset = null;
                 foreach ($storage->params as $i => $param) {
                     if ($param->name === substr($word, 1)) {

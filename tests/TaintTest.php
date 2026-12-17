@@ -18767,6 +18767,11 @@ final class TaintTest extends TestCase
                     echo (string) preg_replace("/[^a-z]/", "\\$0", (string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedByAPregReplacePatternThatIsALoneBracket' => [
+                'code' => '<?php
+                    echo (string) preg_replace("/[/", "", (string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'unescapingFunctionAddsTheKindBackToATaintedValue' => [
                 'code' => '<?php
                     /** @psalm-taint-unescape html */

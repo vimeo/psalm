@@ -40,6 +40,7 @@ use function array_values;
 use function in_array;
 use function is_string;
 use function preg_match;
+use function str_starts_with;
 use function strpbrk;
 use function strpos;
 use function strtolower;
@@ -168,7 +169,7 @@ final class TryAnalyzer
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
-                $is_check = $var_id[0] === '#';
+                $is_check = str_starts_with($var_id, '#');
 
                 if ($is_check && !$type->possibly_undefined) {
                     $checks_of_try[$var_id] = true;
@@ -341,7 +342,7 @@ final class TryAnalyzer
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
                 if (!isset($old_context->vars_in_scope[$var_id])
-                    && $var_id[0] !== '#'
+                    && !str_starts_with($var_id, '#')
                     && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
                     && strpos($var_id, '[') === false
                 ) {

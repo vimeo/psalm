@@ -790,8 +790,8 @@ final class ProjectAnalyzer
                 continue;
             }
 
-            if ($source_parts[1][0] === '$') {
-                if ($destination_parts[1][0] !== '$') {
+            if (str_starts_with($source_parts[1], '$')) {
+                if (!str_starts_with($destination_parts[1], '$')) {
                     throw new RefactorException(
                         'Destination property must be of the form Foo::$bar',
                     );

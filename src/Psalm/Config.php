@@ -1591,7 +1591,7 @@ final class Config
 
             if (!file_exists($autoloader_path)) {
                 // in here for legacy reasons where people put absolute paths but psalm resolved it relative
-                if ($autoloader[0] === '/') {
+                if (str_starts_with($autoloader, '/')) {
                     $autoloader_path = $autoloader;
                 }
 

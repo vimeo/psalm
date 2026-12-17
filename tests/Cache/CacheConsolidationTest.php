@@ -37,6 +37,7 @@ use function restore_error_handler;
 use function set_error_handler;
 use function sort;
 use function str_repeat;
+use function str_starts_with;
 use function strlen;
 use function substr;
 use function substr_replace;
@@ -718,7 +719,7 @@ final class CacheConsolidationTest extends TestCase
 
         [$data_file, $entries, $dictionary] = $this->readIndex();
         $this->assertNotNull($dictionary);
-        $dictionary[0][0] = $dictionary[0][0] === 'a' ? 'b' : 'a';
+        $dictionary[0][0] = str_starts_with($dictionary[0], 'a') ? 'b' : 'a';
         $serializer = $this->newConfig(true, 'zstd')->getCacheSerializer();
         file_put_contents($this->directory() . 'consolidated', $serializer->serialize([$data_file, $entries, $dictionary]));
 

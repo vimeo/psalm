@@ -496,7 +496,7 @@ final class Psalter
                 exit(1);
             }
 
-            if ($desired_codeowner[0] !== '@') {
+            if (!str_starts_with($desired_codeowner, '@')) {
                 fwrite(STDERR, '--codeowner option must start with @' . PHP_EOL);
                 exit(1);
             }
