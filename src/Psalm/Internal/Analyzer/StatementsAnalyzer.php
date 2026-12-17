@@ -1735,8 +1735,6 @@ final class StatementsAnalyzer extends SourceAnalyzer
     /**
      * Whether this analysis takes part with every other analysis of its code in deciding on a change to it: a trait
      * is analysed for each class using it, and an analysis of part of the project may leave some of them out
-     *
-     * @psalm-mutation-free
      */
     public function isEveryAnalysisOfItsCode(): bool
     {
