@@ -99,7 +99,9 @@ use function class_exists;
 use function class_implements;
 use function class_parents;
 use function clearstatcache;
+use function constant;
 use function count;
+use function defined;
 use function dirname;
 use function explode;
 use function fclose;
@@ -3906,6 +3908,42 @@ final class Config
     }
 
     /**
+     * A constant the autoloader defined in this process, see forgetPredefinedSymbols()
+     *
+     * @internal
+     */
+    public function restorePredefinedConstant(string $const_name): void
+    {
+        if (defined($const_name)) {
+            $this->predefined_constants[$const_name] = constant($const_name);
+        }
+    }
+
+    /**
+     * The autoloader declared these functions and constants in this process, but the file it included has changed
+     *
+     * @internal
+     * @param list<string> $function_names
+     * @param list<string> $const_names
+     */
+    public function forgetPredefinedSymbols(array $function_names, array $const_names): void
+    {
+        foreach ($function_names as $function_name) {
+            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+                unset($this->predefined_functions[$function_name]);
+            }
+        }
+
+        $user_constants = get_defined_constants(true)['user'] ?? [];
+
+        foreach ($const_names as $const_name) {
+            if (array_key_exists($const_name, $user_constants)) {
+                unset($this->predefined_constants[$const_name]);
+            }
+        }
+    }
+
+    /**
      * @return array<callable-string, bool>
      */
     public function getPredefinedFunctions(): array
@@ -4276,25 +4314,18 @@ final class Config
         );
 
         if ($autoload_included_files) {
-            $codebase->register_autoload_files = true;
-
-            // what the plugins queued is scanned with the project's files, in parallel, not here
-            $queued = $codebase->scanner->takeQueue();
-
             $progress->debug('Registering autoloaded files' . "\n");
+
+            $file_paths = [];
             foreach ($autoload_included_files as $file_path) {
                 $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file_path);
                 $progress->debug('   ' . $file_path . "\n");
-                $codebase->scanner->addFileToDeepScan($file_path);
+                $file_paths[$file_path] = $file_path;
             }
 
-            $codebase->scanner->scanFiles($codebase->classlikes);
-
-            $codebase->scanner->restoreQueue($queued);
+            $codebase->scanAutoloadedFiles($file_paths);
 
             $progress->debug('Finished registering autoloaded files' . "\n");
-
-            $codebase->register_autoload_files = false;
         }
     }
 
