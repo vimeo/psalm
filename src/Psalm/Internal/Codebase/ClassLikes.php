@@ -3332,6 +3332,13 @@ final class ClassLikes
                     $visited_constant_ids,
                 );
 
+                if ($resolved_type->isMixed()) {
+                    // the declared type says more than the value
+                    $resolved_type = $constant_storage->type?->from_docblock
+                        ? $constant_storage->type
+                        : $constant_storage->signature_type ?? $resolved_type;
+                }
+
                 $resolved_atomics = [];
                 foreach ($resolved_type->getAtomicTypes() as $resolved_atomic) {
                     $resolved_atomics[] = $this->convertIntForFloatConstant(

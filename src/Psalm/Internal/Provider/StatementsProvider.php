@@ -613,9 +613,9 @@ final class StatementsProvider
     }
 
     /**
-     * @param list<Stmt> $stmts
+     * @param list<Node> $nodes
      */
-    public static function isNestedDeeperThan(array $stmts, int $max_nesting): bool
+    public static function isNestedDeeperThan(array $nodes, int $max_nesting): bool
     {
         $visitor = new class($max_nesting) extends NodeVisitorAbstract {
             public bool $is_deeper = false;
@@ -658,7 +658,7 @@ final class StatementsProvider
             }
         };
 
-        (new PhpParser\NodeTraverser($visitor))->traverse($stmts);
+        (new PhpParser\NodeTraverser($visitor))->traverse($nodes);
 
         return $visitor->is_deeper;
     }

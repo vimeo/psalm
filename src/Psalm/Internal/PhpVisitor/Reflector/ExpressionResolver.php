@@ -24,6 +24,7 @@ use Psalm\Internal\Scanner\UnresolvedConstant\EnumNameFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\EnumValueFetch;
 use Psalm\Internal\Scanner\UnresolvedConstant\KeyValuePair;
 use Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd;
 use Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseOr;
@@ -90,13 +91,13 @@ final class ExpressionResolver
     /**
      * The storages hold the resolved expressions, and serializing deeper ones can exhaust the stack (#11967)
      */
-    private const MAX_NESTING = 256;
+    public const MAX_NESTING = 256;
 
     /** How many calls of getUnresolvedClassConstExpr() are running, one in another */
     private static int $nesting = 0;
 
     /**
-     * @return UnresolvedConstantComponent|null null if the expression can't be expressed, or nests too deep
+     * @return UnresolvedConstantComponent|null null if the expression can't be expressed
      */
     public static function getUnresolvedClassConstExpr(
         PhpParser\Node\Expr $stmt,
@@ -105,7 +106,7 @@ final class ExpressionResolver
         ?string $parent_fq_class_name = null,
     ): ?UnresolvedConstantComponent {
         if (self::$nesting === self::MAX_NESTING) {
-            return null;
+            return new TooDeepExpression();
         }
 
         self::$nesting++;
