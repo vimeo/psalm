@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_filter;
+use function array_map;
 use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
@@ -123,6 +124,56 @@ final class ClosureTest extends TestCase
             array_filter(
                 IssueBuffer::getIssuesDataForFile($file_path),
                 static fn(IssueData $issue): bool => $issue->type === 'RedundantCondition',
+            ),
+        );
+    }
+
+    public function testAFirstClassCallableOfAnUndefinedStaticMethodIsMixedAlsoInALoopOrAFinallyBlock(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {}
+
+                function outside(): void {
+                    $c = A::undefined(...);
+                }
+
+                function inALoop(): void {
+                    foreach ([1, 2] as $_) {
+                        $c = A::undefined(...);
+                    }
+                }
+
+                function afterAFinallyBlock(): void {
+                    try {
+                        echo 1;
+                    } finally {
+                        $c = A::undefined(...);
+                    }
+                    $d = $c;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedMethod 5',
+                'MixedAssignment 5',
+                'UndefinedMethod 10',
+                'MixedAssignment 10',
+                'UndefinedMethod 18',
+                'MixedAssignment 18',
+                'MixedAssignment 20',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
             ),
         );
     }
