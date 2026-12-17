@@ -57,6 +57,8 @@ use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TCallableString;
 use Psalm\Type\Atomic\TClassConstant;
 use Psalm\Type\Atomic\TClassString;
+use Psalm\Type\Atomic\TClassStringMap;
+use Psalm\Type\Atomic\TClosedResource;
 use Psalm\Type\Atomic\TDecimalIntString;
 use Psalm\Type\Atomic\TEmptyNumeric;
 use Psalm\Type\Atomic\TEnumCase;
@@ -75,6 +77,7 @@ use Psalm\Type\Atomic\TLiteralString;
 use Psalm\Type\Atomic\TLowercaseString;
 use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
+use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
 use Psalm\Type\Atomic\TNonEmptyLowercaseString;
@@ -86,6 +89,7 @@ use Psalm\Type\Atomic\TNumeric;
 use Psalm\Type\Atomic\TNumericString;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
+use Psalm\Type\Atomic\TResource;
 use Psalm\Type\Atomic\TScalar;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTemplateIndexedAccess;
@@ -112,6 +116,7 @@ use function array_search;
 use function array_values;
 use function assert;
 use function count;
+use function floor;
 use function is_int;
 use function is_numeric;
 use function is_string;
@@ -3714,6 +3719,46 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
+     * Whether no value of the type is loosely equal to the scalar; the bools and null equal to it are kept by the
+     * caller. An object is compared to a number as 1 unless its class compares to numbers (`gmp_init(5) == 5`), and
+     * to a string by its `__toString()`
+     */
+    private static function isNeverLooselyEqualToScalar(
+        Codebase $codebase,
+        Atomic $type,
+        TLiteralInt|TLiteralString|TLiteralFloat $scalar,
+    ): bool {
+        if ($type instanceof TArray
+            || $type instanceof TKeyedArray
+            || $type instanceof TClassStringMap
+            || $type instanceof TBool
+            || $type instanceof TNull
+            || $type instanceof TNever
+        ) {
+            return true;
+        }
+
+        if ($type instanceof TNamedObject) {
+            return $codebase->classlikes->enumExists($type->value)
+                || ($scalar instanceof TLiteralString
+                    && !SimpleAssertionReconciler::canBeStringableObject($codebase, $type));
+        }
+
+        // a resource is compared by its id, an int from 1, to the number a string starts with (`'6abc'`)
+        if ($type instanceof TResource || $type instanceof TClosedResource) {
+            $number = is_string($scalar->value) ? (float) $scalar->value : $scalar->value;
+
+            return $number < 1 || $number != floor($number);
+        }
+
+        // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric
+        return $type instanceof TNumeric
+            && $scalar instanceof TLiteralString
+            && $codebase->analysis_php_version_id >= 8_00_00
+            && !self::isNumericString($scalar->value, $codebase->analysis_php_version_id);
+    }
+
+    /**
      * `==` juggles ints, floats and strings: a value loosely equal to the literal may be of any type of the union
      * that holds such a value, not only of the literal's
      *
@@ -3791,19 +3836,7 @@ final class AssertionReconciler extends Reconciler
                 || ($atomic_type instanceof TString && $assertion_type instanceof TLiteralString)
             ) {
                 $loosely_equal_types[$assertion_type->getKey()] = $assertion_type;
-            } elseif ($atomic_type instanceof TInt
-                || $atomic_type instanceof TFloat
-                || $atomic_type instanceof TString
-                || ($assertion_type instanceof TLiteralString
-                    && SimpleAssertionReconciler::canBeStringableObject($codebase, $atomic_type))
-                // an object is cast to the number 1, and some classes compare to numbers (`gmp_init(5) == 5`); an
-                // enum case equals no number
-                || (!$assertion_type instanceof TLiteralString
-                    && ($atomic_type instanceof TObject
-                        || ($atomic_type instanceof TNamedObject
-                            && !$atomic_type instanceof TEnumCase
-                            && !$codebase->classlikes->enumExists($atomic_type->value))))
-            ) {
+            } elseif (!self::isNeverLooselyEqualToScalar($codebase, $atomic_type, $assertion_type)) {
                 $loosely_equal_types[$key] = $atomic_type;
             }
         }
