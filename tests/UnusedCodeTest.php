@@ -2724,6 +2724,18 @@ final class UnusedCodeTest extends TestCase
 
                     array_map(function($i) { echo $i;}, $a);',
             ],
+            'windowsConsoleFunctionsCalledAsAStatementAreNotUnused' => [
+                'code' => '<?php
+                    function install(callable $handler): void {
+                        sapi_windows_set_ctrl_handler($handler);
+                        sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    }
+
+                    install(static function (int $event): void {
+                        echo $event;
+                    });',
+                'ignored_issues' => [],
+            ],
             'builtinFunctionsWithSideEffectsAreNotUnused' => [
                 'code' => '<?php
                     function nextDay(DateTime $date, DateInterval $interval): void {
