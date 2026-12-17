@@ -38,6 +38,7 @@ final class ClassLikeStorageCacheProvider
             $storage_dir . 'PropertyStorage.php',
             $storage_dir . 'PropertyHookStorage.php',
             $storage_dir . 'EnumCaseStorage.php',
+            $storage_dir . 'FunctionLikeParameter.php',
         ];
 
         // the scan records the string starts of the taint analysis only when it runs

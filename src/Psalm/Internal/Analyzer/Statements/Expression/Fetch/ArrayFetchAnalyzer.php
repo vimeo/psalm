@@ -112,6 +112,7 @@ use Psalm\Type\Union;
 use UnexpectedValueException;
 
 use function array_all;
+use function array_filter;
 use function array_find;
 use function array_keys;
 use function array_map;
@@ -282,8 +283,9 @@ final class ArrayFetchAnalyzer
                 may_fetch_character: true,
             );
 
-            // what is written through a reference to the item doesn't flow through the array
-            if (isset($context->referenced_counts[$keyed_array_var_id])) {
+            // what is written through a reference to the item doesn't flow through the array, and what a method of an
+            // ArrayAccess object returned for it doesn't flow through the object
+            if (isset($context->referenced_counts[$keyed_array_var_id]) || $stmt_var_type->hasObjectType()) {
                 $stmt_type = $stmt_type->addParentNodes($context->vars_in_scope[$keyed_array_var_id]->parent_nodes);
             }
 
@@ -302,6 +304,7 @@ final class ArrayFetchAnalyzer
         $can_store_result = false;
         $chain_state = NullsafeChainState::None;
         $own_type = null;
+        $offset_call_nodes = [];
 
         if ($stmt_var_type) {
             $codebase = $statements_analyzer->getCodebase();
@@ -350,6 +353,7 @@ final class ArrayFetchAnalyzer
                     $extended_var_id,
                     $context,
                     null,
+                    offset_call_nodes: $offset_call_nodes,
                 ),
                 $codebase,
             );
@@ -507,6 +511,11 @@ final class ArrayFetchAnalyzer
             key_prefix_path_suffix: self::getKeyPrefixPathSuffix($statements_analyzer, $stmt->dim),
             may_fetch_character: true,
         );
+
+        // an item of an ArrayAccess object is what the method called for it returns, not a part of the object
+        if ($offset_call_nodes) {
+            $stmt_type = $stmt_type->addParentNodes($offset_call_nodes);
+        }
 
         $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
@@ -922,6 +931,9 @@ final class ArrayFetchAnalyzer
      * @psalm-suppress ComplexMethod to be refactored.
      * Good type/bad type behaviour could be mutualised with ArrayAnalyzer
      * @param bool $by_reference whether the item is written by a call it is passed to by reference
+     * @param array<string, DataFlowNode> $offset_call_nodes
+     * @param-out array<string, DataFlowNode> $offset_call_nodes the nodes of what the methods called to read an item
+     *      of an object return
      * @param bool $has_array_access set to whether some type of the array has offsets
      * @param-out bool $has_array_access
      * @param bool $defer_non_array_report set the types without offsets in $deferred_non_array_types instead of
@@ -940,6 +952,7 @@ final class ArrayFetchAnalyzer
         ?PhpParser\Node\Expr $assign_value = null,
         ?Union $replacement_type = null,
         bool $by_reference = false,
+        array &$offset_call_nodes = [],
         bool &$has_array_access = false,
         bool $defer_non_array_report = false,
         array &$deferred_non_array_types = ['non_array' => [], 'non_indexable' => []],
@@ -1133,6 +1146,7 @@ final class ArrayFetchAnalyzer
                     $assign_value,
                     $replacement_type,
                     $by_reference,
+                    $offset_call_nodes,
                     $bound_has_array_access,
                     true,
                     $bound_non_array_types,
@@ -1329,6 +1343,7 @@ final class ArrayFetchAnalyzer
                     $offset_call_receiver_type,
                     $replacement_type,
                     $in_assignment && !$by_reference && $replacement_type === null,
+                    $offset_call_nodes,
                 );
             } elseif (!$array_type->hasMixed()) {
                 $non_array_types[] = (string)$type;
@@ -3222,6 +3237,42 @@ final class ArrayFetchAnalyzer
         };
     }
 
+    /**
+     * Analyses the call of a method of an ArrayAccess object an item is read or written with. The nodes of the user's
+     * code it is given aren't passed to the methods of the classes the object may be of.
+     *
+     * @param list<PhpParser\Node\Expr> $non_virtual_args
+     */
+    private static function analyzeOffsetCall(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\MethodCall $call,
+        Context $context,
+        bool $real_method_call,
+        array $non_virtual_args,
+    ): void {
+        foreach ($non_virtual_args as $arg) {
+            $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, true);
+        }
+
+        try {
+            MethodCallAnalyzer::analyze(
+                $statements_analyzer,
+                $call,
+                $context,
+                $real_method_call,
+                receiver_analyzed: true,
+            );
+        } finally {
+            foreach ($non_virtual_args as $arg) {
+                $arg->setAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE, false);
+            }
+        }
+    }
+
+    /**
+     * @param array<string, DataFlowNode> $offset_call_nodes
+     * @param-out array<string, DataFlowNode> $offset_call_nodes
+     */
     private static function handleArrayAccessOnNamedObject(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\ArrayDimFetch $stmt,
@@ -3235,6 +3286,7 @@ final class ArrayFetchAnalyzer
         ?Union $receiver_type,
         ?Union $replacement_type,
         bool $is_written_into,
+        array &$offset_call_nodes,
     ): void {
         $has_array_access = true;
 
@@ -3310,6 +3362,7 @@ final class ArrayFetchAnalyzer
             }
 
             $call_array_access_type = $statements_analyzer->node_data->getType($fake_method_call) ?? Type::getMixed();
+            $offset_call_nodes += $call_array_access_type->parent_nodes;
         } else {
             $suppressed_issues = $statements_analyzer->getSuppressedIssues();
 
@@ -3336,6 +3389,24 @@ final class ArrayFetchAnalyzer
                 $statements_analyzer->node_data->setType($stmt->var, $receiver_type);
             }
 
+            // a mixed or object value narrowed to builtin interfaces only (what isset() makes of a mixed item is
+            // ArrayAccess) may be of any class, like a mixed value: what the calls give it goes into no implementation,
+            // and what they return not into the item
+            $of_any_class = $type->from_mixed && array_all(
+                [$type, ...$type->extra_types],
+                static fn(Atomic $part): bool => $part instanceof TNamedObject
+                    && $codebase->classlike_storage_provider->has($part->value)
+                    && ($storage = $codebase->classlike_storage_provider->get($part->value))->is_interface
+                    && !$storage->user_defined,
+            );
+            $non_virtual_args = $of_any_class
+                ? array_values(array_filter(
+                    [$stmt->dim, $assign_value],
+                    static fn(?PhpParser\Node\Expr $arg): bool => $arg !== null
+                        && $arg->getAttribute(ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE) !== true,
+                ))
+                : [];
+
             try {
                 if ($in_assignment) {
                     // PHP does not call offsetSet() for an item modified in place, passed by reference or written into:
@@ -3355,7 +3426,10 @@ final class ArrayFetchAnalyzer
 
                     // the type assigned is that of the item, which the call checks like a value it was given
                     if (!$value_is_given && $replacement_type !== null && !$in_place) {
-                        $value_expr = new VirtualConstFetch(new VirtualName('null'), $stmt->getAttributes());
+                        $value_expr = new VirtualConstFetch(
+                            new VirtualName('null'),
+                            [...$stmt->getAttributes(), ArgumentAnalyzer::NON_VIRTUAL_CALL_ATTRIBUTE => $of_any_class],
+                        );
                         $statements_analyzer->node_data->setType($value_expr, $replacement_type);
                         $statements_analyzer->node_data->markEvaluated([$value_expr]);
                         $value_is_given = true;
@@ -3385,12 +3459,12 @@ final class ArrayFetchAnalyzer
                         ],
                     );
 
-                    MethodCallAnalyzer::analyze(
+                    self::analyzeOffsetCall(
                         $statements_analyzer,
                         $fake_set_method_call,
                         $context,
                         $receiver_type === null,
-                        receiver_analyzed: true,
+                        $non_virtual_args,
                     );
                 }
 
@@ -3413,12 +3487,12 @@ final class ArrayFetchAnalyzer
                             ],
                         );
 
-                        MethodCallAnalyzer::analyze(
+                        self::analyzeOffsetCall(
                             $statements_analyzer,
                             $fake_unset_method_call,
                             $context,
                             $receiver_type === null,
-                            receiver_analyzed: true,
+                            $non_virtual_args,
                         );
                     }
 
@@ -3433,12 +3507,12 @@ final class ArrayFetchAnalyzer
                             ],
                         );
 
-                        MethodCallAnalyzer::analyze(
+                        self::analyzeOffsetCall(
                             $statements_analyzer,
                             $fake_exists_method_call,
                             $context,
                             $receiver_type === null,
-                            receiver_analyzed: true,
+                            $non_virtual_args,
                         );
                     }
 
@@ -3458,12 +3532,12 @@ final class ArrayFetchAnalyzer
                             ],
                         );
 
-                        MethodCallAnalyzer::analyze(
+                        self::analyzeOffsetCall(
                             $statements_analyzer,
                             $fake_get_method_call,
                             $context,
                             $receiver_type === null,
-                            receiver_analyzed: true,
+                            $non_virtual_args,
                         );
 
                         $call_array_access_type =
@@ -3473,6 +3547,10 @@ final class ArrayFetchAnalyzer
                         // back into the object: what the method returns doesn't flow into the value written
                         if ($is_written_into) {
                             $call_array_access_type = $call_array_access_type->setParentNodes([]);
+                        }
+
+                        if (!$of_any_class) {
+                            $offset_call_nodes += $call_array_access_type->parent_nodes;
                         }
                     }
                 } else {

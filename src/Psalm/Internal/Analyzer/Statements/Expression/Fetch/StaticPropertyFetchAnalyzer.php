@@ -112,11 +112,9 @@ final class StaticPropertyFetchAnalyzer
             }
         }
 
-        $class_storage_name = $codebase->classlikes->getUnAliasedName($fq_class_name);
+        $referenced_class_storage = $codebase->classlikes->getStorageFor($fq_class_name);
 
-        if ($codebase->classlike_storage_provider->has($class_storage_name)) {
-            $referenced_class_storage = $codebase->classlike_storage_provider->get($class_storage_name);
-
+        if ($referenced_class_storage !== null) {
             ClassLikeAnalyzer::checkClassReferenceProhibitions(
                 $statements_analyzer,
                 $context,
@@ -234,6 +232,17 @@ final class StaticPropertyFetchAnalyzer
                 $property_id,
                 false,
                 0,
+                0,
+            );
+
+            // the type in scope keeps where the value came from, the read itself is still a source
+            $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+                $statements_analyzer,
+                $stmt,
+                $stmt_type,
+                $referenced_class_storage,
+                $prop_name,
+                $context,
                 0,
             );
 
@@ -452,9 +461,24 @@ final class StaticPropertyFetchAnalyzer
                 0,
                 0,
             );
+        } else {
+            $stmt_type = Type::getMixed();
+        }
 
+        $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
+            $statements_analyzer,
+            $stmt,
+            $stmt_type,
+            $referenced_class_storage,
+            $prop_name,
+            $context,
+            0,
+        );
+
+        $statements_analyzer->node_data->setType($stmt, $stmt_type);
+
+        if ($var_id !== null) {
             $context->vars_in_scope[$var_id] = $stmt_type;
-            $statements_analyzer->node_data->setType($stmt, $stmt_type);
 
             if ($codebase->store_node_types
                 && !$context->collect_initializations
@@ -465,8 +489,6 @@ final class StaticPropertyFetchAnalyzer
                     $stmt_type->getId(),
                 );
             }
-        } else {
-            $statements_analyzer->node_data->setType($stmt, Type::getMixed());
         }
 
         return true;

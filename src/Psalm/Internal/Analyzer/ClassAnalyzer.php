@@ -474,6 +474,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $class->stmts,
         );
 
+        // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
+        // part of it records that
+        if (!$codebase->diff_methods) {
+            $class_context->analysed_closures = new AnalysedClosures();
+        }
+
         $constructor_analyzer = null;
         $member_stmts = [];
 
