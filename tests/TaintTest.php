@@ -8,6 +8,7 @@ use AssertionError;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PhpParser\Node\Expr\ArrayDimFetch;
 use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
@@ -3092,6 +3093,79 @@ final class TaintTest extends TestCase
     public static function providerPluginSourceOrder(): array
     {
         return ['before the fetch' => [true], 'after the fetch' => [false]];
+    }
+
+    /**
+     * Plugin sources with one id on two expressions starting at the same offset, such as a method call and the call
+     * on its result, are two sources with the taints of each
+     */
+    public function testPluginSourcesWithOneIdOnExpressionsStartingAtTheSameOffsetStaySeparate(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            class V {
+                public function first(): V { return $this; }
+                public function constant(): string { return ""; }
+                /** @return list<string> */
+                public function items(): array { return []; }
+            }
+            function g(V $v): void {
+                echo $v->first()->constant();
+            }
+            function k(V $v): void {
+                echo $v->items()[0];
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $plugin = new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                if ($expr instanceof MethodCall && $expr->name instanceof Identifier) {
+                    $taints = in_array($expr->name->name, ['first', 'items'], true)
+                        ? TaintKind::INPUT_HTML
+                        : TaintKind::PII;
+                } elseif ($expr instanceof ArrayDimFetch) {
+                    $taints = TaintKind::PII;
+                } else {
+                    return null;
+                }
+
+                $source = $event->getStatementsSource();
+                $type = $source->getNodeTypeProvider()->getType($expr);
+                if ($type !== null) {
+                    $source->getNodeTypeProvider()->setType($expr, $event->getCodebase()->addTaintSource(
+                        $type,
+                        'plugin',
+                        new CodeLocation($source, $expr),
+                        $taints,
+                    ));
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($plugin::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['TaintedHtml 12'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
     }
 
     public function testPluginTaintHandlersRunOncePerFunctionCall(): void
