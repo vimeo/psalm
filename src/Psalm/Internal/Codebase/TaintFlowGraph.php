@@ -1021,7 +1021,8 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSource(DataFlowNode $node): void
     {
-        $taints = self::withSecretKeys($node->taints);
+        $row = $this->sources[$node->id] ?? null;
+        $taints = self::withSecretKeys($node->taints) | ($row === null ? 0 : $this->table->getTaints($row));
         if ($taints !== $node->taints) {
             $node = $node->setTaints($taints);
         }
@@ -2395,7 +2396,14 @@ final class TaintFlowGraph extends DataFlowGraph
         } else {
             [$strings, $files] = $this->table->importTables($other->table);
 
-            self::importRows($this->sources, $other->sources, $strings, $files);
+            foreach ($other->sources as $id => $row) {
+                $existing = $this->sources[$id] ?? null;
+                if ($existing === null) {
+                    $this->sources[$id] = NodeTable::import($row, $strings, $files);
+                } elseif (($other->table->getTaints($row) & ~$this->table->getTaints($existing)) !== 0) {
+                    $this->addSource($other->table->decode($id, $row));
+                }
+            }
             self::importRows($this->sinks, $other->sinks, $strings, $files);
             self::importRows($this->nodes, $other->nodes, $strings, $files);
             self::importRows($this->stack_trace_sinks, $other->stack_trace_sinks, $strings, $files);

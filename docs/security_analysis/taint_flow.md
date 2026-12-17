@@ -19,7 +19,7 @@ echo $x;
 of the flow:
 
 ```
-"$_GET specialized in src/a.php:64" -> "$_GET['a'] from src/a.php:64-68"
+"$_GET specialized in src/a.php:64-68" -> "$_GET['a'] from src/a.php:64-68"
 "$_GET['a'] from src/a.php:64-68" -> "string-cast from src/a.php:64-73"
 "string-cast from src/a.php:64-73" -> "call to wrap from src/a.php:64-73"
 "call to wrap from src/a.php:64-73" -> "wrap#1 specialized in src/a.php:59"
