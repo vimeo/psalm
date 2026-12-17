@@ -1772,6 +1772,7 @@ final class ClassLikeNodeScanner
                 continue;
             }
 
+            $except = [];
             if (isset($parts[1])) {
                 $except = $parts[1] === 'except' && isset($parts[2])
                     ? TaintSourceParams::parseExcept($parts[2])
@@ -1786,16 +1787,20 @@ final class ClassLikeNodeScanner
 
                     continue;
                 }
-
-                $storage->taint_source_params_except = [...$storage->taint_source_params_except, ...$except];
             }
 
-            $storage->taint_source_params |= FunctionLikeDocblockParser::registerTaint(
+            $taints = FunctionLikeDocblockParser::registerTaint(
                 $this->codebase,
                 $parts[0],
                 $location,
                 $this->file_storage->scan_issues,
-            ) ?? 0;
+            );
+
+            // the `except` list of a tag that declares nothing leaves out nothing
+            if ($taints !== null) {
+                $storage->taint_source_params |= $taints;
+                $storage->taint_source_params_except = [...$storage->taint_source_params_except, ...$except];
+            }
         }
     }
 

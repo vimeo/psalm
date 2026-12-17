@@ -1123,6 +1123,7 @@ final class Codebase
         // the classes scanned again may make other `new`
         $this->constructor_argument_starts = null;
         $this->populator->populateCodebase();
+        $this->taint_source_params->forgetResolvedActions();
         // the files scanned again may declare other constants
         $this->global_constant_types_by_wildcard = [];
         $this->global_constant_names = null;
@@ -1266,6 +1267,8 @@ final class Codebase
             // the classes scanned again may make other `new`
             $this->constructor_argument_starts = null;
             $this->populator->populateCodebase(share_equal_values: $threads === 1);
+            // the methods addTaintAction() names may now be declared elsewhere
+            $this->taint_source_params->forgetResolvedActions();
             // the files scanned again may declare other constants
             $this->global_constant_types_by_wildcard = [];
             $this->global_constant_names = null;

@@ -37,6 +37,28 @@ final class TaintSourceParams
     private const NAME = '[A-Za-z_\x80-\xff][\w\x80-\xff]*';
 
     /**
+     * The magic methods but `__invoke()`, which PHP, not a framework, calls
+     */
+    private const MAGIC_METHODS = [
+        '__construct' => true,
+        '__destruct' => true,
+        '__call' => true,
+        '__callstatic' => true,
+        '__get' => true,
+        '__set' => true,
+        '__isset' => true,
+        '__unset' => true,
+        '__sleep' => true,
+        '__wakeup' => true,
+        '__serialize' => true,
+        '__unserialize' => true,
+        '__tostring' => true,
+        '__set_state' => true,
+        '__clone' => true,
+        '__debuginfo' => true,
+    ];
+
+    /**
      * The taints and the `except` lists Codebase::addTaintSourceParams() gave to class-likes
      *
      * @var array<lowercase-string, array{int, list<lowercase-string>}>
@@ -44,12 +66,19 @@ final class TaintSourceParams
     private array $class_likes = [];
 
     /**
-     * The taints of the actions Codebase::addTaintAction() added, by `class::method` of the class whose body is
-     * analysed and the name the method has there
+     * The taints of the actions Codebase::addTaintAction() added, by the method ids it was given
      *
      * @var array<lowercase-string, int>
      */
-    private array $actions = [];
+    private array $requested_actions = [];
+
+    /**
+     * The taints of $requested_actions by `class::method` of the class whose body is analysed and the name the method
+     * has there, as the storages resolve them since the codebase was last populated: null until an action is looked up
+     *
+     * @var array<lowercase-string, int>|null
+     */
+    private ?array $actions = null;
 
     /**
      * The text of a tag, with its continuation lines up to a blank line
@@ -60,8 +89,9 @@ final class TaintSourceParams
     {
         $words = [];
 
-        foreach (explode("\n", trim($tag)) as $line) {
-            $line = trim((string) preg_replace('/^\s*\*?/', '', $line));
+        foreach (explode("\n", trim($tag)) as $offset => $line) {
+            // the `*` starting a line of the docblock, which the first line of the tag doesn't have
+            $line = trim($offset === 0 ? $line : (string) preg_replace('/^\s*\*/', '', $line));
 
             if ($line === '') {
                 break;
@@ -152,16 +182,45 @@ final class TaintSourceParams
      */
     public function addAction(Codebase $codebase, string $method_id, int $taints): bool
     {
-        $method_id = ltrim($method_id, '\\');
+        $method_id = strtolower(ltrim($method_id, '\\'));
 
-        if (preg_match('/^' . self::NAME . '(?:\\\\' . self::NAME . ')*::' . self::NAME . '$/D', $method_id) !== 1) {
+        if (self::resolveAction($codebase, $method_id) === null) {
             return false;
+        }
+
+        $this->requested_actions[$method_id] = ($this->requested_actions[$method_id] ?? 0) | $taints;
+        $this->actions = null;
+
+        return true;
+    }
+
+    /**
+     * Forgets how the method ids Codebase::addTaintAction() was given resolve: a long-running process (the language
+     * server) populates the codebase again after a change, which may move a method to another class
+     *
+     * @psalm-external-mutation-free
+     */
+    public function forgetResolvedActions(): void
+    {
+        $this->actions = null;
+    }
+
+    /**
+     * The `class::method` of the class whose body Psalm analyses for the method $method_id and the name the method has
+     * there, or null if it isn't a method that can be an action
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function resolveAction(Codebase $codebase, string $method_id): ?string
+    {
+        if (preg_match('/^' . self::NAME . '(?:\\\\' . self::NAME . ')*::' . self::NAME . '$/D', $method_id) !== 1) {
+            return null;
         }
 
         $method_id = MethodIdentifier::fromMethodIdReference($method_id);
 
         if (!$codebase->classlike_storage_provider->has($method_id->fq_class_name)) {
-            return false;
+            return null;
         }
 
         $declaring_method_id = $codebase->methods->getDeclaringMethodId($method_id);
@@ -169,7 +228,7 @@ final class TaintSourceParams
         $appearing_method_id = $codebase->methods->getAppearingMethodId($method_id);
 
         if ($declaring_method_id === null || $appearing_method_id === null) {
-            return false;
+            return null;
         }
 
         $method = $codebase->methods->getStorage($declaring_method_id);
@@ -190,13 +249,38 @@ final class TaintSourceParams
                 ? $appearing_class->trait_visibility_map[$appearing_method_id->method_name] ?? $method->visibility
                 : $method->visibility) !== ClassLikeAnalyzer::VISIBILITY_PUBLIC
         ) {
-            return false;
+            return null;
         }
 
-        $key = strtolower($appearing_class->name) . '::' . $appearing_method_id->method_name;
-        $this->actions[$key] = ($this->actions[$key] ?? 0) | $taints;
+        return strtolower($appearing_class->name) . '::' . $appearing_method_id->method_name;
+    }
 
-        return true;
+    /**
+     * The taints the parameters of the method $method_name, whose body is analysed for $class_storage, are sources of
+     * as those of an action Codebase::addTaintAction() added
+     *
+     * @param lowercase-string $method_name
+     * @psalm-capabilities read-props|write-this-props
+     */
+    private function getActionTaints(Codebase $codebase, ClassLikeStorage $class_storage, string $method_name): int
+    {
+        if ($this->requested_actions === []) {
+            return 0;
+        }
+
+        if ($this->actions === null) {
+            $this->actions = [];
+
+            foreach ($this->requested_actions as $method_id => $taints) {
+                $key = self::resolveAction($codebase, $method_id);
+
+                if ($key !== null) {
+                    $this->actions[$key] = ($this->actions[$key] ?? 0) | $taints;
+                }
+            }
+        }
+
+        return $this->actions[strtolower($class_storage->name) . '::' . $method_name] ?? 0;
     }
 
     /**
@@ -207,7 +291,7 @@ final class TaintSourceParams
      *
      * @param list<FunctionLikeParameter> $params
      * @return list<FunctionLikeParameter>
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     public function addToParams(
         Codebase $codebase,
@@ -243,7 +327,7 @@ final class TaintSourceParams
      * method has there: a method of a trait also by the names the class gives it (`use T { body as public action; }`).
      * `@psalm-taint-source-params none` on the method leaves out all of them.
      *
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private function ofMethod(Codebase $codebase, ClassLikeStorage $class_storage, MethodStorage $method): int
     {
@@ -288,7 +372,7 @@ final class TaintSourceParams
      * names it, and those Codebase::addTaintAction() gives it
      *
      * @param lowercase-string $method_name
-     * @psalm-capabilities read-props
+     * @psalm-capabilities read-props|write-this-props
      */
     private function ofBinding(
         Codebase $codebase,
@@ -300,9 +384,7 @@ final class TaintSourceParams
             return 0;
         }
 
-        $action_taints = $this->actions === []
-            ? 0
-            : $this->actions[strtolower($class_storage->name) . '::' . $method_name] ?? 0;
+        $action_taints = $this->getActionTaints($codebase, $class_storage, $method_name);
         $taints = 0;
 
         foreach ([$class_storage->parent_classes, $class_storage->class_implements] as $ancestors) {
@@ -340,7 +422,7 @@ final class TaintSourceParams
      */
     private static function isActionName(string $method_name_lc): bool
     {
-        return !str_starts_with($method_name_lc, '__') || $method_name_lc === '__invoke';
+        return !isset(self::MAGIC_METHODS[$method_name_lc]);
     }
 
     /**
