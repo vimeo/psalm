@@ -22,6 +22,7 @@ use Psalm\Tests\TestCase;
 
 use function array_column;
 use function array_keys;
+use function define;
 use function file_put_contents;
 use function mkdir;
 use function realpath;
@@ -243,6 +244,26 @@ final class AutoloadedFilesTest extends TestCase
             '\AutoloadedNs\OF_PROJECT',
             [],
         ];
+        yield 'constantThatAProjectFileDeclaresTooAfterAnEarlierChange' => [
+            [
+                'helpers.php' => 'namespace AutoloadedNs; const OF_PROJECT_LATER = "a";',
+                'helpers2.php' => '',
+                'project.php' => 'namespace AutoloadedNs; const OF_PROJECT_LATER = 1;',
+            ],
+            [
+                ['helpers.php' => 'namespace AutoloadedNs; const OF_PROJECT_LATER = "b";'],
+                ['project.php' => 'namespace AutoloadedNs; const OF_PROJECT_LATER = 2;'],
+                ['helpers2.php' => 'echo 1;'],
+            ],
+            '\AutoloadedNs\OF_PROJECT_LATER',
+            [],
+        ];
+        yield 'removedDefineAfterAnotherChange' => [
+            ['helpers.php' => 'define("AUTOLOADED_REMOVED_EARLIER", 1);', 'helpers2.php' => ''],
+            [['helpers.php' => ''], ['helpers2.php' => 'echo 1;']],
+            'AUTOLOADED_REMOVED_EARLIER',
+            ['MixedReturnStatement', 'UndefinedConstant'],
+        ];
         // older versions can't include a file with attributes on constants
         if (PHP_VERSION_ID >= 8_05_00) {
             yield 'deprecatedConstantOfAnUnknownType' => [
@@ -303,11 +324,17 @@ final class AutoloadedFilesTest extends TestCase
     /**
      * @param array<string, string> $files
      * @param list<array<string, ?string>> $changes null deletes the file
+     * @param ?callable():mixed $after_start
      * @param list<string> $issues those of a method that returns $expression as an int
      */
     #[DataProvider('providerReloads')]
-    public function testReload(array $files, array $changes, string $expression, array $issues): void
-    {
+    public function testReload(
+        array $files,
+        array $changes,
+        string $expression,
+        array $issues,
+        ?callable $after_start = null,
+    ): void {
         $this->write($files);
         $this->write(['Caller.php' => "final class Caller { public function go(): int { return $expression; } }"]);
 
@@ -325,6 +352,10 @@ final class AutoloadedFilesTest extends TestCase
         $this->project_analyzer->serverMode();
         $codebase->scanFiles();
         $config->visitStubFiles($codebase);
+
+        if ($after_start !== null) {
+            $after_start();
+        }
 
         foreach ($changes as $change) {
             foreach ($change as $name => $code) {
@@ -349,6 +380,20 @@ final class AutoloadedFilesTest extends TestCase
         $this->assertEqualsCanonicalizing(
             $issues,
             array_column(IssueBuffer::getIssuesDataForFile($caller), 'type'),
+        );
+    }
+
+    /**
+     * As by a class file of the project that Psalm loads to reflect a class
+     */
+    public function testAConstantDefinedAfterTheAutoloaderStaysUndefined(): void
+    {
+        $this->testReload(
+            ['helpers.php' => ''],
+            [['helpers.php' => 'echo 1;']],
+            'AUTOLOADED_LATE',
+            ['MixedReturnStatement', 'UndefinedConstant'],
+            static fn(): bool => define('AUTOLOADED_LATE', 1),
         );
     }
 
