@@ -23,6 +23,7 @@ use Psalm\Progress\Progress;
 use Psalm\Report\ReportOptions;
 
 use function array_key_exists;
+use function file_exists;
 use function in_array;
 use function is_numeric;
 use function is_string;
@@ -160,11 +161,20 @@ final class ProjectBootstrap
         } catch (ConfigException $exception) {
             throw new ProjectBootstrapException(
                 'Could not read the baseline: ' . $exception->getMessage()
-                    . '. Create it with --set-baseline=' . $baseline_file_path,
+                    . '. ' . self::getBaselineHint($baseline_file_path),
                 0,
                 $exception,
             );
         }
+    }
+
+    /**
+     * What to do about a baseline that can't be read
+     */
+    public static function getBaselineHint(string $baseline_file_path): string
+    {
+        return (file_exists($baseline_file_path) ? 'Fix it, or create it again' : 'Create it')
+            . ' with --set-baseline=' . $baseline_file_path;
     }
 
     /**
