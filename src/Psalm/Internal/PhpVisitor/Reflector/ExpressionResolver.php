@@ -86,11 +86,42 @@ final class ExpressionResolver
         'interface_exists' => 'interface',
         'enum_exists' => 'enum',
     ];
+
+    /**
+     * The storages hold the resolved expressions, and serializing deeper ones can exhaust the stack (#11967)
+     */
+    private const MAX_NESTING = 256;
+
+    /** How many calls of getUnresolvedClassConstExpr() are running, one in another */
+    private static int $nesting = 0;
+
+    /**
+     * @return UnresolvedConstantComponent|null null if the expression can't be expressed, or nests too deep
+     */
     public static function getUnresolvedClassConstExpr(
         PhpParser\Node\Expr $stmt,
         Aliases $aliases,
         ?string $fq_classlike_name,
         ?string $parent_fq_class_name = null,
+    ): ?UnresolvedConstantComponent {
+        if (self::$nesting === self::MAX_NESTING) {
+            return null;
+        }
+
+        self::$nesting++;
+
+        try {
+            return self::resolveConstExpr($stmt, $aliases, $fq_classlike_name, $parent_fq_class_name);
+        } finally {
+            self::$nesting--;
+        }
+    }
+
+    private static function resolveConstExpr(
+        PhpParser\Node\Expr $stmt,
+        Aliases $aliases,
+        ?string $fq_classlike_name,
+        ?string $parent_fq_class_name,
     ): ?UnresolvedConstantComponent {
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp) {
             $left = self::getUnresolvedClassConstExpr(

@@ -980,6 +980,56 @@ final class CacheTest extends TestCase
     }
 
     /**
+     * The storages hold the type, or the expression to resolve later, of constants and default values
+     */
+    #[DataProvider('provideCodeWhoseValuesNestTooDeepToSerialize')]
+    public function testStoragesOfValuesNestingTooDeepToSerializeAreCached(string $code): void
+    {
+        $file_path = self::$src_dir_path . 'D.php';
+        $this->project_analyzer->setPhpVersion('8.2', 'tests');
+        $this->addFile($file_path, $code);
+
+        $fiber = new Fiber(function () use ($file_path, $code): void {
+            $codebase = $this->project_analyzer->getCodebase();
+            $codebase->scanFiles();
+            $config = $this->newConfig();
+
+            (new FileStorageCacheProvider($config, ''))
+                ->writeToCache($codebase->file_storage_provider->get($file_path), $code);
+            (new ClassLikeStorageCacheProvider($config, ''))
+                ->writeToCache($codebase->classlike_storage_provider->get('D'), $file_path, $code);
+
+            self::assertNotNull((new FileStorageCacheProvider($config, ''))->getLatestFromCache($file_path, $code));
+            self::assertNotNull(
+                (new ClassLikeStorageCacheProvider($config, ''))->getLatestFromCache('d', $file_path, $code),
+            );
+        });
+        $fiber->start();
+
+        self::assertTrue($fiber->isTerminated());
+    }
+
+    /**
+     * @return iterable<string, list{string}>
+     * @psalm-pure
+     */
+    public static function provideCodeWhoseValuesNestTooDeepToSerialize(): iterable
+    {
+        $arrays = str_repeat('array(', 1_500) . '1' . str_repeat(')', 1_500);
+        $concatenations = 'E::A' . str_repeat(' . "a"', 3_000);
+
+        yield 'class constant' => ["<?php class D { const X = $arrays; }"];
+        yield 'class constant with an enum case' => [
+            "<?php enum E { case Y; } class D { const X = array(E::Y, $arrays); }",
+        ];
+        yield 'class constant concatenating another one' => [
+            "<?php class D { const X = $concatenations; } class E { const A = 'a'; }",
+        ];
+        yield 'default value' => ["<?php class D { function f(array \$x = $arrays): void {} }"];
+        yield 'global constant' => ["<?php const X = $arrays; class D {}"];
+    }
+
+    /**
      * @return iterable<string, list{string}>
      * @psalm-pure
      */
