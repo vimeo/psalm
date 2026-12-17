@@ -926,10 +926,7 @@ final class MethodCallReturnTypeFetcher
 
         $codebase = $statements_analyzer->getCodebase();
 
-        $event = new AddRemoveTaintsEvent($var_expr, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($var_expr, $context);
 
         $method_storage = $codebase->methods->getStorage(
             $declaring_method_id,
