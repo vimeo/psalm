@@ -246,6 +246,99 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureParamIsTypedByAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function ($id): void {
+                        $result = $id;
+                    });
+                    (new B)->f(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamIsTypedByAnImportedTypeAliasOfACallableInAStaticCall' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    B::g(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithADeclaredParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (int $id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
                 'code' => '<?php
                     set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
@@ -5221,6 +5314,26 @@ final class ClosureTest extends TestCase
 
                     /** @var list<int> $ints */;
                     $mapped = array_map(Util::listOf(...), $ints);',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithAnotherParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {}
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (array $id): void {
+                        echo count($id);
+                    });',
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',

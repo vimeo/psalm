@@ -35,9 +35,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -2143,6 +2145,9 @@ final class ClassLikeNodeScanner
                         $fq_classlike_name,
                     );
                 }
+            } elseif (StatementsProvider::isNestedDeeperThan([$stmt->expr], ExpressionResolver::MAX_NESTING)) {
+                // the value is only known if all of the expression is
+                $enum_value = new TooDeepExpression();
             } else {
                 $enum_value = ExpressionResolver::getUnresolvedClassConstExpr(
                     $stmt->expr,
@@ -2815,6 +2820,17 @@ final class ClassLikeNodeScanner
                 $declaring_classlike_name,
                 $this->aliases,
             );
+
+            if (ltrim($declaring_fq_classlike_name, '\\') === '') {
+                $this->file_storage->docblock_issues[] = new InvalidTypeImport(
+                    'Invalid import in docblock for ' . $fq_classlike_name
+                    . ', expecting "<TypeName> from <ClassName>", got "'
+                    . implode(' ', [$imported_type_data[0], $imported_type_data[1], $imported_type_data[2]])
+                    . '" instead.',
+                    $location,
+                );
+                continue;
+            }
 
             $this->codebase->scanner->queueClassLikeForScanning($declaring_fq_classlike_name);
             $this->file_storage->referenced_classlikes[strtolower($declaring_fq_classlike_name)]

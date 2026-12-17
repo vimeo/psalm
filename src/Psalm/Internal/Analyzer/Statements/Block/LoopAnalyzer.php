@@ -3674,6 +3674,7 @@ final class LoopAnalyzer
         return $type->getId() !== $other_type->getId()
             || $type->possibly_undefined !== $other_type->possibly_undefined
             || $type->possibly_filled_by_include !== $other_type->possibly_filled_by_include
+            || $type->from_array_key !== $other_type->from_array_key
             || $type->reference_free !== $other_type->reference_free
             || $type->closure_state !== $other_type->closure_state
             || $type->allow_mutations !== $other_type->allow_mutations

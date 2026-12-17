@@ -8,6 +8,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Exception\TypeParseTreeException;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\CoalesceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
@@ -30,6 +31,7 @@ use Psalm\Storage\Assertion\Falsy;
 use Psalm\Storage\Assertion\HasArrayValue;
 use Psalm\Storage\Assertion\HasAtLeastCount;
 use Psalm\Storage\Assertion\HasExactCount;
+use Psalm\Storage\Assertion\InArray;
 use Psalm\Storage\Assertion\IsAClass;
 use Psalm\Storage\Assertion\IsClassEqual;
 use Psalm\Storage\Assertion\IsEqualIsset;
@@ -43,6 +45,7 @@ use Psalm\Storage\Assertion\IsType;
 use Psalm\Storage\Assertion\NestedAssertions;
 use Psalm\Storage\Assertion\NonEmpty;
 use Psalm\Storage\Assertion\NonEmptyCountable;
+use Psalm\Storage\Assertion\NotInArray;
 use Psalm\Storage\Assertion\PassesCtype;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Storage\Capabilities;
@@ -372,6 +375,21 @@ final class AssertionReconciler extends Reconciler
             $assertion = new IsType($assertion->string_type);
         }
 
+        if ($existing_var_type?->from_array_key && !$existing_var_type->hasInt()) {
+            return self::reconcileArrayKey(
+                $assertion,
+                $existing_var_type,
+                $key,
+                $statements_analyzer,
+                $inside_loop,
+                $template_type_map,
+                $code_location,
+                $suppressed_issues,
+                $failed_reconciliation,
+                $negated,
+            );
+        }
+
         if ($existing_var_type?->hasDisjointShapes()) {
             return self::reconcileDisjointShapes(
                 $assertion,
@@ -435,6 +453,90 @@ final class AssertionReconciler extends Reconciler
             $failed_reconciliation,
             $negated,
         );
+    }
+
+    /**
+     * Reconciles the type of a key that may be an int its type doesn't say. The int is only shown when the assertion
+     * leaves nothing else.
+     *
+     * @param   string[]            $suppressed_issues
+     * @param   array<string, array<string, Union>> $template_type_map
+     * @param-out Reconciler::RECONCILIATION_* $failed_reconciliation
+     */
+    private static function reconcileArrayKey(
+        Assertion $assertion,
+        Union $existing_var_type,
+        ?string $key,
+        StatementsAnalyzer $statements_analyzer,
+        bool $inside_loop,
+        array $template_type_map,
+        ?CodeLocation $code_location,
+        array $suppressed_issues,
+        ?int &$failed_reconciliation,
+        bool $negated,
+    ): Union {
+        if ($assertion instanceof IsNotIdentical && $assertion->getAtomicType() instanceof TInt
+            || $assertion instanceof NotInArray && $assertion->type->hasInt()
+        ) {
+            $failed_reconciliation = Reconciler::RECONCILIATION_OK;
+
+            return $existing_var_type;
+        }
+
+        $is_check_of_int_or_string = self::isCheckOfIntOrString($assertion);
+
+        $reconciled_type = self::reconcile(
+            $assertion,
+            $is_check_of_int_or_string
+                ? ArrayAnalyzer::addHiddenIntKey($existing_var_type)
+                : $existing_var_type->setProperties(['from_array_key' => false]),
+            $key,
+            $statements_analyzer,
+            $inside_loop,
+            $template_type_map,
+            $code_location,
+            $suppressed_issues,
+            $failed_reconciliation,
+            $negated,
+        );
+
+        if (!$is_check_of_int_or_string) {
+            return $assertion instanceof InArray && $assertion->type->hasInt()
+                ? $reconciled_type->setProperties(['from_array_key' => true])
+                : ArrayAnalyzer::getReadKeyType($reconciled_type);
+        }
+
+        if (!$assertion instanceof IsNotType || $reconciled_type->isSingleAtomic()) {
+            return $reconciled_type;
+        }
+
+        $visible_type = $reconciled_type->getBuilder();
+
+        if ($visible_type->removeType('int')) {
+            $visible_type->from_array_key = true;
+        }
+
+        return $visible_type->freeze();
+    }
+
+    /**
+     * Whether the assertion tells the ints from the strings among the keys of an array
+     *
+     * @psalm-pure
+     */
+    private static function isCheckOfIntOrString(Assertion $assertion): bool
+    {
+        if ($assertion instanceof InArray) {
+            return $assertion->type->hasInt() && !$assertion->type->hasString();
+        }
+
+        $atomic_type = $assertion->getAtomicType();
+
+        return $atomic_type instanceof TInt
+            ? $assertion instanceof IsType || $assertion instanceof IsNotType || $assertion instanceof IsIdentical
+            : $atomic_type !== null
+                && $atomic_type::class === TString::class
+                && ($assertion instanceof IsType || $assertion instanceof IsNotType);
     }
 
     /**
