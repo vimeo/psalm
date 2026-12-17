@@ -168,6 +168,13 @@ final class FunctionDocblockComment
     public array $taint_source_keys = [];
 
     /**
+     * `@psalm-taint-source <taint-type> $param`: the parameters whose values the body gets are sources
+     *
+     * @var list<array{name: string, taint: int}>
+     */
+    public array $taint_source_params = [];
+
+    /**
      * @var array<int, array{name:string}>
      */
     public array $assert_untainted_params = [];
