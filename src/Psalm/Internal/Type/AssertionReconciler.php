@@ -2743,6 +2743,29 @@ final class AssertionReconciler extends Reconciler
             : $type_2_atomic->replaceAs(new Union([$type_1_atomic->replaceAs($overlap)]));
     }
 
+    /**
+     * The existing type narrowed to an asserted type that contains it. A template bounded by a union is contained by
+     * a class that contains one type of its bound, and that class narrows the other types of the bound too:
+     * `T of A|FinalI` narrowed to an interface `I` is a `T of FinalI|A&I`.
+     */
+    private static function refineAtomicContainedByAnother(
+        Atomic $existing_atomic,
+        Atomic $asserted_atomic,
+        Codebase $codebase,
+        bool $type_coerced,
+    ): ?Atomic {
+        if ($existing_atomic instanceof TTemplateParam && $asserted_atomic instanceof TNamedObject) {
+            $bound = $existing_atomic->as;
+            $narrowed_bound = self::filterTypeWithAnother($codebase, $bound, new Union([$asserted_atomic]));
+
+            if ($narrowed_bound !== null && $narrowed_bound->getId() !== $existing_atomic->as->getId()) {
+                return $existing_atomic->replaceAs($narrowed_bound);
+            }
+        }
+
+        return self::refineContainedAtomicWithAnother($asserted_atomic, $existing_atomic, $codebase, $type_coerced);
+    }
+
     private static function filterAtomicWithAnother(
         Atomic &$type_1_atomic,
         Atomic $type_2_atomic,
@@ -2826,9 +2849,9 @@ final class AssertionReconciler extends Reconciler
         );
 
         if ($atomic_contained_by) {
-            return self::refineContainedAtomicWithAnother(
-                $type_2_atomic,
+            return self::refineAtomicContainedByAnother(
                 $type_1_atomic,
+                $type_2_atomic,
                 $codebase,
                 $atomic_comparison_results->type_coerced ?? false,
             );
