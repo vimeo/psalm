@@ -61,6 +61,7 @@ use Psalm\Issue\PossiblyNullArrayOffset;
 use Psalm\Issue\PossiblyUndefinedArrayOffset;
 use Psalm\Issue\PossiblyUndefinedIntArrayOffset;
 use Psalm\Issue\PossiblyUndefinedStringArrayOffset;
+use Psalm\Issue\PossiblyUndefinedStringOffset;
 use Psalm\IssueBuffer;
 use Psalm\Node\Expr\VirtualConstFetch;
 use Psalm\Node\Expr\VirtualMethodCall;
@@ -91,6 +92,7 @@ use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNever;
 use Psalm\Type\Atomic\TNonDecimalIntString;
 use Psalm\Type\Atomic\TNonEmptyArray;
+use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TObject;
 use Psalm\Type\Atomic\TObjectWithProperties;
@@ -1288,6 +1290,18 @@ final class ArrayFetchAnalyzer
 
             if ($type instanceof TString) {
                 $has_array_access = true;
+
+                if ($codebase->config->ensure_string_offsets_exist && !$in_assignment) {
+                    self::checkLiteralIntStringOffset(
+                        $codebase,
+                        $type,
+                        $offset_type,
+                        $extended_var_id,
+                        $stmt,
+                        $context,
+                        $statements_analyzer,
+                    );
+                }
 
                 self::handleArrayAccessOnString(
                     $statements_analyzer,
@@ -3574,6 +3588,55 @@ final class ArrayFetchAnalyzer
         $array_access_type = Type::combineUnionTypes(
             $array_access_type,
             $call_array_access_type,
+        );
+    }
+
+    private static function checkLiteralIntStringOffset(
+        Codebase $codebase,
+        TString $type,
+        MutableUnion $offset_type,
+        ?string $extended_var_id,
+        PhpParser\Node\Expr\ArrayDimFetch $stmt,
+        Context $context,
+        StatementsAnalyzer $statements_analyzer,
+    ): void {
+        if ($context->inside_isset
+            || $context->inside_unset
+            // the offsets a literal string has are known
+            || $type instanceof TLiteralString
+            || !$offset_type->hasLiteralInt()
+            || AtomicTypeComparator::isContainedBy($codebase, $type, new TNonEmptyString())
+        ) {
+            return;
+        }
+
+        $all_set = $extended_var_id !== null;
+
+        foreach ($offset_type->getAtomicTypes() as $offset_type_part) {
+            // like a non-literal int, a range beside the literals isn't checked
+            if ($offset_type_part instanceof TInt && !$offset_type_part instanceof TLiteralInt) {
+                return;
+            }
+
+            if ($offset_type_part instanceof TLiteralInt) {
+                $offset_var_type = $context->vars_in_scope[$extended_var_id . '[' . $offset_type_part->value . ']']
+                    ?? null;
+                $all_set = $all_set && $offset_var_type !== null && !$offset_var_type->possibly_undefined;
+            }
+        }
+
+        if ($all_set) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new PossiblyUndefinedStringOffset(
+                'Possibly undefined string offset ' . $offset_type->getId() . ': '
+                    . self::describeArrayVar($extended_var_id, $stmt) . ' of type ' . $type->getId()
+                    . ' may be empty. Consider using isset beforehand.',
+                new CodeLocation($statements_analyzer->getSource(), $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
         );
     }
 

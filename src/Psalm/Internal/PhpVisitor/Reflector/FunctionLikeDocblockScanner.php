@@ -917,7 +917,7 @@ final class FunctionLikeDocblockScanner
 
             // the name of a parameter of a callable type and the key of a shape are no references to a parameter of
             // the function
-            if ($token_body[0] === '$'
+            if (str_starts_with($token_body, '$')
                 && !ParseTreeCreator::isCallableParamName($fixed_type_tokens, $i)
                 && !ParseTreeCreator::isShapeKeyAt($fixed_type_tokens, $i)
             ) {
@@ -964,7 +964,7 @@ final class FunctionLikeDocblockScanner
                         // definitions, but we want to remove them in this instance
                         if ($i > 0
                             && isset($fixed_type_tokens[$i - 1])
-                            && $fixed_type_tokens[$i - 1][0][0] === ' '
+                            && str_starts_with($fixed_type_tokens[$i - 1][0], ' ')
                         ) {
                             unset($fixed_type_tokens[$i - 1]);
                         }

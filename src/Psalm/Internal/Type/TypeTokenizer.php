@@ -650,7 +650,7 @@ final class TypeTokenizer
                 continue;
             }
 
-            if ($string_type_token[0][0] === '$' || $string_type_token[0][0] === ' ') {
+            if (str_starts_with($string_type_token[0], '$') || str_starts_with($string_type_token[0], ' ')) {
                 continue;
             }
 

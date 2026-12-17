@@ -289,6 +289,8 @@ final class DocumentationTest extends TestCase
 
         $this->project_analyzer->getConfig()->ensure_array_string_offsets_exist = $is_array_offset_test;
         $this->project_analyzer->getConfig()->ensure_array_int_offsets_exist = $is_array_offset_test;
+        $this->project_analyzer->getConfig()->ensure_string_offsets_exist
+            = $error_message === 'PossiblyUndefinedStringOffset';
 
         $this->project_analyzer->getConfig()->ensure_override_attribute = $error_message === 'MissingOverrideAttribute';
 
