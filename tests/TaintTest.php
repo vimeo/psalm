@@ -8471,6 +8471,7 @@ final class TaintTest extends TestCase
                         echo $m + 1, 1 + $m, $m & 1, 1 | $m, $m ^ 1;
                         echo input() - input(), input() * input();
                         echo $m + "1", $m + null;
+                        echo $m + 1 + $m, $m + $m * 2, ($m & 1) | $m, -$m + $m;
                         exec("head -n " . ($m * 2));
 
                         $m -= 1;
@@ -19060,6 +19061,39 @@ final class TaintTest extends TestCase
                     }',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintOfAMixedOperandAddedToATypeVariable' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $b = new Box(1);
+                        $x = $b->get();
+                        $b->set(["x" => "y"]);
+                        $r = input() + $x;
+                        echo $r["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintOfMixedOperandsOfABitwiseOperatorThatMayBeStrings' => [
                 'code' => '<?php
                     /** @psalm-taint-source input */
@@ -19083,6 +19117,38 @@ final class TaintTest extends TestCase
                     /** @psalm-suppress MixedOperand */
                     function compute(): void {
                         echo input() ^ "   ";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandXoredWithATypeVariable' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $b = new Box(1);
+                        $x = $b->get();
+                        $b->set("y");
+                        echo input() ^ $x;
                     }',
                 'error_message' => 'TaintedHtml',
             ],

@@ -74,6 +74,9 @@ use function strtolower;
  */
 final class BinaryOpAnalyzer
 {
+    /** Whether an operation gives a number, set by addDataFlow() */
+    private const NUMBER_ATTRIBUTE = 'givesANumber';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -751,10 +754,18 @@ final class BinaryOpAnalyzer
         $stmt_left_type = $statements_analyzer->node_data->getType($left);
         $stmt_right_type = $statements_analyzer->node_data->getType($right);
 
-        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp
+        $is_number = $stmt instanceof PhpParser\Node\Expr\BinaryOp
             && self::isArithmetic($stmt)
-            && self::givesANumber($stmt, $stmt_left_type, $stmt_right_type)
-        ) {
+            // `$a++` and `$a--` leave a string that isn't numeric as text
+            && $stmt->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) !== true
+            && self::givesANumber(
+                $stmt,
+                self::isNumber($left) ? Type::getFloat() : $stmt_left_type,
+                self::isNumber($right) ? Type::getFloat() : $stmt_right_type,
+            );
+        $stmt->setAttribute(self::NUMBER_ATTRIBUTE, $is_number);
+
+        if ($is_number) {
             // also when the analysis doesn't know the type of the result, such as with a mixed operand
             $removed_taints |= Type::getFloat()->getTaintsToRemove(
                 $statements_analyzer->getCodebase()->getInputTaints(),
@@ -838,6 +849,16 @@ final class BinaryOpAnalyzer
     }
 
     /**
+     * Whether an operand is an operation that gives a number, though its type may be mixed
+     */
+    private static function isNumber(PhpParser\Node\Expr $operand): bool
+    {
+        return $operand instanceof PhpParser\Node\Expr\UnaryMinus
+            || $operand instanceof PhpParser\Node\Expr\UnaryPlus
+            || $operand->getAttribute(self::NUMBER_ATTRIBUTE) === true;
+    }
+
+    /**
      * Whether an arithmetic operation that doesn't throw gives a number (or a number object, which is no different as a
      * string) whatever its operands are
      *
@@ -848,11 +869,6 @@ final class BinaryOpAnalyzer
         ?Union $left_type,
         ?Union $right_type,
     ): bool {
-        // `$a++` and `$a--` leave a string that isn't numeric as text
-        if ($stmt->getAttribute(IncDecExpressionAnalyzer::INC_DEC_ATTRIBUTE) === true) {
-            return false;
-        }
-
         // the + of two arrays gives an array
         if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Plus) {
             return ($left_type !== null && !self::mayBeArray($left_type))
