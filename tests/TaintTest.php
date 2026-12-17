@@ -8509,6 +8509,17 @@ final class TaintTest extends TestCase
                     }',
                 'php_version' => '8.4',
             ],
+            'bitwiseNotOfANumberIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function number(): GMP {
+                        return gmp_init(1);
+                    }
+
+                    echo ~(int) $_GET["a"];
+                    echo ~(float) $_GET["a"];
+                    echo ~number();',
+            ],
             'otherPropertyOfTheVarsOfAnObject' => [
                 'code' => '<?php
                     final class Item {
@@ -19030,6 +19041,61 @@ final class TaintTest extends TestCase
                     function sink($s): void {}
 
                     echo ((string) input()) ^ "   ";',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAStringBitwiseNot' => [
+                'code' => '<?php
+                    echo ~(string) $_GET["a"];',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAStringBitwiseNotTwice' => [
+                'code' => '<?php
+                    echo ~(~(string) $_GET["a"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandBitwiseNot' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    echo ~input();',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sleepTaintOfANumberBitwiseNot' => [
+                'code' => '<?php
+                    sleep(~(int) $_GET["a"]);',
+                'error_message' => 'TaintedSleep',
+            ],
+            'ssrfTaintOfAUrlPathBitwiseNot' => [
+                'code' => '<?php
+                    file_get_contents(~("https://example.com/" . (string) $_GET["a"]));',
+                'error_message' => 'TaintedSSRF',
+            ],
+            'taintOfATypeVariableBitwiseNot' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @param T $v */
+                        public function __construct(private mixed $v) {}
+
+                        /** @param T $v */
+                        public function set($v): void {
+                            $this->v = $v;
+                        }
+
+                        /** @return T */
+                        public function get() {
+                            return $this->v;
+                        }
+                    }
+
+                    $b = new Box(1);
+                    foreach ([1, 2] as $_) {
+                        echo ~$b->get();
+                        $b->set((string) $_GET["a"]);
+                    }',
                 'error_message' => 'TaintedHtml',
             ],
             'taintOfMixedOperandsAddedThatMayBeArrays' => [
