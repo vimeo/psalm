@@ -6103,6 +6103,43 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'int',
                 ],
             ],
+            'callUserFuncOfTheNamespaceIsNotTheBuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    $a = call_user_func("strlen", []);
+                    $b = call_user_func_array("strlen", 1);
+                    $c = namespace\call_user_func("strlen", []);
+
+                    /** @param list<int> $values */
+                    function call_user_func(string $name, array $values): string {
+                        return $name . count($values);
+                    }
+
+                    function call_user_func_array(string $name, int $value): string {
+                        return $name . $value;
+                    }',
+                'assertions' => [
+                    '$a' => 'string',
+                    '$b' => 'string',
+                    '$c' => 'string',
+                ],
+            ],
+            'callUserFuncImportedFromAnotherNamespaceIsNotTheBuiltin' => [
+                'code' => '<?php
+                    namespace Lib {
+                        /** @param list<int> $values */
+                        function run(string $name, array $values): string {
+                            return $name . count($values);
+                        }
+                    }
+
+                    namespace App {
+                        use function Lib\run as call_user_func;
+
+                        echo call_user_func("strlen", []);
+                    }',
+            ],
             'callUserFuncArrayPassesAReferenceOfAListWithAReference' => [
                 'code' => '<?php
                     /** @param array<int> $items */
@@ -8756,6 +8793,24 @@ final class FunctionCallTest extends TestCase
 
                     echo Call_User_Func_Array(\'takesInt\', [\'x\']);',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:59',
+            ],
+            'fullyQualifiedCallUserFuncIsTheBuiltinInANamespaceWithItsOwn' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function call_user_func(string $name): string {
+                        return $name;
+                    }
+
+                    echo \call_user_func(fn(int $i): string => (string) $i, "x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'callUserFuncInANamespaceWithoutItsOwnIsTheBuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    echo call_user_func(fn(int $i): string => (string) $i, "x");',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'aliasOfAUserFunctionImportedWithAnotherCasingIsReported' => [
                 'code' => '<?php

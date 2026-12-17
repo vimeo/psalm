@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Type;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -362,7 +363,12 @@ final class SwitchAnalyzer
             return $type;
         }
 
-        if (IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
+        // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
+        // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`
+        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
+                || (!$case_type->possibly_undefined
+                    && !$type->possibly_undefined
+                    && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)))
             && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer)
         ) {
             return $type->addParentNodes($case_type->parent_nodes);

@@ -271,6 +271,57 @@ final class SwitchTypeTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['UnusedVariable'],
             ],
+            'classStringMapIsWrittenWithATemplateKeyAfterASwitchOnIt' => [
+                'code' => '<?php
+                    interface MockObject {}
+
+                    abstract class TestCase {
+                        /** @var class-string-map<T, T&MockObject> */
+                        protected array $mocks = [];
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $class
+                         * @return T&MockObject
+                         */
+                        abstract protected function createMock(string $class): MockObject;
+
+                        /**
+                         * @template T of object
+                         * @param class-string<T> $className
+                         * @return T&MockObject
+                         */
+                        protected function createAutoMock(string $className): MockObject {
+                            $mock = $this->createMock($className);
+
+                            switch ($className) {
+                                case ArrayObject::class:
+                                    echo 1;
+                                    break;
+                                case ArrayIterator::class:
+                                    echo 2;
+                                    break;
+                            }
+
+                            $this->mocks[$className] = $mock;
+
+                            return $mock;
+                        }
+                    }',
+            ],
+            'variableAssignedInACaseIsNotKeptAsItWasBeforeTheSwitch' => [
+                'code' => '<?php
+                    /** @param string|int $v */
+                    function f($v, int $s): void {
+                        switch ($s) {
+                            case 1:
+                                $v = 5;
+                                break;
+                        }
+
+                        /** @psalm-check-type-exact $v = int|string */
+                    }',
+            ],
             'variableSomeCasesDefineKeepsTheTypesOfEveryCase' => [
                 'code' => '<?php
                     function g(int $i): void {
