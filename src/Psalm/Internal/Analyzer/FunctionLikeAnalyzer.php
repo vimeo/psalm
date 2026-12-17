@@ -2918,7 +2918,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if ($function_param->type_location && !$inherited_type) {
                     $own_param = $own_params[$offset] ?? null;
 
-                    // a type the parameter takes from the overridden method is checked there, for its templates
+                    // a type the parameter takes from the overridden method is checked there, for its templates and
+                    // deprecated classes
                     if ($checked_type
                         && !$checked_type->checked
                         && !(new TypeChecker(
@@ -2927,7 +2928,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $storage->suppressed_issues,
                             [],
                             false,
-                            false,
+                            $function_param !== $own_param,
                             $this->function instanceof ClassMethod
                                 && strtolower($this->function->name->name) !== '__construct'
                                 && $function_param === $own_param
@@ -2969,7 +2970,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     'by_ref' => $function_param->by_ref,
                     'parent_nodes' => $parent_nodes,
                 ]);
-                $checked_type = $param_type;
             }
 
             $var_type = $param_type;
@@ -3078,17 +3078,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($has_template_types && !$inherited_type) {
-                if ($checked_type?->check(
-                    $this->source,
-                    $function_param->type_location,
-                    $this->suppressed_issues,
-                    [],
-                    false,
-                ) === false) {
-                    $check_stmts = false;
-                }
-            } elseif (!$inherited_type) {
+            if (!$has_template_types && !$inherited_type) {
                 if ($param_type->isVoid()) {
                     IssueBuffer::maybeAdd(
                         new ParadoxicalCondition(
@@ -3107,16 +3097,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ),
                         $this->suppressed_issues,
                     );
-                }
-
-                if ($checked_type?->check(
-                    $this->source,
-                    $function_param->type_location,
-                    $this->suppressed_issues,
-                    [],
-                    false,
-                ) === false) {
-                    $check_stmts = false;
                 }
             }
 

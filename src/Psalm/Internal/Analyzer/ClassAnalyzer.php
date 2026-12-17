@@ -1430,10 +1430,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
                 }
 
-                if (!$property_storage->inherited_type) {
+                // a property of a parent class is checked there, one of a trait in the class that uses it
+                if (!$property_storage->inherited_type
+                    && ($property_class_storage === $storage || $property_class_storage->is_trait)
+                ) {
                     // expanding the type below replaces the class constants of an intersection; a property of a
-                    // parent class is checked there, with its own constants. One of a trait is not checked: its
-                    // intersection is stored once for every class using the trait
+                    // trait is not checked: its intersection is stored once for every class using the trait
                     if ($property_class_storage === $storage) {
                         TypeChecker::checkDeferredIntersections(
                             $property_type,
@@ -1450,10 +1452,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         [],
                         false,
                         false,
-                        // a property of a parent class is checked there, one of a trait in the class that uses it
-                        $property_class_storage === $storage || $property_class_storage->is_trait
-                            ? self::getPropertyTypePosition($storage, $property_storage)
-                            : null,
+                        self::getPropertyTypePosition($storage, $property_storage),
                         null,
                         true,
                     ))->check($fleshed_out_type);
