@@ -1209,9 +1209,11 @@ final class Codebase
         // the classes inheriting through a class_alias() that is gone or new, and their users, are analysed again
         $files_inherited_otherwise = [...$deleted_files, ...$created_again_files];
         foreach ($removed_class_aliases as $file_path => $file_class_aliases) {
-            if (!$this->file_storage_provider->has($file_path)
-                || $this->file_storage_provider->get($file_path)->classlike_aliases !== $file_class_aliases
-            ) {
+            $new_file_class_aliases = $this->file_storage_provider->has($file_path)
+                ? $this->file_storage_provider->get($file_path)->classlike_aliases
+                : [];
+
+            if ($new_file_class_aliases !== $file_class_aliases) {
                 $files_inherited_otherwise[] = $file_path;
             }
         }
