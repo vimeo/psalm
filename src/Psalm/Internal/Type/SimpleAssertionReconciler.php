@@ -3709,11 +3709,15 @@ final class SimpleAssertionReconciler extends Reconciler
             return false;
         }
 
-        // the __toString() of an intersection can come from any of its parts, and of a class that isn't final from a
-        // child class
+        // the __toString() of an intersection can come from any of its parts, of a class that isn't final from a
+        // child class, and of a class Psalm doesn't know from its unseen declaration
         foreach ([$type, ...$type->extra_types] as $part) {
-            if (!$part instanceof TNamedObject || !$codebase->classOrInterfaceExists($part->value)) {
+            if (!$part instanceof TNamedObject) {
                 continue;
+            }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($part->value)) {
+                return true;
             }
 
             if ($codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))) {

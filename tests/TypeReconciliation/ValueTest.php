@@ -254,6 +254,17 @@ final class ValueTest extends TestCase
                     '$c_result===' => '\'x\'|null',
                 ],
             ],
+            'looseEqualityWithAStringKeepsAnObjectOfAnUnknownClass' => [
+                'code' => '<?php
+                    /**
+                     * @var Vendor\Money|string $x
+                     */
+                    $result = $x == "x" ? $x : null;',
+                'assertions' => [
+                    '$result===' => '\'x\'|Vendor\Money|null',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
             'looseEqualityWithALiteralKeepsResourcesAndOtherTypesThatCanBeEqual' => [
                 'code' => '<?php
                     /**
