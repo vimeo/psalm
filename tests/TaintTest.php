@@ -8457,6 +8457,57 @@ final class TaintTest extends TestCase
                     }
                     echo (int) input() + 1;',
             ],
+            'arithmeticOnAMixedOperandIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $m = input();
+                        echo $m - 1, 1 - $m, $m * 8, $m / 8, $m % 8, $m ** 2, $m << 1, $m >> 1;
+                        echo $m + 1, 1 + $m, $m & 1, 1 | $m, $m ^ 1;
+                        echo input() - input(), input() * input();
+                        echo $m + "1", $m + null;
+                        exec("head -n " . ($m * 2));
+
+                        $m -= 1;
+                        echo $m;
+                    }',
+            ],
+            'additionToATemplateBoundByANumberIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /**
+                     * @template T of int
+                     * @param T $t
+                     * @psalm-suppress MixedOperand
+                     */
+                    function add($t): void {
+                        echo input() + $t;
+                        echo input() | $t;
+                    }',
+            ],
+            'arithmeticWithANumberObjectIsANumber' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function price(\BcMath\Number $n): void {
+                        echo input() * $n;
+                        echo input() + $n;
+                    }',
+                'php_version' => '8.4',
+            ],
             'otherPropertyOfTheVarsOfAnObject' => [
                 'code' => '<?php
                     final class Item {
@@ -18979,6 +19030,120 @@ final class TaintTest extends TestCase
 
                     echo ((string) input()) ^ "   ";',
                 'error_message' => 'TaintedHtml',
+            ],
+            'taintOfMixedOperandsAddedThatMayBeArrays' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $a = input() + input();
+                        echo $a["x"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandAddedToAnArray' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $a = input();
+                        $a += ["x" => 1];
+                        echo $a["y"];
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfMixedOperandsOfABitwiseOperatorThatMayBeStrings' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        echo input() ^ input();
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandXoredWithAString' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        echo input() ^ "   ";
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandIncremented' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $m = input();
+                        $m++;
+                        echo $m;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintOfAMixedOperandDecremented' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        $m = input();
+                        --$m;
+                        echo $m;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'sleepTaintOfANumberComputedFromAMixedOperand' => [
+                'code' => '<?php
+                    /** @psalm-taint-source input */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        sleep((int) (input() * 2));
+                    }',
+                'error_message' => 'TaintedSleep',
+            ],
+            'customTaintOfANumberComputedFromAMixedOperand' => [
+                'code' => '<?php
+                    /** @psalm-taint-source alpha */
+                    function input(): mixed {
+                        return null;
+                    }
+
+                    /** @psalm-taint-sink alpha $s */
+                    function sink(mixed $s): void {}
+
+                    /** @psalm-suppress MixedOperand */
+                    function compute(): void {
+                        sink(input() * 2);
+                    }',
+                'error_message' => 'TaintedCustom',
             ],
             'taintedPropertyOfAnObjectCastToAnArray' => [
                 'code' => '<?php
