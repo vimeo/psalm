@@ -217,12 +217,12 @@ function show(Comment $comment): void {
 ### Parameters of actions
 
 A framework calls the public methods of its controllers with the values of a request. On a class or an interface,
-`@psalm-taint-source-params <taint-type>` makes the parameters of these methods, the actions, sources in their bodies
-in every class extending or implementing it. An action is public and not static, `__invoke()` included, and no other
-magic method of PHP is one: a method like `__search()` is an ordinary method. The methods that the class-like with the annotation declares or inherits from its own parents
-and interfaces are the framework's: they and their overrides aren't actions, but an implementation of one of their
-abstract or interface methods is. A private method of these class-likes doesn't count, as a subclass can't override
-it.
+`@psalm-taint-source-params <taint-type>` makes the parameters of these methods, the actions, sources in their bodies in
+every class extending or implementing it. An action is public and not static, `__invoke()` included, and no other magic
+method of PHP is one: a method like `__search()` is an ordinary method. The methods that the class-like with the
+annotation declares or inherits from its own parents and interfaces are the framework's: they and their overrides aren't
+actions, but an implementation of one of their abstract or interface methods is. A private method of these class-likes
+doesn't count, as a subclass can't override it.
 
 ```php
 <?php // --taint-analysis
