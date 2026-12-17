@@ -580,7 +580,7 @@ final class ClassLikeStringTest extends TestCase
                 'expected_types' => [
                     '$a' => 'App\VeryLongClassNameForTesting::class',
                     '$b' => 'App\VeryLongClassNameForTesting',
-                    '$c' => 'non-empty-literal-string',
+                    '$c' => 'literal-string&non-falsy-string',
                 ],
             ],
             'docblockType' => [

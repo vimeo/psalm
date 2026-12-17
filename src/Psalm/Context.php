@@ -7,6 +7,7 @@ namespace Psalm;
 use Closure;
 use InvalidArgumentException;
 use PhpParser;
+use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -418,6 +419,11 @@ final class Context
      * @internal
      */
     public ?ConstructorExits $constructor_exits = null;
+
+    /**
+     * @internal
+     */
+    public ?AnalysedClosures $analysed_closures = null;
 
     /**
      * The assertions of the call on one of several receiver types being analysed
@@ -1790,7 +1796,7 @@ final class Context
             if (str_starts_with($changed_var_id, $unset_prefix)) {
                 $unset_name = substr($changed_var_id, strlen($unset_prefix));
 
-                if ($unset_name === $name || $unset_name[0] === '{' || $name[0] === '{') {
+                if ($unset_name === $name || str_starts_with($unset_name, '{') || str_starts_with($name, '{')) {
                     return false;
                 }
             } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {

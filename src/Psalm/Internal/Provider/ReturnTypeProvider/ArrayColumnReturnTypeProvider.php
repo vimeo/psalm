@@ -176,7 +176,7 @@ final class ArrayColumnReturnTypeProvider implements FunctionReturnTypeProviderI
                             }
                             if ($result_key_type->isSingleIntLiteral()) {
                                 $key = $result_key_type->getSingleIntLiteral()->value;
-                                if ($is_list && $last_custom_key != $key-1) {
+                                if ($is_list && $last_custom_key !== $key-1) {
                                     $is_list = false;
                                 }
                                 $last_custom_key = $key;
