@@ -175,10 +175,7 @@ final class InternalCallMapHandlerTest extends TestCase
      *
      * @var array<int|string, string|list<string>>
      */
-    private static array $ignoredReturnTypeOnlyFunctions = [
-        // false|static: the false is not in the tentative return type DateTime of PHP 8.4
-        'datetime::modify' => ['8.4', '8.5', '8.6'],
-    ];
+    private static array $ignoredReturnTypeOnlyFunctions = [];
 
     /**
      * List of function names to ignore because they cannot be reflected.

@@ -689,6 +689,13 @@ function abs($num) {}
 /**
  * @psalm-pure
  *
+ * @return ($num2 is 0 ? never : int)
+ */
+function intdiv(int $num1, int $num2): int {}
+
+/**
+ * @psalm-pure
+ *
  * @template T as string|int|float
  * @template TStep as int|float
  * @param T $start

@@ -220,7 +220,7 @@ final class ShallowThenDeepScanTest extends TestCase
 
         $without_classlikes = new Providers(
             new FileProvider(),
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             $providers->file_storage_provider->cache,
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -264,7 +264,7 @@ final class ShallowThenDeepScanTest extends TestCase
             $config,
             new Providers(
                 new FileProvider(),
-                new ParserCacheProvider($config, '', $mode),
+                new ParserCacheProvider($config, $mode),
                 new FileStorageCacheProvider($config, '', $mode),
                 new ClassLikeStorageCacheProvider($config, '', $mode),
                 new FileReferenceCacheProvider($config, '', $mode),

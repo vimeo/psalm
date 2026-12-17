@@ -5655,7 +5655,7 @@ return array (
   ),
   'datetime::modify' => 
   array (
-    0 => 'false|static',
+    0 => 'static',
     'modifier' => 'string',
   ),
   'datetime::setdate' => 
@@ -48410,7 +48410,7 @@ return array (
     0 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'RoundingMode|int<0, max>',
+    'mode=' => 'RoundingMode|int<1, 4>',
   ),
   'rpm_close' => 
   array (

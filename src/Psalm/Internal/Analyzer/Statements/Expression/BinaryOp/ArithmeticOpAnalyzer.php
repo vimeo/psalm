@@ -202,8 +202,7 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
-            // the operations that divide by zero throw, whatever the dividend is
-            if (self::isDivisionByZero($parent, $right_type)) {
+            if (self::alwaysThrows($parent, $right_type)) {
                 $result_type = Type::getNever();
             }
 
@@ -592,6 +591,16 @@ final class ArithmeticOpAnalyzer
     }
 
     /**
+     * Whether the operation throws for every value of its right operand, whatever the left one is
+     *
+     * @psalm-pure
+     */
+    private static function alwaysThrows(PhpParser\Node $operation, Union $right_type): bool
+    {
+        return self::isDivisionByZero($operation, $right_type) || self::isNegativeShift($operation, $right_type);
+    }
+
+    /**
      * `/` by 0 and `%` by anything that converts to the int 0 throw, whatever the dividend is
      *
      * @psalm-pure
@@ -615,6 +624,35 @@ final class ArithmeticOpAnalyzer
             };
 
             if (!$is_zero) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * `<<` and `>>` by a negative number throw, whatever the left operand is
+     *
+     * @psalm-pure
+     */
+    private static function isNegativeShift(PhpParser\Node $operation, Union $shift): bool
+    {
+        if (!$operation instanceof PhpParser\Node\Expr\BinaryOp\ShiftLeft
+            && !$operation instanceof PhpParser\Node\Expr\BinaryOp\ShiftRight
+        ) {
+            return false;
+        }
+
+        foreach ($shift->getAtomicTypes() as $atomic) {
+            $max = match (true) {
+                $atomic instanceof TLiteralInt => $atomic->value,
+                $atomic instanceof TIntRange => $atomic->max_bound,
+                $atomic instanceof TLiteralFloat => LiteralCast::toInt($atomic->value),
+                default => null,
+            };
+
+            if ($max === null || $max >= 0) {
                 return false;
             }
         }
