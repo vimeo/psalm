@@ -750,7 +750,7 @@ final class Psalm
                 exit(1);
             }
 
-            if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
+            if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
                 fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
                 exit(1);
             }
@@ -775,12 +775,12 @@ final class Psalm
 
         $contents = CiCreator::getContents($current_dir);
 
-        if (!is_dir($workflow_dir) && !mkdir($workflow_dir, 0777, true)) {
+        if (!is_dir($workflow_dir) && !@mkdir($workflow_dir, 0777, true)) {
             fwrite(STDERR, 'Could not create directory ' . $workflow_dir . PHP_EOL);
             exit(1);
         }
 
-        if (file_put_contents($workflow_file, $contents) === false) {
+        if (@file_put_contents($workflow_file, $contents) === false) {
             fwrite(STDERR, 'Could not write to ' . $workflow_file . PHP_EOL);
             exit(1);
         }
@@ -918,7 +918,7 @@ final class Psalm
                 : 'Baseline unchanged: no fixed issues to remove') . PHP_EOL . PHP_EOL);
         } catch (ConfigException $exception) {
             fwrite(STDERR, 'Could not update the baseline: ' . $exception->getMessage()
-                . '. Create it with --set-baseline=' . $baselineFile . PHP_EOL);
+                . '. ' . ProjectBootstrap::getBaselineHint($baselineFile) . PHP_EOL);
             exit(1);
         }
 
@@ -990,7 +990,7 @@ final class Psalm
             exit(1);
         }
 
-        if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
+        if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
             fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
             exit(1);
         }

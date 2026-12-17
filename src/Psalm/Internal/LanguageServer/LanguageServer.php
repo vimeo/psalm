@@ -370,7 +370,7 @@ final class LanguageServer extends Dispatcher
 
         if (!$clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
             // Connect to a TCP server
-            $socket = stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $socket = @stream_socket_client('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
             if ($socket === false) {
                 fwrite(STDERR, "Could not connect to language client. Error $errno\n$errstr");
                 exit(1);
@@ -388,7 +388,7 @@ final class LanguageServer extends Dispatcher
             EventLoop::run();
         } elseif ($clientConfiguration->TCPServerMode && $clientConfiguration->TCPServerAddress) {
             // Run a TCP Server
-            $tcpServer = stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
+            $tcpServer = @stream_socket_server('tcp://' . $clientConfiguration->TCPServerAddress, $errno, $errstr);
             if ($tcpServer === false) {
                 fwrite(STDERR, "Could not listen on {$clientConfiguration->TCPServerAddress}. Error $errno\n$errstr");
                 exit(1);
