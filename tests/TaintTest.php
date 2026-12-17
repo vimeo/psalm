@@ -29,9 +29,11 @@ use Psalm\Internal\Codebase\HardcodedSecretSearch;
 use Psalm\Internal\Codebase\TaintShadows;
 use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AddCallTaintsInterface;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
@@ -39,6 +41,7 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Plugin\EventHandler\MethodReturnTypeProviderInterface;
+use Psalm\Plugin\EventHandler\RemoveCallTaintsInterface;
 use Psalm\Plugin\EventHandler\RemoveTaintsInterface;
 use Psalm\PluginRegistrationSocket;
 use Psalm\Type;
@@ -3511,6 +3514,89 @@ final class TaintTest extends TestCase
     }
 
     /**
+     * A plugin's sink with the id of a sink Psalm adds for the same argument adds its taints to that sink's, whether
+     * the plugin adds it before Psalm analyzes the call or after
+     */
+    #[DataProvider('providerPluginSinkOrder')]
+    public function testAPluginSinkWithTheIdOfAPsalmSinkAddsToItsTaints(bool $before_the_call): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            interface Repo {
+                /** @psalm-taint-sink sql $query */
+                public function run(string $query): void;
+            }
+            final class Db implements Repo {
+                public function run(string $query): void {}
+            }
+            function show(Db $db): void {
+                $db->run((string) $_GET["q"]);
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $before = new class implements BeforeExpressionAnalysisInterface {
+            #[Override]
+            public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                if ($expr instanceof MethodCall) {
+                    $event->getCodebase()->addTaintSink(
+                        'Db::run#1',
+                        new CodeLocation($event->getStatementsSource(), $expr->getArgs()[0]->value),
+                        TaintKind::INPUT_HTML,
+                    );
+                }
+
+                return null;
+            }
+        };
+        $after = new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                if ($expr instanceof MethodCall) {
+                    $event->getCodebase()->addTaintSink(
+                        'Db::run#1',
+                        new CodeLocation($event->getStatementsSource(), $expr->getArgs()[0]->value),
+                        TaintKind::INPUT_HTML,
+                    );
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($before_the_call ? $before::class : $after::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $issues = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if (str_starts_with($issue->type, 'Tainted')) {
+                $issues[] = $issue->type . ' ' . $issue->line_from;
+            }
+        }
+        sort($issues);
+
+        self::assertSame(['TaintedHtml 10', 'TaintedSql 10'], $issues);
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerPluginSinkOrder(): array
+    {
+        return ['before the call' => [true], 'after the call' => [false]];
+    }
+
+    /**
      * A plugin source with an id of its own reaches the sinks through the type addTaintSource() returns, next to the
      * source Psalm adds for the expression
      */
@@ -3929,6 +4015,147 @@ final class TaintTest extends TestCase
         }
 
         self::assertEqualsCanonicalizing([4, 6, 8, 10, 12], $lines);
+    }
+
+    /**
+     * The sinks Psalm adds for an argument from several declarations (of the parent method and of an override, or two
+     * conditional sinks) have the taints of each
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testTheSinksOfAnArgumentHaveTheTaintsOfEachDeclaration(bool $track_unused_variables): void
+    {
+        $this->assertTaintIssuesOfTheComments('<?php
+            /** @psalm-taint-source input */
+            function input(): string {return "";}
+
+            class P {
+                /** @psalm-taint-sink html $a[*] */
+                public function m(array $a): void {}
+                /** @psalm-taint-sink html $a["k"] */
+                public function n(array $a): void {}
+            }
+            class M extends P {
+                public function m(array $a): void {}
+                public function n(array $a): void {}
+            }
+            class C extends M {
+                /** @psalm-taint-sink sql $a[*] */
+                public function m(array $a): void {}
+                /** @psalm-taint-sink sql $a["k"] */
+                public function n(array $a): void {}
+            }
+            function f(M $m): void {
+                $m->m([input()]); // TaintedHtml, TaintedSql
+                $m->n(["k" => input()]); // TaintedHtml, TaintedSql
+                $m->n(["other" => input()]);
+            }
+
+            /**
+             * @psalm-taint-sink ($kind is "a" ? "html" : null) $value
+             * @psalm-taint-sink ($kind is "a" ? "sql" : null) $value
+             */
+            function sink(string $kind, string $value): void {}
+            sink("a", input()); // TaintedHtml, TaintedSql
+            sink("b", input());', $track_unused_variables, '8.0');
+    }
+
+    /**
+     * The sinks a virtual call inherits keep what a plugin adds to and removes from the argument, as those of the
+     * override do. A system secret also gives secret keys to the argument, only the path out can take them away.
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testInheritedSinksKeepWhatACallAddsAndRemoves(bool $track_unused_variables): void
+    {
+        $plugin = new class implements AddCallTaintsInterface, RemoveCallTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                return $event->getArgumentOffset() === 0 ? TaintKind::SYSTEM_SECRET : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function removeCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                return $event->getArgumentOffset() === 0 ? TaintKind::SECRET_KEY : 0;
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->assertTaintIssuesOfTheComments('<?php
+            class P {
+                /** @psalm-taint-sink secret_key $a[*] */
+                public function values(array $a): void {}
+                /** @psalm-taint-sink secret_key $a["k"] */
+                public function keys(array $a): void {}
+                /** @psalm-taint-sink secret_key $a */
+                public function plain(string $a): void {}
+            }
+            class M extends P {
+                public function values(array $a): void {}
+                public function keys(array $a): void {}
+                public function plain(string $a): void {}
+            }
+            class C extends M {
+                /** @psalm-taint-sink system_secret $a[*] */
+                public function values(array $a): void {}
+                /** @psalm-taint-sink system_secret $a["k"] */
+                public function keys(array $a): void {}
+            }
+            function f(M $m, array $data, string $text): void {
+                $m->values($data); // TaintedSystemSecret
+                $m->keys($data); // TaintedSystemSecret
+                $m->plain($text);
+            }', $track_unused_variables, '8.0');
+    }
+
+    /**
+     * A sink of hardcoded secrets is kept when a complement sink with its id is added: a complement doesn't search the
+     * literal, an explicit sink does
+     */
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testAHardcodedSecretSinkIsKeptBesideAComplementSinkOfTheSameId(bool $track_unused_variables): void
+    {
+        $plugin = new class implements AddCallTaintsInterface {
+            #[Override]
+            public static function addCallTaints(AddRemoveCallTaintsEvent $event): int
+            {
+                if ($event->getArgumentOffset() === 0) {
+                    $event->getCodebase()->addTaintSink(
+                        $event->getFunctionId() . '#1',
+                        $event->getCodeLocation(),
+                        TaintKind::HARDCODED_SECRET,
+                    );
+                }
+                return 0;
+            }
+        };
+        $codebase = $this->project_analyzer->getCodebase();
+        (new PluginRegistrationSocket($codebase->config, $codebase))->registerHooksFromClass($plugin::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->assertTaintIssuesOfTheComments('<?php
+            class P {
+                /**
+                 * @psalm-taint-sink ~sql $key
+                 * @psalm-taint-sink ~sql $other
+                 */
+                public function store(string $key, string $other): void {}
+            }
+            final class M extends P {
+                public function store(string $key, string $other): void {}
+            }
+            function f(M $m, string $dynamic): void {
+                $m->store("0123456789abcdef", $dynamic); // TaintedHardcodedSecret
+                $m->store($dynamic, "abcdef0123456789");
+            }', $track_unused_variables, '8.0');
     }
 
     public function testAnInheritedSinkReportsEachCallOnce(): void
@@ -30174,6 +30401,52 @@ final class TaintTest extends TestCase
 
                     final class ImportController {
                         use Imports;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodOfAClassThatIsNotCliOnlyAnalyzedBeforeACliOnlyClassPrintsToAResponse' => [
+                'code' => '<?php
+                    trait Imports {
+                        public function run(): void {
+                            echo (string) $_GET["file"];
+                        }
+                    }
+
+                    final class ImportController {
+                        use Imports;
+                    }
+
+                    /** @psalm-cli-only */
+                    final class ImportCommand {
+                        use Imports;
+                    }',
+                'error_message' => 'TaintedHtml',
+            ],
+            'traitMethodPrintingWhatOnlyAClassThatIsNotCliOnlyGivesIt' => [
+                'code' => '<?php
+                    trait Renders {
+                        abstract public function value(): string;
+
+                        public function render(): void {
+                            echo $this->value();
+                        }
+                    }
+
+                    final class Page {
+                        use Renders;
+
+                        public function value(): string {
+                            return (string) $_GET["text"];
+                        }
+                    }
+
+                    /** @psalm-cli-only */
+                    final class Command {
+                        use Renders;
+
+                        public function value(): string {
+                            return "plain";
+                        }
                     }',
                 'error_message' => 'TaintedHtml',
             ],
