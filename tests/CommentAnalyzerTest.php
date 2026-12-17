@@ -412,6 +412,10 @@ final class CommentAnalyzerTest extends BaseTestCase
                 'doc_line' => "Foo <b>\n     * <b>bold</b>\n     * </b>",
                 'expected' => ['Foo', '<b>', '<b>bold</b>', '</b>'],
             ],
+            'genericWithSpaceEndingTheLineBeforeHtmlTagOfTheSameName' => [
+                'doc_line' => "Box <Code>\n     * Wraps a <code>Code</code> object.",
+                'expected' => ['Box <Code>', 'Wraps', 'a', '<code>Code</code>', 'object.'],
+            ],
             'genericWithSpaceEndingTheLineBeforeDescription' => [
                 'doc_line' => "Foo <T>\n     * the <T> of </p>",
                 'expected' => ['Foo <T>', 'the', '<T>', 'of', '</p>'],
