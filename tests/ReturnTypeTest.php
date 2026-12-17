@@ -136,6 +136,32 @@ final class ReturnTypeTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'methodOfAClassThatExtendsATemplateWithNeverMayReturn' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     */
+                    abstract class Option
+                    {
+                        /**
+                         * @template TElse
+                         * @param callable(): TElse $else
+                         * @return TElse|TValue
+                         */
+                        abstract public function getOr(callable $else);
+                    }
+
+                    /**
+                     * @template-extends Option<never>
+                     */
+                    final class None extends Option
+                    {
+                        public function getOr(callable $else)
+                        {
+                            return $else();
+                        }
+                    }',
+            ],
             'genericArrayAndAClassConstantShapeWithAClassStringKeyInAParamDocblock' => [
                 'code' => '<?php
                     final class Foo {}
@@ -2152,6 +2178,32 @@ final class ReturnTypeTest extends TestCase
                         return $a;
                     }',
             ],
+            'arrayOfLiteralKeysWithNeverValuesIsAnEmptyArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from?: bool}
+                     */
+                    function toShape(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return list<bool>
+                     */
+                    function toList(array $a) : array {
+                        return $a;
+                    }
+
+                    /**
+                     * @param array<0, never> $a
+                     * @return array<string, bool>
+                     */
+                    function toArrayOfOtherKeys(array $a) : array {
+                        return $a;
+                    }',
+            ],
             'returnStaticThis' => [
                 'code' => '<?php
                     namespace Foo;
@@ -3233,6 +3285,63 @@ final class ReturnTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'inheritedNeverOfATemplatedParentRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverOfAParentExtendedWithNeverRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|string|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<never> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return "a";
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
+            'inheritedNeverBesideATemplateAloneRequiresAWayNotToReturn' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base
+                    {
+                        /** @return T|never */
+                        abstract public function get();
+                    }
+
+                    /** @template-extends Base<int> */
+                    final class Child extends Base
+                    {
+                        public function get()
+                        {
+                            return 1;
+                        }
+                    }',
+                'error_message' => 'MoreSpecificReturnType - src' . DIRECTORY_SEPARATOR . 'somefile.php:12:41',
+            ],
             'mixedDocblockOfAVoidFunctionDoesNotHideAReturnedValue' => [
                 'code' => '<?php
                     /** @return mixed */
@@ -3653,6 +3762,17 @@ final class ReturnTypeTest extends TestCase
                     }',
                 'error_message' => 'InvalidReturnStatement',
             ],
+            'arrayOfLiteralKeysWithNeverValuesIsNoNonEmptyShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<"from", never> $a
+                     * @return array{from: bool}
+                     */
+                    function f(array $a): array {
+                        return $a;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
             'shapeReturnStatementNamesEachKeyThatDoesNotFit' => [
                 'code' => '<?php
                     /** @return array{a: int, b: string} */
@@ -3789,11 +3909,11 @@ final class ReturnTypeTest extends TestCase
             ],
             'unrepresentableScalarIntersection' => [
                 'code' => '<?php
-                    /** @return literal-string&non-falsy-string */
+                    /** @return literal-string&lowercase-string */
                     function f(): string {
                         return "1";
                     }',
-                'error_message' => 'Psalm has no type for the intersection of literal-string and non-falsy-string',
+                'error_message' => 'Psalm has no type for the intersection of literal-string and lowercase-string',
             ],
             'nonFalsyNumericStringRejectsZero' => [
                 'code' => '<?php
