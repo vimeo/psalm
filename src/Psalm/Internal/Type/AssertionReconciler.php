@@ -117,7 +117,10 @@ use function array_values;
 use function assert;
 use function count;
 use function floor;
+use function in_array;
 use function is_finite;
+use function is_float;
+use function is_infinite;
 use function is_int;
 use function is_numeric;
 use function is_string;
@@ -3698,7 +3701,7 @@ final class AssertionReconciler extends Reconciler
      *
      * @psalm-pure
      */
-    private static function isLooselyEqualScalar(
+    public static function isLooselyEqualScalar(
         int|float|string $a,
         int|float|string $b,
         int $analysis_php_version_id,
@@ -3715,8 +3718,29 @@ final class AssertionReconciler extends Reconciler
             return (float) $a === (float) $b;
         }
 
+        if (is_float($a) && is_infinite($a) && is_string($b)) {
+            /** @psalm-suppress LooseEqualityComparison compares an infinite float and a string as == does */
+            return $a == $b || self::canBeAnInfiniteFloatString($b);
+        }
+
+        if (is_float($b) && is_infinite($b) && is_string($a)) {
+            /** @psalm-suppress LooseEqualityComparison compares an infinite float and a string as == does */
+            return $a == $b || self::canBeAnInfiniteFloatString($a);
+        }
+
         /** @psalm-suppress LooseEqualityComparison compares a number and a number or a string as == does */
         return $a == $b;
+    }
+
+    /**
+     * Whether an infinite float cast to a string can be the string: as of PHP 8.1, the `precision` setting cuts it
+     * (`INF == 'I'` with a precision of 1, `-INF == '-'`)
+     *
+     * @psalm-pure
+     */
+    private static function canBeAnInfiniteFloatString(string $value): bool
+    {
+        return in_array($value, ['I', 'IN', 'INF', '-', '-I', '-IN', '-INF'], true);
     }
 
     /**
@@ -3753,7 +3777,7 @@ final class AssertionReconciler extends Reconciler
         }
 
         // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric. As of PHP 8,
-        // the number is cast to a string, which isn't numeric only for an infinite float: `INF == 'INF'`
+        // the number is cast to a string, which isn't numeric only for an infinite float
         if (!$scalar instanceof TLiteralString
             || $codebase->analysis_php_version_id < 8_00_00
             || self::isNumericString($scalar->value, $codebase->analysis_php_version_id)
@@ -3763,8 +3787,7 @@ final class AssertionReconciler extends Reconciler
 
         return $type instanceof TInt
             || (($type instanceof TFloat || $type instanceof TNumeric)
-                && $scalar->value !== 'INF'
-                && $scalar->value !== '-INF');
+                && !self::canBeAnInfiniteFloatString($scalar->value));
     }
 
     /**
