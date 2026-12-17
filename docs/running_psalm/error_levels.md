@@ -368,6 +368,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [MissingPureAnnotation](issues/MissingPureAnnotation.md)
  - [PossiblyUndefinedIntArrayOffset](issues/PossiblyUndefinedIntArrayOffset.md)
  - [PossiblyUndefinedStringArrayOffset](issues/PossiblyUndefinedStringArrayOffset.md)
+ - [PossiblyUndefinedStringOffset](issues/PossiblyUndefinedStringOffset.md)
  - [PossiblyUnusedMethod](issues/PossiblyUnusedMethod.md)
  - [PossiblyUnusedParam](issues/PossiblyUnusedParam.md)
  - [PossiblyUnusedProperty](issues/PossiblyUnusedProperty.md)
