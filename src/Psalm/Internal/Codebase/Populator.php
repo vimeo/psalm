@@ -400,13 +400,24 @@ final class Populator
     }
 
     /**
-     * Rejects the lower bounds of purity templates naming imported type aliases of sets excluding capabilities, which
-     * the scanner could not tell
+     * Drops the lower bounds of purity templates naming imported type aliases of sets excluding capabilities, which
+     * the scanner could not tell, as it drops the others it rejects. Returns whether the methods have the remaining
+     * ones to apply.
      */
-    private function checkTemplateLowerBoundAliases(ClassLikeStorage $storage): void
+    private function checkTemplateLowerBoundAliases(ClassLikeStorage $storage): bool
     {
+        if ($storage->template_lower_bound_aliases === []) {
+            return false;
+        }
+
         foreach ($storage->template_lower_bound_aliases as $purity_template => [$lower, $written_lower]) {
-            if ($storage->location !== null && $this->excludesCapabilities($lower->getAtomicTypes())) {
+            if (!$this->excludesCapabilities($lower->getAtomicTypes())) {
+                continue;
+            }
+
+            unset($storage->template_lower_bounds[$purity_template]);
+
+            if ($storage->location !== null) {
                 $storage->docblock_issues[] = new InvalidDocblock(
                     ClassLikeNodeScanner::getExcludedLowerBoundMessage($purity_template, $written_lower)
                         . ' in docblock for ' . $storage->name,
@@ -416,6 +427,8 @@ final class Populator
         }
 
         $storage->template_lower_bound_aliases = [];
+
+        return true;
     }
 
     /**
@@ -1043,7 +1056,7 @@ final class Populator
 
         $this->resolveDeferredCapabilities($storage);
         $this->resolveTemplateBoundAliases($storage);
-        $this->checkTemplateLowerBoundAliases($storage);
+        $lower_bound_aliases = $this->checkTemplateLowerBoundAliases($storage);
 
         if ($storage->is_interface
             && !$storage->has_mutations_annotation
@@ -1063,7 +1076,7 @@ final class Populator
         foreach ($storage->methods as $method) {
             $this->resolveTemplateBoundAliases($method);
 
-            if ($method->capabilities_type !== null) {
+            if ($method->capabilities_type !== null || $lower_bound_aliases) {
                 $this->resolveDeferredCapabilities($method);
                 FunctionLikeDocblockScanner::applyPurityTemplateLowerBounds($storage, $method);
             }
