@@ -296,7 +296,7 @@ final class PsalmDebugPerformanceEndToEndTest extends PsalmEndToEndTestCase
         );
         file_put_contents(
             self::$tmpDir . '/src/Calls.php',
-            "<?php\nnamespace Acme\\Extra;\n\nfunction calls(): string\n{\n    return ucfirst('a') . ucfirst('b');\n}\n",
+            "<?php\nnamespace Acme\\Extra;\n\nfunction calls(): string\n{\n    return ucfirst('a') . ucfirst('b') . trim('c');\n}\n",
         );
         $psalm_xml = (string) file_get_contents(self::$tmpDir . '/psalm.xml');
         file_put_contents(
