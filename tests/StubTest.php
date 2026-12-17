@@ -3138,7 +3138,10 @@ final class StubTest extends DeferredAnalyzerTestCase
         $this->analyzeFile($file_path, new Context());
     }
 
-    public function testTaintSourceParamsOfAStubbedController(): void
+    /**
+     * The stub's declaration replaces the one of the dependency, as the stub's docblock replaces the dependency's
+     */
+    public function testTaintSourceParamsOfAStubbedControllerReplaceThoseOfTheDependency(): void
     {
         $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
             TestConfig::loadFromXML(
@@ -3151,6 +3154,10 @@ final class StubTest extends DeferredAnalyzerTestCase
                         <directory name="src" />
                     </projectFiles>
 
+                    <extraFiles>
+                        <directory name="tests/fixtures/TaintSourceParamsDependency" />
+                    </extraFiles>
+
                     <stubs>
                         <file name="tests/fixtures/stubs/taint_source_params.phpstub" />
                     </stubs>
@@ -3159,6 +3166,11 @@ final class StubTest extends DeferredAnalyzerTestCase
         );
 
         $this->project_analyzer->trackTaintedInputs();
+        // as the CLI does, the files of the dependency are scanned before the stubs
+        $this->project_analyzer->getCodebase()->scanner->addFileToShallowScan(
+            dirname(__DIR__) . DIRECTORY_SEPARATOR . 'tests' . DIRECTORY_SEPARATOR . 'fixtures' . DIRECTORY_SEPARATOR
+                . 'TaintSourceParamsDependency' . DIRECTORY_SEPARATOR . 'Controller.php',
+        );
 
         $file_path = (string) getcwd() . DIRECTORY_SEPARATOR . 'src/somefile.php';
 
