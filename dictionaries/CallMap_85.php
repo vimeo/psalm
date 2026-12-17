@@ -14535,7 +14535,7 @@ return array (
   ),
   'datetime::modify' => 
   array (
-    0 => 'false|static',
+    0 => 'static',
     -1 => 'DateTime',
     'modifier' => 'string',
     -2 => 'tentative',
@@ -80302,7 +80302,7 @@ return array (
     -1 => 'float',
     'num' => 'float|int',
     'precision=' => 'int',
-    'mode=' => 'RoundingMode|int<0, max>',
+    'mode=' => 'RoundingMode|int<1, 4>',
   ),
   'roundingmode::cases' => 
   array (

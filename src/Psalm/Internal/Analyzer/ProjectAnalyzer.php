@@ -138,6 +138,9 @@ final class ProjectAnalyzer
 
     public bool $show_diff = false;
 
+    /**
+     * Whether the run analysed every project file. A diff run and a run of some paths do not.
+     */
     public bool $full_run = false;
 
     public bool $only_replace_php_types_with_non_docblock_types = false;
@@ -503,8 +506,6 @@ final class ProjectAnalyzer
         $diff_files = null;
         $deleted_files = null;
 
-        $this->full_run = true;
-
         // only `--diff`, unused code detection, reference lookups and the taint analysis of what methods print (see
         // Analyzer::analyzeFiles()) read the code use graph edges
         $this->codebase->code_use_graph->record_edges = $is_diff
@@ -536,6 +537,8 @@ final class ProjectAnalyzer
             || $deleted_files === null
             || count($diff_files) > 200
         ) {
+            $this->full_run = true;
+
             $this->preloadForAnalysisWorkers(count($project_files));
 
             Perf\Collector::step('stubs.preloaded');

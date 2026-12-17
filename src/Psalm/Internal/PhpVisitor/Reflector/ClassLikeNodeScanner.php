@@ -2354,6 +2354,18 @@ final class ClassLikeNodeScanner
             $doc_var_group_type->queueClassLikesForScanning($this->codebase, $this->file_storage);
         }
 
+        // they apply whatever the config says of the docblock types, and when the type is invalid
+        $suppressed_issues = [];
+        $suppress_entries = $comment
+            ? DocComment::parsePreservingLength($comment, true)->tags['psalm-suppress'] ?? []
+            : [];
+
+        foreach ($suppress_entries as $offset => $suppress_entry) {
+            foreach (DocComment::parseSuppressList($suppress_entry) as $issue_offset => $suppressed_issue) {
+                $suppressed_issues[$issue_offset + $offset] = $suppressed_issue;
+            }
+        }
+
         foreach ($stmt->props as $property) {
             $doc_var_location = null;
 
@@ -2389,7 +2401,7 @@ final class ClassLikeNodeScanner
             $property_storage->since_php_version_id = $comment
                 ? DocComment::parsePreservingLength($comment, true)->parseSincePhpVersionId($this->file_path)
                 : null;
-            $property_storage->suppressed_issues = $var_comment ? $var_comment->suppressed_issues : [];
+            $property_storage->suppressed_issues = $suppressed_issues;
             $property_storage->internal = $var_comment ? $var_comment->psalm_internal : [];
             // the classes using a trait of the global namespace are outside it
             if (count($property_storage->internal) === 0

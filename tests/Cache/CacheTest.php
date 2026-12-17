@@ -23,19 +23,27 @@ use Psalm\Internal\Provider\Providers;
 use Psalm\Internal\RuntimeCaches;
 use Psalm\IssueBuffer;
 use Psalm\Progress\VoidProgress;
+use Psalm\Storage\ClassLikeStorage;
+use Psalm\Storage\FileStorage;
 use Psalm\Tests\Internal\Provider\ProjectCacheProvider;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\TestConfig;
 use ReflectionProperty;
 use RuntimeException;
+use UnexpectedValueException;
 
 use function array_diff;
+use function array_filter;
+use function array_keys;
 use function array_values;
 use function chmod;
+use function clearstatcache;
+use function dirname;
 use function explode;
 use function fclose;
 use function file_get_contents;
 use function file_put_contents;
+use function filemtime;
 use function filesize;
 use function fopen;
 use function ftruncate;
@@ -66,6 +74,7 @@ use function str_replace;
 use function strlen;
 use function substr;
 use function sys_get_temp_dir;
+use function touch;
 use function uniqid;
 use function unlink;
 
@@ -147,7 +156,7 @@ final class CacheTest extends TestCase
 
     private function newParserCacheProvider(): ParserCacheProvider
     {
-        return new ParserCacheProvider($this->newConfig(), '');
+        return new ParserCacheProvider($this->newConfig());
     }
 
     /** The directory of the cache: <cache directory>/<subdir>/<config hash> */
@@ -254,7 +263,7 @@ final class CacheTest extends TestCase
         $reference_cache = new FileReferenceCacheProvider($config, '', CacheMode::Memory);
         $providers = new Providers(
             $file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             $reference_cache,
@@ -528,7 +537,7 @@ final class CacheTest extends TestCase
         $file_path = $config->base_dir . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR . 'A.php';
         $file_provider = new FakeFileProvider();
         $file_provider->registerFile($file_path, '<?php function f(): float { return 0.1; }');
-        $parser_cache_provider = new class ($config, '', CacheMode::Memory) extends ParserCacheProvider {
+        $parser_cache_provider = new class ($config, CacheMode::Memory) extends ParserCacheProvider {
             /** @var list<string> */
             public array $unpacked = [];
 
@@ -620,9 +629,114 @@ final class CacheTest extends TestCase
         self::assertNull($provider->loadLibraryStubIndex('/stubs', 'hash of other stubs'));
         self::assertNull($provider->loadLibraryStubIndex('/other/stubs', 'hash of the stubs'));
         self::assertNull(
-            (new ParserCacheProvider($this->newConfig(), '', CacheMode::Memory))
+            (new ParserCacheProvider($this->newConfig(), CacheMode::Memory))
                 ->loadLibraryStubIndex('/stubs', 'hash of the stubs'),
         );
+    }
+
+    /** The parser cache is not keyed by composer.lock, which also changes when the PHP version of the project does */
+    public function testStatementsAreKeyedByTheAnalysedPhpVersion(): void
+    {
+        $config = $this->newConfig();
+        $config->analysis_php_version = '8.4';
+        (new ParserCacheProvider($config))->saveStatementsToCache(self::KEY, 'hash', [], []);
+
+        self::assertNotNull((new ParserCacheProvider($config))->loadStatementsFromCache(self::KEY, 'hash'));
+
+        $config->analysis_php_version = '7.4';
+        self::assertNull((new ParserCacheProvider($config))->loadStatementsFromCache(self::KEY, 'hash'));
+    }
+
+    /** A storage can hold what a file of another package declares */
+    public function testStoragesAreNotReadAfterTheLockFileChanges(): void
+    {
+        $this->writeToEachCache();
+
+        self::assertNull(
+            (new FileStorageCacheProvider($this->newConfig(), 'another lock'))
+                ->getLatestFromCache(self::KEY, 'contents'),
+        );
+    }
+
+    /** A new checkout or copy of the same Psalm has other mtimes */
+    #[DataProvider('providerFilesOfPsalmThatKeyACache')]
+    public function testCacheIsReadAfterAFileOfPsalmIsTouched(string $file, string $cache): void
+    {
+        $this->writeToEachCache();
+        self::assertContains($cache, $this->readableCaches());
+
+        $path = dirname(__DIR__, 2) . '/src/Psalm/' . $file;
+        $mtime = filemtime($path);
+        self::assertNotFalse($mtime);
+        try {
+            self::assertTrue(touch($path, $mtime - 10));
+            clearstatcache();
+
+            self::assertContains($cache, $this->readableCaches());
+        } finally {
+            touch($path, $mtime);
+            clearstatcache();
+        }
+    }
+
+    /**
+     * @return iterable<string, array{string, string}>
+     * @psalm-pure
+     */
+    public static function providerFilesOfPsalmThatKeyACache(): iterable
+    {
+        yield 'statements' => ['Internal/Provider/StatementsProvider.php', 'statements'];
+        yield 'libraryStubs' => ['Config.php', 'library stubs'];
+        yield 'fileStorage' => ['Storage/FileStorage.php', 'file storage'];
+        yield 'classLikeStorage' => ['Storage/ClassLikeStorage.php', 'class-like storage'];
+    }
+
+    private function writeToEachCache(): void
+    {
+        $config = $this->newConfig();
+        $this->newParserCacheProvider()->saveStatementsToCache(self::KEY, 'hash', [], []);
+        $this->newParserCacheProvider()->saveLibraryStubIndex('/stubs', 'hash', []);
+        (new FileStorageCacheProvider($config, ''))->writeToCache(new FileStorage(self::KEY), 'contents');
+        (new ClassLikeStorageCacheProvider($config, ''))
+            ->writeToCache(new ClassLikeStorage('A'), self::KEY, 'contents');
+    }
+
+    /** @return list<string> the caches that new providers read what writeToEachCache() wrote from */
+    private function readableCaches(): array
+    {
+        $config = $this->newConfig();
+
+        return array_keys(array_filter([
+            'statements' => $this->newParserCacheProvider()->loadStatementsFromCache(self::KEY, 'hash') !== null,
+            'library stubs' => $this->newParserCacheProvider()->loadLibraryStubIndex('/stubs', 'hash') !== null,
+            'file storage' => (new FileStorageCacheProvider($config, ''))
+                ->getLatestFromCache(self::KEY, 'contents') !== null,
+            'class-like storage' => (new ClassLikeStorageCacheProvider($config, ''))
+                ->getLatestFromCache('a', self::KEY, 'contents') !== null,
+        ]));
+    }
+
+    public function testHashFilesSeesAChangeThatKeepsTheMtime(): void
+    {
+        mkdir($this->cache_directory, 0777, true);
+        $path = $this->cache_directory . '/Source.php';
+        file_put_contents($path, '<?php // 1');
+        touch($path, 1_000_000_000);
+        $before = Cache::hashFiles([$path]);
+
+        file_put_contents($path, '<?php // 2');
+        touch($path, 1_000_000_000);
+        clearstatcache();
+
+        self::assertNotSame($before, Cache::hashFiles([$path]));
+    }
+
+    public function testHashFilesRejectsAFileItCannotRead(): void
+    {
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('Missing.php must be readable');
+
+        Cache::hashFiles([$this->cache_directory . '/Missing.php']);
     }
 
     public function testMissesRaiseNoWarning(): void

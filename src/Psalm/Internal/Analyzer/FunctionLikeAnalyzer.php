@@ -35,6 +35,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\DestructorAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\Fetch\VariableFetchAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
+use Psalm\Internal\Analyzer\Statements\TypeMismatch\PropertyTypeMismatchReporter;
 use Psalm\Internal\Codebase\CapabilityRestrictionResolver;
 use Psalm\Internal\Codebase\CliOutput;
 use Psalm\Internal\Codebase\CodeUseGraph;
@@ -184,6 +185,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     protected ?array $return_vars_possibly_in_scope = [];
 
     private ?Union $local_return_type = null;
+
+    /**
+     * The arrays held by properties that an unset() left with a value their type does not allow: by variable, the
+     * property, the declared type, and the unset() and the issues suppressed there
+     *
+     * @var array<string, array{string, Union, CodeLocation, array<string>}>
+     */
+    private array $property_unsets = [];
 
     /**
      * @var array<string, bool>
@@ -1709,6 +1718,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         // a method without a body (abstract, interface) assigns nothing to its by-reference parameters
         if ($final_actions !== [ScopeAnalyzer::ACTION_END] && $this->function->getStmts() !== null) {
             $this->examineParamTypes($statements_analyzer, $context, $codebase);
+            $this->examineUnsetProperties($statements_analyzer, $context);
         }
 
         foreach ($params as $function_param) {
@@ -3507,7 +3517,8 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 if ($function_param->type_location && !$inherited_type) {
                     $own_param = $own_params[$offset] ?? null;
 
-                    // a type the parameter takes from the overridden method is checked there, for its templates
+                    // a type the parameter takes from the overridden method is checked there, for its templates and
+                    // deprecated classes
                     if ($checked_type
                         && !$checked_type->checked
                         && !(new TypeChecker(
@@ -3516,7 +3527,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                             $storage->suppressed_issues,
                             [],
                             false,
-                            false,
+                            $function_param->type !== $own_param?->type,
                             $this->function instanceof ClassMethod
                                 && strtolower($this->function->name->name) !== '__construct'
                                 && $function_param === $own_param
@@ -3558,7 +3569,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     'by_ref' => $function_param->by_ref,
                     'parent_nodes' => $parent_nodes,
                 ]);
-                $checked_type = $param_type;
             }
 
             $var_type = $param_type;
@@ -3667,17 +3677,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                 );
             }
 
-            if ($has_template_types && !$inherited_type) {
-                if ($checked_type?->check(
-                    $this->source,
-                    $function_param->type_location,
-                    $this->suppressed_issues,
-                    [],
-                    false,
-                ) === false) {
-                    $check_stmts = false;
-                }
-            } elseif (!$inherited_type) {
+            if (!$has_template_types && !$inherited_type) {
                 if ($param_type->isVoid()) {
                     IssueBuffer::maybeAdd(
                         new ParadoxicalCondition(
@@ -3696,16 +3696,6 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                         ),
                         $this->suppressed_issues,
                     );
-                }
-
-                if ($checked_type?->check(
-                    $this->source,
-                    $function_param->type_location,
-                    $this->suppressed_issues,
-                    [],
-                    false,
-                ) === false) {
-                    $check_stmts = false;
                 }
             }
 
@@ -4060,6 +4050,70 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * @param string $var_id the property, or the array it holds, an element is removed from
+     * @param array<string> $suppressed_issues
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function recordPropertyUnset(
+        string $var_id,
+        string $property_id,
+        Union $declared_type,
+        CodeLocation $location,
+        array $suppressed_issues,
+    ): void {
+        $this->property_unsets[$var_id] = [$property_id, $declared_type, $location, $suppressed_issues];
+    }
+
+    /**
+     * @psalm-capabilities write-this-props
+     */
+    public function forgetPropertyUnset(string $var_id): void
+    {
+        unset($this->property_unsets[$var_id]);
+    }
+
+    /**
+     * Reports the properties an unset() of an element left, where the function-like returns with $context, with a
+     * value their type does not allow
+     */
+    public function examineUnsetProperties(StatementsAnalyzer $statements_analyzer, Context $context): void
+    {
+        foreach ($this->property_unsets as $var_id => [$property_id, $declared_type, $location, $suppressed_issues]) {
+            $type = $context->vars_in_scope[$var_id] ?? null;
+
+            // a property not in scope may have been written by a call since
+            if ($type === null || $type->hasMixed()) {
+                continue;
+            }
+
+            $comparison = new TypeComparisonResult();
+            $fits = UnionTypeComparator::isContainedBy(
+                $this->codebase,
+                $type,
+                $declared_type,
+                true,
+                true,
+                $comparison,
+            );
+
+            $added_suppressions = array_diff_key($suppressed_issues, $statements_analyzer->getSuppressedIssues());
+            $statements_analyzer->addSuppressedIssues($added_suppressions);
+
+            (new PropertyTypeMismatchReporter(
+                $statements_analyzer,
+                $type,
+                $declared_type,
+                $location,
+                $var_id,
+                $property_id,
+                $context->strict_types,
+            ))->reportComparison($fits, $comparison);
+
+            $statements_analyzer->removeSuppressedIssues($added_suppressions);
         }
     }
 

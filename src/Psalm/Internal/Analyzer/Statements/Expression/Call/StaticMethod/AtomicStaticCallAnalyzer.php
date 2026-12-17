@@ -548,6 +548,16 @@ final class AtomicStaticCallAnalyzer
             // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
             // takes the call instead
             if (!$hidden_by_magic_call) {
+                if ($naive_method_exists && !$found_method_and_class_storage) {
+                    MethodVisibilityAnalyzer::analyze(
+                        $method_id,
+                        $context,
+                        $statements_analyzer->getSource(),
+                        new CodeLocation($statements_analyzer, $stmt),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+
                 MethodCallProhibitionAnalyzer::analyze(
                     $statements_analyzer,
                     $context,
@@ -657,7 +667,7 @@ final class AtomicStaticCallAnalyzer
                         ? $codebase->methods->getStorage($call_static_declaring_id)->template_types ?? []
                         : [];
                 } else {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedMethod(
                             'Method ' . $method_id . ' does not exist',
                             new CodeLocation($statements_analyzer, $stmt),

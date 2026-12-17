@@ -2331,7 +2331,7 @@ final class AssignmentAnalyzer
      * @param list<string> $property_ids
      * @param-out list<string> $property_ids
      */
-    private static function getReferencedPropertyType(
+    public static function getReferencedPropertyType(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr $expr,
         Context $context,

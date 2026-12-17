@@ -626,6 +626,13 @@ final class Config
     /** @var array<string, mixed> */
     private array $predefined_constants = [];
 
+    /**
+     * The predefined constants as collected, whatever forgetPredefinedConstants() removed since
+     *
+     * @var array<string, mixed>
+     */
+    private array $collected_constants = [];
+
     /** @var array<callable-string, bool> */
     private array $predefined_functions = [];
 
@@ -4055,7 +4062,51 @@ final class Config
 
     public function collectPredefinedConstants(): void
     {
-        $this->predefined_constants = get_defined_constants();
+        $this->collected_constants = get_defined_constants();
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * @internal
+     * @psalm-external-mutation-free
+     */
+    public function restorePredefinedConstants(): void
+    {
+        $this->predefined_constants = $this->collected_constants;
+    }
+
+    /**
+     * The autoloader defined these constants in this process, but no file declares them any more
+     *
+     * @internal
+     * @param list<string> $const_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedConstants(array $const_names): void
+    {
+        $user_constants = get_defined_constants(true)['user'] ?? [];
+
+        foreach ($const_names as $const_name) {
+            if (array_key_exists($const_name, $user_constants)) {
+                unset($this->predefined_constants[$const_name]);
+            }
+        }
+    }
+
+    /**
+     * The autoloader declared these functions in this process, but the file it included has changed
+     *
+     * @internal
+     * @param list<string> $function_names
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function forgetPredefinedFunctions(array $function_names): void
+    {
+        foreach ($function_names as $function_name) {
+            if (function_exists($function_name) && (new ReflectionFunction($function_name))->isUserDefined()) {
+                unset($this->predefined_functions[$function_name]);
+            }
+        }
     }
 
     /**
@@ -4429,25 +4480,18 @@ final class Config
         );
 
         if ($autoload_included_files) {
-            $codebase->register_autoload_files = true;
-
-            // what the plugins queued is scanned with the project's files, in parallel, not here
-            $queued = $codebase->scanner->takeQueue();
-
             $progress->debug('Registering autoloaded files' . "\n");
+
+            $file_paths = [];
             foreach ($autoload_included_files as $file_path) {
                 $file_path = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $file_path);
                 $progress->debug('   ' . $file_path . "\n");
-                $codebase->scanner->addFileToDeepScan($file_path);
+                $file_paths[$file_path] = $file_path;
             }
 
-            $codebase->scanner->scanFiles($codebase->classlikes);
-
-            $codebase->scanner->restoreQueue($queued);
+            $codebase->scanAutoloadedFiles($file_paths);
 
             $progress->debug('Finished registering autoloaded files' . "\n");
-
-            $codebase->register_autoload_files = false;
         }
     }
 

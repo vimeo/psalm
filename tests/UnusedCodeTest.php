@@ -2094,6 +2094,26 @@ final class UnusedCodeTest extends TestCase
 
                     (new A)->foo()->bar()->foo();',
             ],
+            'classInTheParamTypeOfAMethodAnUnusedClassOverridesFirst' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @psalm-suppress UnusedClass */
+                    final class Child extends Base {
+                        public function add($item): void {
+                            echo $item === null ? 1 : 2;
+                        }
+                    }
+
+                    class Base {
+                        /** @param Item|null $item */
+                        public function add($item): void {
+                            echo $item === null ? 3 : 4;
+                        }
+                    }
+
+                    (new Base)->add(null);',
+            ],
             'traitMethodReferencesAreAttributedToUsingClass' => [
                 'code' => '<?php
                     final class Helper {
@@ -4730,6 +4750,18 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     final class A { }',
                 'error_message' => 'UnusedClass',
+            ],
+            'classOnlyInTheParamTypeOfAnUnusedClass' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @psalm-suppress UnusedClass */
+                    final class Box {
+                        public function add(?Item $item): void {
+                            echo $item === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
             ],
             'suppressedUnusedClassIsNotAnEntryPoint' => [
                 'code' => '<?php

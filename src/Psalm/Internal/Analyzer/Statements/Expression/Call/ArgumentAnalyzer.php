@@ -2979,6 +2979,8 @@ final class ArgumentAnalyzer
                 $cased_method_id,
                 $arg_location,
                 $argument_value_node,
+                $added_taints,
+                $removed_taints,
             );
         }
 
@@ -3050,6 +3052,8 @@ final class ArgumentAnalyzer
         string $cased_method_id,
         CodeLocation $arg_location,
         DataFlowNode $argument_value_node,
+        int $added_taints,
+        int $removed_taints,
     ): void {
         if (self::declaresSinks($function_param)) {
             return;
@@ -3092,14 +3096,19 @@ final class ArgumentAnalyzer
                 $sinks,
             );
             $taint_flow_graph->addSink($inherited_sink);
-            $taint_flow_graph->addPath($argument_value_node, $inherited_sink, 'arg');
+            $taint_flow_graph->addPath($argument_value_node, $inherited_sink, 'arg', $added_taints, $removed_taints);
         }
 
         if ($value_sinks !== 0) {
-            $taint_flow_graph->addArgumentValuesSink($argument_value_node, $value_sinks);
+            $taint_flow_graph->addArgumentValuesSink(
+                $argument_value_node,
+                $value_sinks,
+                $added_taints,
+                $removed_taints,
+            );
         }
 
-        $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks);
+        $taint_flow_graph->addArgumentKeySinks($argument_value_node, $key_sinks, $added_taints, $removed_taints);
     }
 
     /**
