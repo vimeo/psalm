@@ -81,9 +81,9 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a;
                     }',
                 'expected' => [
-                    '5:38 != compares its operands after type juggling',
-                    '6:33 == compares its operands after type juggling',
-                    '9:36 <> compares its operands after type juggling',
+                    '5:38 != uses loose comparison; use !== for strict comparison',
+                    '6:33 == uses loose comparison; use === for strict comparison',
+                    '9:36 <> uses loose comparison; use !== for strict comparison',
                 ],
             ],
             'nestedConditionsAssertTernaryAndClosures' => [
@@ -102,16 +102,16 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a == 5 ? true : ($b == "q");
                     }',
                 'expected' => [
-                    '4:32 == compares its operands after type juggling',
-                    '5:30 == compares its operands after type juggling',
-                    '6:57 == compares its operands after type juggling',
-                    '7:75 != compares its operands after type juggling',
-                    '8:30 == compares its operands after type juggling',
-                    '8:41 == compares its operands after type juggling',
-                    '8:57 == compares its operands after type juggling',
-                    '10:35 == compares its operands after type juggling',
-                    '13:32 == compares its operands after type juggling',
-                    '13:50 == compares its operands after type juggling',
+                    '4:32 == uses loose comparison; use === for strict comparison',
+                    '5:30 == uses loose comparison; use === for strict comparison',
+                    '6:57 == uses loose comparison; use === for strict comparison',
+                    '7:75 != uses loose comparison; use !== for strict comparison',
+                    '8:30 == uses loose comparison; use === for strict comparison',
+                    '8:41 == uses loose comparison; use === for strict comparison',
+                    '8:57 == uses loose comparison; use === for strict comparison',
+                    '10:35 == uses loose comparison; use === for strict comparison',
+                    '13:32 == uses loose comparison; use === for strict comparison',
+                    '13:50 == uses loose comparison; use === for strict comparison',
                 ],
             ],
             'assignmentInConditionAndMatchArm' => [
@@ -124,9 +124,9 @@ final class LooseEqualityComparisonTest extends TestCase
                         return match (true) { $n == 3 => 1, default => 2 };
                     }',
                 'expected' => [
-                    '5:33 == compares its operands after type juggling',
-                    '5:60 == compares its operands after type juggling',
-                    '7:47 == compares its operands after type juggling',
+                    '5:33 == uses loose comparison; use === for strict comparison',
+                    '5:60 == uses loose comparison; use === for strict comparison',
+                    '7:47 == uses loose comparison; use === for strict comparison',
                 ],
             ],
             'switchIsNotReportedButAComparisonWrittenInACaseIs' => [
@@ -151,7 +151,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         };
                     }',
                 'expected' => [
-                    '11:34 == compares its operands after type juggling',
+                    '11:34 == uses loose comparison; use === for strict comparison',
                 ],
             ],
             'traitMethodAnalysedForEachClass' => [
@@ -170,7 +170,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         public string $v = "";
                     }',
                 'expected' => [
-                    '4:36 == compares its operands after type juggling',
+                    '4:36 == uses loose comparison; use === for strict comparison',
                 ],
             ],
             'objectsInATraitOneClassComparesAndIntsInAnother' => [
@@ -190,7 +190,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         public int $b = 0;
                     }',
                 'expected' => [
-                    '4:36 == compares its operands after type juggling',
+                    '4:36 == uses loose comparison; use === for strict comparison',
                 ],
             ],
             'classConstantPropertyDefaultAndParamDefault' => [
@@ -204,10 +204,10 @@ final class LooseEqualityComparisonTest extends TestCase
                         }
                     }',
                 'expected' => [
-                    '6:53 == compares its operands after type juggling',
+                    '6:53 == uses loose comparison; use === for strict comparison',
                     'TypeDoesNotContainType 6',
-                    '4:47 == compares its operands after type juggling',
-                    '5:42 != compares its operands after type juggling',
+                    '4:47 == uses loose comparison; use === for strict comparison',
+                    '5:42 != uses loose comparison; use !== for strict comparison',
                 ],
             ],
         ];
@@ -361,7 +361,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a == $b;
                     }',
                 'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
-                    . ' - == compares its operands after type juggling',
+                    . ' - == uses loose comparison; use === for strict comparison',
             ],
             'notEqual' => [
                 'code' => '<?php
@@ -369,7 +369,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a != $b;
                     }',
                 'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
-                    . ' - != compares its operands after type juggling',
+                    . ' - != uses loose comparison; use !== for strict comparison',
             ],
             'notEqualSpelledWithAngleBrackets' => [
                 'code' => '<?php
@@ -377,7 +377,7 @@ final class LooseEqualityComparisonTest extends TestCase
                         return $a /* != */ <> $b;
                     }',
                 'error_message' => 'LooseEqualityComparison - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32'
-                    . ' - <> compares its operands after type juggling',
+                    . ' - <> uses loose comparison; use !== for strict comparison',
             ],
             'switchSubject' => [
                 'code' => '<?php

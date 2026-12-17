@@ -138,6 +138,7 @@ final class LooseEqualityAnalyzer
         }
 
         $sigil = $operator[1] ?? $stmt->getOperatorSigil();
+        $strict_sigil = $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal ? '===' : '!==';
         $objects = self::OBJECT | self::OBJECT_COMPARED_BY_VALUE;
 
         // the classes using a trait may give its operands other kinds, and their reports are merged in any order
@@ -146,10 +147,9 @@ final class LooseEqualityAnalyzer
                 && ($right_kinds & $objects)
                 && (($left_kinds | $right_kinds) & ~($objects | self::NULL)) === 0
                 && !$statements_analyzer->isInTrait()
-                ? $sigil . ' compares the properties of the objects: use '
-                    . ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal ? '===' : '!==')
+                ? $sigil . ' compares the properties of the objects: use ' . $strict_sigil
                     . ', or list their class in <classesComparedByValue>'
-                : $sigil . ' compares its operands after type juggling',
+                : $sigil . ' uses loose comparison; use ' . $strict_sigil . ' for strict comparison',
             new CodeLocation($statements_analyzer, $stmt),
         );
         // one report for the location, whichever analysis of it adds the issue first
