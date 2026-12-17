@@ -209,6 +209,7 @@ final class TaintSourceParams
      * The `class::method` of the class whose body Psalm analyses for the method $method_id and the name the method has
      * there, or null if it isn't a method that can be an action
      *
+     * @return lowercase-string|null
      * @psalm-capabilities read-props
      */
     private static function resolveAction(Codebase $codebase, string $method_id): ?string
