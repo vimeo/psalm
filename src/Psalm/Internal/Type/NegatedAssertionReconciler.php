@@ -672,6 +672,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         && AssertionReconciler::isNumericString($assertion_type->value, $php_version_id)
                     ) {
                         foreach ($existing_var_type->getLiteralStrings() as $literal_key => $literal_string) {
+                            /** @psalm-suppress LooseEqualityComparison compares two numeric strings as == does */
                             if (AssertionReconciler::isNumericString($literal_string->value, $php_version_id)
                                 && $literal_string->value == $assertion_type->value
                             ) {

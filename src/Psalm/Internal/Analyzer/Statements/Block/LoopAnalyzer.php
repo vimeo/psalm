@@ -838,7 +838,7 @@ final class LoopAnalyzer
                     );
 
                     if ($changed_feeding_var_ids
-                        && $changed_feeding_var_ids != $previously_changed_feeding_var_ids
+                        && $changed_feeding_var_ids !== $previously_changed_feeding_var_ids
                     ) {
                         ++$max_passes;
                         ++$propagation_passes;
@@ -1332,6 +1332,7 @@ final class LoopAnalyzer
 
         // iterations that start with other references than the analysed ones may bind a released one back
         foreach ($loop_scope->references_in_scope_at_iteration_ends as $references_in_scope) {
+            /** @psalm-suppress LooseEqualityComparison the same references, in any order */
             if ($references_in_scope != $loop_scope->references_in_scope_at_iteration_ends[0]) {
                 $released_references = [];
             }
@@ -3344,6 +3345,7 @@ final class LoopAnalyzer
                         );
                     }
 
+                    /** @psalm-suppress LooseEqualityComparison widening gives new objects, compares their types */
                     if ($type_params != $end_params) {
                         foreach ($type_params as $i => $type_param) {
                             $type_params[$i] = $widened_type_variables[$atomic->value][$i]

@@ -158,6 +158,7 @@ final class StatementsProviderTest extends TestCase
         $this->getStatements();
 
         // assertEquals() takes minutes to compare trees this deep
+        /** @psalm-suppress LooseEqualityComparison compares the trees */
         $this->assertTrue($this->parse() == $this->getStatements());
     }
 

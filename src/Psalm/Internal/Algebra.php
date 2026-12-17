@@ -791,11 +791,14 @@ final class Algebra
 
                             foreach ($new_clause_possibilities[$var] as $ak => $av) {
                                 foreach ($new_clause_possibilities[$var] as $bk => $bv) {
-                                    if ($ak == $bk) {
+                                    if ($ak === $bk) {
                                         break;
                                     }
 
-                                    // loose: PHP turns the numeric key of a literal int into an int
+                                    /**
+                                     * @psalm-suppress LooseEqualityComparison PHP turns the numeric key of a literal
+                                     * int into an int
+                                     */
                                     if ($ak != $impossible_type_string && $bk != $impossible_type_string) {
                                         continue;
                                     }
