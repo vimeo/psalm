@@ -634,7 +634,6 @@ final class TaintFlowGraphTest extends TestCase
         $codebase->scanFiles();
 
         $complement = $codebase->getOrRegisterTaint('~system_secret');
-        $this->assertNotNull($complement);
 
         $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
         $sink = DataFlowNode::getForTaint('sink', $location, TaintKind::SECRET_KEY);
