@@ -554,6 +554,51 @@ final class TaintFlowGraphTest extends TestCase
     }
 
     /**
+     * Two workers' sources with the same id keep the taints of both, whichever graph is merged first
+     */
+    public function testSourcesOfTheSameIdAreMergedWithTheTaintsOfBoth(): void
+    {
+        IssueBuffer::clear();
+
+        $this->project_analyzer->trackTaintedInputs();
+        $codebase = $this->project_analyzer->getCodebase();
+        $codebase->config->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $file_contents = "<?php\necho \$x;\n";
+        $this->addFile($file_path, $file_contents);
+        $codebase->addFilesToAnalyze([$file_path => $file_path]);
+        $codebase->scanFiles();
+
+        $location = new Raw($file_contents, $file_path, 'somefile.php', 6, 10);
+        $sink = DataFlowNode::getForTaint('sink', $location, TaintKind::INPUT_HTML | TaintKind::INPUT_SQL);
+        $graph = new TaintFlowGraph();
+
+        foreach ([TaintKind::INPUT_HTML, TaintKind::INPUT_SQL] as $taints) {
+            $source = DataFlowNode::getForTaint('source', $location, $taints);
+            $worker = new TaintFlowGraph();
+            $worker->addSource($source);
+            $worker->addSink($sink);
+            $worker->addPath($source, $sink, '=');
+
+            /** @var TaintFlowGraph $unserialized */
+            $unserialized = unserialize(serialize($worker));
+            $graph->addGraph($unserialized);
+        }
+
+        $codebase->taint_flow_graph = $graph;
+        $graph->connectSinksAndSources($codebase->progress);
+
+        $types = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            $types[] = $issue->type;
+        }
+        sort($types);
+
+        $this->assertSame(['TaintedHtml', 'TaintedSql'], $types);
+    }
+
+    /**
      * A forked worker's graph reaches the main process serialized: hundreds of thousands of nodes on a large code
      * base. Each id must be written once, however many nodes, sources and paths refer to it, and the locations of
      * the nodes as their fields, not as CodeLocation objects (see TaintFlowGraph::__serialize()).

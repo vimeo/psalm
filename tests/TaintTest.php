@@ -15,6 +15,7 @@ use PhpParser\Node\Expr\StaticCall;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
+use Psalm\CodeLocation;
 use Psalm\CodeLocation\Raw;
 use Psalm\Config;
 use Psalm\Config\IssueHandler;
@@ -28,8 +29,10 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\AddTaintsInterface;
 use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
 use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\Event\MethodReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
@@ -3003,6 +3006,92 @@ final class TaintTest extends TestCase
                 )),
             ),
         );
+    }
+
+    /**
+     * A plugin's source with the id of a source Psalm adds at the same location adds its taints to that source's,
+     * whether the plugin adds it before Psalm analyzes the property fetch or after
+     */
+    #[DataProvider('providerPluginSourceOrder')]
+    public function testAPluginSourceWithTheIdOfAPsalmSourceAddsToItsTaints(bool $before_the_fetch): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class User {
+                /** @psalm-taint-source html */
+                public string $email = "";
+            }
+            function show(User $u): void {
+                echo $u->email;
+                error_log($u->email);
+            }
+        ');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $before = new class implements BeforeExpressionAnalysisInterface {
+            #[Override]
+            public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                if ($expr instanceof PropertyFetch) {
+                    $event->getCodebase()->addTaintSource(
+                        Type::getString(),
+                        'User::$email',
+                        new CodeLocation($event->getStatementsSource(), $expr),
+                        TaintKind::PII,
+                    );
+                }
+
+                return null;
+            }
+        };
+        $after = new class implements AfterExpressionAnalysisInterface {
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+                $source = $event->getStatementsSource();
+                $type = $source->getNodeTypeProvider()->getType($expr);
+                if ($expr instanceof PropertyFetch && $type !== null) {
+                    $source->getNodeTypeProvider()->setType($expr, $event->getCodebase()->addTaintSource(
+                        $type,
+                        'User::$email',
+                        new CodeLocation($source, $expr),
+                        TaintKind::PII,
+                    ));
+                }
+
+                return null;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($before_the_fetch ? $before::class : $after::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertSame(
+            ['TaintedHtml 7', 'TaintedPii 8'],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
+    /**
+     * @return array<string, array{bool}>
+     * @psalm-pure
+     */
+    public static function providerPluginSourceOrder(): array
+    {
+        return ['before the fetch' => [true], 'after the fetch' => [false]];
     }
 
     public function testPluginTaintHandlersRunOncePerFunctionCall(): void
