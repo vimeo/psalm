@@ -30,6 +30,7 @@ use function passthru;
 use function printf;
 use function readline;
 use function str_repeat;
+use function str_starts_with;
 use function strlen;
 use function strncasecmp;
 use function strpos;
@@ -136,7 +137,7 @@ final class Review
         /** @var list<array{type: string, message: string, snippet: string, selected_text: string, line_from: int, column_from: int, file_name: string}> */
         $issues = json_decode($issues, true, flags: JSON_THROW_ON_ERROR);
         foreach ($args as $issue) {
-            if ($issue[0] === '~' || $issue[0] === '-') {
+            if (str_starts_with($issue, '~') || str_starts_with($issue, '-')) {
                 $issue = substr($issue, 1);
                 $issues = array_filter($issues, static fn(array $i) => $i['type'] !== $issue);
             } elseif ($issue === 'inv' || $issue === 'rev') {

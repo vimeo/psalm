@@ -159,7 +159,7 @@ final class Session
         $lock_file = Composer::getLockFile($base_dir);
         $providers = new Providers(
             new FileProvider,
-            new ParserCacheProvider($config, $lock_file, CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, $lock_file, CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, $lock_file, CacheMode::Memory),
             new FileReferenceCacheProvider($config, $lock_file, CacheMode::Memory),

@@ -200,7 +200,7 @@ final class IncludeAnalyzer
                                 in_array($stmt->type, [
                                     PhpParser\Node\Expr\Include_::TYPE_INCLUDE_ONCE,
                                     PhpParser\Node\Expr\Include_::TYPE_REQUIRE_ONCE,
-                                ])
+                                ], true)
                                 // its top-level code analyzed as command-line code may run outside of it from here
                                 && ($cli_only || !$current_file_analyzer->isRequiredOnlyFromCliOnlyCode($path_to_file))
                             )

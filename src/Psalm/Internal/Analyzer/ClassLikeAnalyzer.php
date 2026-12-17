@@ -139,13 +139,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     /**
      * Registers a class-like's own docblock `@psalm-suppress` annotations for the
      * unused-suppression check, so redundant ones are reported (UnusedPsalmSuppress)
-     * like member-level suppressions already are.
+     * like member-level suppressions already are. The taint issues among them are suppressed
+     * where reported in the class-like (see TaintFlowGraph::addSuppressions()).
      *
      * Uses the docblock suppressions recorded during scanning, keyed by the char offset of
      * the issue name. Suppressions added programmatically by plugins land only in
      * $storage->suppressed_issues and, having no source location, must not be reported.
-     *
-     * @psalm-external-mutation-free
      */
     public static function registerDocblockSuppressions(
         ClassLikeStorage $storage,
@@ -153,6 +152,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         Codebase $codebase,
     ): void {
         $suppressed_issues = $storage->docblock_suppressed_issues;
+
+        if ($storage->stmt_location !== null) {
+            $codebase->taint_flow_graph?->addSuppressions(
+                $suppressed_issues,
+                $storage->stmt_location->file_path,
+                $storage->stmt_location->raw_file_start,
+                $storage->stmt_location->raw_file_end,
+            );
+        }
 
         if (!$codebase->track_unused_suppressions || $suppressed_issues === []) {
             return;
@@ -249,6 +257,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Collects the mutations of a method defined by a trait used in the class, or by a trait that trait uses
+     *
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      */
     private function getTraitUseMethodMutations(
         PhpParser\Node\Stmt\TraitUse $stmt,
@@ -256,6 +266,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $method_name,
         ?MethodIdentifier $called_method_id,
         Context $context,
+        array $using_traits = [],
     ): void {
         $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
@@ -265,7 +276,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 self::getFQCLNFromNameObject($trait, $aliases),
             );
 
-            if (!$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)) {
+            $fq_trait_name_lc = strtolower($fq_trait_name);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])
+                || !$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)
+            ) {
                 continue;
             }
 
@@ -295,6 +311,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $method_name,
                         $called_method_id,
                         $context,
+                        $using_traits + [$fq_trait_name_lc => true],
                     );
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
                     strtolower($trait_stmt->name->name) === strtolower($method_name)
