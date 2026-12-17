@@ -13364,6 +13364,16 @@ final class TaintTest extends TestCase
                     $o = new Loader((string) $_GET["x"]);
                     new ReflectionClass($o);',
             ],
+            'dontTaintAReflectionEnumBuiltFromATaintedName' => [
+                'code' => '<?php // --taint-analysis
+                    enum Suit: string {
+                        case Hearts = "H";
+                    }
+
+                    $reflector = new ReflectionEnum($_GET["name"]);
+                    echo $reflector->isBacked() ? "yes" : "no";',
+                'php_version' => '8.1',
+            ],
             'dontTaintAnObjectBuiltFromAnotherCallsArgument' => [
                 'code' => '<?php // --taint-analysis
                     final class Url {
