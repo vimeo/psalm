@@ -142,7 +142,7 @@ class LongProgress extends Progress
             if ($this->in_ci) {
                 return;
             }
-            if ($this->progress == 1 || $this->progress == $this->number_of_tasks || $this->progress % 10 == 0) {
+            if ($this->progress === 1 || $this->progress === $this->number_of_tasks || $this->progress % 10 === 0) {
                 $this->write(sprintf(
                     "\r%s / %s...",
                     $this->progress,

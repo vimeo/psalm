@@ -1466,6 +1466,40 @@ final class AtomicTypeComparator
     }
 
     /**
+     * Objects of one generic class can be the same object when every pair of their type arguments can stand for the
+     * same type, as Box<TFirst> and Box<TSecond>, and a template is among them
+     */
+    private static function canTypeArgumentsBeIdentical(
+        Codebase $codebase,
+        Atomic $type1_part,
+        Atomic $type2_part,
+    ): bool {
+        if (!$type1_part instanceof TGenericObject
+            || !$type2_part instanceof TGenericObject
+            || strtolower($type1_part->value) !== strtolower($type2_part->value)
+            || count($type1_part->type_params) !== count($type2_part->type_params)
+        ) {
+            return false;
+        }
+
+        $has_template = false;
+
+        foreach ($type1_part->type_params as $i => $param) {
+            $other_param = $type2_part->type_params[$i];
+            $has_template = $has_template
+                || $param->getTemplateTypes() !== []
+                || $other_param->getTemplateTypes() !== [];
+
+            if (!UnionTypeComparator::canExpressionTypesBeIdentical($codebase, $param, $other_param)) {
+                return false;
+            }
+        }
+
+        // arguments without templates are narrowed by an assertion, not taken for the same type
+        return $has_template;
+    }
+
+    /**
      * Whether $template is a template that can stand for the type of $other
      */
     private static function canTemplateBeIdentical(
@@ -1543,7 +1577,8 @@ final class AtomicTypeComparator
         if ($type1_parts === null && $type2_parts === null) {
             // an object of a subclass can be an object of its generic parent when the type arguments it gives the
             // parent may be the parent's (`Kid&static` for `Par<'b'>`, where `Kid` gives its own template to `Par`)
-            return self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
+            return self::canTypeArgumentsBeIdentical($codebase, $type1_part, $type2_part)
+                || self::canSubclassBeOfGenericParent($codebase, $type1_part, $type2_part)
                 || self::canSubclassBeOfGenericParent($codebase, $type2_part, $type1_part);
         }
 

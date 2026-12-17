@@ -98,7 +98,7 @@ final class StatementsAfterAnalysisTest extends TestCase
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     #[Override]
     public function tearDown(): void
@@ -206,7 +206,6 @@ final class StatementsAfterAnalysisTest extends TestCase
 
         $parser_cache = new ParserCacheProvider(
             $config,
-            '',
             $cache_directory !== null ? CacheMode::Persistent : CacheMode::Memory,
         );
         $providers = new Providers(

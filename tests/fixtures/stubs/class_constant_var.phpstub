@@ -1,0 +1,18 @@
+<?php
+
+class ArrayObject
+{
+    /** @var int */
+    public const ARRAY_AS_PROPS = 2;
+}
+
+class BuildDependentConstants
+{
+    /** @var bool */
+    public const HAS_FEATURE = false;
+
+    /** @var string */
+    public const VERSION = '1.0';
+
+    public const FIXED = 3;
+}
