@@ -33,6 +33,7 @@ use function str_contains;
 use function str_replace;
 use function strlen;
 use function substr_count;
+use function symlink;
 use function sys_get_temp_dir;
 use function tempnam;
 use function time;
@@ -252,6 +253,127 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         $this->assertStringContainsString('Created psalm.xml with errorLevel 3', $output);
         $this->assertStringContainsString('errorLevel 3 is where the project starts', $output);
         $this->assertStringContainsString('until it is 1', $output);
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideInitArguments')]
+    public function testInitReportsAConfigItCannotWrite(array $args): void
+    {
+        // a link to a file of a directory that doesn't exist: no such config, and it can't be created
+        if (!@symlink(self::$tmpDir . '/missing/psalm.xml', self::$tmpDir . '/psalm.xml')) {
+            $this->markTestSkipped('Cannot create a symlink');
+        }
+
+        $process = self::newProcess(
+            [PHP_BINARY, $this->psalm, '--init', ...$args],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('Could not write to psalm.xml' . PHP_EOL, $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>}>
+     * @psalm-pure
+     */
+    public static function provideInitArguments(): iterable
+    {
+        yield 'level picked from the issues' => [[]];
+        yield 'level given' => [['src', '3']];
+    }
+
+    public function testInitCiReportsADirectoryItCannotCreate(): void
+    {
+        file_put_contents(self::$tmpDir . '/.github', '');
+
+        try {
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--init-ci'],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            unlink(self::$tmpDir . '/.github');
+        }
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('Could not create directory ', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    public function testInitCiReportsAWorkflowItCannotWrite(): void
+    {
+        mkdir(self::$tmpDir . '/.github/workflows', 0777, true);
+
+        try {
+            if (!@symlink(
+                self::$tmpDir . '/missing/psalm.yml',
+                self::$tmpDir . '/.github/workflows/psalm.yml',
+            )) {
+                $this->markTestSkipped('Cannot create a symlink');
+            }
+
+            $process = self::newProcess(
+                [PHP_BINARY, $this->psalm, '--init-ci'],
+                self::$tmpDir,
+                self::agentEnvVarsToUnset(),
+            );
+            $process->run();
+        } finally {
+            self::recursiveRemoveDirectory(self::$tmpDir . '/.github');
+        }
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString('Could not write to ', $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    /**
+     * @param list<string> $args
+     */
+    #[DataProvider('provideUnusableTcpAddresses')]
+    public function testTheLanguageServerReportsATcpAddressItCannotUse(array $args, string $expected): void
+    {
+        $this->runPsalmInit(1);
+
+        $process = self::newProcess(
+            [
+                PHP_BINARY,
+                __DIR__ . '/../../psalm-language-server',
+                '--config=' . self::$tmpDir . '/psalm.xml',
+                '--root=' . self::$tmpDir,
+                ...$args,
+            ],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertStringContainsString($expected, $process->getErrorOutput());
+        $this->assertStringEndsWith(PHP_EOL, $process->getErrorOutput());
+        $this->assertStringNotContainsString('Uncaught', $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{list<string>, string}>
+     * @psalm-pure
+     */
+    public static function provideUnusableTcpAddresses(): iterable
+    {
+        yield 'no client listens there' => [['--tcp=127.0.0.1:1'], 'Could not connect to language client. Error '];
+        // an address reserved for documentation, which no machine has
+        yield 'address the server cannot listen on' => [
+            ['--tcp-server', '--tcp=192.0.2.1:0'],
+            'Could not listen on 192.0.2.1:0. Error ',
+        ];
     }
 
     public function testInitReportsMissingAutoloadDirectoriesWithoutCrashing(): void
@@ -1043,6 +1165,54 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
 
     #[RequiresPhpExtension('pcntl')]
     #[RequiresPhpExtension('posix')]
+    public function testTheScanPoolReportsTheSameIssuesAsASingleProcess(): void
+    {
+        $this->runPsalmInit(1);
+        unlink(self::$tmpDir . '/src/FileWithErrors.php');
+
+        // The file of A gets f() through B if B's file is populated before it, and g() takes the constant of the last
+        // of A and B. 201 of each, as an odd number puts A and B in different workers when two take turns.
+        for ($i = 0; $i < 201; $i++) {
+            file_put_contents(
+                self::$tmpDir . "/src/A$i.php",
+                "<?php\nconst K{$i}_X = 1;\nfunction a$i(B$i \$_b): int { return f$i(); }\n",
+            );
+            file_put_contents(
+                self::$tmpDir . "/src/B$i.php",
+                "<?php\nconst K{$i}_X = 'b';\nclass B$i { public function c(C$i \$_c): void {} }\n",
+            );
+            file_put_contents(
+                self::$tmpDir . "/src/C$i.php",
+                "<?php\nclass C$i {}\nfunction f$i(): int { return 1; }\n"
+                    . "/** @param K{$i}_* \$k */\nfunction g$i(\$k): int { return \$k; }\n",
+            );
+        }
+
+        $messages = [];
+
+        foreach ([1, 2] as $threads) {
+            $process = $this->runPsalmInTheProject(
+                ['--no-cache', '--debug', "--threads=$threads", "--scan-threads=$threads", '--output-format=json'],
+            );
+            $this->assertSame(
+                $threads - 1,
+                substr_count($process->getErrorOutput(), 'Forking process for scanning'),
+            );
+
+            /** @var list<array{type: string, message: string}> $issues */
+            $issues = json_decode($process->getOutput(), true, 512, JSON_THROW_ON_ERROR);
+            $messages[$threads] = [];
+            foreach ($issues as $issue) {
+                $messages[$threads][] = $issue['type'] . ': ' . $issue['message'];
+            }
+            sort($messages[$threads]);
+        }
+
+        $this->assertSame($messages[1], $messages[2]);
+    }
+
+    #[RequiresPhpExtension('pcntl')]
+    #[RequiresPhpExtension('posix')]
     public function testClassesArePreloadedWhenTheFilesOfAPluginMakeTheAnalysisFork(): void
     {
         $this->runPsalmInit(1);
@@ -1620,7 +1790,7 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
         assert($psalmXmlContent !== false);
         $count = 0;
         $psalmXmlContent = (string) preg_replace('/resolveFromConfigFile="true"/', 'resolveFromConfigFile="false"', $psalmXmlContent, -1, $count);
-        $this->assertEquals(1, $count);
+        $this->assertSame(1, $count);
 
         file_put_contents(self::$tmpDir . '/src/psalm.xml', $psalmXmlContent);
 
@@ -1812,6 +1982,31 @@ final class PsalmEndToEndTest extends PsalmEndToEndTestCase
                 unlink($memory_limit_file);
             }
         }
+    }
+
+    #[DataProvider('provideCommandsWithAMemoryLimit')]
+    public function testRepeatedMemoryLimitIsAnError(string $command): void
+    {
+        $process = self::newProcess(
+            [PHP_BINARY, __DIR__ . '/../../' . $command, '--memory-limit=1G', '--memory-limit=2G'],
+            self::$tmpDir,
+            self::agentEnvVarsToUnset(),
+        );
+        $process->run();
+
+        $this->assertSame(1, $process->getExitCode(), $process->getOutput());
+        $this->assertSame('Only one --memory-limit can be given' . PHP_EOL, $process->getErrorOutput());
+    }
+
+    /**
+     * @return iterable<string, array{string}>
+     * @psalm-pure
+     */
+    public static function provideCommandsWithAMemoryLimit(): iterable
+    {
+        yield 'psalm' => ['psalm'];
+        yield 'psalter' => ['psalter'];
+        yield 'psalm-refactor' => ['psalm-refactor'];
     }
 
     public function testRefactorHonoursUseIniDefaults(): void

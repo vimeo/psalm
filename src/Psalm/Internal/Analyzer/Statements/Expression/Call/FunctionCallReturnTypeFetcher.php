@@ -15,12 +15,14 @@ use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\FunctionAnalyzer;
 use Psalm\Internal\Analyzer\FunctionLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\BinaryOp\ConcatAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallReturnTypeFetcher;
 use Psalm\Internal\Analyzer\Statements\Expression\CastAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
+use Psalm\Internal\Codebase\Base64Characters;
 use Psalm\Internal\Codebase\CanonicalPaths;
 use Psalm\Internal\Codebase\CombinedFlowGraph;
 use Psalm\Internal\Codebase\ConditionalTaintSinks;
@@ -56,7 +58,6 @@ use Psalm\Node\Expr\VirtualMethodCall;
 use Psalm\Node\Expr\VirtualPipeValue;
 use Psalm\Node\VirtualArg;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Plugin\EventHandler\Event\AfterFunctionCallAnalysisEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\FunctionLikeParameter;
@@ -82,6 +83,7 @@ use UnexpectedValueException;
 use function array_all;
 use function array_any;
 use function array_key_last;
+use function array_map;
 use function array_values;
 use function count;
 use function explode;
@@ -115,6 +117,15 @@ use const PREG_SET_ORDER;
  */
 final class FunctionCallReturnTypeFetcher
 {
+    private const FUNCTIONS_RETURNING_A_KEY = [
+        'array_find_key',
+        'array_key_first',
+        'array_key_last',
+        'array_rand',
+        'array_search',
+        'key',
+    ];
+
     /**
      * @param non-empty-string $function_id
      */
@@ -185,42 +196,25 @@ final class FunctionCallReturnTypeFetcher
                 if ($function_storage && $function_storage->template_types) {
                     foreach ($function_storage->template_types as $template_name => $_) {
                         if (!isset($template_result->lower_bounds[$template_name])) {
-                            if ($template_name === 'TFunctionArgCount') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(false, count($stmt->getArgs())),
+                            $template_result->lower_bounds[$template_name] = [
+                                'fn-' . strtolower($function_id) => [
+                                    new TemplateBound(match ($template_name) {
+                                        'TFunctionArgCount' => Type::getInt(
+                                            false,
+                                            FunctionCallAnalyzer::getFuncNumArgs(
+                                                $stmt->getArgs(),
+                                                $function_storage->params,
+                                            ) ?? count($stmt->getArgs()),
                                         ),
-                                    ],
-                                ];
-                            } elseif ($template_name === 'TPhpMajorVersion') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(false, $codebase->getMajorAnalysisPhpVersion()),
+                                        'TPhpMajorVersion' => Type::getInt(
+                                            false,
+                                            $codebase->getMajorAnalysisPhpVersion(),
                                         ),
-                                    ],
-                                ];
-                            } elseif ($template_name === 'TPhpVersionId') {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getInt(
-                                                false,
-                                                $codebase->analysis_php_version_id,
-                                            ),
-                                        ),
-                                    ],
-                                ];
-                            } else {
-                                $template_result->lower_bounds[$template_name] = [
-                                    'fn-' . strtolower($function_id) => [
-                                        new TemplateBound(
-                                            Type::getNever(),
-                                        ),
-                                    ],
-                                ];
-                            }
+                                        'TPhpVersionId' => Type::getInt(false, $codebase->analysis_php_version_id),
+                                        default => Type::getNever(),
+                                    }),
+                                ],
+                            ];
                         }
                     }
                 }
@@ -239,7 +233,13 @@ final class FunctionCallReturnTypeFetcher
                             );
 
                             $return_type = TemplateInferredTypeReplacer::replace(
-                                $return_type,
+                                ReturnTypeVariables::open(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $function_storage,
+                                    $return_type,
+                                    $template_result,
+                                ),
                                 $template_result,
                                 $codebase,
                             );
@@ -326,11 +326,10 @@ final class FunctionCallReturnTypeFetcher
             }
         }
 
-        if (!$stmt_type) {
-            $stmt_type = Type::getMixed();
-        }
-
-        $stmt_type = TypeVariableTracker::resolveTypeVariables($stmt_type, $codebase);
+        $stmt_type = self::markReturnedArrayKeys(
+            $function_id,
+            TypeVariableTracker::resolveTypeVariables($stmt_type ?: Type::getMixed(), $codebase),
+        );
 
         if (!$stmt->isFirstClassCallable()) {
             self::taintPhpInputSource(
@@ -445,6 +444,48 @@ final class FunctionCallReturnTypeFetcher
                 $stmt_type,
             ),
         );
+    }
+
+    /**
+     * @psalm-pure
+     */
+    private static function markReturnedArrayKeys(string $function_id, Union $stmt_type): Union
+    {
+        if (in_array($function_id, self::FUNCTIONS_RETURNING_A_KEY, true)) {
+            $stmt_type = ArrayAnalyzer::getReadKeyType($stmt_type);
+        }
+
+        if ($function_id !== 'array_keys' && $function_id !== 'array_rand') {
+            return $stmt_type;
+        }
+
+        $atomic_types = [];
+
+        foreach ($stmt_type->getAtomicTypes() as $atomic_type) {
+            if ($atomic_type instanceof TArray) {
+                $atomic_type = $atomic_type->setTypeParams([
+                    $atomic_type->type_params[0],
+                    ArrayAnalyzer::getReadKeyType($atomic_type->type_params[1]),
+                ]);
+            } elseif ($atomic_type instanceof TKeyedArray) {
+                $atomic_type = TKeyedArray::make(
+                    array_map(ArrayAnalyzer::getReadKeyType(...), $atomic_type->properties),
+                    $atomic_type->class_strings,
+                    $atomic_type->fallback_params === null
+                        ? null
+                        : [
+                            $atomic_type->fallback_params[0],
+                            ArrayAnalyzer::getReadKeyType($atomic_type->fallback_params[1]),
+                        ],
+                    $atomic_type->is_list,
+                    $atomic_type->from_docblock,
+                );
+            }
+
+            $atomic_types[] = $atomic_type;
+        }
+
+        return $stmt_type->setTypes($atomic_types);
     }
 
     /**
@@ -2521,7 +2562,7 @@ final class FunctionCallReturnTypeFetcher
 
             if (!$expanded_type->isNullable()) {
                 foreach ($expanded_type->getLiteralStrings() as $literal_string) {
-                    $taint = $codebase->getOrRegisterTaint($literal_string->value, $storage->location);
+                    $taint = $codebase->getOrRegisterEscapedTaint($literal_string->value, $storage->location);
                     if ($taint !== null) {
                         $conditionally_removed_taints |= TaintFlowGraph::withSecretKeys($taint);
                     }
@@ -2585,10 +2626,7 @@ final class FunctionCallReturnTypeFetcher
         $taint_flow_graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
 
         $codebase = $statements_analyzer->getCodebase();
-        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+        [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
 
         $node_location = new CodeLocation($statements_analyzer->getSource(), $stmt);
 
@@ -2657,17 +2695,17 @@ final class FunctionCallReturnTypeFetcher
                     $first_arg_value = $first_stmt_type->getSingleStringLiteral()->value;
                     $second_arg_value = $second_stmt_type->getSingleStringLiteral()->value;
 
+                    $delimiter = substr($first_arg_value, 0, 1);
                     $pattern = substr($first_arg_value, 1, -1);
                     if (strlen(trim($pattern)) > 0) {
                         $pattern = trim($pattern);
-                        if ($pattern[0] === '['
-                            && $pattern[1] === '^'
+                        if (str_starts_with($pattern, '[^')
                             && str_ends_with($pattern, ']')
                         ) {
                             $pattern = substr($pattern, 2, -1);
 
                             // the result holds the replacement too, where `$0` or `\1` puts back what the class removes
-                            if (self::simpleExclusion($pattern, $first_arg_value[0])
+                            if (self::simpleExclusion($pattern, $delimiter)
                                 && strspn($second_arg_value, self::SIMPLE_REPLACEMENT_CHARACTERS)
                                     === strlen($second_arg_value)
                             ) {
@@ -2676,8 +2714,8 @@ final class FunctionCallReturnTypeFetcher
                                 $removed_taints |= TaintKind::INPUT_SQL;
                                 // letters, digits and spaces are SQL syntax outside quotes, as in `0 union select`
                                 $removed_taints |= PatternCharacters::getTaintsRemoved(
-                                    $first_arg_value[0] . '^[' . $pattern
-                                        . preg_quote($second_arg_value, $first_arg_value[0])
+                                    $delimiter . '^[' . $pattern
+                                        . preg_quote($second_arg_value, $delimiter)
                                         . ']*\\z' . substr($first_arg_value, -1),
                                 ) & TaintKind::INPUT_SQL_UNQUOTED;
                             }
@@ -2775,6 +2813,12 @@ final class FunctionCallReturnTypeFetcher
                 $removed_taints | $conditionally_removed_taints,
                 $added_taints,
             )) {
+                [$removed_from_base64, $added_to_base64] = Base64Characters::getRemovedAndAddedTaints(
+                    $statements_analyzer,
+                    $function_id,
+                    $args,
+                );
+
                 self::taintUsingFlows(
                     $function_storage,
                     $taint_flow_graph,
@@ -2784,9 +2828,9 @@ final class FunctionCallReturnTypeFetcher
                     $function_call_node,
                     $codebase->getInputTaints(),
                     $removed_taints | $conditionally_removed_taints,
-                    $added_taints,
+                    $added_taints | $added_to_base64,
                     $arg_removed_taints,
-                    $position_removed_taints,
+                    $position_removed_taints | $removed_from_base64,
                     $arg_position_removed_taints,
                     $arg_restored_taints,
                     $function_id === 'implode' || $function_id === 'join'
@@ -3250,6 +3294,19 @@ final class FunctionCallReturnTypeFetcher
     ];
 
     /**
+     * The other builtins returning only characters of the string they are given, cut or reordered: they don't decode
+     * what was encoded as base64url (see TaintShadows::ENCODED)
+     */
+    private const CHARACTER_KEEPING_FLOWS = [
+        'explode' => true,
+        'ltrim' => true,
+        'str_split' => true,
+        'strrev' => true,
+        'substr' => true,
+        'trim' => true,
+    ];
+
+    /**
      * The filters filter_var() gives the value back with as it is, but for whitespace around it
      */
     private const START_KEEPING_FILTERS = [
@@ -3504,6 +3561,9 @@ final class FunctionCallReturnTypeFetcher
      * the characters of such a value, so trim() removes none of them, nor does a trim of a literal list of other
      * characters (see isWholeKeepingTrim()).
      *
+     * Those only cutting the string don't give back what its encoding as base64url removed (see
+     * CHARACTER_KEEPING_FLOWS).
+     *
      * @param array<int, PhpParser\Node\Arg> $args
      * @psalm-mutation-free
      */
@@ -3526,7 +3586,11 @@ final class FunctionCallReturnTypeFetcher
         }
 
         if (in_array($function_id, ['trim', 'ltrim', 'mb_trim', 'mb_ltrim'], true) && self::isWholeKeepingTrim($args)) {
-            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH;
+            return TaintShadows::ALL & ~TaintKind::SHADOW_URL_PATH & ~TaintShadows::ENCODED;
+        }
+
+        if (isset(self::CHARACTER_KEEPING_FLOWS[$function_id])) {
+            return TaintShadows::ALL & ~TaintShadows::ENCODED;
         }
 
         // browsers drop the tabs and line breaks in a URL themselves, and what a URL start fixes is read without them

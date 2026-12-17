@@ -64,6 +64,7 @@ final class ElseIfAnalyzer
                 $codebase,
                 $if_scope,
                 $branch_point,
+                true,
             );
 
             $elseif_context = $if_conditional_scope->if_context;
@@ -468,6 +469,7 @@ final class ElseIfAnalyzer
             $old_elseif_context,
             $elseif_context,
             $has_ending_statements,
+            $if_scope,
         );
 
         return null;

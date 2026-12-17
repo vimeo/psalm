@@ -14,6 +14,7 @@ use Psalm\Internal\Type\TypeCombiner;
 use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TFalse;
 use Psalm\Type\Atomic\TInt;
@@ -145,6 +146,66 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
     }
 
     /**
+     * The types of the arrays an unpacked argument passes, whether their number is unknown, and whether there may be
+     * none; null when it isn't an array
+     *
+     * @return array{list<Atomic>, bool, bool}|null
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function getUnpackedTypeParts(Atomic $type_part): ?array
+    {
+        if ($type_part instanceof TKeyedArray) {
+            if (!$type_part->fallback_params && $type_part->getMinCount() === $type_part->getMaxCount()) {
+                $unpacked_type_parts = [];
+                foreach ($type_part->properties as $t) {
+                    $unpacked_type_parts = [...$unpacked_type_parts, ...array_values($t->getAtomicTypes())];
+                }
+
+                return [$unpacked_type_parts, false, !$type_part->isNonEmpty()];
+            }
+
+            return [
+                array_values($type_part->getGenericValueType()->getAtomicTypes()),
+                true,
+                !$type_part->isNonEmpty(),
+            ];
+        }
+
+        if ($type_part instanceof TArray) {
+            return [
+                array_values($type_part->type_params[1]->getAtomicTypes()),
+                true,
+                !$type_part instanceof TNonEmptyArray,
+            ];
+        }
+
+        return null;
+    }
+
+    /**
+     * The type of a key a merged array has, or may have: where it doesn't, the key keeps the values the earlier arrays
+     * whose keys aren't known may have under it. Such a key is new, as it would replace the known value otherwise.
+     * array_merge() appends int keys, so only string keys reach here for it
+     *
+     * @param list<array{Union, Union}> $sources
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    private static function addValuesOfSources(array $sources, int|string $key, Union $type): Union
+    {
+        if (!$type->possibly_undefined) {
+            return $type;
+        }
+
+        foreach ($sources as [$key_type, $value_type]) {
+            if (self::canHoldKey($key_type, $key)) {
+                $type = Type::combineUnionTypes($type, $value_type)->setPossiblyUndefined(true);
+            }
+        }
+
+        return $type;
+    }
+
+    /**
      * @param list<array{Union, bool}> $args the type of each argument, and whether it is unpacked
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
@@ -193,39 +254,20 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         // after an array with an unknown number of int keys, the elements of the next lists land at unknown positions
         $offsets_unknown = false;
 
+        // the key and value types of the merged arrays whose keys aren't known
+        $generic_sources = [];
+
         foreach ($args as [$call_arg_type, $unpack]) {
             $arg_has_unknown_length = false;
 
             foreach ($call_arg_type->getAtomicTypes() as $type_part) {
-                $unpacking_indefinite_number_of_args = false;
-                $unpacking_possibly_empty = false;
-                if ($unpack) {
-                    if ($type_part instanceof TKeyedArray) {
-                        if (!$type_part->fallback_params
-                            && $type_part->getMinCount() === $type_part->getMaxCount()
-                        ) {
-                            $unpacked_type_parts = [];
-                            foreach ($type_part->properties as $t) {
-                                $unpacked_type_parts = [...$unpacked_type_parts, ...array_values($t->getAtomicTypes())];
-                            }
-                        } else {
-                            $unpacked_type_parts = $type_part
-                                ->getGenericValueType()
-                                ->getAtomicTypes();
-                            $unpacking_indefinite_number_of_args = true;
-                        }
-                        $unpacking_possibly_empty = !$type_part->isNonEmpty();
-                    } elseif ($type_part instanceof TArray) {
-                        $unpacked_type_parts = $type_part->type_params[1];
-                        $unpacking_indefinite_number_of_args = true;
-                        $unpacking_possibly_empty = !$type_part instanceof TNonEmptyArray;
-                        $unpacked_type_parts = $unpacked_type_parts->getAtomicTypes();
-                    } else {
-                        return Type::getArray();
-                    }
-                } else {
-                    $unpacked_type_parts = [$type_part];
+                $unpacked = $unpack ? self::getUnpackedTypeParts($type_part) : [[$type_part], false, false];
+
+                if ($unpacked === null) {
+                    return Type::getArray();
                 }
+
+                [$unpacked_type_parts, $unpacking_indefinite_number_of_args, $unpacking_possibly_empty] = $unpacked;
 
                 foreach ($unpacked_type_parts as $unpacked_type_part) {
                     if (($unpacked_type_part instanceof TFalse
@@ -305,7 +347,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                                 if ($unpacking_possibly_empty) {
                                     $type = $type->setPossiblyUndefined(true);
                                 }
-                                $generic_properties[$key] = $type;
+                                $generic_properties[$key] = self::addValuesOfSources($generic_sources, $key, $type);
                             } else {
                                 $was_possibly_undefined = $generic_properties[$key]->possibly_undefined;
 
@@ -337,6 +379,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                         }
 
                         if ($unpacked_type_part->fallback_params !== null) {
+                            $generic_sources[] = $unpacked_type_part->fallback_params;
                             $arg_has_unknown_length = $arg_has_unknown_length
                                 || self::canHoldAnInt($unpacked_type_part->fallback_params[0]);
                             $all_keyed_arrays = false;
@@ -375,6 +418,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
                             );
                         }
 
+                        $generic_sources[] = $unpacked_type_part->type_params;
                         $all_keyed_arrays = false;
                         $all_nonempty_lists = false;
                         $arg_has_unknown_length = $arg_has_unknown_length
@@ -418,7 +462,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
         }
 
         if ($inner_value_types) {
-            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase);
         }
 
         $generic_property_count = count($generic_properties);
@@ -459,7 +503,7 @@ final class ArrayMergeReturnTypeProvider implements FunctionReturnTypeProviderIn
             $inner_value_types = array_merge($inner_value_types, array_values($shape_value_type->getAtomicTypes()));
 
             $inner_key_type = TypeCombiner::combine($inner_key_types, $codebase, true);
-            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase, true);
+            $inner_value_type = TypeCombiner::combine($inner_value_types, $codebase);
         }
 
         if ($all_empty) {
