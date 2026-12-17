@@ -6,10 +6,32 @@ See [Custom taint sources](custom_taint_sources.md#taint-source-annotation),
 [Conditional sources](custom_taint_sources.md#conditional-sources) and
 [Class constants](custom_taint_sources.md#class-constants).
 
+## `@psalm-taint-source <taint-type>` on a property
+
+Each read of the property is a source. A property takes neither a conditional taint type nor `return['key']`. See
+[Properties](custom_taint_sources.md#properties).
+
+## `@psalm-taint-source <taint-type> $<param-name>`
+
+In the docblock of a function or method, or inline before a parameter without `$<param-name>`: what the body gets in
+the parameter is a source. See [Parameters](custom_taint_sources.md#parameters). Older versions of Psalm ignored
+`$<param-name>` and made what the function returns a source: remove `$<param-name>` to keep that.
+
+```php
+<?php // --taint-analysis
+
+/** @psalm-taint-source input $query */
+function search(string $query): void {
+    echo $query; // TaintedHtml
+}
+```
+
 ## `@psalm-taint-source none`
 
 An override that isn't a source of what the method it overrides is a source of. See
-[Custom taint sources](custom_taint_sources.md#taint-source-annotation).
+[Custom taint sources](custom_taint_sources.md#taint-source-annotation). On a property, a redeclaration that isn't a
+source of what the property it redeclares or implements is a source of. See
+[Properties](custom_taint_sources.md#properties).
 
 ## `@psalm-taint-sink <taint-type #conditional> <param-name>`
 

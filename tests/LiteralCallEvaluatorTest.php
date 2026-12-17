@@ -70,7 +70,7 @@ final class LiteralCallEvaluatorTest extends TestCase
 
         yield 'invalidArgumentsAreNotEvaluated' => [
             'code' => '<?php
-                $div = intdiv(1, 0);
+                $div = intdiv(PHP_INT_MIN, -1);
                 $root = sqrt(-1);
                 $zero = ceil(-0.5);
                 $negative = str_repeat("a", -1);',

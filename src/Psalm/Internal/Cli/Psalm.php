@@ -750,7 +750,7 @@ final class Psalm
                 exit(1);
             }
 
-            if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
+            if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
                 fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
                 exit(1);
             }
@@ -775,12 +775,12 @@ final class Psalm
 
         $contents = CiCreator::getContents($current_dir);
 
-        if (!is_dir($workflow_dir) && !mkdir($workflow_dir, 0777, true)) {
+        if (!is_dir($workflow_dir) && !@mkdir($workflow_dir, 0777, true)) {
             fwrite(STDERR, 'Could not create directory ' . $workflow_dir . PHP_EOL);
             exit(1);
         }
 
-        if (file_put_contents($workflow_file, $contents) === false) {
+        if (@file_put_contents($workflow_file, $contents) === false) {
             fwrite(STDERR, 'Could not write to ' . $workflow_file . PHP_EOL);
             exit(1);
         }
@@ -918,7 +918,7 @@ final class Psalm
                 : 'Baseline unchanged: no fixed issues to remove') . PHP_EOL . PHP_EOL);
         } catch (ConfigException $exception) {
             fwrite(STDERR, 'Could not update the baseline: ' . $exception->getMessage()
-                . '. Create it with --set-baseline=' . $baselineFile . PHP_EOL);
+                . '. ' . ProjectBootstrap::getBaselineHint($baselineFile) . PHP_EOL);
             exit(1);
         }
 
@@ -990,7 +990,7 @@ final class Psalm
             exit(1);
         }
 
-        if (file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
+        if (@file_put_contents($current_dir . DIRECTORY_SEPARATOR . 'psalm.xml', $template_contents) === false) {
             fwrite(STDERR, 'Could not write to psalm.xml' . PHP_EOL);
             exit(1);
         }
@@ -1075,7 +1075,7 @@ final class Psalm
 
         if ($cache_directory !== null) {
             $lock = Composer::getLockFile($current_dir);
-            (new ParserCacheProvider($config, $lock))->consolidate();
+            (new ParserCacheProvider($config))->consolidate();
             (new FileStorageCacheProvider($config, $lock))->consolidate();
             (new ClassLikeStorageCacheProvider($config, $lock))->consolidate();
             (new FileReferenceCacheProvider($config, $lock))->consolidate();
@@ -1448,8 +1448,8 @@ final class Psalm
                 If greater than one, Psalm will run the scan on multiple threads, speeding things up (if specified, takes priority over the --threads flag).
                 `auto` (the default) uses the scanThreads setting of the config, or else one thread per CPU core.
 
-            --no-diff
-                Turns off Psalm’s diff mode, checks all files regardless of whether they’ve changed.
+            --diff, --no-diff
+                Accepted for compatibility and ignored: diff mode is disabled, every run checks all files.
 
             --php-version=PHP_VERSION
                 Explicitly set PHP version to analyse code against.
