@@ -299,7 +299,9 @@ final class UnsetAnalyzer
 
         // the type of the array in the context does not say that it keeps an element of several, or stays a list
         if (($array_type instanceof TNonEmptyArray && max($array_type->count ?? 1, $array_type->min_count ?? 1) > 1)
-            || self::isLastKeyOf($statements_analyzer, $key, $array_var_id)
+            || (self::isLastKeyOf($statements_analyzer, $key, $array_var_id)
+                && (($array_type instanceof TKeyedArray && $array_type->getMinCount() > 1)
+                    || UnionTypeComparator::isContainedBy($codebase, Type::getEmptyArray(), $declared_type)))
         ) {
             $source->forgetPropertyUnset($array_var_id);
         } elseif (!UnionTypeComparator::isContainedBy($codebase, $new_type, $declared_type, true, true)) {
