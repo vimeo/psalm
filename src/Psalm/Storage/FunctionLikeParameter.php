@@ -46,6 +46,13 @@ final class FunctionLikeParameter implements HasAttributesInterface, TypeNode
      */
     public bool $declares_sinks = false;
 
+    /**
+     * The taints the value the body of the function-like gets in the parameter is a source of (`@psalm-taint-source`)
+     *
+     * @internal
+     */
+    public int $taint_source_types = 0;
+
     public bool $assert_untainted = false;
 
     public bool $type_inferred = false;

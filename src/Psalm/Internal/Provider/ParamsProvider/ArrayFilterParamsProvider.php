@@ -6,6 +6,7 @@ namespace Psalm\Internal\Provider\ParamsProvider;
 
 use Override;
 use PhpParser\Node\Expr\ConstFetch;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
@@ -139,6 +140,8 @@ final class ArrayFilterParamsProvider implements FunctionParamsProviderInterface
             $inner_type = $first_arg_array->getGenericValueType();
             $key_type   = $first_arg_array->getGenericKeyType();
         }
+
+        $key_type = ArrayAnalyzer::getReadKeyType($key_type);
 
         $has_both = false;
         if (isset($call_args[2])) {
