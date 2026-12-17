@@ -372,8 +372,8 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
     }
 
     /**
-     * The conditions a node checks: those of a statement or a ternary, the subject and the conditions of a match, and
-     * the operands of a logical operator
+     * The conditions a node checks: those of a statement, a `case` or a ternary, the subject and the conditions of a
+     * match, and the operands of a logical operator
      *
      * @return list<PhpParser\Node\Expr>
      * @psalm-capabilities read-props
@@ -392,6 +392,10 @@ final class AssignmentMapVisitor extends PhpParser\NodeVisitorAbstract
 
         if ($node instanceof PhpParser\Node\Stmt\For_) {
             return $node->cond;
+        }
+
+        if ($node instanceof PhpParser\Node\Stmt\Case_) {
+            return $node->cond !== null ? [$node->cond] : [];
         }
 
         if ($node instanceof PhpParser\Node\Expr\Match_) {

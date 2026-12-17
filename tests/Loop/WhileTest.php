@@ -945,6 +945,44 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'caseConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function comparison(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            switch (true) {
+                                case $c === true:
+                                    echo "seen";
+                                    break;
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+
+                    function variable(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            switch (rand(0, 1) ? true : null) {
+                                case $c:
+                                    echo "seen";
+                                    break;
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'loopConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
                 'code' => <<<'PHP'
                     <?php

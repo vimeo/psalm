@@ -61,6 +61,8 @@ final class AssignmentMapVisitorTest extends TestCase
         yield 'variableReadByATernaryOrAMatchBeforeItsWriteFeeds'
             => ['echo $a ? 1 : 2; echo match ($b) { 1, $c => 2, default => 3 }; $a = $b = $c = 1;', ['$a', '$b', '$c']];
         yield 'variableReadByALogicalOperatorBeforeItsWriteFeeds' => ['$a && f(); f() or $b; $a = $b = 1;', ['$a', '$b']];
+        yield 'variableReadByACaseBeforeItsWriteFeeds'
+            => ['switch (true) { case $a === 1: break; case $b: break; } $a = $b = 1;', ['$a', '$b']];
         yield 'variableReadByANestedLoopBeforeItsWriteFeeds'
             => ['while ($a) {} for (; $b;) {} do {} while ($c); $a = 1; $b = 1; $c = 1;', ['$a', '$b', '$c']];
     }
