@@ -1814,7 +1814,20 @@ final class UnionTypeComparator
                         break;
                     }
 
-                    $compared_type = $input_type->setTypes(TypeCombiner::combine($parts, $codebase)->getAtomicTypes());
+                    // only the parts of a key are combined (`string` and `non-empty-string`): an other combination
+                    // would merge what is matched apart, e.g. the ranges `int<1, 10>` and `0` into `int<0, 10>`
+                    $parts_by_key = [];
+
+                    foreach ($parts as $part) {
+                        $parts_by_key[$part->getKey()][] = $part;
+                    }
+
+                    $compared_type = $input_type->setTypes(array_merge(...array_map(
+                        static fn(array $same_key_parts): array => count($same_key_parts) === 1
+                            ? $same_key_parts
+                            : TypeCombiner::combine($same_key_parts, $codebase)->getAtomicTypes(),
+                        array_values($parts_by_key),
+                    )));
                     $id = $compared_type->getId();
                     $is_repeat = isset($seen_ids[$id]);
                     $seen_ids[$id] = true;

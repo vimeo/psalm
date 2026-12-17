@@ -6,12 +6,14 @@ namespace Psalm\Tests\Template;
 
 use Override;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
 use Psalm\Tests\TestCase;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
+use function array_map;
 use function implode;
 
 use const DIRECTORY_SEPARATOR;
@@ -304,7 +306,11 @@ final class ClassTemplateExtendsTest extends TestCase
 
                 /** @var DataResponse<string> $dr */
                 $dr = new DataResponse("a");
-                $s = statusOf($dr);',
+                $s = statusOf($dr);
+
+                /** @var DataResponse<"a"> $literal_dr */
+                $literal_dr = new DataResponse("a");
+                $t = statusOf($literal_dr);',
         );
 
         $context = new Context();
@@ -312,6 +318,7 @@ final class ClassTemplateExtendsTest extends TestCase
 
         self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
         self::assertSame('string', $context->vars_in_scope['$s']->getId());
+        self::assertSame('non-empty-string', $context->vars_in_scope['$t']->getId());
     }
 
     public function testTemplateOfAFunctionInfersAConstantOfAStubWhoseDocblockNamesAnotherConstantsWildcard(): void
@@ -320,6 +327,8 @@ final class ClassTemplateExtendsTest extends TestCase
             '/** @var Http::STATUS_* */
                     public const DEFAULT_STATUS = 200;',
             'DEFAULT_STATUS',
+            // the false InvalidArgument of https://github.com/vimeo/psalm/issues/17447
+            ['InvalidArgument 30'],
         );
     }
 
@@ -405,8 +414,109 @@ final class ClassTemplateExtendsTest extends TestCase
         self::assertArrayHasKey('$s', $context->vars_in_scope);
     }
 
-    private function assertStubConstantChainInfersTheStatuses(string $constants, string $constant): void
+    public function testTemplateOfAFunctionKeepsTheRangesOfTheTemplateArgumentOfAMappedSubclassApart(): void
     {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int ZERO = 0;
+                }
+
+                /** @template S of int */
+                abstract class Response {
+                    /** @param S $status */
+                    public function __construct(protected int $status) {}
+
+                    /** @return S */
+                    public function getStatus(): int {
+                        return $this->status;
+                    }
+                }
+
+                /**
+                 * @template T
+                 * @extends Response<int<1, 10>|Http::ZERO>
+                 */
+                final class DataResponse extends Response {}
+
+                /**
+                 * @template U of positive-int
+                 * @param Response<U|0> $r
+                 * @return U
+                 */
+                function statusOf(Response $r): int {
+                    throw new LogicException();
+                }
+
+                /** @var DataResponse<string> $dr */
+                $dr = new DataResponse(1);
+                $s = statusOf($dr);',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('int<1, 10>', $context->vars_in_scope['$s']->getId());
+    }
+
+    public function testTemplateOfAFunctionInfersTheClassConstantTemplateArgumentOfAContravariantInterface(): void
+    {
+        $this->project_analyzer->setPhpVersion('8.3', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Http {
+                    public const int STATUS_OK = 200;
+                    public const int STATUS_NOT_FOUND = 404;
+                }
+
+                /** @template-contravariant T */
+                interface Sink {
+                    /** @param T $value */
+                    public function put(mixed $value): void;
+                }
+
+                /** @implements Sink<Http::STATUS_*> */
+                final class StatusSink implements Sink {
+                    public function put(mixed $value): void {
+                        echo $value;
+                    }
+                }
+
+                /**
+                 * @template U of int
+                 * @param Sink<U> $sink
+                 * @return U
+                 */
+                function statusOf(Sink $sink): int {
+                    throw new LogicException();
+                }
+
+                $s = statusOf(new StatusSink());',
+        );
+
+        $context = new Context();
+        $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
+
+        self::assertSame([], IssueBuffer::getIssuesDataForFile($file_path));
+        self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    /**
+     * @param list<string>|null $expected_issues null where the stub chain is also reported by other, unrelated gaps
+     */
+    private function assertStubConstantChainInfersTheStatuses(
+        string $constants,
+        string $constant,
+        ?array $expected_issues = null,
+    ): void {
         $this->project_analyzer->setPhpVersion('8.3', 'tests');
         $this->testConfig->throw_exception = false;
         $this->addStubFile(
@@ -458,7 +568,23 @@ final class ClassTemplateExtendsTest extends TestCase
         $context = new Context();
         $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, $context));
 
+        if ($expected_issues !== null) {
+            self::assertSame($expected_issues, $this->getIssueLines($file_path));
+        }
+
         self::assertSame('200|404', $context->vars_in_scope['$s']->getId());
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     * @return list<string>
+     */
+    private function getIssueLines(string $file_path): array
+    {
+        return array_map(
+            static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+            IssueBuffer::getIssuesDataForFile($file_path),
+        );
     }
 
     /**
