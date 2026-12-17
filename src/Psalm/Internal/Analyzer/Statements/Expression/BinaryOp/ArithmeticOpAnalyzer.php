@@ -202,8 +202,7 @@ final class ArithmeticOpAnalyzer
 
             self::combineLiteralResults($literal_results, $result_type);
 
-            // a division by zero and a shift by a negative number throw, whatever the left operand is
-            if (self::isDivisionByZero($parent, $right_type) || self::isNegativeShift($parent, $right_type)) {
+            if (self::alwaysThrows($parent, $right_type)) {
                 $result_type = Type::getNever();
             }
 
@@ -589,6 +588,16 @@ final class ArithmeticOpAnalyzer
             ? TypeCombiner::combine(array_values($literal_results))
             : Type::combineUnionTypes($result_type, new Union(array_values($literal_results)));
         $literal_results = [];
+    }
+
+    /**
+     * Whether the operation throws for every value of its right operand, whatever the left one is
+     *
+     * @psalm-pure
+     */
+    private static function alwaysThrows(PhpParser\Node $operation, Union $right_type): bool
+    {
+        return self::isDivisionByZero($operation, $right_type) || self::isNegativeShift($operation, $right_type);
     }
 
     /**
