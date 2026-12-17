@@ -1254,6 +1254,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             $class_storage,
             $lhs_type_part,
             static function (ClassLikeStorage $mixin_storage) use (
+                $codebase,
                 $method_exists,
                 $method_name_lc,
                 $is_interface,
@@ -1264,7 +1265,11 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
 
                 // an interface has no __call(): a `@method` of its mixin goes through the mixin's
                 return $mixin_method_exists
-                    || (isset($mixin_storage->pseudo_methods[$method_name_lc])
+                    || (MissingMethodCallHandler::findPseudoMethodAndClassStorages(
+                        $codebase,
+                        $mixin_storage,
+                        $method_name_lc,
+                    ) !== null
                         && ($is_interface ? isset($mixin_storage->declaring_method_ids['__call']) : $has_magic_call));
             },
             $self_call,

@@ -691,8 +691,18 @@ final class StatementsAnalyzer extends SourceAnalyzer
                         $check_type->possibly_undefined = $possibly_undefined;
 
                         if ($check_type->possibly_undefined !== $checked_type->possibly_undefined
-                            || !UnionTypeComparator::isContainedBy($codebase, $checked_type, $check_type)
-                            || ($is_exact && !UnionTypeComparator::isContainedBy($codebase, $check_type, $checked_type))
+                            || !UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                $checked_type,
+                                $check_type,
+                                allow_float_int_equality: !$is_exact,
+                            )
+                            || ($is_exact && !UnionTypeComparator::isContainedBy(
+                                $codebase,
+                                $check_type,
+                                $checked_type,
+                                allow_float_int_equality: false,
+                            ))
                         ) {
                             $check_var = $checked_var_id . ($checked_type->possibly_undefined ? "?" : "");
                             IssueBuffer::maybeAdd(

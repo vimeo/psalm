@@ -1306,6 +1306,46 @@ final class ArrayFunctionCallTest extends TestCase
                         }
                     }',
             ],
+            'arrayPopOfAnItemOfAShapeUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $l = ["q" => [1, 2]];
+                    array_pop($l["q"]);
+                    $m = $l;
+                    $q = $m["q"];',
+                'assertions' => [
+                    '$q===' => 'list{1}',
+                ],
+            ],
+            'arrayShiftOfAnItemOfAShapeUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $s = ["q" => [1, 2]];
+                    array_shift($s["q"]);
+                    $t = $s;
+                    $u = $t["q"];',
+                'assertions' => [
+                    '$u===' => 'list{2}',
+                ],
+            ],
+            'arrayPopOfAnItemOfAShapeInALoopUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $n = ["q" => [1, 2]];
+                    while (rand(0, 1)) {
+                        array_pop($n["q"]);
+                    }
+                    $r = $n["q"];',
+                'assertions' => [
+                    '$r===' => 'list{0?: 1|2, 1?: 1|2, ...<1|2>}',
+                ],
+            ],
+            'arrayPopOfANestedItemOfAShapeUpdatesTheArrayHoldingIt' => [
+                'code' => '<?php
+                    $a = ["x" => ["y" => [1, 2, 3]]];
+                    array_pop($a["x"]["y"]);
+                    $b = $a["x"]["y"];',
+                'assertions' => [
+                    '$b===' => 'list{1, 2}',
+                ],
+            ],
             'arrayPopOfAListWithAnOptionalLastItem' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6269,6 +6309,78 @@ final class ArrayFunctionCallTest extends TestCase
                     '$merged_non_numeric===' => 'array{id: 1, tag: bool, ...<int|numeric-string, string>}',
                     '$merged_uppercase===' => 'array{ID: 1, tag: bool, ...<lowercase-string, string>}',
                 ],
+            ],
+            'arrayMergeKeepsTheValuesOfAGenericArrayUnderTheOptionalKeysOfAShape' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $counts
+                     * @param array{total?: string} $options
+                     * @param array{first?: int, ...<string, bool>} $flags
+                     * @param list<float> $list
+                     */
+                    function f(array $counts, array $options, array $flags, array $list): void {
+                        $merged = array_merge($counts, $options);
+                        /** @psalm-check-type-exact $merged = array{total?: int|string, ...<string, int>} */;
+                        if (isset($merged["total"]) && is_int($merged["total"])) {}
+
+                        $replaced = array_replace($counts, $options);
+                        /** @psalm-check-type-exact $replaced = array{total?: int|string, ...<string, int>} */;
+
+                        $after_shape = array_merge($flags, $options);
+                        /** @psalm-check-type-exact $after_shape = array{first?: int, total?: bool|string, ...<string, bool>} */;
+
+                        $after_list = array_merge($list, $options);
+                        /** @psalm-check-type-exact $after_list = array{total?: string, ...<int, float>} */;
+
+                        $required = array_merge($counts, ["total" => "a"]);
+                        /** @psalm-check-type-exact $required = array{total: "a", ...<string, int>} */;
+                    }
+
+                    /**
+                     * @param array<string, int> $counts
+                     * @param array{total?: string} $options
+                     * @param array{total?: int, ...<string, bool>} $flags
+                     * @param list<array{total?: string}> $many
+                     * @param non-empty-list<array{total: true}> $required
+                     * @param list<array{total: string}> $possibly_none
+                     * @param non-empty-list<array{x?: string}>|Iterator<int, array{extra: bool}> $iterable
+                     */
+                    function severalShapes(
+                        array $counts,
+                        array $options,
+                        array $flags,
+                        array $many,
+                        array $required,
+                        array $possibly_none,
+                        $iterable,
+                    ): void {
+                        $after_required = array_merge($counts, ["total" => true], $options);
+                        /** @psalm-check-type-exact $after_required = array{total: string|true, ...<string, int>} */;
+
+                        $after_known = array_merge($flags, $options);
+                        /** @psalm-check-type-exact $after_known = array{total?: int|string, ...<string, bool>} */;
+
+                        $unpacked = array_merge($counts, ...$many);
+                        /** @psalm-check-type-exact $unpacked = array{total?: int|string, ...<string, int>} */;
+
+                        $required_then_optional = array_merge($counts, ...$required, ...$many);
+                        /** @psalm-check-type-exact $required_then_optional = array{total: string|true, ...<string, int>} */;
+
+                        $maybe_none = array_merge($counts, ...$possibly_none);
+                        /** @psalm-check-type-exact $maybe_none = array{total?: int|string, ...<string, int>} */;
+
+                        $from_iterator = array_merge($counts, ...$iterable);
+                        /** @psalm-check-type-exact $from_iterator = array<array-key, mixed> */;
+                    }
+
+                    /**
+                     * @param array<int, bool> $by_id
+                     * @param array{3?: string} $one
+                     */
+                    function replaceIntKey(array $by_id, array $one): void {
+                        $replaced = array_replace($by_id, $one);
+                        /** @psalm-check-type-exact $replaced = array{3?: bool|string, ...<int, bool>} */;
+                    }',
             ],
             'filteredArrayCanBeEmpty' => [
                 'code' => '<?php
