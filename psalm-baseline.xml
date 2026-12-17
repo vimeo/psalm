@@ -1645,9 +1645,6 @@
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$analyzed_methods]]></code>
       <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
-      <code><![CDATA[self::$classlike_files]]></code>
       <code><![CDATA[self::$deleted_files]]></code>
       <code><![CDATA[self::$file_maps]]></code>
       <code><![CDATA[self::$file_maps]]></code>

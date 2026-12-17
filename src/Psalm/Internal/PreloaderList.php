@@ -1146,6 +1146,7 @@ final class PreloaderList {
         \Psalm\Internal\Scanner\UnresolvedConstant\EnumValueFetch::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\KeyValuePair::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\ScalarValue::class,
+        \Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedAdditionOp::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBinaryOp::class,
         \Psalm\Internal\Scanner\UnresolvedConstant\UnresolvedBitwiseAnd::class,
