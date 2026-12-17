@@ -497,6 +497,7 @@ final class BinaryOpAnalyzer
             }
         }
 
+        /** @psalm-suppress LooseEqualityComparison evaluates the == of the code analysed */
         return match (true) {
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\Equal => $left == $right,
             $stmt instanceof PhpParser\Node\Expr\BinaryOp\NotEqual => $left != $right,

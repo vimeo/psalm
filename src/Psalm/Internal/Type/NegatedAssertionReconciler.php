@@ -672,6 +672,7 @@ final class NegatedAssertionReconciler extends Reconciler
                         && AssertionReconciler::isNumericString($assertion_type->value, $php_version_id)
                     ) {
                         foreach ($existing_var_type->getLiteralStrings() as $literal_key => $literal_string) {
+                            /** @psalm-suppress LooseEqualityComparison compares two numeric strings as == does */
                             if (AssertionReconciler::isNumericString($literal_string->value, $php_version_id)
                                 && $literal_string->value == $assertion_type->value
                             ) {
@@ -810,6 +811,7 @@ final class NegatedAssertionReconciler extends Reconciler
         ) {
             // `7 == '7'`: a scalar of another kind, or an object with `__toString()`, can be loosely equal
             foreach ($existing_var_type->getAtomicTypes() as $atomic_type) {
+                /** @psalm-suppress LooseEqualityComparison compares two literals as == does */
                 if (($atomic_type instanceof Atomic\Scalar
                         && !$atomic_type instanceof TBool
                         && !($assertion_type instanceof TLiteralInt && $atomic_type instanceof TInt)

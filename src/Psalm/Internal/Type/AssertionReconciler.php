@@ -3698,6 +3698,7 @@ final class AssertionReconciler extends Reconciler
         int $analysis_php_version_id,
     ): bool {
         if (is_string($a) && is_string($b)) {
+            /** @psalm-suppress LooseEqualityComparison compares two numeric strings as == does */
             return $a === $b
                 || (self::isNumericString($a, $analysis_php_version_id)
                     && self::isNumericString($b, $analysis_php_version_id)
@@ -3705,9 +3706,10 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($analysis_php_version_id < 8_00_00 && (is_string($a) || is_string($b))) {
-            return (float) $a == (float) $b;
+            return (float) $a === (float) $b;
         }
 
+        /** @psalm-suppress LooseEqualityComparison compares a number and a number or a string as == does */
         return $a == $b;
     }
 

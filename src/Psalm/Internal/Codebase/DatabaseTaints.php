@@ -1111,6 +1111,7 @@ final class DatabaseTaints
 
             $parsed = SqlStatement::parse($atomic_type->value);
 
+            /** @psalm-suppress LooseEqualityComparison the same reads, compared by value */
             if ($parsed === null || ($reads !== null && $parsed['reads'] != $reads)) {
                 return null;
             }

@@ -1569,7 +1569,7 @@ final class ArithmeticOpAnalyzer
             $result = $operand1 * $operand2;
         } elseif ($operation instanceof PhpParser\Node\Expr\BinaryOp\Pow) {
             // zero to a negative power is INF, with a deprecation since PHP 8.4
-            if ($operand1 == 0 && $operand2 < 0) {
+            if ((float) $operand1 === 0.0 && $operand2 < 0) {
                 return Type::getFloat();
             }
 

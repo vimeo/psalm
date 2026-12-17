@@ -3301,8 +3301,6 @@ final class TypeParser
         $had_explicit = false;
         $had_implicit = false;
 
-        $previous_property_key = -1;
-
         $is_list = true;
 
         $sealed = true;
@@ -3386,13 +3384,12 @@ final class TypeParser
                         || ($had_optional && !$property_maybe_undefined)
                         || $type === 'array'
                         || $type === 'callable-array'
-                        || $previous_property_key != ($int_property_key - 1)
+                        || $int_property_key !== $i
                     )
                 ) {
                     $is_list = false;
                 }
                 $had_explicit = true;
-                $previous_property_key = $property_key;
 
                 // a quoted key is the string PHP reads from the literal (`"a\nb"` holds a line break)
                 if ($property_key[0] === '\'' || $property_key[0] === '"') {
