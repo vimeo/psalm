@@ -36,12 +36,12 @@ use function array_pop;
 use function count;
 use function is_string;
 use function preg_match;
+use function preg_match_all;
 use function preg_replace;
 use function preg_split;
 use function rtrim;
 use function str_replace;
 use function str_starts_with;
-use function stripos;
 use function strlen;
 use function strpos;
 use function substr;
@@ -533,7 +533,7 @@ final class CommentAnalyzer
 
                 // a description may start with `<` or `[` too, so the space stays a break unless the brackets
                 // hold only type syntax and are followed by the end of the type or by the name of the parameter.
-                // `<p>` at the end of a line is the tag of an HTML description if `</p>` closes it later
+                // `<p>` at the end of a line is the tag of an HTML description if a later `</p>` closes it
                 if (($next_char === '<' || $next_char === '[')
                     && preg_match(
                         '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
@@ -544,7 +544,8 @@ final class CommentAnalyzer
                         $i + 1,
                     )
                     && !(preg_match('/<(\w+)> *\n/A', $return_block, $tag, 0, $i + 1)
-                        && stripos($return_block, '</' . $tag[1] . '>', $i + 1) !== false
+                        && preg_match_all('/<\/' . $tag[1] . '>/i', $return_block, $tags, 0, $i + 1)
+                            >= preg_match_all('/<' . $tag[1] . '\b[^>]*+(?<!\/)>/i', $return_block, $tags, 0, $i + 1)
                     )
                 ) {
                     $type .= ' ';
