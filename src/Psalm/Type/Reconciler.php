@@ -3464,7 +3464,7 @@ class Reconciler
                                 ? 'always ' . $described_assertion . ', so its negation can never be true'
                                 : 'never ' . $described_assertion),
                         $code_location,
-                        $old_var_type_string . ' ' . $assertion,
+                        $old_var_type_string . ' ' . $assertion_string,
                     );
                 }
 
