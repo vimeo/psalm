@@ -666,7 +666,7 @@ class FileAnalyzer extends SourceAnalyzer
     }
 
     /**
-     * @psalm-external-mutation-free
+     * @psalm-capabilities read-props|write-this-props|write-refs|write-globals
      */
     public static function clearCache(): void
     {
@@ -674,7 +674,6 @@ class FileAnalyzer extends SourceAnalyzer
         Reflection::clearCache();
         Functions::clearCache();
         IssueBuffer::clearCache();
-        /** @psalm-suppress ImpureMethodCall resets the static state of the buffer, which declares it */
         FileManipulationBuffer::clearCache();
         FunctionLikeAnalyzer::clearCache();
         ClassLikeStorageProvider::deleteAll();
