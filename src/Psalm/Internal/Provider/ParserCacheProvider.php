@@ -11,7 +11,6 @@ use Psalm\Internal\CacheMode;
 
 use function array_map;
 use function dirname;
-use function filemtime;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -45,7 +44,7 @@ class ParserCacheProvider
         $deps = [
             $composerLock,
             PHP_PARSER_VERSION,
-            (string) filemtime(__DIR__.DIRECTORY_SEPARATOR.'StatementsProvider.php'),
+            ...Cache::hashFiles([__DIR__ . DIRECTORY_SEPARATOR . 'StatementsProvider.php']),
         ];
 
         $this->stmtCache = new Cache($config, self::PARSER_CACHE_DIRECTORY, $deps, $mode);
@@ -76,7 +75,7 @@ class ParserCacheProvider
             $this->config,
             self::LIBRARY_STUBS_CACHE_DIRECTORY,
             // an index another version of Config::getLibraryStubs() made is not read
-            [PHP_PARSER_VERSION, (string) filemtime(dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php')],
+            [PHP_PARSER_VERSION, ...Cache::hashFiles([dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'Config.php'])],
             $this->mode,
         );
     }
