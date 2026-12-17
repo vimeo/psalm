@@ -876,6 +876,13 @@ final class AssertionFinder
         $var_type = $source->node_data->getType($conditional->left);
         $other_type = $source->node_data->getType($conditional->right);
 
+        if ($var_type && $other_type) {
+            [$var_type, $other_type] = [
+                ArrayAnalyzer::addHiddenIntKeyComparedWith($var_type, $other_type),
+                ArrayAnalyzer::addHiddenIntKeyComparedWith($other_type, $var_type),
+            ];
+        }
+
         if ($codebase
             && $var_type
             && $other_type
@@ -1610,6 +1617,8 @@ final class AssertionFinder
         $compared_type = $first_var_type->from_calculation && $first_var_type->hasInt()
             ? $first_var_type->getBuilder()->addType(new Atomic\TFloat())->freeze()
             : $first_var_type;
+
+        $compared_type = ArrayAnalyzer::addHiddenIntKey($compared_type);
 
         $comparison_result = new TypeComparisonResult();
 
@@ -4326,8 +4335,9 @@ final class AssertionFinder
         if ($var_name && $var_type) {
             $orred_types = [];
             $var_type_operand_id = self::getOperandId($var_type_expr, $this_class_name, $source);
+            $value_type = ArrayAnalyzer::addHiddenIntKeyComparedWith($var_type, $other_type);
 
-            foreach ($var_type->getAtomicTypes() as $atomic_var_type) {
+            foreach ($value_type->getAtomicTypes() as $atomic_var_type) {
                 $comparand = self::getComparand($atomic_var_type, $var_type_operand_id);
 
                 $orred_types[] = self::withPolarity(
@@ -6086,8 +6096,8 @@ final class AssertionFinder
             // do nothing
         } elseif (!UnionTypeComparator::canExpressionTypesBeIdentical(
             $codebase,
-            $other_type,
-            $var_type,
+            ArrayAnalyzer::addHiddenIntKey($other_type),
+            ArrayAnalyzer::addHiddenIntKey($var_type),
         )) {
             if ($var_type->from_docblock || $other_type->from_docblock) {
                 IssueBuffer::maybeAdd(
