@@ -36,7 +36,9 @@ final class FakeFileProvider extends FileProvider
     #[Override]
     public function fileExists(string $file_path): bool
     {
-        return isset($this->fake_files[$file_path]) || parent::fileExists($file_path);
+        return isset($this->fake_files[$file_path])
+            || isset($this->fake_directories[$file_path])
+            || parent::fileExists($file_path);
     }
 
     #[Override]

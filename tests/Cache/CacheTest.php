@@ -239,6 +239,7 @@ final class CacheTest extends TestCase
     /**
      * @param list<array{
      *     files: array<string, string|null>,
+     *     directories?: list<string>,
      *     issues?: array<string, list<string>>,
      *     type_coverage?: array{int, int},
      *     cached_issue_files?: list<string>,
@@ -304,6 +305,13 @@ final class CacheTest extends TestCase
                 } else {
                     $file_provider->registerFile($file_path, $file_contents);
                 }
+            }
+
+            // a directory takes the place of a file deleted by the same interaction
+            foreach ($interaction['directories'] ?? [] as $directory) {
+                $file_provider->fake_directories[
+                    $config->base_dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $directory)
+                ] = true;
             }
 
             // like `--no-file-cache`: the other caches still hold what the previous runs wrote
@@ -2244,6 +2252,7 @@ final class CacheTest extends TestCase
      * @return iterable<string, array{
      *     0: list<array{
      *         files: array<string, string|null>,
+     *         directories?: list<string>,
      *         issues?: array<string, list<string>>,
      *         analyzed_files?: list<string>,
      *     }>,
@@ -2453,6 +2462,47 @@ final class CacheTest extends TestCase
             ],
             true,
             ['stubs/S.phpstub'],
+        ];
+
+        // a directory is no file to scan: the path is deleted for the run, as it is for the scanner
+        yield 'stubFileReplacedByADirectoryMakesADiffRunAFullRun' => [
+            [
+                [
+                    'files' => [
+                        'stubs/S.phpstub' => "<?php\nfunction s(): int {}\n",
+                        'src/A.php' => str_replace('E::f()', 's()', $uses_extra_class),
+                    ] + $untyped_file,
+                    'issues' => $untyped_issues,
+                ],
+                [
+                    'files' => ['stubs/S.phpstub' => null],
+                    'directories' => ['stubs/S.phpstub'],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedFunction: Function s does not exist, consider enabling the allFunctionsGlobal'
+                                . ' config option if scanning legacy codebases',
+                            'MixedReturnStatement: Could not infer a return type',
+                        ],
+                    ] + $untyped_issues,
+                    'analyzed_files' => ['src/A.php', 'src/Untyped.php'],
+                ],
+            ],
+            true,
+            ['stubs/S.phpstub'],
+        ];
+
+        yield 'extraFileReplacedByADirectoryIsAnalysedAgainWithItsDependentsInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['ext/E.php' => null],
+                    'directories' => ['ext/E.php'],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named E does not exist']],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
         ];
     }
 }

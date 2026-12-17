@@ -112,6 +112,9 @@ final class FileReferenceProvider
     }
 
     /**
+     * The files that the runs recording the references scanned, which are no longer files: a directory took the place
+     * of one, as the scanner does not scan a directory either
+     *
      * @return array<int, string>
      */
     public function getDeletedReferencedFiles(): array
@@ -119,11 +122,16 @@ final class FileReferenceProvider
         if (self::$deleted_files === null) {
             self::$deleted_files = array_filter(
                 array_keys(self::$file_references),
-                fn(string $file_name): bool => !$this->file_provider->fileExists($file_name),
+                fn(string $file_name): bool => !$this->isFile($file_name),
             );
         }
 
         return self::$deleted_files;
+    }
+
+    private function isFile(string $file_path): bool
+    {
+        return $this->file_provider->fileExists($file_path) && !$this->file_provider->isDirectory($file_path);
     }
 
     /**
@@ -528,7 +536,7 @@ final class FileReferenceProvider
             // the counts of a file deleted or renamed since the cache was written are never replaced
             self::$mixed_counts = array_filter(
                 $mixed_counts,
-                $this->file_provider->fileExists(...),
+                $this->isFile(...),
                 ARRAY_FILTER_USE_KEY,
             );
 
