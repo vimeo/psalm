@@ -1039,9 +1039,26 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
+     * Adds the taints of the sink to those of a sink with its id, so narrowing a sink must go through setSink()
+     *
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     public function addSink(DataFlowNode $node): void
+    {
+        // A complement doesn't ask for a key search. A separate sink with this id can ask for one explicitly.
+        $taints = $node->taints < 0 ? $node->taints & ~TaintKind::HARDCODED_SECRET : $node->taints;
+        $existing = $this->sinks[$node->id] ?? null;
+        if ($existing !== null) {
+            $taints |= $this->table->getTaints($existing);
+        }
+
+        $this->setSink($taints === $node->taints ? $node : $node->setTaints($taints));
+    }
+
+    /**
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private function setSink(DataFlowNode $node): void
     {
         $row = $this->table->encode($node);
         $this->sinks[$node->id] = $row;
@@ -1486,7 +1503,7 @@ final class TaintFlowGraph extends DataFlowGraph
         foreach ($this->cli_output_sinks as $sink_id => $method_ids) {
             if (isset($this->sinks[$sink_id]) && array_diff_key($method_ids, $cli_only_methods) === []) {
                 $sink = $this->table->decode($sink_id, $this->sinks[$sink_id]);
-                $this->addSink($sink->setTaints($sink->taints & ~CliOutput::HTML_TAINTS));
+                $this->setSink($sink->setTaints($sink->taints & ~CliOutput::HTML_TAINTS));
             }
         }
 
@@ -2404,7 +2421,18 @@ final class TaintFlowGraph extends DataFlowGraph
                     $this->addSource($other->table->decode($id, $row));
                 }
             }
-            self::importRows($this->sinks, $other->sinks, $strings, $files);
+            foreach ($other->sinks as $id => $row) {
+                $existing = $this->sinks[$id] ?? null;
+                if ($existing === null) {
+                    $this->sinks[$id] = NodeTable::import($row, $strings, $files);
+                } else {
+                    $taints = $this->table->getTaints($existing);
+                    $merged = $taints | $other->table->getTaints($row);
+                    if ($merged !== $taints) {
+                        $this->setSink($this->table->decode($id, $existing)->setTaints($merged));
+                    }
+                }
+            }
             self::importRows($this->nodes, $other->nodes, $strings, $files);
             self::importRows($this->stack_trace_sinks, $other->stack_trace_sinks, $strings, $files);
         }
@@ -2724,7 +2752,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The sinks of keys (TaintKind::HARDCODED_SECRET), which only HardcodedSecretSearch uses: the flows of the other
-     * taints are resolved as without them
+     * taints are resolved as without them. A complement has HARDCODED_SECRET only if a separate sink with its id asked
+     * for it (addSink() takes it out of an added complement).
      *
      * @return array<string, DataFlowNode>
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
@@ -2741,10 +2770,7 @@ final class TaintFlowGraph extends DataFlowGraph
             }
 
             $sink = $this->table->decode($id, $row);
-            // every taint but some doesn't include it
-            if ($taints > 0) {
-                $key_sinks[$id] = $sink->setTaints(TaintKind::HARDCODED_SECRET);
-            }
+            $key_sinks[$id] = $sink->setTaints(TaintKind::HARDCODED_SECRET);
 
             $taints &= ~TaintKind::HARDCODED_SECRET;
             if ($taints === 0) {
