@@ -12,6 +12,7 @@ use PhpParser\Node\Expr\FuncCall;
 use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\StaticCall;
+use PhpParser\Node\Expr\StaticPropertyFetch;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Identifier;
 use PhpParser\Node\Name;
@@ -64,6 +65,7 @@ use function memory_reset_peak_usage;
 use function preg_match;
 use function range;
 use function sort;
+use function str_contains;
 use function str_repeat;
 use function str_starts_with;
 use function strlen;
@@ -2898,6 +2900,419 @@ final class TaintTest extends TestCase
                     static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
                 )),
             ),
+        );
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testPluginTaintsApplyToEveryReadOfAProperty(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            /** @property string $email */
+            final class User {
+                public string $name = "";
+                public function __get(string $n): string { return ""; }
+            }
+
+            final class Settings {
+                public static string $email = "";
+                public static string $name = "";
+            }
+
+            final class Bag {
+                public function __get(string $n): string { return ""; }
+            }
+
+            function fill(User $user): void {
+                $user->name = (string) $_GET["name"];
+                Settings::$name = (string) $_GET["name"];
+            }
+
+            function firstReads(User $user, stdClass $row, mixed $any, Bag $bag): void {
+                error_log("x" . $user->email);
+                error_log("x" . Settings::$email);
+                error_log("x" . $row->email);
+                error_log("x" . $any->email);
+                error_log("x" . $bag->email);
+            }
+
+            function laterReads(User $user, stdClass $row, mixed $any, Bag $bag): void {
+                $first = Settings::$email . $row->email . $any->email . $bag->email;
+                if ($user->email !== "") {
+                    error_log("x" . $user->email);
+                }
+                error_log("x" . Settings::$email);
+                error_log("x" . $row->email);
+                error_log("x" . $any->email);
+                error_log("x" . $bag->email);
+            }
+
+            /**
+             * @template T of object
+             * @param T $template
+             */
+            function assertedReads(mixed $any, object $object, object $template, Bag $bag): void {
+                if ($any->email !== "" && $object->email !== "" && $template->email !== "" && $bag->email !== "") {
+                    error_log("x" . $any->email);
+                    error_log("x" . $object->email);
+                    error_log("x" . $template->email);
+                }
+            }
+
+            function safeReads(User $safe, stdClass $row): void {
+                $row->name = (string) $_GET["name"];
+                if ($safe->name !== "" && Settings::$name !== "") {
+                    echo "x" . $safe->name;
+                    echo "x" . Settings::$name;
+                }
+                echo "x" . $row->name;
+            }
+
+            function unsafeReads(User $user, stdClass $row): void {
+                $row->name = (string) $_GET["name"];
+                echo "x" . $user->name;
+                echo "x" . Settings::$name;
+                echo "x" . $row->name;
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AddTaintsInterface, RemoveTaintsInterface {
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return ($expr instanceof PropertyFetch || $expr instanceof StaticPropertyFetch)
+                    && $expr->name instanceof Identifier
+                    && $expr->name->name === 'email'
+                    ? TaintKind::PII
+                    : 0;
+            }
+
+            /**
+             * @psalm-capabilities read-props
+             */
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                $expr = $event->getExpr();
+
+                return ($expr instanceof PropertyFetch || $expr instanceof StaticPropertyFetch)
+                    && $event->getContext()->calling_function_id === 'safereads'
+                    && !$event->getContext()->inside_assignment
+                    ? TaintKind::ALL_INPUT
+                    : 0;
+            }
+        };
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [23, 'TaintedPii'],
+                [24, 'TaintedPii'],
+                [25, 'TaintedPii'],
+                [26, 'TaintedPii'],
+                [27, 'TaintedPii'],
+                [33, 'TaintedPii'],
+                [35, 'TaintedPii'],
+                [36, 'TaintedPii'],
+                [37, 'TaintedPii'],
+                [38, 'TaintedPii'],
+                [47, 'TaintedPii'],
+                [48, 'TaintedPii'],
+                [49, 'TaintedPii'],
+                [64, 'TaintedHtml'],
+                [64, 'TaintedTextWithQuotes'],
+                [65, 'TaintedHtml'],
+                [65, 'TaintedTextWithQuotes'],
+                [66, 'TaintedHtml'],
+                [66, 'TaintedTextWithQuotes'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
+    #[DataProvider('providerTrackUnusedVariables')]
+    public function testPluginTaintsApplyOnlyToTheReadTheyAreGivenTo(bool $track_unused_variables): void
+    {
+        if ($track_unused_variables) {
+            $this->trackUnusedVariables();
+        }
+
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $code = '<?php
+            class Root { public string $value = ""; public string $text = ""; }
+            class Middle extends Root {}
+            final class Leaf extends Middle {}
+            final class Account { public string $email = ""; }
+            /** @psalm-no-seal-properties */
+            final class Request {
+                public function __get(string $name): string { return (string) $_GET[$name]; }
+            }
+
+            function fillRoot(Root $root): void {
+                $root->value = (string) $_GET["value"];
+                $root->text = (string) $_GET["text"];
+            }
+
+            function inheritedReads(Leaf $leaf): void {
+                echo "x" . $leaf->value;
+                echo "x" . $leaf->value; // remove
+            }
+
+            function otherInheritedRead(Leaf $leaf): void {
+                error_log("x" . $leaf->text);
+            }
+
+            function inheritedAdd(Leaf $leaf): void {
+                $first = $leaf->text;
+                $second = $leaf->text; // add
+            }
+
+            function addedOnce(stdClass $row, mixed $any, Account $account): void {
+                $first = $row->email . $any->email . $account->email; // add
+                error_log("x" . $row->email);
+                error_log("x" . $any->email);
+                error_log("x" . $account->email);
+            }
+
+            function addedOnceInScope(stdClass $row, mixed $any): void {
+                $first = $row->email . $any->email;
+                $second = $row->email . $any->email; // add
+                error_log("x" . $row->email);
+                error_log("x" . $any->email);
+            }
+
+            function getterReads(Request $request): void {
+                echo "x" . $request->name; // remove
+                echo "x" . $request->name; // remove
+            }
+
+            function getterReadsControl(Request $request): void {
+                echo "x" . $request->name;
+                echo "x" . $request->name;
+            }
+
+            /** @param object{email: string} $shape */
+            function shapeReads(object $shape): void {
+                error_log("x" . $shape->email); // add
+                error_log("x" . $shape->email); // add
+            }
+
+            /** @psalm-no-seal-properties */
+            final class Magic {
+                public function __get(string $name): string { return ""; }
+                public function __set(string $name, string $value): void {}
+            }
+
+            function fillMagic(Magic $magic): void {
+                $magic->email = (string) $_GET["email"];
+            }
+
+            function piiOnlyReads(Magic $magic): void {
+                echo "x" . $magic->email; // add
+            }
+
+            function referenceReads(Account $account): void {
+                $ref = &$account->email;
+                $other = $account->email; // add
+                error_log("x" . $ref . $other);
+                error_log("x" . $ref);
+            }
+
+            /**
+             * @template T of Request
+             * @param T $request
+             */
+            function templateGetterReads(object $request): void {
+                $first = $request->name; // remove
+                echo "x" . $request->name;
+            }
+
+            function nativeReads(DOMElement $node): void {
+                $first = $node->textContent;
+                $second = $node->textContent; // add
+                error_log("x" . $second);
+                error_log("x" . $node->textContent);
+            }
+        ';
+        $this->addFile($file_path, $code);
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        // a plugin that gives taints to the reads on the lines marked `// add` or `// remove`
+        $handler = new class implements AddTaintsInterface, RemoveTaintsInterface {
+            /** @var list<string> */
+            public static array $lines = [];
+
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                return self::isMarked($event, '// add') ? TaintKind::PII : 0;
+            }
+
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                return self::isMarked($event, '// remove') ? TaintKind::ALL_INPUT : 0;
+            }
+
+            private static function isMarked(AddRemoveTaintsEvent $event, string $mark): bool
+            {
+                $expr = $event->getExpr();
+
+                return ($expr instanceof PropertyFetch || $expr instanceof StaticPropertyFetch)
+                    && str_contains(self::$lines[$expr->getStartLine() - 1] ?? '', $mark);
+            }
+        };
+        $handler::$lines = explode("\n", $code);
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        self::assertEqualsCanonicalizing(
+            [
+                [17, 'TaintedHtml'],
+                [17, 'TaintedTextWithQuotes'],
+                [50, 'TaintedHtml'],
+                [50, 'TaintedTextWithQuotes'],
+                [51, 'TaintedHtml'],
+                [51, 'TaintedTextWithQuotes'],
+                [56, 'TaintedPii'],
+                [57, 'TaintedPii'],
+                [77, 'TaintedPii'],
+                [87, 'TaintedHtml'],
+                [87, 'TaintedTextWithQuotes'],
+                [93, 'TaintedPii'],
+            ],
+            array_map(
+                static fn(IssueData $issue): array => [$issue->line_from, $issue->type],
+                array_values(array_filter(
+                    IssueBuffer::getIssuesDataForFile($file_path),
+                    static fn(IssueData $issue): bool => str_starts_with($issue->type, 'Tainted'),
+                )),
+            ),
+        );
+    }
+
+    public function testPluginTaintHandlersRunOncePerPropertyRead(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile($file_path, '<?php
+            final class Page {
+                /** @psalm-taint-source html */
+                public string $title = "";
+                public static string $label = "";
+            }
+            final class Post {
+                /** @psalm-taint-source html */
+                public string $title = "";
+            }
+
+            function show(Page $page, Page|Post $item): void {
+                $a = $page->title;
+                $b = $page->title;
+                $c = Page::$label;
+                $d = Page::$label;
+                $e = $item->title;
+                echo $a . $b . $c . $d . $e;
+            }
+
+            final class Tags { public array $names = []; }
+
+            function tag(Tags $tags): void {
+                $tags->names[] = "x";
+            }
+        ');
+        $this->project_analyzer->setPhpVersion('8.0', 'tests');
+        $this->project_analyzer->trackTaintedInputs();
+
+        $handler = new class implements AddTaintsInterface, RemoveTaintsInterface {
+            /** @var array<string, int> */
+            public static array $calls = [];
+
+            #[Override]
+            public static function addTaints(AddRemoveTaintsEvent $event): int
+            {
+                self::count($event, 'add');
+
+                return 0;
+            }
+
+            #[Override]
+            public static function removeTaints(AddRemoveTaintsEvent $event): int
+            {
+                self::count($event, 'remove');
+
+                return 0;
+            }
+
+            private static function count(AddRemoveTaintsEvent $event, string $hook): void
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof PropertyFetch || $expr instanceof StaticPropertyFetch) {
+                    $key = $hook . ' ' . $expr->getStartLine();
+                    self::$calls[$key] = (self::$calls[$key] ?? 0) + 1;
+                }
+            }
+        };
+        $handler::$calls = [];
+
+        $codebase = $this->project_analyzer->getCodebase();
+        $socket = new PluginRegistrationSocket($codebase->config, $codebase);
+        $socket->registerHooksFromClass($handler::class);
+        $codebase->config->initializePlugins($this->project_analyzer);
+
+        $this->analyzeFile($file_path, new Context(), false);
+
+        $calls = $handler::$calls;
+        ksort($calls);
+
+        self::assertSame(
+            [
+                'add 13' => 1,
+                'add 14' => 1,
+                'add 15' => 1,
+                'add 16' => 1,
+                'add 17' => 1,
+                'add 24' => 1,
+                'remove 13' => 1,
+                'remove 14' => 1,
+                'remove 15' => 1,
+                'remove 16' => 1,
+                'remove 17' => 1,
+                'remove 24' => 1,
+            ],
+            $calls,
         );
     }
 
