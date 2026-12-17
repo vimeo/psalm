@@ -12854,6 +12854,31 @@ final class TaintTest extends TestCase
                         $client->run("a", ["label" => (string) $_GET["x"]]);
                     }',
             ],
+            'dontTaintTheOtherArrayOfAnOverrideThroughSeveralVirtualCalls' => [
+                'code' => '<?php
+                    interface Client {
+                        /**
+                         * @param array<string, string> $options
+                         * @param array<string, string> $labels
+                         */
+                        public function run(array $options, array $labels): void;
+                    }
+
+                    final class ShellClient implements Client {
+                        /**
+                         * @param array<string, string> $options
+                         * @param array<string, string> $labels
+                         * @psalm-taint-sink shell $options[\'command\']
+                         */
+                        #[Override]
+                        public function run(array $options, array $labels): void {}
+                    }
+
+                    function deploy(Client $client): void {
+                        $client->run(["command" => "ls"], ["command" => (string) $_GET["x"]]);
+                        $client->run(["command" => "ls"], ["command" => (string) $_GET["y"]]);
+                    }',
+            ],
             'nosqlSinkNotTaintedByString' => [
                 'code' => '<?php
                     /** @psalm-taint-sink nosql $filter */
@@ -19455,6 +19480,29 @@ final class TaintTest extends TestCase
                     }
 
                     function first(Base $base): string {
+                        return $base->first("safe", (string) $_GET["a"]);
+                    }
+
+                    echo first(new Child());',
+                'error_message' => 'TaintedHtml',
+            ],
+            'funcGetArgsOfAnOverrideThroughTheSecondVirtualCall' => [
+                'code' => '<?php // --taint-analysis
+                    class Base {
+                        /** @psalm-variadic */
+                        public function first(string $a): string { return "safe"; }
+
+                        /** @psalm-variadic */
+                        public function second(string $a): string { return "safe"; }
+                    }
+
+                    final class Child extends Base {
+                        public function first(string $a): string { return (string) func_get_args()[1]; }
+                    }
+
+                    function first(Base $base): string {
+                        $base->second("safe", "safe");
+                        $base->first("safe", "safe");
                         return $base->first("safe", (string) $_GET["a"]);
                     }
 
@@ -35132,6 +35180,58 @@ final class TaintTest extends TestCase
 
                     function deploy(Client $client): void {
                         $client->run("a", ["command" => (string) $_GET["x"]]);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintTheValueUnderAKeyOfAnOverrideParameterThroughTheSecondVirtualCall' => [
+                'code' => '<?php
+                    interface Client {
+                        /**
+                         * @param array<string, string> $options
+                         * @param array<string, string> $labels
+                         */
+                        public function run(array $options, array $labels): void;
+                    }
+
+                    final class ShellClient implements Client {
+                        /**
+                         * @param array<string, string> $options
+                         * @param array<string, string> $labels
+                         * @psalm-taint-sink shell $labels[\'command\']
+                         */
+                        #[Override]
+                        public function run(array $options, array $labels): void {}
+                    }
+
+                    function deploy(Client $client): void {
+                        $client->run([], ["command" => "ls"]);
+                        $client->run([], ["command" => (string) $_GET["x"]]);
+                    }',
+                'error_message' => 'TaintedShell',
+            ],
+            'taintTheValuesOfAnOverrideParameterThroughTheSecondVirtualCall' => [
+                'code' => '<?php
+                    interface Client {
+                        /**
+                         * @param array<string, string> $options
+                         * @param array<string, string> $labels
+                         */
+                        public function run(array $options, array $labels): void;
+                    }
+
+                    final class ShellClient implements Client {
+                        /**
+                         * @param array<string, string> $options
+                         * @param array<string, string> $labels
+                         * @psalm-taint-sink shell $labels[*]
+                         */
+                        #[Override]
+                        public function run(array $options, array $labels): void {}
+                    }
+
+                    function deploy(Client $client): void {
+                        $client->run([], ["command" => "ls"]);
+                        $client->run([], ["command" => (string) $_GET["x"]]);
                     }',
                 'error_message' => 'TaintedShell',
             ],
