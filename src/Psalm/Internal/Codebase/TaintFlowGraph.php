@@ -1045,7 +1045,7 @@ final class TaintFlowGraph extends DataFlowGraph
      */
     public function addSink(DataFlowNode $node): void
     {
-        // A complement doesn't ask for a key search. Another sink with this id can ask for one explicitly.
+        // A complement doesn't ask for a key search. A separate sink with this id can ask for one explicitly.
         $taints = $node->taints < 0 ? $node->taints & ~TaintKind::HARDCODED_SECRET : $node->taints;
         $existing = $this->sinks[$node->id] ?? null;
         if ($existing !== null) {
@@ -2752,7 +2752,8 @@ final class TaintFlowGraph extends DataFlowGraph
 
     /**
      * The sinks of keys (TaintKind::HARDCODED_SECRET), which only HardcodedSecretSearch uses: the flows of the other
-     * taints are resolved as without them
+     * taints are resolved as without them. A complement has HARDCODED_SECRET only if a separate sink with its id asked
+     * for it (addSink() takes it out of an added complement).
      *
      * @return array<string, DataFlowNode>
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs

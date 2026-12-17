@@ -3254,7 +3254,8 @@ final class Codebase
      * Adds a sink and returns it, so addTaintPath() can lead to it (null without taint analysis). A sink with the id of
      * another sink for the same expression adds its taints to that sink's, whichever is added first. Give a plugin's
      * sinks ids of its own (e.g. `my-plugin:render`) rather than ids Psalm generates, which may change. The returned
-     * node identifies the sink for addTaintPath() and has the taints of this call, not the combined taints.
+     * node identifies the sink for addTaintPath() and has the taints of this call, not the combined taints. A
+     * complement (`~kind`) doesn't ask for the search of hardcoded secrets; a separate sink with that id can.
      *
      * @param ?int $taints the taints the sink must not be given, those of user input (see getInputTaints()) if null
      * @psalm-capabilities read-props|write-this-props|write-props|write-refs
