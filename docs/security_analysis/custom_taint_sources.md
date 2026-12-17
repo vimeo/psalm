@@ -282,9 +282,10 @@ final class PostController extends Controller {
 
 After `except`, list the methods that aren't actions, separated by commas. A name ending in `*` matches the methods
 whose name starts with what comes before it. The tag can go on over the next lines of the docblock, up to a blank
-line. Several tags on one class-like add up: their taints, and their `except` lists, which leave the methods out of
-all of them. `@psalm-taint-source-params none` on a method leaves out that method, and
-`@psalm-taint-source-params none $param` one of its parameters:
+line, so a description written right under the tag needs a blank line before it. Several tags on one class-like add
+up: their taints, and their `except` lists, which leave the methods out of all of them.
+`@psalm-taint-source-params none` on a method leaves out that method, and `@psalm-taint-source-params none $param` one
+of its parameters:
 
 ```php
 <?php // --taint-analysis
@@ -326,9 +327,9 @@ Psalm decides it for the class it analyses a body for. A class between the class
 controller has actions too. A method that a class inherits from a parent that doesn't extend or implement the
 class-like with the annotation isn't an action: Psalm analyses its body for that parent only. A method of a trait
 follows the rule in each class using the trait, under the name and with the visibility the class gives it: with
-`use Reads { body as public read; }`, `read()` is an action, and an `except` list names it `read`. Psalm analyses the
-body of a trait method once for all the classes using the trait: if the method is an action in one of them, its
-parameters are sources in all of them.
+`use Reads { body as public read; }`, `read()` is an action, and an `except` list names it `read`. Psalm analyses a
+trait method in each class using the trait, but the taint graph nodes of its body are shared: if the method is an
+action in one of them, the sources it gets there reach the sinks of the body for all of them.
 
 #### Actions declared by a plugin
 
@@ -362,10 +363,11 @@ final class ControllerActions implements AfterCodebasePopulatedInterface
 
 Their second argument is the taints, those of user input (`Codebase::getInputTaints()`) if null. Both return false if
 there is no such class, interface or method. `addTaintAction()` also returns false for a method that can't be an
-action: a static, non-public or magic method other than `__invoke()`, or one without a body Psalm analyses, like a
-method of a dependency. It takes the name a class gives a method of a trait. The `except` lists of the class-likes
-above a method don't leave out a method `addTaintAction()` makes an action, but `@psalm-taint-source-params none` on
-the method does.
+action: a static, non-public or magic method other than `__invoke()`, or one without a body Psalm analyses for that
+class, like a method of a class of a dependency. It takes the name a class gives a method of a trait. The `except`
+lists of the class-likes above a method don't leave out a method `addTaintAction()` makes an action, but
+`@psalm-taint-source-params none` on the method does. In the long-running modes (the language server, the MCP
+server), plugins register them once, at startup.
 
 ### Class constants
 
