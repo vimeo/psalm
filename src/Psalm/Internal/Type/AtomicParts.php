@@ -25,7 +25,6 @@ use Psalm\Type\Atomic\TIterable;
 use Psalm\Type\Atomic\TLiteralFloat;
 use Psalm\Type\Atomic\TLiteralInt;
 use Psalm\Type\Atomic\TLiteralString;
-use Psalm\Type\Atomic\TMixed;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonFalsyString;
@@ -37,7 +36,6 @@ use Psalm\Type\Atomic\TTemplateParam;
 use Psalm\Type\Atomic\TTrue;
 use Psalm\Type\Union;
 
-use function array_any;
 use function array_slice;
 use function array_values;
 
@@ -202,39 +200,6 @@ final class AtomicParts
             $type->extra_types,
             $from_docblock,
         );
-    }
-
-    /**
-     * Whether an offset of the template can exist: its bound is not made only of types without offsets, as `int`
-     */
-    public static function boundMayHaveOffsets(Codebase $codebase, TTemplateParam $template, bool $int_key): bool
-    {
-        foreach (self::splitIterablesAndCallables($template->as->getAtomicTypes(), $codebase) as $bound) {
-            if ($bound instanceof TMixed
-                || $bound instanceof TTemplateParam
-                || ($int_key
-                    ? $bound->isArrayAccessibleWithIntOrStringKey($codebase)
-                    : $bound->isArrayAccessibleWithStringKey($codebase))
-            ) {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /**
-     * Whether an offset of the type can exist: not a type without offsets, as `int`, or a template bounded by one
-     */
-    public static function mayHaveOffsets(Codebase $codebase, Atomic $type): bool
-    {
-        return $type instanceof TTemplateParam
-            ? self::boundMayHaveOffsets($codebase, $type, true)
-            : $type instanceof TMixed
-                || array_any(
-                    self::splitIterablesAndCallables([$type->getKey() => $type], $codebase),
-                    static fn(Atomic $part): bool => $part->isArrayAccessibleWithIntOrStringKey($codebase),
-                );
     }
 
     /**
