@@ -4532,6 +4532,8 @@ class Reconciler
 
     /**
      * Whether the code is the one of a trait, or of an ancestor whose constructor is followed for a child
+     *
+     * @internal
      */
     protected static function isAnalysedForAnotherClass(
         StatementsAnalyzer $statements_analyzer,
