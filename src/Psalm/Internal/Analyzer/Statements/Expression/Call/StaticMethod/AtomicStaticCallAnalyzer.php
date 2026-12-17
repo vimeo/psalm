@@ -637,7 +637,7 @@ final class AtomicStaticCallAnalyzer
                         ? $codebase->methods->getStorage($call_static_declaring_id)->template_types ?? []
                         : [];
                 } else {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedMethod(
                             'Method ' . $method_id . ' does not exist',
                             new CodeLocation($statements_analyzer, $stmt),
