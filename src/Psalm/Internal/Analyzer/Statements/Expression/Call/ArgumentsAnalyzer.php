@@ -4494,7 +4494,7 @@ final class ArgumentsAnalyzer
      * How many arguments a call passes at least: an unpacked array can give none at all
      *
      * @param array<int, PhpParser\Node\Arg> $args
-     * @psalm-capabilities read-props|write-this-props
+     * @psalm-capabilities read-props
      */
     public static function getLeastArgCount(array $args, NodeDataProvider $node_data): int
     {
