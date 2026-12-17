@@ -2550,8 +2550,8 @@ final class AssertionReconciler extends Reconciler
 
     /**
      * The types of the union bound of a template that can be the asserted class, each narrowed to it: a final class
-     * that isn't the asserted class, a scalar or null is dropped (`T of A|FinalB` narrowed to an interface `I` is
-     * bounded by `A&I`). Empty when the bound is left as it is.
+     * that isn't the asserted class, or a type that is no object, is dropped (`T of A|FinalB|array` narrowed to an
+     * interface `I` is bounded by `A&I`). Empty when the bound is left as it is.
      *
      * @return list<Atomic>
      */
@@ -2576,17 +2576,52 @@ final class AssertionReconciler extends Reconciler
         $acceptable_bound_parts = [];
 
         foreach ($bound->getAtomicTypes() as $bound_part) {
-            if ($bound_part instanceof TNamedObject || $bound_part instanceof TTemplateParam) {
-                $acceptable_bound_parts = [
-                    ...$acceptable_bound_parts,
-                    ...self::getAcceptableParts($codebase, $bound_part, $new_type_part),
-                ];
-            } elseif (!$bound_part instanceof Scalar && !$bound_part instanceof TNull) {
+            if ($bound_part instanceof TTemplateParam
+                ? !self::canBoundBe($codebase, $bound_part->as, $new_type_part)
+                : !$bound_part instanceof TNamedObject && !self::canBeObject($codebase, $bound_part)
+            ) {
+                continue;
+            }
+
+            if (!$bound_part instanceof TNamedObject && !$bound_part instanceof TTemplateParam) {
+                // an `object`, a `callable` or an `iterable` may be of the asserted class in ways not known here
                 return [];
             }
+
+            $acceptable_bound_parts = [
+                ...$acceptable_bound_parts,
+                ...self::getAcceptableParts($codebase, $bound_part, $new_type_part),
+            ];
         }
 
         return $acceptable_bound_parts;
+    }
+
+    /**
+     * Whether a value of the bound of a template can be of the asserted class: not when the bound only has final
+     * classes that aren't the asserted class and types that are no objects
+     */
+    private static function canBoundBe(Codebase $codebase, Union $bound, TNamedObject $new_type_part): bool
+    {
+        foreach ($bound->getAtomicTypes() as $bound_part) {
+            if ($bound_part instanceof TTemplateParam
+                ? self::canBoundBe($codebase, $bound_part->as, $new_type_part)
+                : ($bound_part instanceof TNamedObject
+                    ? self::getAcceptableParts($codebase, $bound_part, $new_type_part) !== []
+                    : self::canBeObject($codebase, $bound_part))
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function canBeObject(Codebase $codebase, Atomic $type): bool
+    {
+        $objects = Type::intersectUnionTypes(new Union([$type]), Type::getObject(), $codebase);
+
+        return $objects !== null && !$objects->isNever();
     }
 
     /**
