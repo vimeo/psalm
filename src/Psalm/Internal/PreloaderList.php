@@ -1539,6 +1539,7 @@ final class PreloaderList {
         \Psalm\Issue\PossiblyUndefinedIntArrayOffset::class,
         \Psalm\Issue\PossiblyUndefinedMethod::class,
         \Psalm\Issue\PossiblyUndefinedStringArrayOffset::class,
+        \Psalm\Issue\PossiblyUndefinedStringOffset::class,
         \Psalm\Issue\PossiblyUndefinedVariable::class,
         \Psalm\Issue\PossiblyUnusedMethod::class,
         \Psalm\Issue\PossiblyUnusedParam::class,

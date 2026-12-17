@@ -458,6 +458,14 @@ When `true`, Psalm will complain when referencing an explicit string offset on a
 ```
 When `true`, Psalm will complain when referencing an explicit integer offset on an array e.g. `$arr[7]` without a user first asserting that it exists (either via an `isset` check or via an object-like array). Defaults to `false`.
 
+#### ensureStringOffsetsExist
+```xml
+<psalm
+  ensureStringOffsetsExist="[bool]"
+>
+```
+When `true`, Psalm will complain when reading an explicit integer offset of a string that may be empty, e.g. `$str[0]`, without a user first asserting that it is not empty (e.g. `isset($str[0])` or `$str !== ''`). Defaults to `false`.
+
 #### strictOptionalCallableParams
 ```xml
 <psalm

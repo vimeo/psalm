@@ -38,6 +38,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function str_starts_with;
 use function strcspn;
 use function substr;
 
@@ -149,7 +150,7 @@ final class Algebra
             foreach ($clauses as $clause) {
                 $clause_has_unknown = false;
                 foreach ($clause->possibilities as $key => $_) {
-                    if ($key[0] === '*') {
+                    if (str_starts_with($key, '*')) {
                         $clause_has_unknown = true;
                         break;
                     }
@@ -490,14 +491,14 @@ final class Algebra
     {
         $haystack = null;
         foreach ($clause->possibilities as $var => $assertions) {
-            if ($var[0] === '*') {
+            if (str_starts_with($var, '*')) {
                 return null;
             }
 
             foreach ($assertions as $assertion) {
                 if (!$assertion instanceof InArray
                     || $assertion->haystack === null
-                    || $assertion->haystack[0] === '*'
+                    || str_starts_with($assertion->haystack, '*')
                     || ($haystack !== null && $haystack !== $assertion->haystack)
                 ) {
                     return null;
@@ -550,7 +551,7 @@ final class Algebra
             }
 
             foreach ($clause->possibilities as $var => $possible_types) {
-                if ($var[0] === '*') {
+                if (str_starts_with($var, '*')) {
                     continue;
                 }
 
