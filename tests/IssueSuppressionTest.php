@@ -17,9 +17,6 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function getcwd;
 use function sort;
-use function str_repeat;
-use function strlen;
-use function strpos;
 
 use const DIRECTORY_SEPARATOR;
 
@@ -528,6 +525,9 @@ final class IssueSuppressionTest extends TestCase
                 final class A {
                     /** @psalm-suppress UndefinedClass */
                     public ?Missing $item = null;
+
+                    /** @psalm-suppress MissingPropertyType */
+                    public $count = 1;
                 }',
         ]));
     }
@@ -548,22 +548,14 @@ final class IssueSuppressionTest extends TestCase
 
     public function testSuppressionOfAPropertyAtTheOffsetOfOneOfTheChildClass(): void
     {
-        $parent = '<?php
-            class A {
-                /**
-                 * @psalm-suppress UndefinedDocblockClass
-                 * @var list<Missing>
-                 */
-                public array $items = [];
-            }';
-        $child = '/** @psalm-suppress MissingConstructor */ final class B extends A { public int $id; }';
-        $padding = (int) strpos($parent, 'UndefinedDocblockClass')
-            - strlen('<?php ')
-            - (int) strpos($child, 'MissingConstructor');
-
         $this->assertSame([], $this->getIssueTypes([
-            'parent.php' => $parent,
-            'child.php' => '<?php ' . str_repeat(' ', $padding) . $child,
+            'parent.php' => '<?php class A { /** @psalm-suppress UndefinedDocblockClass
+                    * @var list<Missing>
+                    */
+                    public array $items = [];
+                }',
+            'child.php' => '<?php           /** @psalm-suppress MissingConstructor */
+                final class B extends A { public int $id; }',
         ]));
     }
 
@@ -927,6 +919,18 @@ final class IssueSuppressionTest extends TestCase
                         public array $items = [];
                     }
 
+                    final class A {
+                        use T;
+                    }',
+            ],
+            'undefinedDocblockClassOfATraitAtClassLevelOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait T {
+                        /** @var list<Missing> */
+                        public array $items = [];
+                    }
+
+                    /** @psalm-suppress UndefinedDocblockClass */
                     final class A {
                         use T;
                     }',
