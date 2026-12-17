@@ -344,9 +344,6 @@ final class TaintTest extends TestCase
         $this->analyzeFile($file_path, new Context(), false);
     }
 
-    /**
-     * A reference assignment used as an expression must retain the taint of the returned value.
-     */
     public function testAPregReplacePatternThatIsALoneBracketDoesNotCrash(): void
     {
         $this->project_analyzer->trackTaintedInputs();
@@ -368,6 +365,9 @@ final class TaintTest extends TestCase
         $this->withErrorsThrown(fn() => $this->analyzeFile($file_path, new Context(), false));
     }
 
+    /**
+     * A reference assignment used as an expression must retain the taint of the returned value.
+     */
     public function testReturnedReferenceAssignmentExpressionPreservesTaint(): void
     {
         $code = <<<'PHP'

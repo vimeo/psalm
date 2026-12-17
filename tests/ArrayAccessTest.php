@@ -816,6 +816,8 @@ final class ArrayAccessTest extends TestCase
             function typeName(int $i, object $o): string { return gettype($i)[0] . get_debug_type($i)[0] . get_class($o)[0]; }
             function letter(string $s): string { return $s === "" ? "" : $s[0][0]; }
             function unknownOffset(string $s, int $i): string { return $s[$i]; }
+            /** @param 0|int<2, max> $i */ function partlyUnknownOffset(string $s, int $i): string { return $s[$i]; }
+            function unsetOffset(string $s): void { unset($s[0]); }
             function write(string $s): string { $s[0] = "a"; return $s; }'));
     }
 
@@ -864,6 +866,7 @@ final class ArrayAccessTest extends TestCase
 
         return $messages;
     }
+
     public function testNoIssueWhenUsingArrayValuesOnNonEmptyArray(): void
     {
         Config::getInstance()->ensure_array_int_offsets_exist = true;
