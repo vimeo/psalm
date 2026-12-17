@@ -48,7 +48,7 @@ final class CachedStorageTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, '', CacheMode::Memory),
             new ClassLikeStorageCacheProvider($config, '', CacheMode::Memory),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -288,7 +288,7 @@ final class CachedStorageTest extends TestCase
 
         $project_analyzer = new ProjectAnalyzer($config, new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             new FileStorageCacheProvider($config, ''),
             new ClassLikeStorageCacheProvider($config, ''),
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
