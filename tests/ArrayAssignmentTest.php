@@ -1153,7 +1153,7 @@ final class ArrayAssignmentTest extends TestCase
                     $t = (string) rand();
                     $u[$t]["#items"][1] = "a";',
                 'assertions' => [
-                    '$u===' => 'non-empty-array<int|string, M|array{\'#items\': array{1: \'a\'}}>',
+                    '$u===' => 'non-empty-array<int|string, M|array{\'#items\': array{1?: \'a\'}}>',
                 ],
                 'ignored_issues' => ['PossiblyInvalidArrayAssignment'],
             ],
