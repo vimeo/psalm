@@ -710,7 +710,7 @@ abstract class Type
     public static function combineArrayWithWrite(
         Union $array_type,
         Union $written_array_type,
-        Codebase $codebase,
+        ?Codebase $codebase,
         bool $overwrite_array_values,
     ): Union {
         return self::combineUnions(

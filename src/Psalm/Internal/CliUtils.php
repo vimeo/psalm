@@ -925,7 +925,7 @@ final class CliUtils
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
                         // compact is also the default format under an AI agent, which needs the hint as much
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM], true)
                             || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
                         ) {
                             fwrite(
@@ -1037,7 +1037,6 @@ final class CliUtils
 
     /**
      * @param array<string,string|false|list<mixed>> $options
-     * @throws ConfigException
      */
     public static function setMemoryLimit(array $options, string $display_error = 'stderr'): void
     {
@@ -1051,7 +1050,9 @@ final class CliUtils
                 $memoryLimit = $options['memory-limit'];
 
                 if (!is_scalar($memoryLimit)) {
-                    throw new ConfigException('Invalid memory limit specified.');
+                    // runs before the autoloader is required, so an exception of Psalm can't be thrown
+                    fwrite(STDERR, 'Only one --memory-limit can be given' . PHP_EOL);
+                    exit(1);
                 }
             }
 
