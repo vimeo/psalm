@@ -218,7 +218,7 @@ final class ValueTest extends TestCase
                     $c_result = $c == 1 ? $c : null;
                     $d_result = $d == "1" ? $d : null;',
                 'assertions' => [
-                    '$a_result===' => 'GMP|null|string',
+                    '$a_result===' => 'GMP|null|numeric-string',
                     '$b_result===' => '1|Plain|null',
                     '$c_result===' => '1|null',
                     '$d_result===' => 'GMP|null|numeric-string',
@@ -321,13 +321,19 @@ final class ValueTest extends TestCase
                      * @var string $s
                      * @var string|resource $r
                      * @var numeric|array $n
+                     * @var int|string $u
+                     * @var int|float|array $w
                      */
                     $g_result = $g == 5 ? $g : null;
                     $h_result = $h == 0 ? $h : null;
                     $trailing_whitespace_result = $s == "5 " ? $s : null;
                     $not_numeric_result = $r == "abc" ? $r : null;
                     $infinity_result = $n == "INF" ? $n : null;
-                    $negative_infinity_result = $n == "-INF" ? $n : null;',
+                    $negative_infinity_result = $n == "-INF" ? $n : null;
+                    $equal_to_an_int_result = $u == 5 ? $u : null;
+                    $equal_to_a_float_result = $u == 5.5 ? $u : null;
+                    $not_numeric_string_result = $u == "a" ? $u : null;
+                    $infinite_float_result = $w == "INF" ? $w : null;',
                 'assertions' => [
                     '$g_result===' => '\'05\'|float(5)|null',
                     '$h_result===' => '\'0.0\'|0|null',
@@ -335,6 +341,10 @@ final class ValueTest extends TestCase
                     '$not_numeric_result===' => '\'abc\'|null',
                     '$infinity_result===' => 'null|numeric',
                     '$negative_infinity_result===' => 'null|numeric',
+                    '$equal_to_an_int_result===' => '5|null|numeric-string',
+                    '$equal_to_a_float_result===' => 'int|null|numeric-string',
+                    '$not_numeric_string_result===' => '\'a\'|null',
+                    '$infinite_float_result===' => 'float|null',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
