@@ -3748,7 +3748,7 @@ final class AssertionReconciler extends Reconciler
         if ($type instanceof TResource || $type instanceof TClosedResource) {
             $number = is_string($scalar->value) ? (float) $scalar->value : $scalar->value;
 
-            return $number < 1 || $number != floor($number);
+            return $number < 1 || (float) $number !== floor($number);
         }
 
         // before PHP 8, a string compared to a number is cast to a number, even when it isn't numeric
