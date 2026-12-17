@@ -9757,6 +9757,27 @@ final class ConditionalTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'looseEqualityOfAnIntWithANonNumericStringIsPossibleBeforePhp8' => [
+                'code' => '<?php
+                    function f(int $i, ?int $nullable): void {
+                        if ($i == "a") {}
+                        if ($i != "a") {}
+                        if ($nullable == "a") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
+            'looseEqualityOfNullWithTheEmptyStringIsPossible' => [
+                'code' => '<?php
+                    function f(?int $nullable, null $null): void {
+                        if ($nullable == "") {}
+                        if ($null == "") {}
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantCondition'],
+                'php_version' => '8.0',
+            ],
             'looseEqualityWithAnIntFloatOrBoolKeepsTheOtherScalars' => [
                 'code' => '<?php
                     /** @param numeric $n */
@@ -10919,6 +10940,46 @@ final class ConditionalTest extends TestCase
                         if ($s == $i) {}
                     }',
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:29',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfAnIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    function f(int $i): bool {
+                        return $i == "a";
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseInequalityOfAnIntWithANonNumericStringIsRedundant' => [
+                'code' => '<?php
+                    function f(int $i): void {
+                        if ($i != "a") {}
+                    }',
+                'error_message' => 'RedundantCondition',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfATemplatedIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    /**
+                     * @template T as int
+                     * @param T $i
+                     */
+                    function f(int $i): void {
+                        if ("a" == $i) {}
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityOfANullableIntWithANonNumericStringIsImpossible' => [
+                'code' => '<?php
+                    function f(?int $i): void {
+                        if ($i == "a") {}
+                    }',
+                'error_message' => 'TypeDoesNotContainType',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],

@@ -2996,7 +2996,7 @@ final class BinaryOperationTest extends TestCase
                     '$prefix===' => 'false',
                     '$trailingSpace===' => 'true',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'comparisonOfConstantsInAConstantExpression' => [
