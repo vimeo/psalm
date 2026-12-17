@@ -925,6 +925,13 @@ final class ParseTreeCreator
         }
 
         do {
+            // the round bracket can't close a generic or a shape still open inside it
+            if (($this->current_leaf instanceof GenericTree || $this->current_leaf instanceof KeyedArrayTree)
+                && !$this->current_leaf->terminated
+            ) {
+                throw new TypeParseTreeException('Unterminated bracket');
+            }
+
             if ($this->current_leaf->parent === null) {
                 break;
             }
@@ -1314,6 +1321,13 @@ final class ParseTreeCreator
 
         //while ($current_parent && !$method_or_callable_parent) {
         while ($current_parent && !$current_parent instanceof MethodTree && !$current_parent instanceof CallableTree) {
+            // the name of the param can't close a generic or a shape still open before it
+            if (($current_parent instanceof GenericTree || $current_parent instanceof KeyedArrayTree)
+                && !$current_parent->terminated
+            ) {
+                throw new TypeParseTreeException('Unterminated bracket');
+            }
+
             $this->current_leaf = $current_parent;
             $current_parent = $current_parent->parent;
         }
