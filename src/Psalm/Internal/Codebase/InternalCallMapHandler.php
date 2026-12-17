@@ -16,6 +16,7 @@ use Psalm\NodeTypeProvider;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
+use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
@@ -171,7 +172,6 @@ final class InternalCallMapHandler
      * Whether a value is accepted by a parameter, a coercion included
      *
      * @param-out bool $type_coerced
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
      */
     private static function isArgumentTypeMatching(
         Codebase $codebase,
@@ -356,6 +356,9 @@ final class InternalCallMapHandler
 
                 if ($arg->unpack && !$function_param->is_variadic && $arg_type->hasArray()) {
                     // what is not a sealed list gives a value of the type its items have
+                    /**
+                     * @var TArray|TKeyedArray
+                     */
                     $array_atomic_type = $arg_type->getArray();
 
                     $arg_type = $array_atomic_type instanceof TKeyedArray

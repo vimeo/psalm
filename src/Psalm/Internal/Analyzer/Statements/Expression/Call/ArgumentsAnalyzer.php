@@ -863,7 +863,7 @@ final class ArgumentsAnalyzer
 
     /**
      * @return list<Union>|null
-     * @psalm-capabilities read-props
+     * @psalm-pure
      */
     private static function getPassedValues(TKeyedArray $unpacked_atomic): ?array
     {
