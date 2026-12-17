@@ -604,6 +604,7 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
         $this->checkDeprecatedSignature();
 
         if ($statements_analyzer->taint_flow_graph !== null
+            && $params !== []
             && $storage instanceof MethodStorage
             && $appearing_class_storage !== null
         ) {
