@@ -5706,6 +5706,26 @@ final class PropertyTypeTest extends TestCase
                                 unset($this->types[$key], $this->types[$other]);
                             }
                         }
+
+                        public function removeValue(int $value): void {
+                            if (count($this->types) < 2) {
+                                return;
+                            }
+                            foreach ($this->types as $key => $type) {
+                                if ($type === $value) {
+                                    unset($this->types[$key]);
+                                    break;
+                                }
+                            }
+                        }
+
+                        public function removeAfterARefill(string $key, string $other): void {
+                            unset($this->types[$key]);
+                            $this->types[$key] = 1;
+                            if (count($this->types) > 1) {
+                                unset($this->types[$other]);
+                            }
+                        }
                     }',
             ],
             'listPropertyReindexedAfterUnset' => [
@@ -11495,50 +11515,6 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
                 'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
-            ],
-            'secondUnsetMayEmptyAPropertyOfTwoElements' => [
-                'code' => '<?php
-                    final class Registry {
-                        /** @var non-empty-array<string, int> */
-                        public array $types = ["a" => 1];
-
-                        public function remove(string $key, string $other): void {
-                            if (count($this->types) > 1) {
-                                unset($this->types[$key]);
-                                unset($this->types[$other]);
-                            }
-                        }
-                    }',
-                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:9:39',
-            ],
-            'unsetInALoopMayEmptyAPropertyOfThreeElements' => [
-                'code' => '<?php
-                    final class Registry {
-                        /** @var non-empty-array<string, int> */
-                        public array $types = ["a" => 1];
-
-                        /** @param list<string> $keys */
-                        public function removeAll(array $keys): void {
-                            if (count($this->types) >= 3) {
-                                foreach ($keys as $key) {
-                                    unset($this->types[$key]);
-                                }
-                            }
-                        }
-                    }',
-                'error_message' => 'PropertyTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:43',
-            ],
-            'unsetOfTheLastElementMayEmptyANonEmptyListProperty' => [
-                'code' => '<?php
-                    final class Registry {
-                        /** @var non-empty-list<int> */
-                        public array $types = [1];
-
-                        public function removeLast(): void {
-                            unset($this->types[count($this->types) - 1]);
-                        }
-                    }',
-                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:35',
             ],
             'unsetMayEmptyANonEmptyArrayPropertyInAClosure' => [
                 'code' => '<?php

@@ -3500,6 +3500,14 @@ abstract class FunctionLikeAnalyzer extends SourceAnalyzer
     }
 
     /**
+     * @psalm-capabilities write-this-props
+     */
+    public function forgetPropertyUnset(string $var_id): void
+    {
+        unset($this->property_unsets[$var_id]);
+    }
+
+    /**
      * Reports the properties an unset() of an element left, where the function-like returns with $context, with a
      * value their type does not allow
      */
