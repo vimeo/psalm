@@ -13,6 +13,7 @@ use function ctype_digit;
 use function explode;
 use function in_array;
 use function preg_match;
+use function str_starts_with;
 use function strlen;
 use function strpos;
 use function strtolower;
@@ -1118,12 +1119,12 @@ final class SqlStatement
             return $this->placeholder_count++;
         }
 
-        if ($text[0] === '$') {
+        if (str_starts_with($text, '$')) {
             return (int) substr($text, 1) - 1;
         }
 
         // {name:Type}
-        if ($text[0] === '{') {
+        if (str_starts_with($text, '{')) {
             return explode(':', substr($text, 1, -1), 2)[0];
         }
 
