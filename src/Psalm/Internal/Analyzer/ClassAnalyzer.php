@@ -1430,12 +1430,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     }
                 }
 
-                // a property of a parent class is checked there, one of a trait in the class that uses it
-                if (!$property_storage->inherited_type
-                    && ($property_class_storage === $storage || $property_class_storage->is_trait)
-                ) {
+                if (!$property_storage->inherited_type) {
                     // expanding the type below replaces the class constants of an intersection; a property of a
-                    // trait is not checked: its intersection is stored once for every class using the trait
+                    // parent class is checked there, with its own constants. One of a trait is not checked: its
+                    // intersection is stored once for every class using the trait
                     if ($property_class_storage === $storage) {
                         TypeChecker::checkDeferredIntersections(
                             $property_type,
@@ -1451,8 +1449,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
                         [],
                         false,
-                        false,
-                        self::getPropertyTypePosition($storage, $property_storage),
+                        // a deprecated class is reported where the property appears, not in the child classes
+                        explode('::$', $appearing_property_id)[0] !== $fq_class_name,
+                        // a property of a parent class is checked there, one of a trait in the class that uses it
+                        $property_class_storage === $storage || $property_class_storage->is_trait
+                            ? self::getPropertyTypePosition($storage, $property_storage)
+                            : null,
                         null,
                         true,
                     ))->check($fleshed_out_type);
