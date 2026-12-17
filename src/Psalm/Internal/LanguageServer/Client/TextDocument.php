@@ -58,6 +58,16 @@ final class TextDocument
     }
 
     /**
+     * Whether the client shows diagnostics for the document
+     *
+     * @psalm-mutation-free
+     */
+    public function hasDiagnostics(string $uri): bool
+    {
+        return isset($this->with_diagnostics[$uri]);
+    }
+
+    /**
      * Removes the diagnostics of a document, also when diagnostics are turned off
      */
     public function clearDiagnostics(string $uri): void
