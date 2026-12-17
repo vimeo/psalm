@@ -38,11 +38,11 @@ class ParserCacheProvider
 
     public function __construct(
         private readonly Config $config,
-        string $composerLock,
         private readonly CacheMode $mode = CacheMode::Persistent,
     ) {
+        // the statements of a file depend on its contents, the parser and the PHP version (see Config::computeHash()),
+        // not on the installed packages
         $deps = [
-            $composerLock,
             PHP_PARSER_VERSION,
             ...Cache::hashFiles([__DIR__ . DIRECTORY_SEPARATOR . 'StatementsProvider.php']),
         ];

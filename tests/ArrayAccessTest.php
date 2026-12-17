@@ -5624,6 +5624,7 @@ final class ArrayAccessTest extends TestCase
                         public function m(): void {
                             unset($this->p["b"]["c"]);
                             /** @psalm-check-type-exact $this->p = array{b: array{d: int}} */;
+                            $this->p["b"]["c"] = 1;
                         }
                     }',
             ],

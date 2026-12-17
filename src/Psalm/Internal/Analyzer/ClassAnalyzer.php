@@ -1461,7 +1461,8 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $suppressed_issues,
                         [],
                         false,
-                        false,
+                        // a deprecated class is reported where the property appears, not in the child classes
+                        explode('::$', $appearing_property_id)[0] !== $fq_class_name,
                         // a property of a parent class is checked there, one of a trait in the class that uses it
                         $property_class_storage === $storage || $property_class_storage->is_trait
                             ? self::getPropertyTypePosition($storage, $property_storage)
@@ -2253,6 +2254,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      * @return false|null
      */
     private function analyzeTraitUse(
@@ -2264,6 +2266,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
+        array $using_traits = [],
     ): ?bool {
         $codebase = $this->getCodebase();
 
@@ -2311,6 +2314,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $fq_trait_name_resolved = $codebase->classlikes->getUnAliasedName($fq_trait_name);
+            $fq_trait_name_lc = strtolower($fq_trait_name_resolved);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])) {
+                continue;
+            }
+
             $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name_resolved);
 
             $trait_storage->trait_used = true;
@@ -2426,6 +2436,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $global_context,
                         $constructor_analyzer,
                         $trait_analyzer,
+                        $using_traits + [$fq_trait_name_lc => true],
                     ) === false) {
                         return false;
                     }
