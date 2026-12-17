@@ -3031,6 +3031,30 @@ final class CapabilitiesTest extends TestCase
                         return $h->run(function (): string { echo "x"; return Memo::remember("k"); });
                     }',
             ],
+            'importedCapabilitiesAliasesAreIntersected' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-type PlainIo = io
+                     * @psalm-type AlsoIo = io
+                     */
+                    final class Policy {}
+
+                    /**
+                     * @psalm-import-type PlainIo from Policy
+                     * @psalm-import-type AlsoIo from Policy
+                     */
+                    final class Handler {
+                        /** @psalm-capabilities PlainIo&AlsoIo */
+                        public function run(): void {
+                            echo "x";
+                        }
+
+                        /** @param Closure[PlainIo&AlsoIo](): void $f */
+                        public function take(Closure $f): void {
+                            $f();
+                        }
+                    }',
+            ],
             'typeAliasNamedLikeACapabilityKeepsItsMeaning' => [
                 'code' => '<?php
                     /** @psalm-type write-caches = int */
@@ -10770,33 +10794,22 @@ final class CapabilitiesTest extends TestCase
                     }',
                 'error_message' => 'The context is !io&!time but echo requires io',
             ],
-            'typeAliasJoiningImportedAliasesExcludingCapabilitiesWithAnd' => [
-                'code' => '<?php
-                    /**
-                     * @psalm-import-type NoIo from Policy
-                     * @psalm-import-type NoTime from Policy
-                     * @psalm-type Quiet = NoIo&NoTime
-                     */
-                    final class Handler {}
-
-                    /**
-                     * @psalm-type NoIo = !io
-                     * @psalm-type NoTime = !time
-                     */
-                    final class Policy {}',
-                'error_message' => 'psalm-type Quiet contains invalid reference: Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not the imported type alias NoIo',
-            ],
-            'importedTypeAliasExcludingCapabilitiesCannotBeJoinedWithAnd' => [
+            'importedTypeAliasExcludingCapabilitiesIsIntersected' => [
                 'code' => '<?php
                     /** @psalm-type NoIo = !io */
                     final class Policy {}
 
                     /** @psalm-import-type NoIo from Policy */
                     final class Handler {
+                        private static int $n = 0;
+
                         /** @psalm-capabilities NoIo&!time */
-                        public function handle(): void {}
+                        public function handle(): void {
+                            self::$n = 1;
+                            echo "x";
+                        }
                     }',
-                'error_message' => 'Only sets that exclude capabilities can be joined with &, as in !write-globals&!write-caches, not the imported type alias NoIo',
+                'error_message' => 'The context is !io&!time but echo requires io',
             ],
             'exclusionsSeparatedByACommaAreRejected' => [
                 'code' => '<?php

@@ -1964,7 +1964,7 @@ final class TypeParser
         IntersectionTree $parse_tree,
         Atomic|Union $other_member,
     ): TypeParseTreeException {
-        $written_set = $other_member instanceof TTypeAlias ? null : self::getWrittenSet($parse_tree);
+        $written_set = $other_member instanceof TCapabilities ? self::getWrittenSet($parse_tree) : null;
 
         if ($written_set !== null) {
             try {
@@ -2013,6 +2013,10 @@ final class TypeParser
                 $from_docblock,
             );
 
+            if ($type instanceof TTypeAlias) {
+                $type = self::resolveTypeAlias($codebase, $type);
+            }
+
             $atomic = $type instanceof Union && $type->isSingleAtomic() ? $type->getSingleAtomic() : $type;
 
             if ($atomic instanceof TCapabilities && $atomic->excluded) {
@@ -2022,13 +2026,6 @@ final class TypeParser
             }
 
             $other_member ??= $atomic;
-
-            if ($type instanceof TTypeAlias) {
-                $resolved = self::resolveTypeAlias($codebase, $type);
-
-                // a set of capabilities stays an alias, so that the intersection is rejected in any scan order
-                $type = $resolved instanceof TCapabilities ? $type : $resolved;
-            }
 
             if ($type instanceof Union) {
                 // e.g. `(A|B)&C`, or an `int-mask<…>`

@@ -44,7 +44,6 @@ use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TCapabilities;
 use Psalm\Type\Atomic\TGenericObject;
 use Psalm\Type\Atomic\TInt;
-use Psalm\Type\Atomic\TIntersection;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TString;
@@ -417,36 +416,6 @@ final class Populator
         }
 
         $storage->template_lower_bound_aliases = [];
-    }
-
-    /**
-     * Rejects the type aliases defined as an intersection with an imported type alias of a set excluding capabilities,
-     * which the scanner keeps as an alias (see TypeParser::getTypeFromIntersectionTree())
-     */
-    private function checkTypeAliasIntersections(ClassLikeStorage $storage): void
-    {
-        if ($storage->location === null) {
-            return;
-        }
-
-        foreach ($storage->type_aliases as $alias_name => $alias) {
-            foreach ($alias->replacement_atomic_types as $atomic) {
-                foreach ($atomic instanceof TIntersection ? $atomic->types : [] as $type) {
-                    foreach ($type->getAtomicTypes() as $member) {
-                        if ($member instanceof TTypeAlias && $this->excludesCapabilities([$member])) {
-                            $storage->docblock_issues[] = new InvalidDocblock(
-                                '@psalm-type ' . $alias_name . ' contains invalid reference: Only sets that exclude'
-                                    . ' capabilities can be joined with &, as in !write-globals&!write-caches, not the'
-                                    . ' imported type alias ' . $member->alias_name,
-                                $storage->location,
-                            );
-
-                            continue 4;
-                        }
-                    }
-                }
-            }
-        }
     }
 
     /**
@@ -1075,7 +1044,6 @@ final class Populator
         $this->resolveDeferredCapabilities($storage);
         $this->resolveTemplateBoundAliases($storage);
         $this->checkTemplateLowerBoundAliases($storage);
-        $this->checkTypeAliasIntersections($storage);
 
         if ($storage->is_interface
             && !$storage->has_mutations_annotation

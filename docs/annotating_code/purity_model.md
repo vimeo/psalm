@@ -284,10 +284,10 @@ several `@psalm-capabilities` tags, and sets mixing allowed and excluded capabil
 (`read-props|!io`) are reported as `InvalidDocblock`. So is the lower bound of a purity template
 written this way, directly or through a type alias.
 
-A type alias names a whole set, so it composes like any other set. `&` joins local aliases of
+A type alias names a whole set, so it composes like any other set. `&` joins aliases of
 exclusions: with `@psalm-type NoIo = !io` and `@psalm-type NoTime = !time`, `NoIo&NoTime` is
-`!io&!time`. An imported alias can't be joined with `&`. `|` and several `@psalm-capabilities`
-tags stay a union of sets: `NoIo|io` allows every capability, as `io` adds what `NoIo` lacks.
+`!io&!time`. `|` and several `@psalm-capabilities` tags stay a union of sets: `NoIo|io` allows
+every capability, as `io` adds what `NoIo` lacks.
 
 Issue messages print the capabilities of a context by what it excludes when that takes fewer
 names, and quote a declaration written this way as such. What an operation or a call requires,
