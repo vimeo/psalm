@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace Psalm\Tests;
 
 use Override;
+use PhpParser\Node\Expr\BinaryOp;
+use PhpParser\PrettyPrinter\Standard;
 use Psalm\Config;
 use Psalm\Context;
 use Psalm\Exception\CodeException;
 use Psalm\Internal\Analyzer\IssueData;
 use Psalm\IssueBuffer;
+use Psalm\Plugin\EventHandler\AfterExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\BeforeExpressionAnalysisInterface;
+use Psalm\Plugin\EventHandler\Event\AfterExpressionAnalysisEvent;
+use Psalm\Plugin\EventHandler\Event\BeforeExpressionAnalysisEvent;
 use Psalm\Tests\Traits\InvalidCodeAnalysisTestTrait;
 use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 use Psalm\Type\Atomic\TKeyedArray;
@@ -803,6 +809,67 @@ final class BinaryOperationTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testPluginsSeeAnOperationThatIsAnOperandOfAnother(): void
+    {
+        $hook = new class implements BeforeExpressionAnalysisInterface, AfterExpressionAnalysisInterface {
+            /** @var list<string> */
+            public static array $before = [];
+
+            /** @var list<string> */
+            public static array $after = [];
+
+            #[Override]
+            public static function beforeExpressionAnalysis(BeforeExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BinaryOp) {
+                    self::$before[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+
+            #[Override]
+            public static function afterExpressionAnalysis(AfterExpressionAnalysisEvent $event): ?bool
+            {
+                $expr = $event->getExpr();
+
+                if ($expr instanceof BinaryOp) {
+                    self::$after[] = (new Standard())->prettyPrintExpr($expr);
+                }
+
+                return null;
+            }
+        };
+
+        $hook::$before = [];
+        $hook::$after = [];
+        $this->testConfig->eventDispatcher->before_expression_checks[] = $hook::class;
+        $this->testConfig->eventDispatcher->after_expression_checks[] = $hook::class;
+
+        $this->addFile(
+            'somefile.php',
+            '<?php
+                function f(int $a, int $b, string $s, string $t): void {
+                    $x = ($a == $b) == ($s == $t);
+                    $y = ($a + 1) * $b;
+                    $z = $s . $t . $s;
+                }',
+        );
+
+        $this->analyzeFile('somefile.php', new Context());
+
+        $this->assertSame(
+            ['($a == $b) == ($s == $t)', '$a == $b', '$s == $t', '($a + 1) * $b', '$a + 1', '$s . $t . $s', '$s . $t'],
+            $hook::$before,
+        );
+        $this->assertSame(
+            ['$a == $b', '$s == $t', '($a == $b) == ($s == $t)', '$a + 1', '($a + 1) * $b', '$s . $t', '$s . $t . $s'],
+            $hook::$after,
+        );
+    }
+
     public function testArithmeticOnLargeUnionsOfLiteralsCombinesTheResultsOnce(): void
     {
         $this->addFile(
@@ -1235,6 +1302,47 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
+            ],
+            'shiftByANumberThatMayNotBeNegativeIsAnInt' => [
+                'code' => '<?php
+                    /** @param int<-3, 0> $range */
+                    function f(int $n, int $any, int $range, bool $b): void {
+                        $a = $n << $any;
+                        $c = $n << $range;
+                        $d = $n >> ($b ? -1 : 1);
+                        $e = $n << -0.5;
+                        echo $a, $c, $d, $e;
+                    }
+                    $a = random_int(1, 9) << ($argc > 1 ? -1 : 1);',
+                'assertions' => [
+                    '$a===' => 'int',
+                ],
+                'ignored_issues' => ['ImplicitFloatToIntCast'],
+            ],
+            'intdivByANumberThatMayNotBeZeroIsAnInt' => [
+                'code' => '<?php
+                    /** @param int<min, 0> $range */
+                    function f(int $n, int $any, int $range, bool $b): void {
+                        $a = intdiv($n, $any);
+                        $c = intdiv($n, $range);
+                        $d = intdiv($n, $b ? 0 : 1);
+                        echo $a, $c, $d;
+                    }
+                    $a = intdiv(random_int(1, 9), 2);
+                    $b = intdiv(random_int(1, 9), random_int(0, 3));
+                    $i = 0;
+                    foreach ([1, 2] as $n) {
+                        try {
+                            $q = intdiv($n, $i);
+                            echo $q;
+                        } catch (DivisionByZeroError $_) {
+                        }
+                        $i++;
+                    }',
+                'assertions' => [
+                    '$a===' => 'int',
+                    '$b===' => 'int',
+                ],
             ],
             'shiftOfAnIntRangeInALoopIsNotBounded' => [
                 'code' => <<<'PHP'
@@ -2410,8 +2518,8 @@ final class BinaryOperationTest extends TestCase
 
                         $literal_interpolated = "x$literal";
                         $literal_concatenated = "x" . $literal;
-                        /** @psalm-check-type-exact $literal_interpolated = non-empty-literal-string */
-                        /** @psalm-check-type-exact $literal_concatenated = non-empty-literal-string */
+                        /** @psalm-check-type-exact $literal_interpolated = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $literal_concatenated = literal-string&non-falsy-string */
 
                         $truthy_interpolated = "$truthy$any";
                         $truthy_concatenated = $truthy . $any;
@@ -2533,7 +2641,7 @@ final class BinaryOperationTest extends TestCase
                      */
                     function f(int $a, int $b): void {
                         $digits = "$a$b";
-                        /** @psalm-check-type-exact $digits = non-empty-literal-string */
+                        /** @psalm-check-type-exact $digits = literal-string&non-falsy-string */
                     }',
             ],
             'interpolationWithAnIntIsALowercaseString' => [
@@ -2888,7 +2996,7 @@ final class BinaryOperationTest extends TestCase
                     '$prefix===' => 'false',
                     '$trailingSpace===' => 'true',
                 ],
-                'ignored_issues' => [],
+                'ignored_issues' => ['TypeDoesNotContainType'],
                 'php_version' => '8.0',
             ],
             'comparisonOfConstantsInAConstantExpression' => [
@@ -3437,7 +3545,7 @@ final class BinaryOperationTest extends TestCase
                         $g = $n / ($b ? 0 : 2);
                         /** @psalm-check-type-exact $a = float|int */;
                         /** @psalm-check-type-exact $c = int<-2, 2> */;
-                        /** @psalm-check-type-exact $d = float|int */;
+                        /** @psalm-check-type-exact $d = float */;
                         /** @psalm-check-type-exact $e = int<-2, 2> */;
                         /** @psalm-check-type-exact $g = float|int */;
                     }',
@@ -4030,7 +4138,7 @@ final class BinaryOperationTest extends TestCase
             'NumericStringIncrement' => [
                 'code' => '<?php
                     function scope(array $a): int|float {
-                        $offset = array_search("foo", $a);
+                        $offset = array_search("foo", $a, false);
                         if(is_numeric($offset)){
                             return ++$offset;
                         }
@@ -4071,6 +4179,46 @@ final class BinaryOperationTest extends TestCase
                 'assertions' => [
                     '$a' => 'float|int',
                     '$b' => 'float|int',
+                ],
+            ],
+            'numericStringIncrementOfAnArrayItem' => [
+                'code' => '<?php
+                    $a = ["k" => "5"];
+                    $a["k"]++;
+
+                    /** @var list<numeric-string> */
+                    $counts = [];
+                    $counts[0]++;
+                    --$counts[1];
+
+                    $nested = ["x" => ["y" => "1"]];
+                    ++$nested["x"]["y"];',
+                'assertions' => [
+                    '$a===' => 'array{k: float|int}',
+                    '$counts===' => 'list{float|int, float|int, ...<numeric-string>}',
+                    '$nested===' => 'array{x: array{y: float|int}}',
+                ],
+            ],
+            'incrementOfAnArrayItemEvaluatesItsKeyOnce' => [
+                'code' => '<?php
+                    $i = 0;
+                    $a = ["1", "2", "3"];
+                    $a[$i++]++;
+
+                    $j = 0;
+                    $b = [1, 2, 3];
+                    $b[$j++]++;
+
+                    $k = 0;
+                    $c = ["1", "2", "3"];
+                    --$c[$k++];',
+                'assertions' => [
+                    '$i===' => '1',
+                    '$a===' => "list{float|int, '2', '3'}",
+                    '$j===' => '1',
+                    '$b===' => 'list{2, 2, 3}',
+                    '$k===' => '1',
+                    '$c===' => "list{int, '2', '3'}",
                 ],
             ],
             'incrementInLoop' => [
@@ -4458,6 +4606,67 @@ final class BinaryOperationTest extends TestCase
                     '$c===' => 'non-falsy-string',
                     '$d===' => 'non-falsy-string',
                 ],
+            ],
+            'concatOfManyNonFalsyLiteralsIsANonFalsyLiteralString' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function takesNonFalsy(string $s): void {}
+
+                    /** @param literal-string $s */
+                    function takesLiteral(string $s): void {}
+
+                    /**
+                     * @param "Mon"|"Tue"|"Wed"|"Thu"|"Fri"|"Sat"|"Sun" $day
+                     * @param "Jan"|"Feb"|"Mar"|"Apr"|"May"|"Jun"|"Jul"|"Aug"|"Sep"|"Oct"|"Nov"|"Dec" $month
+                     */
+                    function f(string $day, string $month): void {
+                        $concatenated = $day . " " . $month;
+                        $interpolated = "$day $month";
+                        /** @psalm-check-type-exact $concatenated = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $interpolated = literal-string&non-falsy-string */
+                        takesNonFalsy($concatenated);
+                        takesNonFalsy($interpolated);
+                        takesLiteral($concatenated);
+                        takesLiteral($interpolated);
+                    }',
+            ],
+            'concatOfLiteralStringsIsNonFalsyWhenTwoPartsAreNonEmptyOrOneIsNonFalsy' => [
+                'code' => '<?php
+                    /**
+                     * @param literal-string $literal
+                     * @param non-empty-literal-string $non_empty
+                     * @param literal-string&non-falsy-string $non_falsy
+                     * @param non-falsy-string $any_non_falsy
+                     * @param lowercase-string $lowercase
+                     */
+                    function f(
+                        string $literal,
+                        string $non_empty,
+                        string $non_falsy,
+                        string $any_non_falsy,
+                        string $lowercase,
+                    ): void {
+                        $a = $non_empty . $non_empty;
+                        $b = $literal . $non_falsy;
+                        $c = $non_falsy . $literal;
+                        $d = $non_empty . $literal;
+                        $e = $literal . $literal;
+                        $f = $non_falsy . $any_non_falsy;
+                        $g = $non_falsy . $lowercase;
+                        $h = $non_empty . 0;
+                        $i = "$non_empty$literal$non_empty";
+                        $j = "$literal$non_empty";
+                        /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $c = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $d = non-empty-literal-string */
+                        /** @psalm-check-type-exact $e = literal-string */
+                        /** @psalm-check-type-exact $f = non-falsy-string */
+                        /** @psalm-check-type-exact $g = non-falsy-string */
+                        /** @psalm-check-type-exact $h = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $i = literal-string&non-falsy-string */
+                        /** @psalm-check-type-exact $j = non-empty-literal-string */
+                    }',
             ],
             'coalesceOnSeveralCallsOfOneExpressionKeepsTheirOwnTypes' => [
                 'code' => '<?php
@@ -5637,6 +5846,77 @@ final class BinaryOperationTest extends TestCase
                     }',
                 'error_message' => 'NoValue',
             ],
+            'shiftLeftOfANonLiteralByANegativeNumberIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n << -1;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftRightOfANonLiteralByANegativeNumberIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n >> -1;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'compoundShiftByANegativeNumberIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $n <<= -1;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftByANegativeIntRangeIsNever' => [
+                'code' => '<?php
+                    function f(int $n, int $b): void {
+                        if ($b < 0) {
+                            $a = $n << $b;
+                        }
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftOfAnIntRangeByANegativeIntRangeIsNever' => [
+                'code' => '<?php
+                    /** @param int<0, 5> $n
+                     *  @param int<-3, -1> $b */
+                    function f(int $n, int $b): void {
+                        $a = $n >> $b;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftByAUnionOfNegativeNumbersIsNever' => [
+                'code' => '<?php
+                    function f(int $n, bool $b): void {
+                        $s = $b ? -1 : -2;
+                        $a = $n << $s;
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'shiftByANegativeFloatIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = $n << -1.5;
+                    }',
+                'error_message' => 'NoValue',
+                'error_levels' => ['ImplicitFloatToIntCast'],
+            ],
+            'intdivByZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n): void {
+                        $a = intdiv($n, 0);
+                    }',
+                'error_message' => 'NoValue',
+            ],
+            'intdivByAVariableComparedToZeroIsNever' => [
+                'code' => '<?php
+                    function f(int $n, int $b): void {
+                        if ($b === 0) {
+                            $a = intdiv($n, $b);
+                        }
+                    }',
+                'error_message' => 'NoValue',
+            ],
             'moduloOfABigFloatLiteralByZeroIsNever' => [
                 'code' => '<?php
                     $a = 1e30 % 0;',
@@ -5685,6 +5965,36 @@ final class BinaryOperationTest extends TestCase
                     foo(foo("123") . foo("-456"));
                 ',
                 'error_message' => 'ArgumentTypeCoercion',
+            ],
+            'concatOfManyPossiblyFalsyLiteralsIsNotNonFalsy' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function takesNonFalsy(string $s): void {}
+
+                    /**
+                     * @param ""|"0"|"1"|"2"|"3"|"4"|"5"|"6"|"7" $a
+                     * @param ""|"a"|"b"|"c"|"d"|"e"|"f"|"g"|"h" $b
+                     */
+                    function f(string $a, string $b): void {
+                        takesNonFalsy($a . $b);
+                    }',
+                'error_message' => 'ArgumentTypeCoercion - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:39'
+                    . ' - Argument 1 of takesNonFalsy expects non-falsy-string, but parent type literal-string provided',
+            ],
+            'concatOfManyNonFalsyLiteralsIsAlwaysTruthy' => [
+                'code' => '<?php
+                    /**
+                     * @param "Mon"|"Tue"|"Wed"|"Thu"|"Fri"|"Sat"|"Sun" $day
+                     * @param "Jan"|"Feb"|"Mar"|"Apr"|"May"|"Jun"|"Jul"|"Aug"|"Sep"|"Oct"|"Nov"|"Dec" $month
+                     */
+                    function f(string $day, string $month): bool {
+                        $date = $day . " " . $month;
+                        if ($date) {
+                            return true;
+                        }
+                        return false;
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'additionWithClassInWeakMode' => [
                 'code' => '<?php
@@ -5840,6 +6150,40 @@ final class BinaryOperationTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.2',
             ],
+            'numericStringIncrementOfAnArrayItemChangesTheArray' => [
+                'code' => '<?php
+                    /**
+                     * @param array{views: numeric-string} $row
+                     * @return array{views: numeric-string}
+                     */
+                    function bump(array $row): array {
+                        $row["views"]++;
+                        return $row;
+                    }',
+                'error_message' => 'InvalidReturnStatement',
+            ],
+            'numericStringIncrementOfAPropertyChecksItsType' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var numeric-string */
+                        public string $views = "0";
+
+                        public function bump(): void {
+                            $this->views++;
+                        }
+                    }',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:29',
+            ],
+            'numericStringIncrementOfAStaticPropertyChecksItsType' => [
+                'code' => '<?php
+                    final class Counter {
+                        /** @var numeric-string */
+                        public static string $views = "0";
+                    }
+
+                    Counter::$views++;',
+                'error_message' => 'InvalidPropertyAssignmentValue - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:21',
+            ],
             'falseIncrement' => [
                 'code' => '<?php
                     $a = false;
@@ -5986,6 +6330,69 @@ final class BinaryOperationTest extends TestCase
                 'code' => '<?php
                     $a = ~new stdClass;',
                 'error_message' => 'InvalidOperand',
+            ],
+            'possiblyInvalidOperandBetweenAnIntOrStringAndAnIntRange' => [
+                'code' => '<?php
+                    /** @param int|string $x */
+                    function f($x, string $s): void {
+                        $_r = $x + strlen($s);
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandBetweenARangeOrStringAndARange' => [
+                'code' => '<?php
+                    /** @param int<0, max>|string $x */
+                    function f($x, string $s): void {
+                        $_r = $x + strlen($s);
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandBetweenABoundedRangeOrStringAndARange' => [
+                'code' => '<?php
+                    /** @param int<0, 5>|string $x */
+                    function g($x): void {
+                        $_r = $x * rand(1, 3);
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandOfAShiftLeftInALoop' => [
+                'code' => '<?php
+                    /** @param int<1, max>|array $x */
+                    function f($x): void {
+                        for ($n = 1; $n < 5; $n++) {
+                            $_r = $x << $n;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand',
+            ],
+            'possiblyInvalidOperandOfAShiftLeftInALoopReportsTheStringPart' => [
+                'code' => '<?php
+                    /** @param array|string $x */
+                    function f($x): void {
+                        for ($n = 1; $n < 5; $n++) {
+                            $_r = $x << $n;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:35 - Cannot perform a numeric operation with a non-numeric type string',
+            ],
+            'possiblyInvalidOperandOfAShiftLeftInALoopReportsTheObjectPart' => [
+                'code' => '<?php
+                    /** @param array|stdClass $x */
+                    function f($x): void {
+                        for ($n = 1; $n < 5; $n++) {
+                            $_r = $x << $n;
+                        }
+                    }',
+                'error_message' => 'PossiblyInvalidOperand - src' . DIRECTORY_SEPARATOR
+                    . 'somefile.php:5:35 - Cannot perform a numeric operation with a non-numeric type stdClass',
+            ],
+            'invalidOperandBetweenAStringAndAnIntRange' => [
+                'code' => '<?php
+                    function f(string $x, string $s): void {
+                        $_r = $x + strlen($s);
+                    }',
+                'error_message' => 'InvalidOperand - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:31',
             ],
             'possiblyInvalidBitwiseNot' => [
                 'code' => '<?php

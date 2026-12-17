@@ -70,6 +70,7 @@ use Psalm\Type\Atomic\TNonEmptyScalar;
 use Psalm\Type\Atomic\TNonEmptyString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseNumericString;
 use Psalm\Type\Atomic\TNonFalsyLowercaseString;
+use Psalm\Type\Atomic\TNonFalsyNonspecificLiteralString;
 use Psalm\Type\Atomic\TNonFalsyNumericString;
 use Psalm\Type\Atomic\TNonFalsyString;
 use Psalm\Type\Atomic\TNonspecificLiteralString;
@@ -1800,9 +1801,13 @@ final class SimpleAssertionReconciler extends Reconciler
             $string_type = $existing_var_type->getAtomicTypes()['string'] ?? null;
             $refinements = $string_type instanceof TString ? StringRefinement::get($string_type) : null;
             $existing_var_type->removeType('string');
-            // e.g. lowercase-string&numeric-string for a lowercase-string
+            $numeric_refinements = $refinements !== null ? $refinements | StringRefinement::NUMERIC : null;
+            // e.g. lowercase-string&numeric-string for a lowercase-string. Psalm has no numeric literal string type
             $existing_var_type->addType(
-                ($refinements !== null ? StringRefinement::getType($refinements | StringRefinement::NUMERIC) : null)
+                ($numeric_refinements !== null
+                    ? StringRefinement::getType($numeric_refinements)
+                        ?? StringRefinement::getType($numeric_refinements & ~StringRefinement::LITERAL)
+                    : null)
                     ?? new TNumericString,
             );
         }
@@ -3469,9 +3474,11 @@ final class SimpleAssertionReconciler extends Reconciler
             ) {
                 unset($types['string']);
                 $types []= new TNonFalsyLowercaseString();
-            } elseif ($string_atomic_type::class === TNonspecificLiteralString::class) {
+            } elseif ($string_atomic_type::class === TNonspecificLiteralString::class
+                || $string_atomic_type::class === TNonEmptyNonspecificLiteralString::class
+            ) {
                 unset($types['string']);
-                $types []= new TNonEmptyNonspecificLiteralString();
+                $types []= new TNonFalsyNonspecificLiteralString();
             } elseif ($string_atomic_type::class === TNonEmptyString::class) {
                 unset($types['string']);
                 $types []= new TNonFalsyString();
@@ -3788,17 +3795,33 @@ final class SimpleAssertionReconciler extends Reconciler
             return false;
         }
 
-        // the __toString() of an intersection can come from any of its parts
+        // the __toString() of an intersection can come from any of its parts, of a class that isn't final from a
+        // child class, and of a class Psalm doesn't know from its unseen declaration. An intersection with a final
+        // class or an enum that has no __toString() is never stringable: its object is of that class
+        $can_be_stringable = false;
+
         foreach ([$type, ...$type->extra_types] as $part) {
-            if ($part instanceof TNamedObject
-                && $codebase->classOrInterfaceExists($part->value)
-                && $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
-            ) {
-                return true;
+            if (!$part instanceof TNamedObject) {
+                continue;
             }
+
+            if (!$codebase->classOrInterfaceOrEnumExists($part->value)
+                || $codebase->methodExists(new MethodIdentifier($part->value, '__tostring'))
+            ) {
+                $can_be_stringable = true;
+                continue;
+            }
+
+            $storage = $codebase->classlike_storage_provider->get($part->value);
+
+            if ($storage->final || $storage->is_enum) {
+                return false;
+            }
+
+            $can_be_stringable = true;
         }
 
-        return false;
+        return $can_be_stringable;
     }
 
     /**

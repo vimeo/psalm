@@ -1125,9 +1125,7 @@ final class ConstFetchAnalyzer
         ?StatementsAnalyzer $statements_analyzer = null,
     ): Union {
         try {
-            return new Union([
-                ConstantTypeResolver::resolve($codebase->classlikes, $value, $statements_analyzer),
-            ]);
+            return ConstantTypeResolver::resolveUnion($codebase->classlikes, $value, $statements_analyzer);
         } catch (CircularReferenceException) {
             // reported where the class constant it refers to is declared
             return Type::getMixed();

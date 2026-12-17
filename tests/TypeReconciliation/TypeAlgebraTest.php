@@ -6476,7 +6476,7 @@ final class TypeAlgebraTest extends TestCase
                         $isArray = array_key_exists("#value", $element) && is_array($element["#value"]);
                         if (array_key_exists("#value", $element)) {
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -6488,7 +6488,7 @@ final class TypeAlgebraTest extends TestCase
                         $isArray = isset($element["#value"]) && is_array($element["#value"]);
                         if (isset($element["#value"])) {
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -6502,7 +6502,7 @@ final class TypeAlgebraTest extends TestCase
                             return false;
                         } else {
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -6516,7 +6516,7 @@ final class TypeAlgebraTest extends TestCase
                             return false;
                         }
                         if ($isArray) {
-                            return in_array($key, $element["#value"]);
+                            return in_array($key, $element["#value"], false);
                         }
                         return false;
                     }',
@@ -6529,7 +6529,7 @@ final class TypeAlgebraTest extends TestCase
                             return true;
                         } elseif (array_key_exists("#value", $element)) {
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -6541,7 +6541,7 @@ final class TypeAlgebraTest extends TestCase
                         $isArray = array_key_exists("#value", $element) && is_array($element["#value"]);
                         return !array_key_exists("#value", $element)
                             ? false
-                            : ($isArray ? in_array($key, $element["#value"]) : false);
+                            : ($isArray ? in_array($key, $element["#value"], false) : false);
                     }',
             ],
             'flagOnAnArrayOffsetNarrowsItAfterAnAssertOnTheOffset' => [
@@ -6550,7 +6550,7 @@ final class TypeAlgebraTest extends TestCase
                         $isArray = array_key_exists("#value", $element) && is_array($element["#value"]);
                         assert(array_key_exists("#value", $element));
                         if ($isArray) {
-                            return in_array($key, $element["#value"]);
+                            return in_array($key, $element["#value"], false);
                         }
                         return false;
                     }',
@@ -6562,7 +6562,7 @@ final class TypeAlgebraTest extends TestCase
                         switch (true) {
                             case array_key_exists("#value", $element):
                                 if ($isArray) {
-                                    return in_array($key, $element["#value"]);
+                                    return in_array($key, $element["#value"], false);
                                 }
                         }
                         return false;
@@ -6587,7 +6587,7 @@ final class TypeAlgebraTest extends TestCase
                         $isArray = array_key_exists("#value", $element) && is_array($element["#value"]);
                         if (array_key_exists("#value", $element) && $c) {
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -9806,7 +9806,7 @@ final class TypeAlgebraTest extends TestCase
                         if (array_key_exists("#value", $element)) {
                             $element["#value"] = rand(0, 1) ? "a" : [];
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -9820,7 +9820,7 @@ final class TypeAlgebraTest extends TestCase
                         if (array_key_exists("#value", $element)) {
                             $isArray = (bool) rand(0, 1);
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
@@ -9833,7 +9833,7 @@ final class TypeAlgebraTest extends TestCase
                         $isArray = array_key_exists("#value", $element) && is_array($element["#value"]);
                         if (array_key_exists("#value", $element) && ($element = ["#value" => "a"])) {
                             if ($isArray) {
-                                return in_array($key, $element["#value"]);
+                                return in_array($key, $element["#value"], false);
                             }
                         }
                         return false;
