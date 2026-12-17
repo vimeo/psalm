@@ -1286,6 +1286,7 @@ final class ProjectAnalyzer
             && in_array(
                 $this->stdout_report_options->format,
                 [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM],
+                true,
             )
             && $this->codebase->collect_references
         ) {

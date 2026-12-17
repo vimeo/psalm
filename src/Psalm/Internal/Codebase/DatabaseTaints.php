@@ -1118,7 +1118,7 @@ final class DatabaseTaints
             $reads = $parsed['reads'];
 
             foreach ($parsed['writes'] as $write) {
-                if (!in_array($write, $writes)) {
+                if (!in_array($write, $writes, false)) {
                     $writes[] = $write;
                 }
             }

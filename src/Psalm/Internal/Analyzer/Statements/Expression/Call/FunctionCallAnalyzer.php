@@ -58,6 +58,7 @@ use Psalm\Issue\InternalClass;
 use Psalm\Issue\InternalFunction;
 use Psalm\Issue\InvalidArrayOffset;
 use Psalm\Issue\InvalidFunctionCall;
+use Psalm\Issue\MissingStrictParameter;
 use Psalm\Issue\MixedFunctionCall;
 use Psalm\Issue\NullFunctionCall;
 use Psalm\Issue\PossiblyInvalidFunctionCall;
@@ -936,6 +937,26 @@ final class FunctionCallAnalyzer extends CallAnalyzer
             $function_call_info,
             $context,
         );
+
+        if (!$stmt->isFirstClassCallable()) {
+            // the builtin called by name, and those a called closure was made from (`$f = in_array(...)`)
+            $callee_ids = $function_call_info->callable_ids;
+
+            if ($function_call_info->in_call_map && $function_call_info->function_id !== null) {
+                $callee_ids[strtolower($function_call_info->function_id)] = true;
+            }
+
+            foreach ($callee_ids as $callee_id => $_) {
+                if (isset(self::LOOSE_SEARCH_ARGS[$callee_id])) {
+                    self::checkStrictParameter(
+                        $statements_analyzer,
+                        $stmt,
+                        $callee_id,
+                        self::LOOSE_SEARCH_ARGS[$callee_id][1],
+                    );
+                }
+            }
+        }
 
         if ($function_call_info->in_call_map
             && $function_call_info->function_id !== null
@@ -3268,6 +3289,71 @@ final class FunctionCallAnalyzer extends CallAnalyzer
         }
 
         $context->clauses = $simplified_clauses;
+    }
+
+    /**
+     * @param array{int, string} $needle_param
+     */
+    private static function checkStrictParameter(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\FuncCall $stmt,
+        string $function_id,
+        array $needle_param,
+    ): void {
+        $positional_count = 0;
+        $names = [];
+
+        foreach ($stmt->getArgs() as $arg) {
+            if (!$arg->unpack) {
+                if ($arg->name === null) {
+                    ++$positional_count;
+                } else {
+                    $names[$arg->name->name] = true;
+                }
+
+                continue;
+            }
+
+            // a sealed shape unpacks one argument per key (`call_user_func_array('in_array', [$n, $h])`)
+            $unpacked_type = $statements_analyzer->node_data->getType($arg->value);
+            $shape = $unpacked_type !== null && $unpacked_type->isSingleAtomic()
+                ? $unpacked_type->getSingleAtomic()
+                : null;
+
+            if (!$shape instanceof TKeyedArray || $shape->fallback_params !== null) {
+                return;
+            }
+
+            foreach ($shape->properties as $key => $property) {
+                if ($property->possibly_undefined) {
+                    return;
+                }
+
+                if (is_int($key)) {
+                    ++$positional_count;
+                } else {
+                    $names[$key] = true;
+                }
+            }
+        }
+
+        [$needle_position, $needle_name] = $needle_param;
+
+        // array_keys() without a search value doesn't compare
+        if (($positional_count <= $needle_position && !isset($names[$needle_name]))
+            || $positional_count > 2
+            || isset($names['strict'])
+        ) {
+            return;
+        }
+
+        IssueBuffer::maybeAdd(
+            new MissingStrictParameter(
+                $function_id . '() is called without $strict, so it compares with ==',
+                new CodeLocation($statements_analyzer, $stmt),
+            ),
+            $statements_analyzer->getSuppressedIssues(),
+        );
     }
 
     /**

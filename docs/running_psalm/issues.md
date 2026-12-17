@@ -147,6 +147,7 @@
  - [MissingPropertyType](issues/MissingPropertyType.md)
  - [MissingPureAnnotation](issues/MissingPureAnnotation.md)
  - [MissingReturnType](issues/MissingReturnType.md)
+ - [MissingStrictParameter](issues/MissingStrictParameter.md)
  - [MissingTemplateParam](issues/MissingTemplateParam.md)
  - [MissingThrowsDocblock](issues/MissingThrowsDocblock.md)
  - [MixedArgument](issues/MixedArgument.md)

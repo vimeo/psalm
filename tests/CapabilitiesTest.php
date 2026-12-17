@@ -2188,7 +2188,7 @@ final class CapabilitiesTest extends TestCase
                      * @return list<array-key>
                      */
                     function find(Name $name, array $names, array $ids, array $known, string $s): array {
-                        return in_array($name, $known, true) || in_array($name, $ids) || in_array($s, ["name"])
+                        return in_array($name, $known, true) || in_array($name, $ids, false) || in_array($s, ["name"], false)
                             ? array_keys($names, $name, true)
                             : [];
                     }',
@@ -2206,7 +2206,7 @@ final class CapabilitiesTest extends TestCase
                      * @param list<class-string-map<T of Foo, T>> $maps
                      */
                     function has(Name $name, array $maps): bool {
-                        return in_array($name, $maps);
+                        return in_array($name, $maps, false);
                     }',
             ],
             'noToStringInLooseSearchAmongConditionalNonStrings' => [
@@ -2222,7 +2222,7 @@ final class CapabilitiesTest extends TestCase
                      * @param list<(T is true ? int : float)> $values
                      */
                     function has(Name $name, bool $flag, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
             ],
             'noToStringOfValuesNotComparedAsStrings' => [
@@ -2254,7 +2254,7 @@ final class CapabilitiesTest extends TestCase
                         return array_unique($names, SORT_REGULAR) !== []
                             && array_unique($names, SORT_NUMERIC) !== []
                             && in_array($s, $names_or_strings, true)
-                            && in_array(1, $names_or_ints)
+                            && in_array(1, $names_or_ints, false)
                             && implode(",", $strings) !== ""
                             && array_diff_key($names, ["a"]) !== []
                             && max($some_names) !== min($some_names[0], $some_names[0]);
@@ -2336,7 +2336,7 @@ final class CapabilitiesTest extends TestCase
                             && implode(",", $names) !== ""
                             && array_diff($names, ["a"]) !== []
                             && array_unique($names) !== []
-                            && in_array($s, $names);
+                            && in_array($s, $names, false);
                     }',
             ],
             'pureToStringInEchoPrintAndStringArguments' => [
@@ -2352,7 +2352,7 @@ final class CapabilitiesTest extends TestCase
                     function show(Name $name, Name|int $maybe): void {
                         echo $name, $maybe;
                         print $name;
-                        echo strlen($name), sprintf("%s", $name), in_array($name, ["name"]) ? "y" : "n";
+                        echo strlen($name), sprintf("%s", $name), in_array($name, ["name"], false) ? "y" : "n";
                     }',
                 'assertions' => [],
                 'ignored_issues' => ['ImplicitToStringCast'],
@@ -9236,7 +9236,7 @@ final class CapabilitiesTest extends TestCase
 
                     /** @psalm-pure */
                     function isKnown(Name $name): bool {
-                        return in_array($name, ["name"]);
+                        return in_array($name, ["name"], false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9263,7 +9263,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<string> $names
                      */
                     function find(Name $name, array $names): int|string|false {
-                        return array_search($name, $names);
+                        return array_search($name, $names, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
                 'error_levels' => [],
@@ -9281,7 +9281,7 @@ final class CapabilitiesTest extends TestCase
                      * @return list<array-key>
                      */
                     function find(Name $name, array $names): array {
-                        return array_keys($names, $name);
+                        return array_keys($names, $name, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9448,7 +9448,7 @@ final class CapabilitiesTest extends TestCase
 
                     /** @psalm-pure */
                     function isKnown(Name $name): bool {
-                        return In_Array($name, ["name"]);
+                        return In_Array($name, ["name"], false);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -9821,7 +9821,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<Name> $names
                      */
                     function f(string $s, array $names): bool {
-                        return in_array($s, $names);
+                        return in_array($s, $names, false);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -9837,7 +9837,7 @@ final class CapabilitiesTest extends TestCase
                      * @return list<array-key>
                      */
                     function f(array $names): array {
-                        return array_keys($names, "name");
+                        return array_keys($names, "name", false);
                     }',
                 'error_message' => 'possibly-mutating method Name::__toString',
             ],
@@ -9852,7 +9852,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<scalar> $values
                      */
                     function has(Name $name, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9867,7 +9867,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<array-key> $values
                      */
                     function has(Name $name, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
@@ -9883,7 +9883,7 @@ final class CapabilitiesTest extends TestCase
                      * @param array<T> $values
                      */
                     function has(Name $name, array $values): bool {
-                        return in_array($name, $values);
+                        return in_array($name, $values, false);
                     }',
                 'error_message' => 'ImpureMethodCall',
             ],
