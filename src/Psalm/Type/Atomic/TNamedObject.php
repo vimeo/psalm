@@ -42,6 +42,25 @@ class TNamedObject extends Atomic
     public ?string $imported_constant = null;
 
     /**
+     * Whether the object comes from narrowing a value of any type (`isset($mixed['a']['b'])`, `$mixed instanceof I`):
+     * it may be of any class, unlike an object whose type is declared
+     */
+    public bool $from_mixed = false;
+
+    /**
+     * @return static
+     */
+    public function setFromMixed(bool $from_mixed): self
+    {
+        if ($this->from_mixed === $from_mixed) {
+            return $this;
+        }
+        $cloned = clone $this;
+        $cloned->from_mixed = $from_mixed;
+        return $cloned;
+    }
+
+    /**
      * @param string $value the name of the object
      * @param bool $is_static a late static type of the analysed code, bound from the start: build the one of a
      *                        signature with setIsStatic(true, false)

@@ -386,6 +386,7 @@ These issues are only reported when their corresponding feature is enabled (e.g.
  - [TaintedLdap](issues/TaintedLdap.md)
  - [TaintedLlmPrompt](issues/TaintedLlmPrompt.md)
  - [TaintedNosql](issues/TaintedNosql.md)
+ - [TaintedPii](issues/TaintedPii.md)
  - [TaintedRedirect](issues/TaintedRedirect.md)
  - [TaintedSSRF](issues/TaintedSSRF.md)
  - [TaintedShell](issues/TaintedShell.md)

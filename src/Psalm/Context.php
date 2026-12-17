@@ -7,6 +7,7 @@ namespace Psalm;
 use Closure;
 use InvalidArgumentException;
 use PhpParser;
+use Psalm\Internal\Analyzer\AnalysedClosures;
 use Psalm\Internal\Analyzer\ConstructorExits;
 use Psalm\Internal\Analyzer\Statements\Block\IfElseAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\ArrayAssignmentAnalyzer;
@@ -418,6 +419,11 @@ final class Context
      * @internal
      */
     public ?ConstructorExits $constructor_exits = null;
+
+    /**
+     * @internal
+     */
+    public ?AnalysedClosures $analysed_closures = null;
 
     /**
      * The assertions of the call on one of several receiver types being analysed

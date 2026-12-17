@@ -1183,6 +1183,17 @@ final class ConstFetchAnalyzer
             }
         }
 
+        // define() accepts any string, but only a name a constant fetch can spell is tracked: the context keeps
+        // constants with its variables, where `''`, `'0'` or `'a->b'` would not be read as a constant
+        if ($const_name !== null
+            && preg_match(
+                '/^\\\\?[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*(?:\\\\[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*)*$/D',
+                $const_name,
+            ) !== 1
+        ) {
+            return null;
+        }
+
         return $const_name;
     }
 

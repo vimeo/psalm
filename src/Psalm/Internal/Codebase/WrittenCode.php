@@ -66,8 +66,8 @@ use function substr;
  */
 final class WrittenCode
 {
-    /** How many files are kept parsed: the search goes through the nodes of a file together */
-    private const KEPT_FILES = 20;
+    /** How many files are kept parsed: the searches of the sinks go back to the same files */
+    private const KEPT_FILES = 500;
 
     /** @var array<string, list<Stmt>> those of the files read last, the last one read at the end */
     private array $statements = [];

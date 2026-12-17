@@ -139,13 +139,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
     /**
      * Registers a class-like's own docblock `@psalm-suppress` annotations for the
      * unused-suppression check, so redundant ones are reported (UnusedPsalmSuppress)
-     * like member-level suppressions already are.
+     * like member-level suppressions already are. The taint issues among them are suppressed
+     * where reported in the class-like (see TaintFlowGraph::addSuppressions()).
      *
      * Uses the docblock suppressions recorded during scanning, keyed by the char offset of
      * the issue name. Suppressions added programmatically by plugins land only in
      * $storage->suppressed_issues and, having no source location, must not be reported.
-     *
-     * @psalm-external-mutation-free
      */
     public static function registerDocblockSuppressions(
         ClassLikeStorage $storage,
@@ -153,6 +152,15 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         Codebase $codebase,
     ): void {
         $suppressed_issues = $storage->docblock_suppressed_issues;
+
+        if ($storage->stmt_location !== null) {
+            $codebase->taint_flow_graph?->addSuppressions(
+                $suppressed_issues,
+                $storage->stmt_location->file_path,
+                $storage->stmt_location->raw_file_start,
+                $storage->stmt_location->raw_file_end,
+            );
+        }
 
         if (!$codebase->track_unused_suppressions || $suppressed_issues === []) {
             return;
