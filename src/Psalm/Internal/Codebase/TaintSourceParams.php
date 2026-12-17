@@ -476,6 +476,7 @@ final class TaintSourceParams
      * override: that method is the framework's, but an implementation of an abstract or interface method is an
      * action, and a private method is no method of the descendants
      *
+     * @param lowercase-string $method_name
      * @psalm-capabilities read-props
      */
     private static function declaresConcreteMethod(

@@ -3252,6 +3252,7 @@ final class TaintTest extends TestCase
      * The lines and types of the issues of $file_path, but those IGNORE lists
      *
      * @return list<array{int, string}>
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getIssuesOfFile(string $file_path): array
     {
