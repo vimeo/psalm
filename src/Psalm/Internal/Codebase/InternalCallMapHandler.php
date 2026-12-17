@@ -8,6 +8,7 @@ use PhpParser;
 use Psalm\Codebase;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\Call\ArgumentsAnalyzer;
 use Psalm\Internal\Provider\NodeDataProvider;
 use Psalm\Internal\Type\Comparator\TypeComparisonResult;
 use Psalm\Internal\Type\Comparator\UnionTypeComparator;
@@ -15,7 +16,6 @@ use Psalm\NodeTypeProvider;
 use Psalm\Storage\FunctionLikeParameter;
 use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Type;
-use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TCallable;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\TaintKind;
@@ -23,7 +23,7 @@ use Psalm\Type\Union;
 use ReflectionFunction;
 use UnexpectedValueException;
 
-use function array_is_list;
+use function array_filter;
 use function array_key_first;
 use function array_search;
 use function arsort;
@@ -168,6 +168,38 @@ final class InternalCallMapHandler
     }
 
     /**
+     * Whether a value is accepted by a parameter, a coercion included
+     *
+     * @param-out bool $type_coerced
+     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     */
+    private static function isArgumentTypeMatching(
+        Codebase $codebase,
+        Union $arg_type,
+        Union $param_type,
+        bool &$type_coerced,
+    ): bool {
+        $arg_result = new TypeComparisonResult();
+
+        if (UnionTypeComparator::isContainedBy(
+            $codebase,
+            $arg_type,
+            $param_type,
+            true,
+            true,
+            $arg_result,
+        ) || $arg_result->type_coerced) {
+            if ($arg_result->type_coerced) {
+                $type_coerced = true;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * @param  non-empty-list<TCallable>  $callables
      * @param  list<PhpParser\Node\Arg>                 $args
      */
@@ -185,23 +217,32 @@ final class InternalCallMapHandler
         $matching_param_count_callable = null;
         $matching_coerced_param_count_callable = null;
 
-        // a sealed shape unpacked as the last argument stands for the elements it holds
-        $arg_count = count($args);
-        $last_arg = $args[$arg_count - 1] ?? null;
+        // a sealed list unpacked as an argument stands for the values it holds: the parameter each argument starts at
+        // and the arguments passed are worked out as the validation of the arguments does
+        $arg_param_offsets = [];
+        $unpacked_values = [];
+        $arg_count = 0;
+        $definite_arg_count = 0;
 
-        if ($last_arg?->unpack && $last_arg->name === null && $nodes) {
-            $last_arg_type = $nodes->getType($last_arg->value);
+        foreach ($args as $argument_offset => $arg) {
+            $arg_param_offsets[$argument_offset] = $arg_count;
 
-            if ($last_arg_type && $last_arg_type->isSingleAtomic()) {
-                $last_arg_atomic = $last_arg_type->getSingleAtomic();
+            $values = $arg->unpack && $arg->name === null && $nodes
+                ? ArgumentsAnalyzer::getUnpackedValues($codebase, $nodes->getType($arg->value))
+                : null;
 
-                if ($last_arg_atomic instanceof TKeyedArray
-                    && $last_arg_atomic->fallback_params === null
-                    && array_is_list($last_arg_atomic->properties)
-                ) {
-                    $arg_count += count($last_arg_atomic->properties) - 1;
-                }
+            if ($values === null) {
+                $arg_count++;
+                $definite_arg_count++;
+                continue;
             }
+
+            $unpacked_values[$argument_offset] = $values;
+            $arg_count += count($values);
+            $definite_arg_count += count(array_filter(
+                $values,
+                static fn(Union $value): bool => !$value->possibly_undefined,
+            ));
         }
 
         foreach ($callables as $possible_callable) {
@@ -225,11 +266,47 @@ final class InternalCallMapHandler
                 }
             }
 
-            if ($mandatory_param_count > $arg_count && !($last_param && $last_param->is_variadic)) {
+            if ($mandatory_param_count > $definite_arg_count && !($last_param && $last_param->is_variadic)) {
                 continue;
             }
 
             foreach ($args as $argument_offset => $arg) {
+                $param_offset = $arg_param_offsets[$argument_offset];
+
+                if (isset($unpacked_values[$argument_offset])) {
+                    // each value is compared with the parameter it is bound to
+                    foreach ($unpacked_values[$argument_offset] as $value_index => $value_type) {
+                        $value_param = $possible_function_params[$param_offset + $value_index]
+                            ?? ($last_param?->is_variadic ? $last_param : null);
+
+                        if ($value_param === null) {
+                            $all_args_match = false;
+                            break 2;
+                        }
+
+                        if (!$value_param->type) {
+                            continue;
+                        }
+
+                        // an optional parameter takes a value that may be undefined
+                        $value_param_type = $value_param->is_optional
+                            ? $value_param->type->setPossiblyUndefined(true)
+                            : $value_param->type;
+
+                        if (!self::isArgumentTypeMatching(
+                            $codebase,
+                            $value_type,
+                            $value_param_type,
+                            $type_coerced,
+                        )) {
+                            $all_args_match = false;
+                            break 2;
+                        }
+                    }
+
+                    continue;
+                }
+
                 if ($arg->name !== null) {
                     // a named argument is matched with the parameter of that name
                     $function_param = null;
@@ -246,7 +323,7 @@ final class InternalCallMapHandler
                         $all_args_match = false;
                         break;
                     }
-                } elseif ($argument_offset >= count($possible_function_params)) {
+                } elseif ($param_offset >= count($possible_function_params)) {
                     if (!$last_param || !$last_param->is_variadic) {
                         $all_args_match = false;
                         break;
@@ -254,7 +331,7 @@ final class InternalCallMapHandler
 
                     $function_param = $last_param;
                 } else {
-                    $function_param = $possible_function_params[$argument_offset];
+                    $function_param = $possible_function_params[$param_offset];
                 }
 
                 $param_type = $function_param->type;
@@ -277,68 +354,18 @@ final class InternalCallMapHandler
                     continue;
                 }
 
-                // each parameter is compared with the type of the value it takes
-                $comparisons = [[$arg_type, $param_type]];
+                if ($arg->unpack && !$function_param->is_variadic && $arg_type->hasArray()) {
+                    // what is not a sealed list gives a value of the type its items have
+                    $array_atomic_type = $arg_type->getArray();
 
-                if ($arg->unpack && !$function_param->is_variadic) {
-                    if ($arg_type->hasArray()) {
-                        /**
-                         * @var TArray|TKeyedArray
-                         */
-                        $array_atomic_type = $arg_type->getArray();
-
-                        if ($array_atomic_type instanceof TKeyedArray) {
-                            $comparisons = [];
-                            $element_offset = $argument_offset;
-
-                            // a sealed shape with the keys of a list is spread over the parameters, one element each
-                            if ($array_atomic_type->fallback_params === null
-                                && array_is_list($array_atomic_type->properties)
-                            ) {
-                                foreach ($array_atomic_type->properties as $element_type) {
-                                    $element_param = $possible_function_params[$element_offset]
-                                        ?? ($last_param?->is_variadic ? $last_param : null);
-
-                                    if ($element_param === null) {
-                                        $all_args_match = false;
-                                        break 2;
-                                    }
-
-                                    if ($element_param->type) {
-                                        $comparisons[] = [$element_type, $element_param->type];
-                                    }
-
-                                    $element_offset++;
-                                }
-                            } else {
-                                $comparisons[] = [$array_atomic_type->getGenericValueType(), $param_type];
-                            }
-                        } else {
-                            $comparisons = [[$array_atomic_type->type_params[1], $param_type]];
-                        }
-                    }
+                    $arg_type = $array_atomic_type instanceof TKeyedArray
+                        ? $array_atomic_type->getGenericValueType()
+                        : $array_atomic_type->type_params[1];
                 }
 
-                foreach ($comparisons as [$compared_type, $compared_param_type]) {
-                    $arg_result = new TypeComparisonResult();
-
-                    if (UnionTypeComparator::isContainedBy(
-                        $codebase,
-                        $compared_type,
-                        $compared_param_type,
-                        true,
-                        true,
-                        $arg_result,
-                    ) || $arg_result->type_coerced) {
-                        if ($arg_result->type_coerced) {
-                            $type_coerced = true;
-                        }
-
-                        continue;
-                    }
-
+                if (!self::isArgumentTypeMatching($codebase, $arg_type, $param_type, $type_coerced)) {
                     $all_args_match = false;
-                    break 2;
+                    break;
                 }
             }
 
