@@ -1796,7 +1796,7 @@ final class Context
             if (str_starts_with($changed_var_id, $unset_prefix)) {
                 $unset_name = substr($changed_var_id, strlen($unset_prefix));
 
-                if ($unset_name === $name || str_starts_with($unset_name, '{') || $name[0] === '{') {
+                if ($unset_name === $name || str_starts_with($unset_name, '{') || str_starts_with($name, '{')) {
                     return false;
                 }
             } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {

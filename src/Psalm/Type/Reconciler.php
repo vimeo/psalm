@@ -2956,7 +2956,9 @@ class Reconciler
             return false;
         }
 
-        $property_name = $array_key[0] === '\'' || $array_key[0] === '"' ? substr($array_key, 1, -1) : $array_key;
+        $property_name = str_starts_with($array_key, '\'') || str_starts_with($array_key, '"')
+            ? substr($array_key, 1, -1)
+            : $array_key;
 
         $atomic_types = $type->getAtomicTypes();
 
