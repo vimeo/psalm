@@ -2442,6 +2442,38 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
+     * Whether the types of the argument of a class-string parameter name one class: a literal class-string, or the
+     * class-string of a final class or an enum
+     *
+     * @param list<Atomic> $input_atomic_types
+     * @psalm-capabilities read-props
+     */
+    private static function namesOneClass(Codebase $codebase, array $input_atomic_types): bool
+    {
+        if (count($input_atomic_types) !== 1) {
+            return false;
+        }
+
+        $input_atomic_type = $input_atomic_types[0];
+
+        if ($input_atomic_type instanceof TLiteralClassString) {
+            return true;
+        }
+
+        if ($input_atomic_type instanceof TClassString) {
+            $class_type = $input_atomic_type->as_type;
+        } elseif ($input_atomic_type instanceof TDependentGetClass && $input_atomic_type->as_type->isSingleAtomic()) {
+            $class_type = $input_atomic_type->as_type->getSingleAtomic();
+        } else {
+            return false;
+        }
+
+        return $class_type instanceof TNamedObject
+            && $codebase->classlike_storage_provider->has($class_type->value)
+            && $codebase->classlike_storage_provider->get($class_type->value)->final;
+    }
+
+    /**
      * @return non-empty-list<TClassString>
      */
     public static function handleTemplateParamClassStandin(
@@ -2557,7 +2589,10 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($generic_param) {
-                $template_result->markClassBinding($atomic_type, $input_atomic_types);
+                // the class-strings a callable parameter accepts are not a class the callee checks
+                if (!$add_lower_bound && !self::namesOneClass($codebase, $input_atomic_types)) {
+                    $template_result->markUnknownClassBinding($atomic_type);
+                }
 
                 $atomic_types = $add_lower_bound ? [] : self::getClassStringsOfOwnBound(
                     $codebase,
