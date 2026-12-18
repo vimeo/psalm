@@ -1162,7 +1162,7 @@ final class FileDiffTest extends TestCase
                 [],
                 [],
                 [],
-                [[60, 66]],
+                [[26, 37], [60, 66]],
             ],
             'unchangedFunctionWithDefineWhenAnotherStatementChanges' => [
                 '<?php
@@ -1181,7 +1181,7 @@ final class FileDiffTest extends TestCase
                 [],
                 [],
                 [],
-                [[132, 138]],
+                [[26, 109], [132, 138]],
             ],
             'changeDefineInsideFunction' => [
                 '<?php
