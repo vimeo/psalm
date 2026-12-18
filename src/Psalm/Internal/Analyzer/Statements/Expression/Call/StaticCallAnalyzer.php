@@ -36,7 +36,6 @@ use Psalm\Issue\NonStaticSelfCall;
 use Psalm\Issue\ParentNotFound;
 use Psalm\IssueBuffer;
 use Psalm\Plugin\EventHandler\Event\AddRemoveCallTaintsEvent;
-use Psalm\Plugin\EventHandler\Event\AddRemoveTaintsEvent;
 use Psalm\Storage\Capabilities;
 use Psalm\Storage\ClassLikeStorage;
 use Psalm\Storage\MethodStorage;
@@ -46,6 +45,8 @@ use Psalm\Type\Atomic\TClassString;
 use Psalm\Type\Atomic\TLiteralClassString;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TNull;
+use Psalm\Type\Atomic\TTemplateParam;
+use Psalm\Type\Atomic\TTemplateParamClass;
 use Psalm\Type\Union;
 
 use function assert;
@@ -133,7 +134,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         : null;
 
                     if (!$class_storage || !$class_storage->parent_class) {
-                        return !IssueBuffer::accepts(
+                        return !IssueBuffer::acceptsOrRecords(
                             new ParentNotFound(
                                 'Cannot call method on parent as this class does not extend another',
                                 new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -158,7 +159,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
                         $fq_class_name = $context->self;
                     }
                 } else {
-                    return !IssueBuffer::accepts(
+                    return !IssueBuffer::acceptsOrRecords(
                         new NonStaticSelfCall(
                             'Cannot use ' . $stmt->class->getFirst() . ' outside class context',
                             new CodeLocation($statements_analyzer->getSource(), $stmt),
@@ -387,6 +388,68 @@ final class StaticCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * The classes of a union that bounds a template (`T of A|B`, or the `class-string<T>` of it) are the classes the
+     * call is made on, as those of a plain union are
+     *
+     * @param array<Atomic> $lhs_type_parts
+     * @param array<string, array<string, Union>>|null $template_type_map
+     * @return list<Atomic>
+     * @psalm-pure
+     */
+    private static function expandUnionBounds(array $lhs_type_parts, ?array $template_type_map): array
+    {
+        $expanded = [];
+
+        foreach ($lhs_type_parts as $lhs_type_part) {
+            $bound = match (true) {
+                $lhs_type_part instanceof TTemplateParam && $lhs_type_part->extra_types === []
+                    => $lhs_type_part->as,
+                $lhs_type_part instanceof TTemplateParamClass
+                    => $template_type_map[$lhs_type_part->param_name][$lhs_type_part->defining_class] ?? null,
+                default => null,
+            };
+
+            $bound_objects = [];
+
+            foreach ($bound === null || $bound->isSingleAtomic() ? [] : $bound->getAtomicTypes() as $bound_atomic) {
+                if (!$bound_atomic instanceof TNamedObject) {
+                    $bound_objects = [];
+
+                    break;
+                }
+
+                $bound_objects[] = $bound_atomic;
+            }
+
+            if ($bound_objects === []) {
+                $expanded[] = $lhs_type_part;
+
+                continue;
+            }
+
+            foreach ($bound_objects as $bound_object) {
+                // what the call returns of the object stays linked to the template, as for a call of an instance
+                // method
+                if ($lhs_type_part instanceof TTemplateParamClass) {
+                    $expanded[] = new TTemplateParamClass(
+                        $lhs_type_part->param_name,
+                        $bound_object->value,
+                        $bound_object,
+                        $lhs_type_part->defining_class,
+                        $lhs_type_part->from_docblock,
+                        $lhs_type_part->is_interface,
+                        $lhs_type_part->is_enum,
+                    );
+                } elseif ($lhs_type_part instanceof TTemplateParam) {
+                    $expanded[] = $bound_object->addIntersectionType($lhs_type_part);
+                }
+            }
+        }
+
+        return $expanded;
+    }
+
+    /**
      * Analyses the call on each class it can be made on, with each method its name can be
      *
      * @param array<Atomic> $lhs_type_parts
@@ -414,6 +477,8 @@ final class StaticCallAnalyzer extends CallAnalyzer
         // a call to one of several methods asserts only what each method it can run asserts
         $targets_if_true_assertions = [];
         $targets_if_false_assertions = [];
+
+        $lhs_type_parts = self::expandUnionBounds($lhs_type_parts, $statements_analyzer->getTemplateTypeMap());
 
         $target_count = count($lhs_type_parts) * count($method_names);
 
@@ -770,10 +835,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
         $removed_taints = 0;
 
         if ($context) {
-            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+            [$added_taints, $removed_taints] = $statements_analyzer->getHandlerTaints($stmt, $context);
         }
 
         $call_added_taints = 0;

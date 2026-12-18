@@ -15,6 +15,7 @@ use Psalm\Tests\Traits\ValidCodeAnalysisTestTrait;
 
 use function array_column;
 use function array_filter;
+use function array_map;
 use function str_repeat;
 
 use const DIRECTORY_SEPARATOR;
@@ -127,6 +128,56 @@ final class ClosureTest extends TestCase
         );
     }
 
+    public function testAFirstClassCallableOfAnUndefinedStaticMethodIsMixedAlsoInALoopOrAFinallyBlock(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class A {}
+
+                function outside(): void {
+                    $c = A::undefined(...);
+                }
+
+                function inALoop(): void {
+                    foreach ([1, 2] as $_) {
+                        $c = A::undefined(...);
+                    }
+                }
+
+                function afterAFinallyBlock(): void {
+                    try {
+                        echo 1;
+                    } finally {
+                        $c = A::undefined(...);
+                    }
+                    $d = $c;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            [
+                'UndefinedMethod 5',
+                'MixedAssignment 5',
+                'UndefinedMethod 10',
+                'MixedAssignment 10',
+                'UndefinedMethod 18',
+                'MixedAssignment 18',
+                'MixedAssignment 20',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ' ' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     /**
      * @param list<string> $expected_issue_types
      */
@@ -195,6 +246,99 @@ final class ClosureTest extends TestCase
     public static function providerValidCodeParse(): iterable
     {
         return [
+            'closureParamIsTypedByAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function ($id): void {
+                        $result = $id;
+                    });
+                    (new B)->f(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureParamIsTypedByAnImportedTypeAliasOfACallableInAStaticCall' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    B::g(function ($id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'closureWithADeclaredParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+
+                        /** @param CB $c */
+                        public static function g(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (int $id): void {
+                        echo $id + 1;
+                    });',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullableClosureParamDefaultWhereTheExpectedCallablePassesNonNull' => [
                 'code' => '<?php
                     set_error_handler(static fn(int $t, string $m, ?string $f = null, int $l = 0): bool => false);
@@ -1352,6 +1496,72 @@ final class ClosureTest extends TestCase
                     }
 
                     /** @param class-string<Ints>|class-string<NullableInts> $class */
+                    function f(string $class): int {
+                        return $class::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'closureGivenToAStaticMethodOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param T $object
+                     */
+                    function f(object $object): int {
+                        return $object::map(fn(?int $i): int => $i ?? 0);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'staticFactoryOfAClassStringOfATemplateBoundedByAUnionReturnsTheTemplate' => [
+                'code' => '<?php
+                    /** @psalm-consistent-constructor */
+                    abstract class Base {
+                        public static function create(): static {
+                            return new static();
+                        }
+                    }
+                    final class A extends Base {}
+                    final class B extends Base {}
+
+                    /**
+                     * @template T of A|B
+                     * @param class-string<T> $class
+                     * @return T
+                     */
+                    function make(string $class): Base {
+                        return $class::create();
+                    }',
+            ],
+            'closureGivenToAStaticMethodOfAClassStringOfATemplateBoundedByAUnionIsRedundantOnlyIfItIsForEachOfTheBounds' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param class-string<T> $class
+                     */
                     function f(string $class): int {
                         return $class::map(fn(?int $i): int => $i ?? 0);
                     }',
@@ -2659,6 +2869,82 @@ final class ClosureTest extends TestCase
                         public function take(Closure $f): void {
                             $f(new Giver());
                         }
+                    }',
+            ],
+            'docblockClosureParamAndTemplatePreservedAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): int $callback */
+                        public function run(Closure $callback): void {}
+
+                        /** @param Closure<T>(T): T $callback */
+                        public function runGeneric(Closure $callback): void {}
+                    }
+
+                    final class Untyped {
+                        public function run(Closure $callback): void {}
+
+                        /** @param Closure<T>(T): T $callback */
+                        public function runGeneric(Closure $callback): void {}
+                    }
+
+                    trait RunsAnnotatedClosures {
+                        public function go(): void {
+                            $this->runner()->run(
+                                /** @param int $q */
+                                function ($q): int {
+                                    return $q + 1;
+                                },
+                            );
+
+                            $this->runner()->runGeneric(
+                                /**
+                                 * @template T
+                                 * @param T $v
+                                 * @return T
+                                 */
+                                function ($v) {
+                                    return $v;
+                                },
+                            );
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsAnnotatedClosures;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsAnnotatedClosures;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+            ],
+            'traitConstructorHelperCallDoesNotResetInFlightClosureParamType' => [
+                'code' => '<?php
+                    trait InitializesWithClosure {
+                        public int $a;
+
+                        public function __construct() {
+                            $this->run([
+                                "a" => $this->helper(),
+                                "b" => function ($q): void {
+                                    $_ = $q + 1;
+                                },
+                            ]);
+                        }
+
+                        /** @param array{a: int, b: Closure(int): void} $args */
+                        private function run(array $args): void {}
+
+                        private function helper(): int {
+                            $this->a = 1;
+                            return 1;
+                        }
+                    }
+
+                    final class UsesInitializesWithClosure {
+                        use InitializesWithClosure;
                     }',
             ],
             'byRefUseVarUnsetInClosure' => [
@@ -5174,6 +5460,26 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'closureWithAnotherParamTypeIsGivenToAnImportedTypeAliasOfACallable' => [
+                'code' => '<?php
+                    /** @psalm-type CB = callable(int): void */
+                    final class A {}
+
+                    /** @psalm-import-type CB from A */
+                    final class B {
+                        /** @param CB $c */
+                        public function f(callable $c): void {
+                            $c(1);
+                        }
+                    }
+
+                    (new B)->f(function (array $id): void {
+                        echo count($id);
+                    });',
+                'error_message' => 'InvalidArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'closureParamDefaultOutsideTheDeclaredTypeWhereACallableIsExpected' => [
                 'code' => '<?php
                     /** @param callable(string): void $c */
@@ -5645,6 +5951,52 @@ final class ClosureTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
+            'staticMethodOfOneBoundOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param T $object
+                     */
+                    function f(object $object): int {
+                        return $object::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'staticMethodOfOneBoundOfAClassStringOfATemplateBoundedByAUnionIsMissingOnTheOther' => [
+                'code' => '<?php
+                    final class Ints {
+                        /** @param callable(int): int $cb */
+                        public static function map(callable $cb): int { return $cb(1); }
+                        public static function onlyHere(): int { return 1; }
+                    }
+                    final class NullableInts {
+                        /** @param callable(?int): int $cb */
+                        public static function map(callable $cb): int { return $cb(null); }
+                    }
+
+                    /**
+                     * @template T of Ints|NullableInts
+                     * @param class-string<T> $class
+                     */
+                    function f(string $class): int {
+                        return $class::onlyHere();
+                    }',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:17:32 - Method NullableInts::onlyhere does not exist',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
             'suppressedNoValueInAClosureGivenToAUnionOfGenericObjectsIsMixed' => [
                 'code' => '<?php
                     /** @template T */
@@ -5992,6 +6344,199 @@ final class ClosureTest extends TestCase
                         }
                     }',
                 'error_message' => 'expects Closure[impure](Taker):void, but Closure[pure](Giver):void provided',
+            ],
+            'inferredClosureParamTypeInArrayDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param array{x?: Closure(int): mixed} $callbacks */
+                        public function run(array $callbacks): void {}
+                    }
+
+                    final class Untyped {
+                        /** @param array<string, Closure> $callbacks */
+                        public function run(array $callbacks): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(["x" => function ($q): void {
+                                $_ = $q;
+                            }]);
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsCallbacks;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsCallbacks;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeDoesNotLeakAcrossTraitUsersDirect' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): mixed $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class Untyped {
+                        public function run(Closure $callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function ($q): void {
+                                $_ = $q;
+                            });
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsCallbacks;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsCallbacks;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeDoesNotLeakAcrossTraitUsersToMixed' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): mixed $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class AcceptsMixed {
+                        /** @param mixed $callback */
+                        public function run($callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function ($q): void {
+                                $_ = $q;
+                            });
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsCallbacks;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesMixed {
+                        use RunsCallbacks;
+                        private function runner(): AcceptsMixed { return new AcceptsMixed(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'narrowedClosureParamTypeDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    class Base {}
+                    final class Sub extends Base {
+                        public function onlyOnSub(): void {}
+                    }
+
+                    final class NarrowRunner {
+                        /** @param Closure(Sub): void $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class UntypedRunner {
+                        public function run(Closure $callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function (Base $q): void {
+                                $q->onlyOnSub();
+                            });
+                        }
+                    }
+
+                    final class UsesNarrow {
+                        use RunsCallbacks;
+                        private function runner(): NarrowRunner { return new NarrowRunner(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsCallbacks;
+                        private function runner(): UntypedRunner { return new UntypedRunner(); }
+                    }',
+                'error_message' => 'UndefinedMethod',
+            ],
+            'inferredGenericCallableTemplateDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class GenericRunner {
+                        /** @param Closure<T>(T): T $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class MixedRunner {
+                        /** @psalm-suppress MissingParamType */
+                        public function run($callback): void {}
+                    }
+
+                    trait RunsCallbacks {
+                        public function go(): void {
+                            $this->runner()->run(function ($q) {
+                                return $q;
+                            });
+                        }
+                    }
+
+                    final class UsesGeneric {
+                        use RunsCallbacks;
+                        private function runner(): GenericRunner { return new GenericRunner(); }
+                    }
+
+                    final class UsesMixed {
+                        use RunsCallbacks;
+                        private function runner(): MixedRunner { return new MixedRunner(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+            ],
+            'inferredClosureParamTypeInTraitPropertyHookDoesNotLeakAcrossTraitUsers' => [
+                'code' => '<?php
+                    final class Typed {
+                        /** @param Closure(int): void $callback */
+                        public function run(Closure $callback): void {}
+                    }
+
+                    final class Untyped {
+                        public function run(Closure $callback): void {}
+                    }
+
+                    trait RunsInHook {
+                        public int $prop {
+                            get {
+                                $this->runner()->run(function ($q): void {
+                                    $_ = $q;
+                                });
+                                return 1;
+                            }
+                        }
+                    }
+
+                    final class UsesTyped {
+                        use RunsInHook;
+                        private function runner(): Typed { return new Typed(); }
+                    }
+
+                    final class UsesUntyped {
+                        use RunsInHook;
+                        private function runner(): Untyped { return new Untyped(); }
+                    }',
+                'error_message' => 'MissingClosureParamType',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'wrongArg' => [
                 'code' => '<?php

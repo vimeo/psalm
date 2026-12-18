@@ -8,11 +8,8 @@ use Psalm\Config;
 use Psalm\Internal\Cache;
 use Psalm\Internal\CacheMode;
 use Psalm\Storage\ClassLikeStorage;
-use UnexpectedValueException;
 
 use function dirname;
-use function file_exists;
-use function filemtime;
 use function hash;
 use function strtolower;
 
@@ -42,15 +39,12 @@ final class ClassLikeStorageCacheProvider
         ];
 
         // the scan records the string starts of the taint analysis only when it runs
-        $dependencies = [$composerLock, ...$config->getPluginCacheDependencies(), (int) $config->run_taint_analysis];
-
-        foreach ($dependent_files as $dependent_file_path) {
-            if (!file_exists($dependent_file_path)) {
-                throw new UnexpectedValueException($dependent_file_path . ' must exist');
-            }
-
-            $dependencies []= filemtime($dependent_file_path);
-        }
+        $dependencies = [
+            $composerLock,
+            ...$config->getPluginCacheDependencies(),
+            (int) $config->run_taint_analysis,
+            ...Cache::hashFiles($dependent_files),
+        ];
 
         $this->cache = new Cache($config, 'classlike_cache', $dependencies, $mode);
     }

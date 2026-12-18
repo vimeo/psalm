@@ -466,7 +466,7 @@ final class AtomicMethodCallAnalyzer extends CallAnalyzer
             }
 
             if ($stmt->isFirstClassCallable()) {
-                $statements_analyzer->node_data->setType($stmt, Type::getClosure());
+                $result->return_type = Type::combineUnionTypes($result->return_type, Type::getClosure());
 
                 return;
             }

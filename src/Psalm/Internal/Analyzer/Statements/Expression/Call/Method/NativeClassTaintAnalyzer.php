@@ -145,14 +145,11 @@ final class NativeClassTaintAnalyzer
         PhpParser\Node\Expr\PropertyFetch $stmt,
         ClassLikeStorage $class_storage,
         Union $type,
-        int $added_taints,
-        int $removed_taints,
     ): Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
         $object_nodes = $statements_analyzer->node_data->getType($stmt->var)->parent_nodes ?? [];
-        $taints = $added_taints & ~$removed_taints;
 
-        if ($graph === null || ($object_nodes === [] && $taints === 0) || !self::hasProperties($class_storage)) {
+        if ($graph === null || $object_nodes === [] || !self::hasProperties($class_storage)) {
             return $type;
         }
 
@@ -167,15 +164,11 @@ final class NativeClassTaintAnalyzer
                 $object_node,
                 $fetch_node,
                 '=',
-                $added_taints,
-                $removed_taints,
+                0,
+                0,
                 0,
                 TaintShadows::ALL,
             );
-        }
-
-        if ($taints !== 0) {
-            $graph->addSource($fetch_node->setTaints($taints));
         }
 
         return $type->addParentNodes([$fetch_node->id => $fetch_node]);
