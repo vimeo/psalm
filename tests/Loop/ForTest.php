@@ -940,6 +940,291 @@ final class ForTest extends TestCase
                         throw new RuntimeException($error);
                     }',
             ],
+            'codeAfterAnInfiniteForWithoutABreakIsNotReached' => [
+                'code' => '<?php
+                    for (;;) {
+                        $a = "hello";
+                    }
+
+                    echo $a;',
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAnInfiniteFor' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            for (;;) {
+                                if (check()) {
+                                    return 1;
+                                }
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAnInnerForThatIsAlwaysEnteredAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            for ($j = 0; $j < 3; $j++) {
+                                return 1;
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAnInnerWhileThatIsAlwaysEnteredAndReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            $j = 0;
+                            while ($j < 3) {
+                                return 1;
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAWhileTrue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            while (true) {
+                                if (check()) {
+                                    return 1;
+                                }
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileTrue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            do {
+                                if (check()) {
+                                    return 1;
+                                }
+                            } while (true);
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAForeachWhoseBodyCallsAFunctionThatNeverReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function stop(int $value): never {
+                        exit($value);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            foreach ([1, 2] as $value) {
+                                stop($value);
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileTrueWhoseBodyContinuesToTheCondition' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            do {
+                                if (check()) {
+                                    return 1;
+                                }
+
+                                continue;
+                            } while (true);
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileThatReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            do {
+                                return 1;
+                            } while (check());
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAForeachOverItemsThatReturns' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            foreach ([1, 2] as $value) {
+                                return $value;
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAnExhaustiveSwitchOfAnEnum' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(Suit $suit): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            switch ($suit) {
+                                case Suit::Hearts:
+                                    return 1;
+                                case Suit::Spades:
+                                    return 2;
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'forExceptionCaughtBeforeAContinueIsDefinedAfterTheLoop' => [
                 'code' => '<?php
                     function send(): string {
@@ -1440,15 +1725,6 @@ final class ForTest extends TestCase
                     }',
                 'error_message' => 'LoopInvalidation',
             ],
-            'forInfiniteNoBreak' => [
-                'code' => '<?php
-                    for (;;) {
-                        $a = "hello";
-                    }
-
-                    echo $a;',
-                'error_message' => 'UndefinedGlobalVariable',
-            ],
             'nestedEchoAfterFor' => [
                 'code' => '<?php
                     for ($i = 1; $i < 2; $i++) {
@@ -1550,6 +1826,191 @@ final class ForTest extends TestCase
                     }',
                 'error_message' => 'ParadoxicalCondition',
                 'error_levels' => ['MixedArgument', 'MixedArrayAssignment'],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInASwitchThatMayMatchNoCase' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Suit {
+                        case Hearts;
+                        case Spades;
+                    }
+
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    /** @param list<int> $values */
+                    function f(Suit $suit, array $values): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            switch ($suit) {
+                                case Suit::Hearts:
+                                    return 1;
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAForeachOverItemsThatMayBeNone' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    /** @param list<int> $values */
+                    function f(array $values): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            foreach ($values as $value) {
+                                return $value;
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInAWhileTrueLeftByABreak' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    /** @param list<int> $values */
+                    function f(array $values): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            while (true) {
+                                if (check()) {
+                                    break;
+                                }
+                            }
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+            ],
+            'forVarAssignedBeforeTheContinueOfABodyEndingInADoWhileTrueLeftByABreakAfterAContinue' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function check(): bool {
+                        return (bool) rand(0, 1);
+                    }
+
+                    function f(): int {
+                        for ($i = 0; $i < 3; $i++) {
+                            if (check()) {
+                                $z = 1;
+                                continue;
+                            }
+
+                            do {
+                                if (check()) {
+                                    continue;
+                                }
+
+                                break;
+                            } while (true);
+                        }
+
+                        return $z;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => [],
+            ],
+            'codeAtTheLabelAForEverLoopGotoLeavesIsReached' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): int {
+                        for (;;) {
+                            goto end;
+                        }
+
+                        end:
+                        echo $undefined;
+                        return 1;
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'codeAtTheLabelAWhileTrueGotoLeavesIsReached' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): int {
+                        while (true) {
+                            if ($b) {
+                                goto end;
+                            }
+                        }
+
+                        end:
+                        echo $undefined;
+                        return 1;
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'codeAtTheLabelAForeachThatReturnsGotoLeavesIsReached' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param non-empty-list<int> $values */
+                    function f(array $values, bool $b): int {
+                        foreach ($values as $value) {
+                            if ($b) {
+                                goto end;
+                            }
+
+                            return $value;
+                        }
+
+                        end:
+                        echo $undefined;
+                        return 1;
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
+            ],
+            'codeAtTheLabelADoWhileTrueGotoLeavesIsReached' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(bool $b): int {
+                        do {
+                            if ($b) {
+                                goto end;
+                            }
+                        } while (true);
+
+                        end:
+                        echo $undefined;
+                        return 1;
+                    }
+                    PHP,
+                'error_message' => 'UndefinedVariable',
             ],
             'forPossiblyNotEnteredVarAssignedBeforeContinue' => [
                 'code' => '<?php
