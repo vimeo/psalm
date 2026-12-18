@@ -1118,20 +1118,31 @@ final class TypeParser
             throw new TypeParseTreeException('No generic params provided for type');
         }
 
+        if (count($generic_params) > 1
+            && in_array(
+                $generic_type_value,
+                ['list', 'non-empty-list', 'class-string', 'interface-string', 'enum-string', 'key-of', 'value-of',
+                    'int-mask-of'],
+                true,
+            )
+        ) {
+            throw new TypeParseTreeException('Too many template parameters for ' . $generic_type_value);
+        }
+
         if ($generic_type_value === 'array'
             || $generic_type_value === 'associative-array'
             || $generic_type_value === 'non-empty-array'
         ) {
+            if (count($generic_params) !== 2) {
+                throw new TypeParseTreeException('Too many template parameters for ' . $generic_type_value);
+            }
+
             if ($generic_type_value !== 'non-empty-array') {
                 $generic_type_value = 'array';
             }
 
             if ($generic_params[0]->isMixed()) {
                 $generic_params[0] = Type::getArrayKey($from_docblock);
-            }
-
-            if (count($generic_params) !== 2) {
-                throw new TypeParseTreeException('Too many template parameters for '.$generic_type_value);
             }
 
             if ($type_aliases !== [] && $generic_params[0]->hasTypeAlias()) {
@@ -1215,6 +1226,10 @@ final class TypeParser
         }
 
         if ($generic_type_value === 'arraylike-object') {
+            if (count($generic_params) > 2) {
+                throw new TypeParseTreeException('Too many template parameters for arraylike-object');
+            }
+
             $array_access = new TGenericObject('ArrayAccess', $generic_params, false, false, [], $from_docblock);
             $countable = new TNamedObject('Countable', false, false, [], $from_docblock);
             return new TGenericObject(
@@ -1238,9 +1253,6 @@ final class TypeParser
         }
 
         if ($generic_type_value === 'list') {
-            if (count($generic_params) > 1) {
-                throw new TypeParseTreeException('Too many template parameters for list');
-            }
             return Type::getListAtomic($generic_params[0], $from_docblock);
         }
 
@@ -1390,10 +1402,6 @@ final class TypeParser
                 TPropertiesOf::filterForTokenName($generic_type_value),
                 $from_docblock,
             );
-        }
-
-        if (($generic_type_value === 'key-of' || $generic_type_value === 'value-of') && count($generic_params) > 1) {
-            throw new TypeParseTreeException('Too many template parameters for ' . $generic_type_value);
         }
 
         if ($generic_type_value === 'key-of') {
