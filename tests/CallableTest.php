@@ -515,6 +515,16 @@ final class CallableTest extends TestCase
                         return array_map([$f, "magic"], [1]);
                     }',
             ],
+            'arrayMapWithACallableArrayNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Foo {
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    $mapped = array_map([new Foo(), ""], [1]);',
+                'assertions' => [],
+                'ignored_issues' => ['InvalidArgument'],
+            ],
             'callableArrayOfAMethodAssertedByMethodExists' => [
                 'code' => '<?php
                     interface Foo {}

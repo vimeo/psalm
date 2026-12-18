@@ -2220,6 +2220,21 @@ final class ArgTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'unpackedArgumentOfABuiltinNamedByAnEmptyString' => [
+                'code' => '<?php
+                    echo strlen(...["" => "a"]);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['TooFewArguments'],
+                'php_version' => '8.1',
+            ],
+            'unpackedVariableArgumentOfABuiltinNamedByAnEmptyString' => [
+                'code' => '<?php
+                    $args = ["" => "a"];
+                    echo strlen(...$args);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['TooFewArguments'],
+                'php_version' => '8.1',
+            ],
             'unpackedKeyRepeatedByNamedVariadicParamName' => [
                 'code' => '<?php
                     function write(string $message, string ...$args): void {}

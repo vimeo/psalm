@@ -13438,6 +13438,17 @@ final class TaintTest extends TestCase
                     $m = [$o, "name"];
                     echo $m();',
             ],
+            'callableArrayAndStringNamingAnEmptyMethod' => [
+                'code' => '<?php // --taint-analysis
+                    final class Loader {
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $m = [new Loader(), ""];
+                    $m((string) $_GET["x"]);
+                    $s = "Loader::";
+                    $s((string) $_GET["x"]);',
+            ],
             'dontTaintAFirstClassCallableOfATaintSpecializedObjectGivenToACallableSink' => [
                 'code' => '<?php // --taint-analysis
                     /** @psalm-taint-specialize */
