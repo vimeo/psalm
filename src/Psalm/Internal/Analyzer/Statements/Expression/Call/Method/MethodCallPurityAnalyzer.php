@@ -113,8 +113,6 @@ final class MethodCallPurityAnalyzer
             return false;
         }
 
-        // Already checked in isPureCompatible below
-        // $stmt->var->getAttribute('pure', false)
         return $statements_analyzer->node_data->isPureCompatible($var)
             || $var->getAttribute('external_mutation_free', false);
     }

@@ -796,6 +796,7 @@ final class IfConditionalAnalyzer
      * @param array<string, true> $true_states see getAssignmentStates()
      * @param array<int, Union> $assigned_types the type of each assignment, by the id of its node
      * @return ?Union null when the paths can't be told
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private static function getTypeWhereConditionIsTrue(
         StatementsAnalyzer $statements_analyzer,
