@@ -99,9 +99,16 @@ final class MethodCallProhibitionAnalyzer
         CodeLocation $code_location,
         array $suppressed_issues,
     ): void {
-        $method_id = $codebase_methods->getDeclaringMethodId($method_id) ?? $method_id;
+        $declaring_method_id = $codebase_methods->getDeclaringMethodId($method_id);
 
-        if ($codebase_methods->getStorage($method_id)->deprecated) {
+        if ($declaring_method_id === null
+            || !$codebase_methods->hasStorage($declaring_method_id)
+        ) {
+            // a method the call map alone knows has no storage, and no `@deprecated` to read
+            return;
+        }
+
+        if ($codebase_methods->getStorage($declaring_method_id)->deprecated) {
             IssueBuffer::maybeAdd(
                 new DeprecatedMethod(
                     'The method ' . $codebase_methods->getCasedMethodId($method_id) .
