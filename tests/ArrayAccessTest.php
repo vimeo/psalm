@@ -57,6 +57,151 @@ final class ArrayAccessTest extends TestCase
         $this->analyzeFile('somefile.php', new Context());
     }
 
+    public function testCoalesceOfMissingKeyOfSealedShapeIsNull(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return null */
+                function g(): ?int {
+                    $map = ["a" => 1];
+                    $nested = ["a" => ["x" => 1]];
+                    return $map["b"] ?? ($nested["a"]["y"] ?? null);
+                }
+
+                final class Keys {
+                    public const MAP = ["a" => 1];
+                }
+
+                /** @return null */
+                function h(): ?int {
+                    return Keys::MAP["b"] ?? null;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidArrayOffset', 'InvalidArrayOffset', 'InvalidArrayOffset'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testCoalesceOfMissingKeyInOtherSealedShapes(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                final class Holder {
+                    /** @var array{a: int} */
+                    public array $map = ["a" => 1];
+                    public const KEY = "b";
+                }
+
+                /** @return null */
+                function fromProperty(Holder $o): ?int {
+                    return $o->map[Holder::KEY] ?? null;
+                }
+
+                /** @return null */
+                function fromNullableProperty(?Holder $o): ?int {
+                    return $o->map["b"] ?? null;
+                }
+
+                /** @return null */
+                function fromCall(): ?int {
+                    return makeMap()["b"] ?? null;
+                }
+
+                /** @return array{a: int} */
+                function makeMap(): array {
+                    return ["a" => 1];
+                }
+
+                /**
+                 * @param array{a: int}|array{c: int} $map
+                 * @return null
+                 */
+                function fromUnion(array $map): ?int {
+                    return $map["b"] ?? null;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidArrayOffset', 'InvalidArrayOffset', 'InvalidArrayOffset', 'InvalidArrayOffset'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testCoalesceOfMissingKeyOfSealedShapeIsRightSide(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                /** @return 3 */
+                function g(): int {
+                    $map = ["a" => 1];
+                    return $map["b"] ?? 3;
+                }
+
+                /** @return bool */
+                function h(): bool {
+                    $map = ["a" => 1];
+                    return isset($map["b"]);
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame(
+            ['InvalidArrayOffset', 'InvalidArrayOffset'],
+            array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'),
+        );
+    }
+
+    public function testCoalesceOnUntypedArrayReportsNoMixedAccess(): void
+    {
+        $this->project_analyzer->getConfig()->throw_exception = false;
+
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function shouldBuffer(array $headers): bool {
+                    return ($headers["content-type"][0] ?? null) !== null;
+                }
+
+                final class Text {
+                    /** @var array */
+                    public $options = [];
+
+                    /** @return mixed */
+                    public function render() {
+                        return $this->options["content"]["format"] ?? "x";
+                    }
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        self::assertSame([], array_column(IssueBuffer::getIssuesDataForFile($file_path), 'type'));
+    }
+
     public function testEnsureArrayOffsetsExist(): void
     {
         $this->expectException(CodeException::class);
