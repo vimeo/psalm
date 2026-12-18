@@ -142,8 +142,10 @@ final class FileStatementsDiffer extends AstDiffer
                     $deletion_ranges = [...$deletion_ranges, ...$class_keep[4]];
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_REMOVE) {
-                foreach (self::getConstantIds($diff_elem->old, $namespace) as $constant_id) {
-                    $add_or_delete[] = $constant_id;
+                if ($diff_elem->old instanceof PhpParser\Node\Stmt) {
+                    foreach (self::getConstantIds($diff_elem->old, $namespace) as $constant_id) {
+                        $add_or_delete[] = $constant_id;
+                    }
                 }
 
                 if ($diff_elem->old instanceof PhpParser\Node\Stmt\Use_
@@ -172,8 +174,10 @@ final class FileStatementsDiffer extends AstDiffer
                     ];
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_ADD) {
-                foreach (self::getConstantIds($diff_elem->new, $namespace) as $constant_id) {
-                    $add_or_delete[] = $constant_id;
+                if ($diff_elem->new instanceof PhpParser\Node\Stmt) {
+                    foreach (self::getConstantIds($diff_elem->new, $namespace) as $constant_id) {
+                        $add_or_delete[] = $constant_id;
+                    }
                 }
 
                 if ($diff_elem->new instanceof PhpParser\Node\Stmt\Use_
@@ -263,20 +267,21 @@ final class FileStatementsDiffer extends AstDiffer
 
         $name_arg = null;
         foreach ($call->getArgs() as $i => $arg) {
-            if ($arg instanceof PhpParser\Node\Arg
-                && (($i === 0 && $arg->name === null)
-                    || ($arg->name !== null && (string) $arg->name === 'constant_name'))
+            if (($i === 0 && $arg->name === null)
+                || ($arg->name !== null && (string) $arg->name === 'constant_name')
             ) {
                 $name_arg = $arg;
                 break;
             }
         }
 
-        if (!$name_arg?->value instanceof PhpParser\Node\Scalar\String_) {
+        $name_value = $name_arg?->value;
+
+        if (!$name_value instanceof PhpParser\Node\Scalar\String_) {
             return null;
         }
 
-        $const_name = $name_arg->value->value;
+        $const_name = $name_value->value;
 
         // the same names ConstFetchAnalyzer::getConstName() tracks
         if (preg_match(
