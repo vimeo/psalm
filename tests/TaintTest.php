@@ -19879,6 +19879,18 @@ final class TaintTest extends TestCase
                     $callable((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedArgumentOfAStaticMethodStringNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Printer {
+                        public static function __callStatic(string $name, array $args): void {
+                            echo (string) $args[0];
+                        }
+                    }
+
+                    $print = "Printer::";
+                    $print((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedPropertyOfAnObjectThatMayBeOfAClassWithoutIt' => [
                 'code' => '<?php
                     final class A {
