@@ -405,7 +405,7 @@ final class NewAnalyzer extends CallAnalyzer
         if ($fq_class_name) {
             if ($codebase->alter_code
                 && $stmt->class instanceof PhpParser\Node\Name
-                && !in_array($stmt->class->toString(), ['parent', 'static'])
+                && !in_array($stmt->class->toString(), ['parent', 'static'], true)
             ) {
                 $codebase->classlikes->handleClassLikeReferenceInMigration(
                     $codebase,
@@ -489,17 +489,6 @@ final class NewAnalyzer extends CallAnalyzer
                 new Union([$result_atomic_type]),
             );
 
-            if (strtolower($fq_class_name) === 'stdclass' && $stmt->getArgs() !== []) {
-                IssueBuffer::maybeAdd(
-                    new TooManyArguments(
-                        'stdClass::__construct() has no parameters',
-                        new CodeLocation($statements_analyzer->getSource(), $stmt),
-                        'stdClass::__construct',
-                    ),
-                    $statements_analyzer->getSuppressedIssues(),
-                );
-            }
-
             if (strtolower($fq_class_name) !== 'stdclass' &&
                 $codebase->classlikes->classExists($fq_class_name, null, $context)
             ) {
@@ -523,6 +512,19 @@ final class NewAnalyzer extends CallAnalyzer
                     null,
                     $context,
                 );
+
+                if (strtolower($fq_class_name) === 'stdclass'
+                    && ArgumentsAnalyzer::getLeastArgCount($stmt->getArgs(), $statements_analyzer->node_data) > 0
+                ) {
+                    IssueBuffer::maybeAdd(
+                        new TooManyArguments(
+                            'stdClass::__construct() has no parameters',
+                            new CodeLocation($statements_analyzer->getSource(), $stmt),
+                            'stdClass::__construct',
+                        ),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
 
                 if ($codebase->classlikes->enumExists($fq_class_name, null, $context)) {
                     IssueBuffer::maybeAdd(new UndefinedClass(
@@ -820,7 +822,7 @@ final class NewAnalyzer extends CallAnalyzer
             null,
             self::resolveStaticPropertyAssertionClasses(
                 self::getAssertionsOnArgs(
-                    $method_storage->assertions,
+                    self::markUnknownClasses($method_storage->assertions, $template_result, $stmt),
                     $method_storage,
                     $args,
                     $statements_analyzer->node_data,
@@ -1036,7 +1038,14 @@ final class NewAnalyzer extends CallAnalyzer
                 );
             }
         } else {
-            self::analyzeConstructorlessNew($statements_analyzer, $stmt, $storage, $fq_class_name, $from_static);
+            self::analyzeConstructorlessNew(
+                $statements_analyzer,
+                $stmt,
+                $context,
+                $storage,
+                $fq_class_name,
+                $from_static,
+            );
         }
 
         $is_external_mutation_free = $storage->isExternalMutationFree();
@@ -2649,11 +2658,14 @@ final class NewAnalyzer extends CallAnalyzer
     private static function analyzeConstructorlessNew(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\New_ $stmt,
+        Context $context,
         ClassLikeStorage $storage,
         string $fq_class_name,
         bool $from_static,
     ): void {
-        if ($stmt->getArgs()) {
+        ArgumentsAnalyzer::analyze($statements_analyzer, $stmt->getArgs(), null, null, $context);
+
+        if (ArgumentsAnalyzer::getLeastArgCount($stmt->getArgs(), $statements_analyzer->node_data) > 0) {
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
                     'Class ' . $fq_class_name . ' has no __construct, but arguments were passed',

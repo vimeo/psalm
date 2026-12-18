@@ -100,6 +100,89 @@ final class ForTest extends TestCase
                         }
                     }',
             ],
+            'varAssignedBeforeAContinueOfALoopFromASwitchWhoseOtherCaseReturnsIsDefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            switch ($k) {
+                                case 1:
+                                    $s = "a";
+                                    continue 2;
+                                default:
+                                    return "x";
+                            }
+                        }
+
+                        return $s;
+                    }
+
+                    function g(int $k): string {
+                        foreach ([1, 2] as $i) {
+                            switch ($k) {
+                                case 1:
+                                    $s = "a";
+                                    continue 2;
+                                default:
+                                    return "x";
+                            }
+                        }
+
+                        return $s;
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'varAssignedInTheElseOfAnIfWhoseBranchLeavesThroughASwitchIsDefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k, bool $c): void {
+                        for ($i = 0; $i < 3; $i++) {
+                            if ($c) {
+                                switch ($k) {
+                                    case 1:
+                                        continue 2;
+                                    default:
+                                        return;
+                                }
+                            } else {
+                                $s = "b";
+                            }
+
+                            echo $s;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'switchVarIsNarrowedAfterASwitchWhoseCasesContinueTheLoopOrThrow' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param 1|2|3 $k
+                     * @return 3
+                     */
+                    function f(int $k): int {
+                        while (true) {
+                            switch ($k) {
+                                case 1:
+                                    continue 2;
+                                case 2:
+                                    throw new Exception();
+                            }
+
+                            return $k;
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'varUnsetBeforeContinueAndAssignedByThePostExpressionStaysDefined' => [
                 'code' => '<?php
                     function f(): int {
@@ -1135,6 +1218,44 @@ final class ForTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'varAssignedBeforeAContinueOfALoopFromASwitchWithoutADefaultMayBeUndefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            switch ($k) {
+                                case 1:
+                                    $s = "a";
+                                    continue 2;
+                                case 2:
+                                    return "x";
+                            }
+                        }
+
+                        return $s;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'varAssignedBeforeAContinueOfALoopFromASwitchWhoseOtherCaseBreaksMayBeUndefinedAfterIt' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(int $k): string {
+                        for ($i = 0; $i < 3; $i++) {
+                            switch ($k) {
+                                case 1:
+                                    $s = "a";
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                        }
+
+                        return $s;
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
             'countClauseOnAPropertyAMethodCalledInANestedLoopOnlyReadsIsStillParadoxical' => [
                 'code' => '<?php
                     final class C {
@@ -1567,6 +1688,64 @@ final class ForTest extends TestCase
                                 unset($x);
                                 continue;
                             }
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueOfAnInnerLoopIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = "a";
+                            foreach ([1, 2] as $_) {
+                                if (rand(0, 1)) {
+                                    continue 2;
+                                }
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueOfASwitchIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(int $k): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = "a";
+                            switch ($k) {
+                                case 1:
+                                    continue 2;
+                                default:
+                                    break;
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetAfterAContinueThatKeptItIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
+                        }
+                    }',
+                'error_message' => 'PossiblyUndefinedVariable',
+            ],
+            'postExpressionReadingAVariableUnsetBeforeTheLastContinueIsPossiblyUndefined' => [
+                'code' => '<?php
+                    function f(): void {
+                        for ($i = 0; $i < 10; $i++, print $x) {
+                            $x = 1;
+                            if (rand(0, 1)) {
+                                continue;
+                            }
+                            unset($x);
+                            continue;
                         }
                     }',
                 'error_message' => 'PossiblyUndefinedVariable',
