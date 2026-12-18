@@ -777,15 +777,20 @@ final class ParseTreeCreator
                 continue;
             }
 
-            $next_clause = match ($depth === 0 ? $token : null) {
+            // a class named like a keyword has the name as written: `T of super`
+            $next_clause = match ($depth === 0 && !isset($this->type_tokens[$i][2]) ? $token : null) {
                 'of', 'as' => 'as',
                 'super' => 'super',
                 '=' => 'default',
                 default => null,
             };
 
-            // a limit after a limit, which a namespace qualifies as a class: `T of int of string`
-            if ($depth === 0 && $token !== null && preg_match('/\\\\(of|as|super)$/', $token) === 1) {
+            // a limit after a limit, which the tokenizer reads as a class: `T of int of string`
+            if ($depth === 0
+                && $token !== null
+                && ($this->type_tokens[$i][2] ?? null) === 'of'
+                && TypeTokenizer::followsType($this->type_tokens, $i)
+            ) {
                 throw new TypeParseTreeException('Invalid declaration of the template ' . $name);
             }
 
@@ -1363,10 +1368,11 @@ final class ParseTreeCreator
             $prev--;
         }
 
-        return $prev < 0 || in_array($this->type_tokens[$prev][0], [
+        // a class named like a keyword has the name as written: `T is of ? A : B`
+        return $prev < 0 || (!isset($this->type_tokens[$prev][2]) && in_array($this->type_tokens[$prev][0], [
             '|', '&', '(', '<', '[', ',', '{', ':', '?', '...', 'is', 'is not', 'as', 'of', 'super', 'covariant',
             'contravariant',
-        ], true);
+        ], true));
     }
 
     private function handleQuestionMark(): void
@@ -1619,7 +1625,8 @@ final class ParseTreeCreator
     /** @param array{0: string, 1: int, 2?: string, 3?: string} $type_token */
     private function handleIsOrAs(array $type_token): void
     {
-        if ($this->t === 0 || $this->isKeyOfKeyedArray()) {
+        // a class named `of` has the name as written: `callable(of): void`
+        if ($this->t === 0 || isset($type_token[2]) || $this->isKeyOfKeyedArray()) {
             $this->handleValue($type_token);
         } else {
             $current_parent = $this->current_leaf->parent;
