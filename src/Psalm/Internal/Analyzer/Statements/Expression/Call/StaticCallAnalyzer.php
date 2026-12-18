@@ -387,6 +387,25 @@ final class StaticCallAnalyzer extends CallAnalyzer
     }
 
     /**
+     * Whether an argument never returns, which the targets that skip the analysis of the arguments leave to the
+     * first target
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function hasNeverArgument(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+    ): bool {
+        foreach ($stmt->isFirstClassCallable() ? [] : $stmt->getArgs() as $arg) {
+            if ($statements_analyzer->node_data->getType($arg->value)?->isNever()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
      * Analyses the call on each class it can be made on, with each method its name can be
      *
      * @param array<Atomic> $lhs_type_parts
@@ -432,6 +451,7 @@ final class StaticCallAnalyzer extends CallAnalyzer
 
                 $stmt->name = $method_name;
                 $had_existing_method = $has_existing_method;
+                $had_args_analyzed = $args_analyzed;
                 $has_existing_method = false;
 
                 try {
@@ -462,6 +482,11 @@ final class StaticCallAnalyzer extends CallAnalyzer
                 } elseif ($target_exited) {
                     // a target without the method runs only the arguments, so their exit is the exit of the call
                     $arguments_exited = true;
+                } elseif (!$lhs_type_part instanceof TNull
+                    && (!$had_args_analyzed || !self::hasNeverArgument($statements_analyzer, $stmt))
+                ) {
+                    // a target that runs __callStatic() returns, so the call isn't an exit
+                    $all_targets_exited = false;
                 }
 
                 $fq_class_name = match (true) {
