@@ -174,6 +174,23 @@ final class AsymmetricVisibilityTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.4',
             ],
+            'inheritAbstractPropertyImplementedWithoutItsSetHook' => [
+                'code' => '<?php
+                    abstract class A {
+                        abstract public int $foo { get; set; }
+                    }
+
+                    abstract class B extends A {
+                        public int $foo {
+                            get => 1;
+                        }
+                    }
+
+                    final class C extends B {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
             'implementGetOnlyAbstractPropertyWithNarrowerSetVisibility' => [
                 'code' => '<?php
                     abstract class A {

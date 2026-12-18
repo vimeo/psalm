@@ -20,6 +20,81 @@ final class InterfaceTest extends TestCase
     use InvalidCodeAnalysisTestTrait;
     use ValidCodeAnalysisTestTrait;
 
+    public function testPropertyBreakingTheContractOfAParentClassAndItsInterfaceIsReportedOnce(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $this->project_analyzer->setPhpVersion('8.4', 'tests');
+        $file_path = self::$src_dir_path . 'somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                interface I {
+                    public int $v { get; set; }
+                }
+
+                interface J extends I {
+                    public int $v { get; set; }
+                }
+
+                abstract class AbstractParent implements I {
+                    abstract public int $v { get; set; }
+                }
+
+                class StoredParent implements I {
+                    public int $v = 1;
+                }
+
+                class ReadonlyParent implements I {
+                    public function __construct(public public(set) readonly int $v) {}
+                }
+
+                final class A extends AbstractParent {
+                    public private(set) int $v = 1;
+                }
+
+                final class B extends StoredParent {
+                    protected int $v = 1;
+                }
+
+                final class C extends StoredParent {
+                    public private(set) int $v = 1;
+                }
+
+                final class D extends StoredParent {
+                    public function __construct(public readonly int $v) {}
+                }
+
+                final class E extends ReadonlyParent {
+                    public function __construct(public readonly int $v) {}
+                }
+
+                final class F implements J {
+                    public private(set) int $v = 1;
+                }',
+        );
+
+        $this->analyzeFile($file_path, new Context());
+
+        $messages = [];
+        foreach (IssueBuffer::getIssuesDataForFile($file_path) as $issue) {
+            if ($issue->type === 'OverriddenPropertyAccess') {
+                $messages[] = $issue->message;
+            }
+        }
+
+        $this->assertSame([
+            'Property ReadonlyParent::$v does not implement the set hook of I::$v',
+            'Property A::$v has a more restrictive set visibility (private(set)) than AbstractParent::$v (public(set))',
+            'Property B::$v has different access level than StoredParent::$v',
+            'Property C::$v has a more restrictive set visibility (private(set)) than StoredParent::$v (public(set))',
+            'Property D::$v cannot redeclare the non-readonly property StoredParent::$v as readonly',
+            'Property E::$v is readonly, so implicitly protected(set), a more restrictive set visibility than '
+                . 'ReadonlyParent::$v (public(set))',
+            'Property F::$v has a more restrictive set visibility (private(set)) than J::$v (public(set))',
+        ], $messages);
+    }
+
     public function testHookedInterfacePropertyProvider(): void
     {
         $this->project_analyzer->getCodebase()->properties->property_type_provider->registerClosure(
@@ -1690,6 +1765,23 @@ final class InterfaceTest extends TestCase
                     final class ReadonlyProperty implements I {
                         public function __construct(public readonly int $v) {}
                     }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
+            ],
+            'interfacePropertyInheritedFromAnAbstractClassWithoutItsSetHook' => [
+                'code' => '<?php
+                    interface I {
+                        public int $v { get; set; }
+                    }
+
+                    abstract class P implements I {
+                        public int $v {
+                            get => 1;
+                        }
+                    }
+
+                    final class X extends P {}',
                 'assertions' => [],
                 'ignored_issues' => [],
                 'php_version' => '8.4',
