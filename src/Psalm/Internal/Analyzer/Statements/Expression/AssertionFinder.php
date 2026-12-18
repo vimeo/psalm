@@ -862,6 +862,8 @@ final class AssertionFinder
             || !($value_type = $source->node_data->getType($value_expr))
             || !self::isSingleScalarLiteral($default_type)
             || !self::isSingleScalarLiteral($value_type)
+            // the default may assign `$a`
+            || FormulaGenerator::getAssignedVarIds($coalesce->right, $this_class_name, $source->node_data) !== []
         ) {
             return [];
         }

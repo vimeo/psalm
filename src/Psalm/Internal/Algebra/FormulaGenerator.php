@@ -1789,7 +1789,9 @@ final class FormulaGenerator
                         $creating_object_id,
                         false,
                         true,
-                        $orred_types[0]->hasEquality(),
+                        // `isset($a)` with another check of `$a` is not redundant on its own
+                        $orred_types[0]->hasEquality()
+                            || (count($anded_types) > 1 && $orred_types[0] instanceof IsIsset),
                         $redefined ? [$var => true] : [],
                     );
                 }
