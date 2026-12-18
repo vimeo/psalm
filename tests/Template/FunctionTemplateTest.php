@@ -3298,6 +3298,37 @@ final class FunctionTemplateTest extends TestCase
                         }
                     }',
             ],
+            'reconcileInstanceofIteratorOfTemplateBoundedByGenericTraversable' => [
+                'code' => '<?php
+                    /**
+                     * @template T of Traversable<mixed, int>
+                     * @param T $t
+                     * @return Iterator<mixed, int>
+                     */
+                    function genericBound($t): Iterator
+                    {
+                        if ($t instanceof Iterator) {
+                            return $t;
+                        }
+                        throw new \\RuntimeException();
+                    }',
+            ],
+            'reconcileInstanceofIteratorOfTemplateBoundedByGenericTraversableWithExtraBoundPart' => [
+                'code' => '<?php
+                    /**
+                     * @template V
+                     * @template T of Traversable<mixed, V>&Countable
+                     * @param T $t
+                     * @return Iterator<mixed, V>
+                     */
+                    function genericBound($t): Iterator
+                    {
+                        if ($t instanceof Iterator) {
+                            return $t;
+                        }
+                        throw new \\RuntimeException();
+                    }',
+            ],
             'keyOfTemplate' => [
                 'code' => '<?php
                     /**
