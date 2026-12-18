@@ -118,12 +118,12 @@ final class ConcatAnalyzer
         } elseif (preg_match('~^(?:(https?|ftps?):)?//[^/?#]+([/?#].*)~is', $prefix, $matches) === 1) {
             $removed_taints = TaintKind::INPUT_SSRF | TaintKind::INPUT_REDIRECT | TaintKind::SHADOW_REDIRECT_HOST;
 
-            if (($matches[1] ?? '') !== '') {
+            if ($matches[1] !== '') {
                 $removed_taints |= $file_removed_taints;
             }
 
             // from the `/`, `?` or `#` ending the host
-            $after_origin = $matches[2] ?? '';
+            $after_origin = $matches[2];
         } else {
             return $scheme_removed_taints;
         }
@@ -619,8 +619,8 @@ final class ConcatAnalyzer
     public static function getTypeFromRefinements(int $refinements): Union
     {
         if (($refinements & StringRefinement::LITERAL) !== 0) {
-            // Psalm has no type for a literal string that is also non-falsy, lowercase or numeric
-            $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY;
+            // Psalm has no type for a literal string that is also lowercase or numeric
+            $refinements &= StringRefinement::LITERAL | StringRefinement::NON_EMPTY | StringRefinement::NON_FALSY;
         }
 
         return new Union([StringRefinement::getType($refinements) ?? new TString()]);

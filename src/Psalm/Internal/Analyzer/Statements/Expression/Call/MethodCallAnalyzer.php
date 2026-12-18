@@ -16,6 +16,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\AtomicMethodCallAn
 use Psalm\Internal\Analyzer\Statements\Expression\Call\Method\MethodCallPurityAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\CallAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
+use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeChainState;
 use Psalm\Internal\Analyzer\Statements\Expression\ThrowAnalyzer;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
@@ -39,6 +40,7 @@ use Psalm\Issue\UndefinedMethod;
 use Psalm\IssueBuffer;
 use Psalm\Type;
 use Psalm\Type\Atomic;
+use Psalm\Type\Atomic\TCallableObject;
 use Psalm\Type\Atomic\TConditional;
 use Psalm\Type\Atomic\TNamedObject;
 use Psalm\Type\Atomic\TObject;
@@ -48,6 +50,7 @@ use Psalm\Type\Atomic\TTemplateValueOf;
 use Psalm\Type\Atomic\TTypeVariable;
 use Psalm\Type\Union;
 
+use function array_any;
 use function array_keys;
 use function array_map;
 use function array_merge;
@@ -134,7 +137,9 @@ final class MethodCallAnalyzer extends CallAnalyzer
             ? [$stmt->name->name]
             : ($literal_method_names !== null
                 ? array_map(
-                    static fn(PhpParser\Node\Identifier $name): string => $name->name,
+                    static fn(PhpParser\Node $name): string => $name instanceof PhpParser\Node\Identifier
+                        ? $name->name
+                        : "''",
                     $literal_method_names,
                 )
                 : null);
@@ -361,7 +366,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new PossiblyInvalidMethodCall(
                         'Cannot call method on possible ' . $invalid_class_type . ' variable '
-                            . ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var),
+                            . ExpressionIdentifier::getNameForMessage(
+                                NullsafeAnalyzer::getDisplayName($lhs_var_id, $statements_analyzer->getFilePath()),
+                                $stmt->var,
+                            ),
                         new CodeLocation($source, $stmt->name),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -370,7 +378,10 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 IssueBuffer::maybeAdd(
                     new InvalidMethodCall(
                         'Cannot call method on ' . $invalid_class_type . ' variable '
-                            . ExpressionIdentifier::getNameForMessage($lhs_var_id, $stmt->var),
+                            . ExpressionIdentifier::getNameForMessage(
+                                NullsafeAnalyzer::getDisplayName($lhs_var_id, $statements_analyzer->getFilePath()),
+                                $stmt->var,
+                            ),
                         new CodeLocation($source, $stmt->name),
                     ),
                     $statements_analyzer->getSuppressedIssues(),
@@ -581,7 +592,7 @@ final class MethodCallAnalyzer extends CallAnalyzer
      * Analyses the call on each type of the receiver, with each method its name can be
      *
      * @param array<Atomic> $lhs_types
-     * @param non-empty-list<PhpParser\Node\Identifier>|null $literal_method_names
+     * @param non-empty-list<PhpParser\Node\Identifier|PhpParser\Node\Expr>|null $literal_method_names
      * @return list<Union> the types the receiver may have after the call
      */
     private static function analyzeAtomicCalls(
@@ -605,7 +616,8 @@ final class MethodCallAnalyzer extends CallAnalyzer
             $method_names = $literal_method_names !== null
                 && ($lhs_type_part instanceof TNamedObject
                     || $lhs_type_part instanceof TTemplateParam
-                    || $lhs_type_part instanceof TObjectWithProperties)
+                    || $lhs_type_part instanceof TObjectWithProperties
+                    || $lhs_type_part instanceof TCallableObject)
                 ? $literal_method_names
                 : [$name];
 
@@ -628,10 +640,20 @@ final class MethodCallAnalyzer extends CallAnalyzer
 
         $possible_new_class_types = [];
 
-        $union_receiver_assertions = UnionReceiverAssertions::startCall($stmt, $context, $call_count);
+        $union_receiver_assertions = UnionReceiverAssertions::startCall(
+            $stmt,
+            $context,
+            $call_count,
+            array_any($lhs_types, UnionReceiverAssertions::hasSeveralBounds(...)),
+        );
+
+        $targets_vars = CallTargetsVars::startCall($context, $call_count);
 
         foreach ($calls as $receiver => [$lhs_type_part, $method_names]) {
             foreach ($method_names as $method_name) {
+                $targets_vars?->startTarget($context, $result->arguments_analyzed);
+                $arguments_analyzed_before = $result->arguments_analyzed;
+
                 $aside = $result->setAsideFoundMethods();
 
                 $union_receiver_assertions?->startReceiver();
@@ -699,6 +721,12 @@ final class MethodCallAnalyzer extends CallAnalyzer
                 // a correlated call's missing methods are reported once every receiver is known
                 $result->addBackFoundMethods($aside, $correlated_call);
 
+                $targets_vars?->endTarget(
+                    $context,
+                    $returns,
+                    !$arguments_analyzed_before && $result->arguments_analyzed,
+                );
+
                 if ($call_count > 1) {
                     if ($returns) {
                         $targets_if_true_assertions[] = $statements_analyzer->node_data->getIfTrueAssertions($stmt)
@@ -719,18 +747,16 @@ final class MethodCallAnalyzer extends CallAnalyzer
             }
         }
 
+        $targets_vars?->endCall($context, $codebase);
+
         $union_receiver_assertions?->endCall($context, $codebase);
 
-        if ($targets_if_true_assertions && $targets_if_false_assertions) {
-            $statements_analyzer->node_data->setIfTrueAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_true_assertions),
-            );
-            $statements_analyzer->node_data->setIfFalseAssertions(
-                $stmt,
-                self::getCommonAssertions($targets_if_false_assertions),
-            );
-        }
+        self::setCommonAssertions(
+            $statements_analyzer->node_data,
+            $stmt,
+            $targets_if_true_assertions,
+            $targets_if_false_assertions,
+        );
 
         foreach ($missing_class_method_ids as [$receiver, $method_name_lc, $method_id]) {
             if (!isset($receivers_with_a_method[$receiver]) || !isset($names_of_a_method[$method_name_lc])) {

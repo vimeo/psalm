@@ -9,6 +9,7 @@ use Psalm\Internal\DataFlow\DataFlowNode;
 use Psalm\Type\Union;
 
 use function in_array;
+use function max;
 use function strcspn;
 use function substr;
 
@@ -43,6 +44,17 @@ final class TryScope
     public array $overwritten_parent_nodes = [];
 
     /**
+     * What the variables hold before each statement of the body that may throw, which a catch can see even if the body
+     * assigns them again later
+     *
+     * @var array<string, Union>
+     */
+    public array $thrown_types = [];
+
+    /** an exception thrown in the body or a catch goes through the finally, which may assign the variables */
+    public bool $has_finally = false;
+
+    /**
      * When the catches take every exception, what the variables hold where the body may throw: only a catch that does
      * not assign them leaves it to a finally
      *
@@ -64,6 +76,13 @@ final class TryScope
      * @var array<int, list<string>>
      */
     public array $catch_classes_by_catch = [];
+
+    /**
+     * The latest stamps (see Context::$parent_remove_vars) of the variables changed where the try may be left
+     *
+     * @var array<string, int>
+     */
+    public array $parent_remove_vars = [];
 
     /**
      * The try the body of this one is in
@@ -91,6 +110,21 @@ final class TryScope
     public function __construct(
         public readonly Context $context_before,
     ) {
+    }
+
+    /**
+     * What changed where an exception or a return leaves the try, and maybe the ones around it
+     *
+     * @param array<string, int> $parent_remove_vars
+     * @psalm-capabilities read-props|write-this-props|write-props
+     */
+    public function addChanges(array $parent_remove_vars): void
+    {
+        foreach ($parent_remove_vars as $var_id => $stamp) {
+            $this->parent_remove_vars[$var_id] = max($stamp, $this->parent_remove_vars[$var_id] ?? 0);
+        }
+
+        $this->outer?->addChanges($parent_remove_vars);
     }
 
     /**

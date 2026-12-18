@@ -31,6 +31,13 @@ final class ArrayCreationInfo
     public array $property_types = [];
 
     /**
+     * The key and value types of the items added at keys that aren't known, see addItemsAtUnknownKeys()
+     *
+     * @var list<array{Union, Union}>
+     */
+    public array $items_at_unknown_keys = [];
+
+    /**
      * @var array<string, true>
      */
     public array $class_strings = [];
@@ -113,9 +120,10 @@ final class ArrayCreationInfo
 
     /**
      * The nodes of the unpacked items, whose paths are added once the keys they end up at are
-     * known, with the parent nodes of the arrays unpacked
+     * known, with the parent nodes of the arrays unpacked and whether some of their items end up at an
+     * unknown key
      *
-     * @var list<array{DataFlowNode, array<string, DataFlowNode>}>
+     * @var list<array{DataFlowNode, array<string, DataFlowNode>, bool}>
      */
     public array $unpacked_nodes = [];
 
@@ -147,5 +155,17 @@ final class ArrayCreationInfo
         foreach ($value_type->getAtomicTypes() as $atomic_type) {
             $this->item_value_atomic_types[] = $atomic_type;
         }
+    }
+
+    /**
+     * Adds items written under keys that aren't known: a key of unknown value, or the items of an unpacked array
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
+     */
+    public function addItemsAtUnknownKeys(Union $key_type, Union $value_type): void
+    {
+        $this->addItemKeyTypes($key_type);
+        $this->addItemValueTypes($value_type);
+        $this->items_at_unknown_keys[] = [$key_type, $value_type];
     }
 }

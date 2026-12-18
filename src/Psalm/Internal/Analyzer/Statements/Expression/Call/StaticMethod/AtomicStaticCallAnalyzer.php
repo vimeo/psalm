@@ -115,7 +115,7 @@ final class AtomicStaticCallAnalyzer
                     new ClassLikeNameOptions(
                         $stmt->class instanceof PhpParser\Node\Name
                             && count($stmt->class->getParts()) === 1
-                            && in_array(strtolower($stmt->class->getFirst()), ['self', 'static'], true),
+                            && in_array(strtolower($stmt->class->toString()), ['self', 'static'], true),
                         context: $context,
                     ),
                 )
@@ -275,6 +275,11 @@ final class AtomicStaticCallAnalyzer
 
             // the name may be that of no method of the class
             if ($stmt->name instanceof PhpParser\Node\Expr) {
+                $statements_analyzer->node_data->setType(
+                    $stmt,
+                    Type::combineUnionTypes($statements_analyzer->node_data->getType($stmt), Type::getMixed()),
+                );
+
                 self::taintMagicCall($statements_analyzer, $stmt, $fq_class_name, $context);
             }
         }
@@ -283,7 +288,7 @@ final class AtomicStaticCallAnalyzer
             && $fq_class_name
             && !$moved_call
             && $stmt->class instanceof PhpParser\Node\Name
-            && !in_array($stmt->class->getFirst(), ['parent', 'static'])
+            && !in_array($stmt->class->toString(), ['parent', 'static'], true)
         ) {
             $codebase->classlikes->handleClassLikeReferenceInMigration(
                 $codebase,
@@ -292,7 +297,7 @@ final class AtomicStaticCallAnalyzer
                 $fq_class_name,
                 $context,
                 false,
-                $stmt->class->getFirst() === 'self',
+                $stmt->class->toString() === 'self',
             );
         }
     }
@@ -528,6 +533,16 @@ final class AtomicStaticCallAnalyzer
             // a closure of the method (`A::m(...)`) gives the same access to it as a call, unless __callStatic
             // takes the call instead
             if (!$hidden_by_magic_call) {
+                if ($naive_method_exists && !$found_method_and_class_storage) {
+                    MethodVisibilityAnalyzer::analyze(
+                        $method_id,
+                        $context,
+                        $statements_analyzer->getSource(),
+                        new CodeLocation($statements_analyzer, $stmt),
+                        $statements_analyzer->getSuppressedIssues(),
+                    );
+                }
+
                 MethodCallProhibitionAnalyzer::analyze(
                     $statements_analyzer,
                     $context,
@@ -604,7 +619,7 @@ final class AtomicStaticCallAnalyzer
                         );
                         $method_template_types = [];
                     }
-                } elseif ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->getFirst() === 'parent'
+                } elseif ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->toString() === 'parent'
                     && !$statements_analyzer->isStatic()
                     && isset($class_storage->pseudo_methods[$method_name_lc])
                     && $codebase->methodExists(
@@ -637,7 +652,7 @@ final class AtomicStaticCallAnalyzer
                         ? $codebase->methods->getStorage($call_static_declaring_id)->template_types ?? []
                         : [];
                 } else {
-                    if (IssueBuffer::accepts(
+                    if (IssueBuffer::acceptsOrRecords(
                         new UndefinedMethod(
                             'Method ' . $method_id . ' does not exist',
                             new CodeLocation($statements_analyzer, $stmt),
@@ -705,7 +720,7 @@ final class AtomicStaticCallAnalyzer
 
         if (!$forwarded_to_callstatic && $codebase->methods->getDeclaringMethodId($method_id, $with_pseudo)) {
             if ((!$stmt->class instanceof PhpParser\Node\Name
-                    || $stmt->class->getFirst() !== 'parent'
+                    || $stmt->class->toString() !== 'parent'
                     || $statements_analyzer->isStatic())
                 && (
                     !$context->self
@@ -716,7 +731,7 @@ final class AtomicStaticCallAnalyzer
                 MethodAnalyzer::checkStatic(
                     $method_id,
                     ($stmt->class instanceof PhpParser\Node\Name
-                        && strtolower($stmt->class->getFirst()) === 'self')
+                        && in_array(strtolower($stmt->class->toString()), ['self', 'static'], true))
                     || $context->self === $fq_class_name,
                     !$statements_analyzer->isStatic(),
                     $codebase,
@@ -769,6 +784,19 @@ final class AtomicStaticCallAnalyzer
                             $stmt,
                             $method_id,
                             $context,
+                            $found_method_and_class_storage
+                                ? static fn(): array|false => self::analyzePseudoMethodArgs(
+                                    $statements_analyzer,
+                                    $stmt,
+                                    $method_id,
+                                    $args,
+                                    $found_method_and_class_storage[1],
+                                    $class_storage,
+                                    $lhs_type_part,
+                                    $found_method_and_class_storage[0],
+                                    $context,
+                                )
+                                : null,
                         );
 
                         // what __callStatic() does
@@ -847,7 +875,7 @@ final class AtomicStaticCallAnalyzer
                                 $callstatic_return_type,
                                 $callstatic_self_class ?? $fq_class_name,
                                 $fq_class_name,
-                                $class_storage->parent_class,
+                                $codebase->methods->getParentClassInSignature($callstatic_id),
                             ),
                         );
 
@@ -879,7 +907,7 @@ final class AtomicStaticCallAnalyzer
                 if ($pseudo_method_storage->return_type) {
                     return true;
                 }
-            } elseif ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->getFirst() === 'parent'
+            } elseif ($stmt->class instanceof PhpParser\Node\Name && $stmt->class->toString() === 'parent'
                 && !$codebase->methodExists($method_id)
                 && !$statements_analyzer->isStatic()
             ) {
@@ -1010,6 +1038,7 @@ final class AtomicStaticCallAnalyzer
             $context,
             $class_storage,
             $fq_class_name,
+            $stmt->class,
             new CodeLocation($statements_analyzer->getSource(), $stmt),
         );
 
@@ -1130,23 +1159,23 @@ final class AtomicStaticCallAnalyzer
     }
 
     /**
+     * The arguments of a call of a `@method static`, matched against the overload the call selects, with the template
+     * params of the class it's called on
+     *
      * @param  list<PhpParser\Node\Arg> $args
-     * @param CapabilitySet|null $magic_method_capabilities
-     * @return false|null
+     * @return array{MethodStorage, TemplateResult}|false
      */
-    private static function checkPseudoMethod(
+    private static function analyzePseudoMethodArgs(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\StaticCall $stmt,
         MethodIdentifier $method_id,
-        string $static_fq_class_name,
         array $args,
         ClassLikeStorage $class_storage,
         ClassLikeStorage $static_class_storage,
         Atomic $lhs_type_part,
         MethodStorage $pseudo_method_storage,
         Context $context,
-        ?int $magic_method_capabilities,
-    ): ?bool {
+    ): array|false {
         $codebase = $statements_analyzer->getCodebase();
 
         $pseudo_method_storage = MissingMethodCallHandler::selectOverload(
@@ -1233,6 +1262,47 @@ final class AtomicStaticCallAnalyzer
             $lhs_type_part,
             $found_generic_params,
         );
+
+        return [$pseudo_method_storage, $template_result];
+    }
+
+    /**
+     * @param  list<PhpParser\Node\Arg> $args
+     * @param CapabilitySet|null $magic_method_capabilities
+     * @return false|null
+     */
+    private static function checkPseudoMethod(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\StaticCall $stmt,
+        MethodIdentifier $method_id,
+        string $static_fq_class_name,
+        array $args,
+        ClassLikeStorage $class_storage,
+        ClassLikeStorage $static_class_storage,
+        Atomic $lhs_type_part,
+        MethodStorage $pseudo_method_storage,
+        Context $context,
+        ?int $magic_method_capabilities,
+    ): ?bool {
+        $codebase = $statements_analyzer->getCodebase();
+
+        $analyzed = self::analyzePseudoMethodArgs(
+            $statements_analyzer,
+            $stmt,
+            $method_id,
+            $args,
+            $class_storage,
+            $static_class_storage,
+            $lhs_type_part,
+            $pseudo_method_storage,
+            $context,
+        );
+
+        if ($analyzed === false) {
+            return false;
+        }
+
+        [$pseudo_method_storage, $template_result] = $analyzed;
 
         // what `__callStatic` does (if it implements the pseudo-method), and what the purity
         // templates of the pseudo-method (`@method static int run(Closure[_](): int $f)`) are bound to
@@ -1462,7 +1532,7 @@ final class AtomicStaticCallAnalyzer
             $method_template_types,
             $self_fq_class_name,
             $static_type,
-            $class_storage->parent_class,
+            $codebase->methods->getParentClassInSignature($method_id),
             $final,
         );
     }

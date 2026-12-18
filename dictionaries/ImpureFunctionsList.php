@@ -1076,6 +1076,7 @@ return [
     'datefmt_set_timezone' => Capabilities::WRITE_PROPS,
     'intlcal_add' => Capabilities::WRITE_PROPS,
     'intlcal_clear' => Capabilities::WRITE_PROPS,
+    'intlcal_field_difference' => Capabilities::WRITE_PROPS,
     'intlcal_roll' => Capabilities::WRITE_PROPS,
     'intlcal_set' => Capabilities::WRITE_PROPS,
     'intlcal_set_first_day_of_week' => Capabilities::WRITE_PROPS,
@@ -1338,5 +1339,7 @@ return [
     'apache_setenv' => Capabilities::IO,
     // windows console
     'sapi_windows_cp_set' => Capabilities::IO,
+    'sapi_windows_generate_ctrl_event' => Capabilities::IO,
+    'sapi_windows_set_ctrl_handler' => Capabilities::IO,
     'sapi_windows_vt100_support' => Capabilities::IO,
 ];

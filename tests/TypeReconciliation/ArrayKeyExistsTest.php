@@ -56,7 +56,7 @@ final class ArrayKeyExistsTest extends TestCase
                         $items = [971 => "x", 972 => "y"];
 
                         if (array_key_exists($key, $items)) {
-                            /** @psalm-check-type-exact $key = float|string */
+                            /** @psalm-check-type-exact $key = float|numeric-string */
                         }
                     }',
                 'assertions' => [],
@@ -1492,7 +1492,7 @@ final class ArrayKeyExistsTest extends TestCase
                     /** @param array{x?: int, ...<string, ?string>} $b */
                     function g(array $b): void {
                         if ($b["k"] === null) {
-                            /** @psalm-check-type-exact $b = array{k?: null, x?: int, ...<string, null|string>} */;
+                            /** @psalm-check-type-exact $b = array{x?: int, ...<string, null|string>} */;
                         }
                     }
 

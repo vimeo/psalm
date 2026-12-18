@@ -373,6 +373,126 @@ final class FunctionClassStringTemplateTest extends TestCase
                     '$y' => 'A&B',
                 ],
             ],
+            'interfaceStringOfATemplateTakesAnInterfaceAndKeepsItsKind' => [
+                'code' => '<?php
+                    interface Payable {}
+                    interface Refundable extends Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T> $name
+                     * @return T
+                     */
+                    function make(string $name): object {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param interface-string<T> $name
+                     * @return interface-string<T>
+                     */
+                    function same(string $name): string {
+                        return $name;
+                    }
+
+                    /** @template T of object */
+                    final class Registry {
+                        /** @var interface-string<T> */
+                        private string $name;
+
+                        /** @param interface-string<T> $name */
+                        public function __construct(string $name) {
+                            $this->name = $name;
+                        }
+
+                        /** @return interface-string<T> */
+                        public function name(): string {
+                            return $this->name;
+                        }
+                    }
+
+                    /** @return interface-string */
+                    function anyName(): string {
+                        return Payable::class;
+                    }
+
+                    $object = make(Refundable::class);
+                    $name = same(Refundable::class);
+                    $any_name = same(anyName());
+                    $registered = (new Registry(Refundable::class))->name();',
+                'assertions' => [
+                    '$object===' => 'Refundable',
+                    '$name===' => 'interface-string<Refundable>',
+                    '$any_name===' => 'interface-string',
+                    '$registered===' => 'interface-string<Refundable>',
+                ],
+            ],
+            'interfaceStringOfAnInheritedTemplateKeepsItsKind' => [
+                'code' => '<?php
+                    interface Payable {}
+
+                    /**
+                     * @template T of object
+                     * @property interface-string<T>|null $magic_name
+                     */
+                    abstract class Repo {
+                        /** @var interface-string<T>|null */
+                        public $name = null;
+
+                        /** @return mixed */
+                        public function __get(string $name) {
+                            return null;
+                        }
+                    }
+
+                    /** @extends Repo<Payable> */
+                    final class PayableRepo extends Repo {}
+
+                    /** @extends Repo<object> */
+                    final class AnyRepo extends Repo {}
+
+                    $payable_name = (new PayableRepo())->name;
+                    $any_name = (new AnyRepo())->name;
+                    $magic_name = (new PayableRepo())->magic_name;',
+                'assertions' => [
+                    '$payable_name===' => 'interface-string<Payable>|null',
+                    '$any_name===' => 'interface-string|null',
+                    '$magic_name===' => 'interface-string<Payable>|null',
+                ],
+            ],
+            'enumStringOfATemplateTakesAnEnumAndKeepsItsKind' => [
+                'code' => '<?php
+                    interface HasLabel {}
+                    enum Suit implements HasLabel {}
+
+                    /**
+                     * @template T of HasLabel
+                     * @param enum-string<T> $name
+                     * @return T
+                     */
+                    function make(string $name): object {
+                        throw new RuntimeException();
+                    }
+
+                    /**
+                     * @template T
+                     * @param enum-string<T> $name
+                     * @return enum-string<T>
+                     */
+                    function same(string $name): string {
+                        return $name;
+                    }
+
+                    $object = make(Suit::class);
+                    $name = same(Suit::class);',
+                'assertions' => [
+                    '$object===' => 'Suit',
+                    '$name===' => 'enum-string<Suit>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'intersectionWithTemplateKeptAfterAMixedClassString' => [
                 'code' => '<?php
                     interface Stub {}
@@ -724,6 +844,50 @@ final class FunctionClassStringTemplateTest extends TestCase
                     $outside = f(OtherJ::class);',
                 'assertions' => [
                     '$outside===' => 'list{list<I>, list<OtherJ>}',
+                ],
+            ],
+            'classLiteralOutsideTheKindTakenByAnotherClassString' => [
+                'code' => '<?php
+                    interface Payable {}
+                    interface Refundable extends Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T>|class-string<Invoice> $id
+                     * @return list<T>
+                     */
+                    function bounded(string $id): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T of object
+                     * @param interface-string<T>|class-string<Invoice> $id
+                     * @return list<T>
+                     */
+                    function ofObject(string $id): array {
+                        return [];
+                    }
+
+                    /**
+                     * @template T
+                     * @param interface-string<T>|class-string<Invoice> $id
+                     * @return list<T>
+                     */
+                    function unbounded(string $id): array {
+                        return [];
+                    }
+
+                    $class = bounded(Invoice::class);
+                    $interface = bounded(Refundable::class);
+                    $object = ofObject(Invoice::class);
+                    $either = unbounded(rand(0, 1) ? Invoice::class : Refundable::class);',
+                'assertions' => [
+                    '$class===' => 'list<Payable>',
+                    '$interface===' => 'list<Refundable>',
+                    '$object===' => 'list<object>',
+                    '$either===' => 'list<Refundable>',
                 ],
             ],
             'classStringOutsideTheBoundTakenByAnotherBareTemplate' => [
@@ -1303,6 +1467,385 @@ final class FunctionClassStringTemplateTest extends TestCase
 
                     f(C::class);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'classLiteralForInterfaceStringOfATemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T> $name
+                     * @return T
+                     */
+                    function make(string $name): object {
+                        throw new RuntimeException();
+                    }
+
+                    make(Invoice::class);',
+                'error_message' => 'Argument 1 of make expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringOfAnUnboundedTemplate' => [
+                'code' => '<?php
+                    final class Invoice {}
+
+                    /**
+                     * @template T
+                     * @param interface-string<T> $name
+                     * @return T
+                     */
+                    function make(string $name): object {
+                        throw new RuntimeException();
+                    }
+
+                    make(Invoice::class);',
+                'error_message' => 'Argument 1 of make expects interface-string, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringOfAClassTemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @template T of Payable */
+                    final class Registry {
+                        /** @param interface-string<T> $name */
+                        public function __construct(string $name) {}
+                    }
+
+                    new Registry(Invoice::class);',
+                'error_message' => 'Argument 1 of Registry::__construct expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringOfAnInheritedMethod' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @template T of object */
+                    abstract class Repo {
+                        /** @param interface-string<T> $name */
+                        public function take(string $name): void {}
+                    }
+
+                    /** @extends Repo<Payable> */
+                    final class PayableRepo extends Repo {}
+
+                    (new PayableRepo())->take(Invoice::class);',
+                'error_message' => 'Argument 1 of PayableRepo::take expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'classLiteralForAnInheritedInterfaceStringPropertyOfObject' => [
+                'code' => '<?php
+                    final class Invoice {}
+
+                    /** @template T of object */
+                    abstract class Repo {
+                        /** @var interface-string<T>|null */
+                        public $name = null;
+                    }
+
+                    /** @extends Repo<object> */
+                    final class AnyRepo extends Repo {}
+
+                    (new AnyRepo())->name = Invoice::class;',
+                'error_message' => 'AnyRepo::$name with declared type \'interface-string|null\' cannot be assigned type \'Invoice::class',
+            ],
+            'classLiteralForAnInheritedInterfaceStringPropertyOfATemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @template T of object */
+                    abstract class Repo {
+                        /** @var interface-string<T>|null */
+                        public $name = null;
+                    }
+
+                    /**
+                     * @template U of Payable
+                     * @extends Repo<U>
+                     */
+                    final class PayableRepo extends Repo {}
+
+                    /** @param PayableRepo<Payable> $repo */
+                    function name(PayableRepo $repo): void {
+                        $repo->name = Invoice::class;
+                    }',
+                'error_message' => 'name with declared type \'interface-string<Payable>|null\' cannot be assigned type \'Invoice::class',
+            ],
+            'classLiteralForInterfaceStringOfAnOverridingMethod' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    interface Factory {
+                        /**
+                         * @template T of Payable
+                         * @param interface-string<T> $name
+                         * @return T
+                         */
+                        public function make(string $name): object;
+                    }
+
+                    final class InvoiceFactory implements Factory {
+                        public function make(string $name): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    (new InvoiceFactory())->make(Invoice::class);',
+                'error_message' => 'Argument 1 of InvoiceFactory::make expects interface-string<Invoice>, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringOfAnOverridingMethodWithItsOwnTemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    interface Factory {
+                        /**
+                         * @template T of Payable
+                         * @param interface-string<T> $name
+                         * @return T
+                         */
+                        public function make(string $name): object;
+                    }
+
+                    final class InvoiceFactory implements Factory {
+                        /**
+                         * @template T of Payable
+                         * @return T
+                         */
+                        public function make(string $name): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    (new InvoiceFactory())->make(Invoice::class);',
+                'error_message' => 'Argument 1 of InvoiceFactory::make expects interface-string<Invoice>, but Invoice::class provided',
+            ],
+            'classStringOfACallersTemplateForInterfaceStringOfATemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+
+                    final class Maker {
+                        /**
+                         * @template T
+                         * @param interface-string<T> $name
+                         * @return T
+                         */
+                        public function make(string $name): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template U of Payable
+                     * @param class-string<U>|int $name
+                     */
+                    function makeIt($name): void {
+                        (new Maker())->make($name);
+                    }',
+                'error_message' => 'Argument 1 of Maker::make expects interface-string<U:fn-makeit as Payable>, but',
+            ],
+            'nonClassStringForInterfaceStringOfATemplate' => [
+                'code' => '<?php
+                    final class Maker {
+                        /**
+                         * @template T
+                         * @param interface-string<T> $name
+                         * @return T
+                         */
+                        public function make(string $name): object {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /** @param interface-string|int $name */
+                    function makeIt($name): void {
+                        (new Maker())->make($name);
+                    }',
+                'error_message' => 'Argument 1 of Maker::make expects interface-string, but int|interface-string provided',
+            ],
+            'stringForInterfaceStringOfATemplateOfAUnion' => [
+                'code' => '<?php
+                    interface Payable {}
+
+                    /**
+                     * @template T of Payable|Countable
+                     * @param interface-string<T> $name
+                     */
+                    function take(string $name): void {}
+
+                    function takeString(string $name): void {
+                        take($name);
+                    }',
+                'error_message' => 'Argument 1 of take expects interface-string<Countable>|interface-string<Payable>, but parent type string provided',
+            ],
+            'classLiteralForInterfaceStringOfAnIterableTemplate' => [
+                'code' => '<?php
+                    /**
+                     * @template T of iterable
+                     * @param interface-string<T> $name
+                     */
+                    function take(string $name): void {}
+
+                    /** @implements IteratorAggregate<int, int> */
+                    final class Numbers implements IteratorAggregate {
+                        public function getIterator(): Iterator {
+                            return new ArrayIterator([]);
+                        }
+                    }
+
+                    take(Numbers::class);',
+                'error_message' => 'Argument 1 of take expects interface-string<Traversable<mixed, mixed>>, but Numbers::class provided',
+            ],
+            'classLiteralForInterfaceStringOfATemplateBoundedByATemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template U of Payable
+                     * @template T of U
+                     * @param interface-string<T> $name
+                     */
+                    function take(string $name): void {}
+
+                    take(Invoice::class);',
+                'error_message' => 'Argument 1 of take expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringOfATemplateBoundedByItself' => [
+                'code' => '<?php
+                    /** @template T */
+                    interface Comparable {}
+
+                    /** @implements Comparable<Money> */
+                    final class Money implements Comparable {}
+
+                    /**
+                     * @template T of Comparable<T>
+                     * @param interface-string<T> $name
+                     */
+                    function take(string $name): void {}
+
+                    take(Money::class);',
+                'error_message' => 'Argument 1 of take expects interface-string<Comparable<Money>>, but Money::class provided',
+            ],
+            'interfaceStringOfATemplateStaysApartFromItsClassString' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T> $interface
+                     * @param class-string<T> $class
+                     * @return class-string<Invoice>
+                     */
+                    function either(string $interface, string $class): string {
+                        return rand(0, 1) ? $interface : $class;
+                    }',
+                'error_message' => 'The type \'(class-string<T:fn-either as Payable>)|(interface-string<T:fn-either as Payable>)\' is more general',
+            ],
+            'interfaceStringOfATemplateKeepsItsKindWhenNarrowed' => [
+                'code' => '<?php
+                    interface Payable {}
+                    interface Refundable extends Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @param class-string<Invoice> $name */
+                    function takeInvoice(string $name): void {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T> $name
+                     */
+                    function take(string $name): void {
+                        if (is_a($name, Refundable::class, true)) {
+                            takeInvoice($name);
+                        }
+                    }',
+                'error_message' => 'but interface-string<T:fn-take as Refundable> provided',
+            ],
+            'interfaceStringOfATemplateKeepsItsKindForACallersTemplate' => [
+                'code' => '<?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T
+                     * @param interface-string<T> $name
+                     * @return interface-string<T>
+                     */
+                    function same(string $name): string {
+                        return $name;
+                    }
+
+                    /**
+                     * @template U of Payable
+                     * @param class-string<U> $name
+                     * @return class-string<Invoice>
+                     */
+                    function outer(string $name): string {
+                        return same($name);
+                    }',
+                'error_message' => 'The type \'interface-string<U:fn-outer as Payable>\' is more general',
+            ],
+            'interfaceStringOfStaticKeepsItsKindForATemplateReceiver' => [
+                'code' => '<?php
+                    final class Invoice {}
+
+                    abstract class Model {
+                        /** @return interface-string<static> */
+                        public static function kind(): string {
+                            throw new RuntimeException();
+                        }
+                    }
+
+                    /**
+                     * @template T of Model
+                     * @param T $model
+                     * @return class-string<Invoice>
+                     */
+                    function kindOf(Model $model): string {
+                        return $model::kind();
+                    }',
+                'error_message' => 'The inferred type \'interface-string<T:fn-kindof as Model>\' does not match',
+            ],
+            'classLiteralForEnumStringOfATemplate' => [
+                'code' => '<?php
+                    interface HasLabel {}
+                    final class Plain implements HasLabel {}
+
+                    /**
+                     * @template T of HasLabel
+                     * @param enum-string<T> $name
+                     * @return T
+                     */
+                    function make(string $name): object {
+                        throw new RuntimeException();
+                    }
+
+                    make(Plain::class);',
+                'error_message' => 'Argument 1 of make expects enum-string<HasLabel>, but Plain::class provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'classLiteralForEnumStringOfAnUnboundedTemplate' => [
+                'code' => '<?php
+                    final class Plain {}
+
+                    /**
+                     * @template T
+                     * @param enum-string<T> $name
+                     * @return T
+                     */
+                    function make(string $name): object {
+                        throw new RuntimeException();
+                    }
+
+                    make(Plain::class);',
+                'error_message' => 'Argument 1 of make expects enum-string, but Plain::class provided',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'classStringOutsideTheBoundNotTakenByAnotherAtom' => [
                 'code' => '<?php

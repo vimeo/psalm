@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Psalm\Internal\Codebase\Functions;
 use Psalm\Storage\FileStorage;
 
+use function array_intersect_key;
 use function strtolower;
 
 /**
@@ -144,6 +145,37 @@ final class FileStorageProvider
 
         self::$new_storage = [...self::$new_storage, ...$more];
         self::$storage = [...self::$storage, ...$more];
+    }
+
+    /**
+     * Puts the storages in the order a single process would have created them, once those of the scanning processes
+     * are added: the functions and constants the Populator gives a file depend on it, as does which of several
+     * declarations of a constant is used.
+     *
+     * @param array<lowercase-string, FileStorage> $earlier the storages from before the scanning processes started
+     * @param array<string, FileStorage> $earlier_new the new ones among them
+     * @param array<string, string> $scanned_files the paths of the scanned files as keys, in the order of the scan
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function orderScanned(array $earlier, array $earlier_new, array $scanned_files): void
+    {
+        $ordered = array_intersect_key(self::$storage, $earlier);
+        $ordered_new = array_intersect_key(self::$new_storage, $earlier_new);
+
+        foreach ($scanned_files as $file_path => $_) {
+            $file_path_lc = strtolower($file_path);
+
+            if (isset(self::$storage[$file_path_lc])) {
+                $ordered[$file_path_lc] = self::$storage[$file_path_lc];
+            }
+
+            if (isset(self::$new_storage[$file_path_lc])) {
+                $ordered_new[$file_path_lc] = self::$new_storage[$file_path_lc];
+            }
+        }
+
+        self::$storage = $ordered + self::$storage;
+        self::$new_storage = $ordered_new + self::$new_storage;
     }
 
     /**

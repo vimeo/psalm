@@ -38,7 +38,7 @@ final class MethodGetCompletionItemsForClassishThingTest extends TestCase
 
         $providers = new Providers(
             $this->file_provider,
-            new ParserCacheProvider($config, '', CacheMode::Memory),
+            new ParserCacheProvider($config, CacheMode::Memory),
             null,
             null,
             new FileReferenceCacheProvider($config, '', CacheMode::Memory),
@@ -75,7 +75,7 @@ final class MethodGetCompletionItemsForClassishThingTest extends TestCase
 
         $items = $this->codebase->getCompletionItemsForClassishThing($class_name, $gap, true);
 
-        return array_map(fn($item) => $item->label, $items);
+        return array_map(static fn($item) => $item->label, $items);
     }
 
     /**

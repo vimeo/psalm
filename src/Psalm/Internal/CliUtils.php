@@ -34,6 +34,7 @@ use UnexpectedValueException;
 
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
 use function array_slice;
 use function assert;
 use function basename;
@@ -53,6 +54,7 @@ use function getcwd;
 use function getenv;
 use function implode;
 use function in_array;
+use function ini_get_all;
 use function ini_set;
 use function is_array;
 use function is_dir;
@@ -97,6 +99,13 @@ use const STDOUT;
 final class CliUtils
 {
     private static ?string $stdin_contents = null;
+
+    /**
+     * The values of the ini settings the autoloaders changed, from before they ran
+     *
+     * @var array<string, ?string>
+     */
+    private static array $ini_settings_before_autoloaders = [];
 
     /** @return list<ClassLoader> */
     public static function requireAutoloaders(
@@ -368,7 +377,9 @@ final class CliUtils
         string $vendor_dir,
         bool $project_autoloader_required = true,
     ): array {
-        return $include_collector->runAndCollect(
+        $ini_settings_before = ini_get_all(null, false);
+
+        $autoloaders = $include_collector->runAndCollect(
             /** @return list<ClassLoader> */
             static fn(): array => self::requireAutoloaders(
                 $current_dir,
@@ -377,6 +388,24 @@ final class CliUtils
                 $project_autoloader_required,
             ),
         );
+
+        $ini_settings_after = ini_get_all(null, false);
+
+        if ($ini_settings_before !== false && $ini_settings_after !== false) {
+            // swoole/library, for example, enables the library of ext-swoole, which then declares its functions too
+            foreach (array_keys($ini_settings_after) as $name) {
+                if (array_key_exists($name, $ini_settings_before)
+                    && $ini_settings_after[$name] !== $ini_settings_before[$name]
+                    && !array_key_exists($name, self::$ini_settings_before_autoloaders)
+                ) {
+                    self::$ini_settings_before_autoloaders[(string) $name] = is_string($ini_settings_before[$name])
+                        ? $ini_settings_before[$name]
+                        : null;
+                }
+            }
+        }
+
+        return $autoloaders;
     }
 
     /**
@@ -385,6 +414,7 @@ final class CliUtils
     public static function createRestarter(string $prefix, bool $disable_grpc = true): PsalmRestarter
     {
         $ini_handler = new PsalmRestarter($prefix);
+        $ini_handler->restoreIniSettings(self::$ini_settings_before_autoloaders);
         if ($disable_grpc) {
             $ini_handler->disableExtension('grpc');
         }
@@ -895,7 +925,7 @@ final class CliUtils
                 } catch (ConfigNotFoundException $e) {
                     if (!$create_if_non_existent) {
                         // compact is also the default format under an AI agent, which needs the hint as much
-                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM])
+                        if (in_array($output_format, [Report::TYPE_CONSOLE, Report::TYPE_PHP_STORM], true)
                             || ($output_format === Report::TYPE_COMPACT && self::runningUnderAiAgent())
                         ) {
                             fwrite(
@@ -1007,7 +1037,6 @@ final class CliUtils
 
     /**
      * @param array<string,string|false|list<mixed>> $options
-     * @throws ConfigException
      */
     public static function setMemoryLimit(array $options, string $display_error = 'stderr'): void
     {
@@ -1021,7 +1050,9 @@ final class CliUtils
                 $memoryLimit = $options['memory-limit'];
 
                 if (!is_scalar($memoryLimit)) {
-                    throw new ConfigException('Invalid memory limit specified.');
+                    // runs before the autoloader is required, so an exception of Psalm can't be thrown
+                    fwrite(STDERR, 'Only one --memory-limit can be given' . PHP_EOL);
+                    exit(1);
                 }
             }
 

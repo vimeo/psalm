@@ -1072,6 +1072,104 @@ final class IssetTest extends TestCase
                 'ignored_issues' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
             ],
+            'nullsafeFetchInIssetModeOnAnItemThatMayBeMissing' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $w = 0;
+                        public ?Ext $parent = null;
+                        /** @var "w" */
+                        public string $name = "w";
+                    }
+
+                    /** @param array<string, Ext> $list */
+                    function coalesced(array $list, string $k): int {
+                        return $list[$k]?->w ?? -999;
+                    }
+
+                    /** @param array<string, Ext> $list */
+                    function inIsset(array $list, string $k): bool {
+                        return isset($list[$k]?->w);
+                    }
+
+                    /** @param array{a?: Ext} $arr */
+                    function narrowedByIsset(array $arr): int {
+                        if (isset($arr["a"]?->w)) {
+                            return $arr["a"]->w;
+                        }
+
+                        return 0;
+                    }
+
+                    /** @param array{a?: Ext} $arr */
+                    function narrowedByEmpty(array $arr): int {
+                        return !empty($arr["a"]?->parent) ? $arr["a"]->w : 0;
+                    }
+
+                    /** @param array{a: array{b?: Ext}} $arr */
+                    function nestedOffset(array $arr): int {
+                        return $arr["a"]["b"]?->w ?? -1;
+                    }
+
+                    /** @param array<string, ?Ext> $list */
+                    function dynamicName(array $list, string $k): int {
+                        return $list[$k]?->{$list[$k]->name} ?? -1;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnAnItemThatIsAlwaysSetNarrowsTheItem' => [
+                'code' => '<?php
+                    final class Row {
+                        /** @var "weight" */
+                        public string $name = "weight";
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: ?Row} $rows */
+                    function dynamicName(array $rows): int {
+                        return $rows["a"]?->{$rows["a"]->name} ?? 0;
+                    }
+
+                    /** @param list{Row, ?Row} $rows */
+                    function listItem(array $rows): int {
+                        return $rows[1]?->{$rows[1]->name} ?? 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'coalesceNestedInIssetModeKeepsTheOuterIssetModeOn' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function firstCharOfEnv(): string {
+                        return ($_SERVER["NO_COLOR"] ?? getenv("NO_COLOR"))[0] ?? "";
+                    }
+
+                    function firstCharOfEnvIsSet(): bool {
+                        return isset(($_SERVER["NO_COLOR"] ?? getenv("NO_COLOR"))[0]);
+                    }
+
+                    function weightOfEither(?Obj $a, ?Obj $b): int {
+                        return ($a ?? $b)->w ?? -1;
+                    }
+
+                    function weightOfEitherIsSet(?Obj $a, ?Obj $b): bool {
+                        return isset(($a ?? $b)->w);
+                    }
+
+                    function nextOfEitherIsEmpty(?Obj $a, ?Obj $b): bool {
+                        return empty(($a ?? $b)->next);
+                    }
+
+                    function weightOfTheSetOne(?Obj $a, ?Obj $b): int {
+                        return (isset($a) ? $a : $b)->w ?? -1;
+                    }',
+            ],
             'issetInALoopOverLiteralKeysOfAnIntersectionShape' => [
                 'code' => '<?php
                     /**
@@ -1172,6 +1270,125 @@ final class IssetTest extends TestCase
                         }
                         return $a["k"];
                     }',
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValue' => [ // #15749
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function inATernary($m): string {
+                        return is_string($m["k"] ?? null) ? $m["k"] : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullSavedInAVariableNarrowsTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        $ok = is_string($m["k"] ?? null);
+
+                        return $ok ? $m["k"] : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValueInAWhileAndAnAssert' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function inAWhile($m): string {
+                        while (is_string($m["k"] ?? null)) {
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }
+
+                    /** @param mixed $m */
+                    function inAnAssert($m): string {
+                        assert(is_string($m["k"] ?? null));
+
+                        return $m["k"];
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsANestedOrDynamicOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function nested($m): int {
+                        return is_int($m["a"]["b"] ?? null) ? $m["a"]["b"] : 0;
+                    }
+
+                    /** @param mixed $m */
+                    function dynamic($m, string $k): string {
+                        return is_string($m[$k] ?? null) ? $m[$k] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function twoOffsets($m): string {
+                        return is_string($m["k"] ?? null) && is_string($m["j"] ?? null) ? $m["k"] . $m["j"] : "";
+                    }
+
+                    /** @param mixed $m */
+                    function offsetOfAnOffset($m): int {
+                        return is_array($m["k"] ?? null) && is_int($m["k"]["n"] ?? null) ? $m["k"]["n"] : 0;
+                    }
+
+                    final class A {
+                        /** @var mixed */
+                        public $p;
+
+                        public function offsetOfAProperty(): string {
+                            return is_string($this->p["k"] ?? null) ? $this->p["k"] : "";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'instanceofCheckOfACoalesceToNullNarrowsTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return ($m["e"] ?? null) instanceof Exception ? $m["e"]->getMessage() : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsThePropertyOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return is_string($m->k ?? null) ? $m->k : "";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedPropertyFetch'],
+            ],
+            'isTypeCheckOfACoalesceToNullNarrowsTheOffsetOfAnArrayAccess' => [
+                'code' => '<?php
+                    /** @param ArrayAccess<string, mixed> $o */
+                    function f(ArrayAccess $o): string {
+                        return is_string($o["k"] ?? null) ? $o["k"] : "";
+                    }',
+            ],
+            'typeCheckOfAnOffsetOfAMixedValueCheckedSetNarrowsTheOffsetForTheNextOperand' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function coalesced($m): bool {
+                        return is_string($m["k"] ?? null) && strlen($m["k"]) > 2;
+                    }
+
+                    /** @param mixed $m */
+                    function isset_($m): bool {
+                        return isset($m["k"]) && is_string($m["k"]) && strlen($m["k"]) > 2;
+                    }
+
+                    /** @param mixed $m */
+                    function asserted($m): int {
+                        assert(isset($m["k"]) && is_string($m["k"]));
+
+                        return strlen($m["k"]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArrayAccess'],
             ],
             'isTypeCheckOfACoalesceToNullInALoopKeepsTheValueTypeOfTheArray' => [
                 'code' => '<?php
@@ -2175,6 +2392,23 @@ final class IssetTest extends TestCase
                             $previous = ($tokens[$offset - 1][0] ?? null);
                         }
                     }',
+            ],
+            'issetCastOffset' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCast(array $d, bool $b): int {
+                        return isset($d[(int) $b]) ? $d[(int) $b] : 1;
+                    }',
+            ],
+            'assignCastOffset' => [
+                'code' => '<?php
+                    /** @var bool $b */
+                    $d = [0, 0];
+                    $d[(int) $b] = 123;
+                    $read = $d[(int) $b];',
+                'assertions' => [
+                    '$read===' => '123',
+                ],
             ],
             'noRedundantConditionOnMixed' => [
                 'code' => '<?php
@@ -3437,6 +3671,47 @@ final class IssetTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedAssignment', 'MixedArrayAccess'],
             ],
+            'firstItemOfAListWhereATypeAssertionFailedIsNotPossiblyUndefined' => [
+                'code' => '<?php
+                    /** @param list<mixed> $args */
+                    function notInt(array $args): string {
+                        if (!is_int($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "int";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notString(array $args): string {
+                        if (!is_string($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "string";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notNull(array $args): string {
+                        if (!is_null($args[0])) {
+                            return gettype($args[0]);
+                        }
+
+                        return "null";
+                    }
+
+                    /** @param list<mixed> $args */
+                    function notEqual(array $args): string {
+                        if ($args[0] != 1) {
+                            return gettype($args[0]);
+                        }
+
+                        return "one";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueReadFromAListItemThatIsNotSetWhereItsNestedOffsetIsNotSetIsSet' => [
                 'code' => '<?php
                     /** @param list<mixed> $a */
@@ -3547,6 +3822,85 @@ final class IssetTest extends TestCase
                         $k = $a["k"] ?? null;
                         /** @psalm-check-type-exact $k = array{port: int}|null */;
                     }',
+            ],
+            'comparisonOfACoalesceWithALiteralDefaultNarrowsTheLeftOperand' => [
+                'code' => '<?php
+                    /** @param array{pass?: string} $parts */
+                    function notDefault(array $parts): ?string
+                    {
+                        return "" !== ($parts["pass"] ?? "") ? rawurldecode($parts["pass"]) : null;
+                    }
+
+                    /** @param array{scheme?: string} $parts */
+                    function otherValue(array $parts): string
+                    {
+                        if (($parts["scheme"] ?? "") === "https") {
+                            return $parts["scheme"];
+                        }
+
+                        return "http";
+                    }
+
+                    function nullable(?string $name): string
+                    {
+                        return ($name ?? "") !== "" ? $name : "anonymous";
+                    }
+
+                    /** @param array{pass?: string} $parts */
+                    function elseOfTheDefault(array $parts): string
+                    {
+                        if (($parts["pass"] ?? "") === "") {
+                            return "";
+                        }
+
+                        return $parts["pass"];
+                    }
+
+                    /** @param array{k?: string} $parts */
+                    function elseOfAnotherValue(array $parts): string
+                    {
+                        if (($parts["k"] ?? "") !== "x") {
+                            return "";
+                        }
+
+                        return $parts["k"];
+                    }
+
+                    /** @param array{n?: int} $parts */
+                    function ofAnInt(array $parts): int
+                    {
+                        return ($parts["n"] ?? 0) === 5 ? $parts["n"] : 0;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithALiteralDefaultNarrowsTheLeftOperandWhenTheOperandsAreReversed' => [
+                'code' => '<?php
+                    /** @param array{s?: string} $p */
+                    function reversed(array $p): string
+                    {
+                        if ("https" === ($p["s"] ?? "")) {
+                            return $p["s"];
+                        }
+
+                        return "http";
+                    }
+
+                    /** @param array{k?: string} $p */
+                    function typeWhereTheComparisonFails(array $p): void
+                    {
+                        if (($p["k"] ?? "") !== "x") {
+                            return;
+                        }
+
+                        $k = $p["k"];
+
+                        /** @psalm-check-type-exact $k = "x" */
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'itemOfAnItemThatMayBeMissingMayBeMissing' => [
                 'code' => '<?php
@@ -5176,6 +5530,51 @@ final class IssetTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'comparisonOfACoalesceWithTheDefaultDoesNotSayTheOffsetIsSet' => [
+                'code' => '<?php
+                    /** @param array{pass?: string} $parts */
+                    function f(array $parts): string
+                    {
+                        if (($parts["pass"] ?? "") === "") {
+                            return $parts["pass"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithAFloatDefaultDoesNotSayTheOffsetIsSet' => [
+                'code' => '<?php
+                    /** @param array{f?: float} $p */
+                    function f(array $p): float
+                    {
+                        if (($p["f"] ?? 0.0) === -0.0) {
+                            return $p["f"];
+                        }
+
+                        return 1.0;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'comparisonOfACoalesceWithAnotherValueDoesNotSayTheOffsetIsSetWhenItFails' => [
+                'code' => '<?php
+                    /** @param array{k?: string} $parts */
+                    function f(array $parts): string
+                    {
+                        if (($parts["k"] ?? "") !== "x") {
+                            return $parts["k"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:36',
+                'error_levels' => [],
+                'php_version' => '8.1',
+            ],
             'offsetOfAValueThatMayBeMixedIsNotRememberedAfterAnIssetCheck' => [
                 'code' => '<?php
                     function f(array $args, string $id): void {
@@ -5198,6 +5597,112 @@ final class IssetTest extends TestCase
                         }
 
                         return "none";
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'isTypeCheckOfACoalesceToNullOfAnOffsetOfAMixedValueIsForgottenWhenTheValueIsReassigned' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            $m = json_decode("[]");
+
+                            return $m["k"];
+                        }
+
+                        return "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'negatedIsTypeCheckOfACoalesceToNullDoesNotNarrowTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        if (is_string($m["k"] ?? null)) {
+                            return "";
+                        }
+
+                        return $m["k"];
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullAsOneAlternativeDoesNotNarrowTheOffsetOfAMixedValue' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        return is_string($m["k"] ?? null) || is_string($m["j"] ?? null) ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess'],
+            ],
+            'isTypeCheckOfACoalesceToNullSavedInAVariableIsForgottenWhenTheMixedValueIsReassigned' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m): string {
+                        $ok = is_string($m["k"] ?? null);
+                        $m = json_decode("[]");
+
+                        return $ok ? $m["k"] : "";
+                    }',
+                'error_message' => 'MixedReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedAssignment'],
+            ],
+            'offsetOfAMixedValueAfterADoWhileOnItsTypeCheckOfACoalesceToNullIsReadAsAfterAnIf' => [
+                'code' => '<?php
+                    /** @param mixed $m */
+                    function f($m, int $i): string {
+                        do {
+                            $i++;
+                        } while (is_string($m["k"] ?? null));
+
+                        return $m["k"];
+                    }',
+                'error_message' => 'NullableReturnStatement',
+                'error_levels' => ['MixedArrayAccess', 'MixedReturnStatement'],
+            ],
+            'issetCastOffsetInvalidatedOnReassignment' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCastReassigned(array $d, bool $b): int {
+                        if (isset($d[(int) $b])) {
+                            $b = !$b;
+                            return $d[(int) $b];
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetCastOffsetArrayOperandMutated' => [
+                'code' => '<?php
+                    /** @param array{0?: int, 1?: int} $d */
+                    function viaCastArrayMutated(array $d, array $flags): int {
+                        /** @psalm-suppress RiskyCast */
+                        if (isset($d[(int) $flags])) {
+                            unset($flags[0]);
+                            /** @psalm-suppress RiskyCast */
+                            return $d[(int) $flags];
+                        }
+
+                        return 1;
+                    }',
+                'error_message' => 'PossiblyUndefinedArrayOffset',
+            ],
+            'issetCastOffsetStringOperandMutated' => [
+                'code' => '<?php
+                    /**
+                     * @param array{0?: int, 1?: int} $d
+                     * @param \'0\'|\'1\' $s
+                     */
+                    function viaCastStringMutated(array $d, string $s): int {
+                        if (isset($d[(int) $s])) {
+                            $s[0] = \'1\';
+                            return $d[(int) $s];
+                        }
+
+                        return 1;
                     }',
                 'error_message' => 'PossiblyUndefinedArrayOffset',
             ],
@@ -5429,6 +5934,30 @@ final class IssetTest extends TestCase
                     }
                     PHP,
                 'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:23',
+            ],
+            'firstItemOfAListWhereIssetIsFalseIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a): void {
+                        if (!isset($a[0])) {
+                            echo gettype($a[0]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:22',
+            ],
+            'firstItemOfAListWhereEmptyIsTrueIsPossiblyUndefined' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param list<mixed> $a */
+                    function f(array $a): void {
+                        if (empty($a[0])) {
+                            echo gettype($a[0]);
+                        }
+                    }
+                    PHP,
+                'error_message' => 'PossiblyUndefinedArrayOffset - src' . DIRECTORY_SEPARATOR . 'somefile.php:5:22',
             ],
             'listItemAtAVariableKeyReadWhereIssetIsFalseIsPossiblyUndefined' => [
                 'code' => <<<'PHP'
@@ -6429,6 +6958,99 @@ final class IssetTest extends TestCase
                 'error_message' => 'PossiblyNullPropertyFetch',
                 'error_levels' => ['RedundantNullsafeOperator'],
                 'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnARequiredKeyOfAnOpenShapeIsNeverNull' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array{a: Ext, ...<string, Ext>} $l */
+                    function f(array $l): int {
+                        return $l["a"]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnRequiredKeysOfAClosedShapeIsNeverNull' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /**
+                     * @param array{a: Ext, b: Ext} $l
+                     * @param "a"|"b" $k
+                     */
+                    function f(array $l, string $k): int {
+                        return $l[$k]?->weight ?? -1;
+                    }',
+                'error_message' => 'DocblockTypeContradiction',
+                'error_levels' => ['RedundantNullsafeOperator'],
+                'php_version' => '8.0',
+            ],
+            'nullsafeFetchInIssetModeOnAnItemThatMayBeMissingIsStillRedundant' => [
+                'code' => '<?php
+                    final class Ext {
+                        public int $weight = 0;
+                    }
+
+                    /** @param array<string, Ext> $l */
+                    function f(array $l, string $k): int {
+                        return $l[$k]?->weight ?? -1;
+                    }',
+                'error_message' => 'RedundantNullsafeOperator',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'coalesceNestedInIssetModeStillReportsItsRightOperand' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): int {
+                        return ($a ?? $b->next)->w ?? -1;
+                    }',
+                'error_message' => 'possibly null variable $b',
+            ],
+            'coalesceNestedInIssetStillReportsItsRightOperand' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): bool {
+                        return isset(($a ?? $b->next)->w);
+                    }',
+                'error_message' => 'possibly null variable $b',
+            ],
+            'ternaryInIssetModeStillReportsItsBranches' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): int {
+                        return (isset($a) ? $a : $b->next)->w ?? -1;
+                    }',
+                'error_message' => 'possibly null variable $b',
+            ],
+            'shortTernaryInIssetModeStillReportsItsElse' => [
+                'code' => '<?php
+                    final class Obj {
+                        public int $w = 0;
+                        public ?Obj $next = null;
+                    }
+
+                    function f(?Obj $a, ?Obj $b): int {
+                        return ($a ?: $b->next)->w ?? -1;
+                    }',
+                'error_message' => 'possibly null variable $b',
             ],
             'issetOfADocblockPropertyOfANarrowedReceiverIsStillContradictory' => [
                 'code' => '<?php
