@@ -2663,8 +2663,9 @@ final class TaintFlowGraph extends DataFlowGraph
         // before connectTimingComparisons() removes paths only secrets take
         Perf\Collector::step('taint.hardcoded_secrets');
         $this->reportHardcodedSecrets($this->takeKeySinks(), $codebase);
-        $this->secret_search = null;
 
+        // the keys of MACs are searched for with the same HardcodedSecretSearch (see connectTimingComparisons()): the
+        // graph doesn't change before
         $this->connectTimingComparisons($codebase);
 
         Perf\Collector::step('taint.prepare.object_arguments');
