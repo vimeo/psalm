@@ -40838,6 +40838,38 @@ final class TaintTest extends TestCase
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
             ],
+            'taintThroughSpreadOfNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...["named" => $safe, 5 => (string) $_GET["b"], 3 => "x"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => (string) $_GET["b"], ...$more];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfDisjointNonListShapesAbsorbingIntKey' => [
+                'code' => '<?php
+                    function f(bool $cond, bool $cond2, string $safe): void {
+                        $s1 = ["a" => "ok", 1 => (string) $_GET["x"]];
+                        $s2 = $cond2 ? ["b" => "ok", 1 => $safe] : ["b" => "ok"];
+                        $u = $cond ? $s1 : $s2;
+                        $b = [...$u];
+                        echo $b[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
             'taintThroughForeachOverSpread' => [
                 'code' => '<?php
                     foreach ([...explode(",", (string) $_GET["a"])] as $v) {
