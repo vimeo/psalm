@@ -578,7 +578,7 @@ namespace MongoDB\Driver
 
         public readonly string $mode;
 
-        /** @var array<string, string>|null */
+        /** @var array<int, \stdClass>|null */
         public readonly array|null $tags;
 
         public readonly int $maxStalenessSeconds;
@@ -614,7 +614,7 @@ namespace MongoDB\Driver
         }
 
         /**
-         * @return array<string, string>
+         * @return array<int, array<string, string>>
          * @psalm-mutation-free
          */
         final public function getTagSets(): array
