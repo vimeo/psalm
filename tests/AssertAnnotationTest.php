@@ -3442,6 +3442,414 @@ final class AssertAnnotationTest extends TestCase
                         }
                     }',
             ],
+            'assertIfTrueThisOfATemplateOfAClassStringIsACheck' => [
+                'code' => '<?php
+                    interface IStorage {
+                        /**
+                         * @template T of IStorage
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function instanceOfStorage(string $class): bool;
+                    }
+
+                    interface ISharedStorage extends IStorage {
+                        public function share(): void;
+                    }
+
+                    /** @param class-string<IStorage> $type */
+                    function f(IStorage $storage, string $type): void {
+                        if ($storage->instanceOfStorage($type)) {
+                            /** @psalm-check-type-exact $storage = IStorage */;
+                        } else {
+                            /** @psalm-check-type-exact $storage = IStorage */;
+                        }
+                    }
+
+                    /** @param class-string<ISharedStorage> $type */
+                    function g(IStorage $storage, string $type): void {
+                        if ($storage->instanceOfStorage($type)) {
+                            $storage->share();
+                        }
+                    }
+
+                    /** @param class-string<IStorage> $type */
+                    function h(?IStorage $storage, string $type): void {
+                        if ($storage !== null && $storage->instanceOfStorage($type)) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $storage = IStorage|null */;
+                    }',
+            ],
+            'assertIfTrueThisOfATemplateOfAClassStringOfATemplateIsACheck' => [
+                'code' => '<?php
+                    interface Node {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function is(string $class): bool;
+                    }
+
+                    /**
+                     * @template U of Node
+                     * @param U $node
+                     * @param class-string<U> $type
+                     */
+                    function f(Node $node, string $type): void {
+                        if ($node->is($type)) {
+                            echo "matched";
+                        } else {
+                            /** @psalm-check-type-exact $node = U */;
+                        }
+                    }
+
+                    /**
+                     * @template U of Node
+                     * @param class-string<U> $type
+                     * @return U|null
+                     */
+                    function g(Node $node, string $type): ?Node {
+                        return $node->is($type) ? $node : null;
+                    }',
+            ],
+            'assertIfTrueThisOfATemplateOfAStringThatIsNoClassStringIsACheck' => [
+                'code' => '<?php
+                    interface IStorage {
+                        /**
+                         * @template T of IStorage
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function instanceOfStorage(string $class): bool;
+                    }
+
+                    function f(IStorage $storage, string $type): void {
+                        if ($storage->instanceOfStorage($type)) {
+                            echo "matched";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['ArgumentTypeCoercion'],
+            ],
+            'assertIfTrueOfATemplateOfAClassStringOfAFunctionIsACheck' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-true T $node
+                     */
+                    function isA(Node $node, string $class): bool {
+                        return $node instanceof $class;
+                    }
+
+                    /** @param class-string<Node> $type */
+                    function f(Node $node, string $type): void {
+                        if (isA($node, $type)) {
+                            echo "matched";
+                        } else {
+                            /** @psalm-check-type-exact $node = Node */;
+                        }
+                    }
+
+                    function g(Node $node, Node $other): void {
+                        if (isA($node, get_class($other))) {
+                            echo "matched";
+                        }
+                    }',
+            ],
+            'assertIfFalseOfATemplateOfAClassStringOfAFunctionIsACheck' => [
+                'code' => '<?php
+                    interface Node {}
+                    interface Branch extends Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-false T $node
+                     */
+                    function isNotA(Node $node, string $class): bool {
+                        return !$node instanceof $class;
+                    }
+
+                    /** @param class-string<Branch> $type */
+                    function f(Node $node, string $type): void {
+                        if (isNotA($node, $type)) {
+                            /** @psalm-check-type-exact $node = Node */;
+                        } else {
+                            /** @psalm-check-type-exact $node = Branch */;
+                        }
+                    }',
+            ],
+            'negatedAssertIfTrueOfATemplateOfAClassStringOfAStaticCallIsACheck' => [
+                'code' => '<?php
+                    interface Node {}
+                    interface Branch extends Node {}
+
+                    final class Checker {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true !T $node
+                         */
+                        public static function isNot(Node $node, string $class): bool {
+                            return !$node instanceof $class;
+                        }
+                    }
+
+                    /** @param class-string<Branch> $type */
+                    function f(Node $node, string $type): void {
+                        if (Checker::isNot($node, $type)) {
+                            /** @psalm-check-type-exact $node = Node */;
+                        } else {
+                            /** @psalm-check-type-exact $node = Branch */;
+                        }
+                    }',
+            ],
+            'assertIfTrueOfATemplateOfOneOfSeveralLiteralClassStringsIsACheck' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Stem implements Node {}
+
+                    final class Checker {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $node
+                         */
+                        public static function is(Node $node, string $class): bool {
+                            return $node instanceof $class;
+                        }
+                    }
+
+                    /**
+                     * @param Leaf|Stem $node
+                     * @param Leaf::class|Stem::class $type
+                     */
+                    function f(Node $node, string $type): void {
+                        if (Checker::is($node, $type)) {
+                            echo "matched";
+                        } else {
+                            /** @psalm-check-type-exact $node = Leaf|Stem */;
+                        }
+                    }',
+            ],
+            'assertIfTrueOfATemplateOfAClassStringOfOneClassIsAFact' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Stem implements Node {}
+                    enum Suit implements Node {
+                        case Hearts;
+                    }
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-true T $node
+                     */
+                    function isA(Node $node, string $class): bool {
+                        return $node instanceof $class;
+                    }
+
+                    /**
+                     * @param Leaf|Stem $node
+                     * @param class-string<Leaf> $type
+                     */
+                    function f(Node $node, string $type): void {
+                        if (!isA($node, $type)) {
+                            /** @psalm-check-type-exact $node = Stem */;
+                        }
+                    }
+
+                    /** @param Leaf|Stem $node */
+                    function g(Node $node, Leaf $other): void {
+                        if (!isA($node, get_class($other))) {
+                            /** @psalm-check-type-exact $node = Stem */;
+                        }
+                    }
+
+                    /**
+                     * @param Suit|Stem $node
+                     * @param class-string<Suit> $type
+                     */
+                    function h(Node $node, string $type): void {
+                        if (!isA($node, $type)) {
+                            /** @psalm-check-type-exact $node = Stem */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'assertIfTrueOfATemplateBoundedByATemplateOfAClassStringIsAFact' => [
+                'code' => '<?php
+                    interface Node {}
+                    final class Leaf implements Node {}
+                    final class Stem implements Node {}
+
+                    /**
+                     * @template T of Node
+                     * @template U of T
+                     * @param class-string<T> $base
+                     * @param U $sample
+                     * @psalm-assert-if-true U $node
+                     */
+                    function matches(string $base, Node $sample, Node $node): bool {
+                        return $node instanceof $base && $node instanceof $sample;
+                    }
+
+                    /**
+                     * @param class-string<Node> $base
+                     * @param Leaf|Stem $node
+                     */
+                    function f(string $base, Leaf $leaf, Node $node): void {
+                        if (!matches($base, $leaf, $node)) {
+                            /** @psalm-check-type-exact $node = Stem */;
+                        }
+                    }',
+            ],
+            'assertIfTrueOfATemplateOfALiteralClassStringNextToACallableOfAClassStringIsAFact' => [
+                'code' => '<?php
+                    interface Node {}
+                    class Open implements Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @param callable(class-string<T>):void $log
+                     * @psalm-assert-if-true T $node
+                     */
+                    function matches(?Node $node, string $class, callable $log): bool {
+                        $log($class);
+                        return $node instanceof $class;
+                    }
+
+                    /** @param callable(class-string<Node>):void $log */
+                    function f(?Open $node, callable $log): void {
+                        if (matches($node, Open::class, $log)) {
+                            return;
+                        }
+
+                        /** @psalm-check-type-exact $node = null */;
+                    }',
+            ],
+            'assertOfATemplateOfAClassStringIsACheck' => [
+                'code' => '<?php
+                    interface Node {}
+                    class Open implements Node {}
+                    final class Leaf implements Node {}
+                    final class Stem implements Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert T $node
+                     */
+                    function assertIs(Node $node, string $class): void {
+                        if (!$node instanceof $class) {
+                            throw new Exception();
+                        }
+                    }
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert !T $node
+                     */
+                    function assertIsNot(Node $node, string $class): void {
+                        if ($node instanceof $class) {
+                            throw new Exception();
+                        }
+                    }
+
+                    final class Checker {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert !T $node
+                         */
+                        public static function assertIsNot(Node $node, string $class): void {
+                            if ($node instanceof $class) {
+                                throw new Exception();
+                            }
+                        }
+
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert T $node
+                         */
+                        public function assertIs(Node $node, string $class): void {
+                            if (!$node instanceof $class) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    final class Guard {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert T $node
+                         */
+                        public function __construct(Node $node, string $class) {
+                            if (!$node instanceof $class) {
+                                throw new Exception();
+                            }
+                        }
+                    }
+
+                    /** @param class-string<Open> $type */
+                    function f(Open $node, string $type): void {
+                        assertIs($node, $type);
+                        /** @psalm-check-type-exact $node = Open */;
+                    }
+
+                    /** @param class-string<Open> $type */
+                    function g(Open $node, string $type): void {
+                        assertIsNot($node, $type);
+                        /** @psalm-check-type-exact $node = Open */;
+                    }
+
+                    /** @param class-string<Open> $type */
+                    function h(Open $node, string $type): void {
+                        Checker::assertIsNot($node, $type);
+                        /** @psalm-check-type-exact $node = Open */;
+                    }
+
+                    /** @param class-string<Open> $type */
+                    function i(Open $node, string $type, Checker $checker): void {
+                        $checker->assertIs($node, $type);
+                        /** @psalm-check-type-exact $node = Open */;
+                    }
+
+                    /** @param class-string<Open> $type */
+                    function j(Open $node, string $type): void {
+                        new Guard($node, $type);
+                        /** @psalm-check-type-exact $node = Open */;
+                    }
+
+                    /** @param Leaf|Stem $node */
+                    function k(Node $node): void {
+                        assertIsNot($node, Leaf::class);
+                        /** @psalm-check-type-exact $node = Stem */;
+                    }
+
+                    /**
+                     * @param Leaf|Stem $node
+                     * @param class-string<Leaf> $type
+                     */
+                    function l(Node $node, string $type): void {
+                        assertIs($node, $type);
+                        /** @psalm-check-type-exact $node = Leaf */;
+                    }',
+            ],
             'assertThisTypeCombined' => [
                 'code' => '<?php
                     class Type {
@@ -8677,6 +9085,64 @@ final class AssertAnnotationTest extends TestCase
                         $t->isFoo();
                     }',
                 'error_message' => 'UndefinedMethod',
+            ],
+            'assertIfTrueThisOfATemplateOfALiteralClassStringIsRedundant' => [
+                'code' => '<?php
+                    interface IStorage {
+                        /**
+                         * @template T of IStorage
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function instanceOfStorage(string $class): bool;
+                    }
+
+                    interface ISharedStorage extends IStorage {}
+
+                    function f(ISharedStorage $storage): void {
+                        if ($storage->instanceOfStorage(ISharedStorage::class)) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'assertIfTrueOfATemplateOfTheClassOfTheSameObjectIsRedundant' => [
+                'code' => '<?php
+                    interface Node {}
+
+                    /**
+                     * @template T of Node
+                     * @param class-string<T> $class
+                     * @psalm-assert-if-true T $node
+                     */
+                    function isA(Node $node, string $class): bool {
+                        return $node instanceof $class;
+                    }
+
+                    function f(Node $node): void {
+                        if (isA($node, get_class($node))) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
+            ],
+            'assertIfTrueThisOfATemplateOfTheClassOfTheSameObjectIsRedundant' => [
+                'code' => '<?php
+                    interface Node {
+                        /**
+                         * @template T of Node
+                         * @param class-string<T> $class
+                         * @psalm-assert-if-true T $this
+                         */
+                        public function is(string $class): bool;
+                    }
+
+                    function f(Node $node): void {
+                        if ($node->is(get_class($node))) {
+                            echo "matched";
+                        }
+                    }',
+                'error_message' => 'RedundantCondition',
             ],
             'invalidUnionAssertion' => [
                 'code' => '<?php

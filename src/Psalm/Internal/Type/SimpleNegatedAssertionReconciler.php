@@ -80,6 +80,7 @@ use function count;
 use function is_numeric;
 use function max;
 use function str_contains;
+use function str_starts_with;
 use function strpbrk;
 use function strtolower;
 
@@ -111,7 +112,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if ($existing_var_type->possibly_undefined) {
                 // a variable that is not set reads as null (and may still be undefined), an offset or a property
                 // that is not set has no value unless it can hold an explicit null
-                return $key !== null && $key[0] === '$' && strpbrk($key, '[-:') === false
+                return $key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false
                     ? Type::getNull()->setPossiblyUndefined(true)
                     : ($existing_var_type->hasNull()
                         ? Type::getNull()->setPossiblyUndefined(true)

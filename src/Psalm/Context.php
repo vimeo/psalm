@@ -273,6 +273,8 @@ final class Context
     /**
      * Whether this is the code of an anonymous class declared in code that only runs from the command line, or of a
      * closure in it: its methods run in the process of that code (see CliOutput::isInCliOnlyCode())
+     *
+     * @internal
      */
     public bool $in_cli_only_anonymous_class = false;
 
@@ -870,6 +872,7 @@ final class Context
     /**
      * The variable is bound to something else or released: it is no longer bound to what it was (possibly) bound to
      *
+     * @internal
      * @psalm-external-mutation-free
      */
     public function releaseReferencesOf(string $var_id): void
@@ -882,6 +885,7 @@ final class Context
     /**
      * The variable was bound to an unknown one: it may be bound back to what it was released from
      *
+     * @internal
      * @psalm-external-mutation-free
      */
     public function forgetReleasedReferencesOf(string $var_id): void
@@ -895,6 +899,7 @@ final class Context
     /**
      * The variable was just bound by reference to another one, and to what that one is bound to
      *
+     * @internal
      * @psalm-external-mutation-free
      */
     public function forgetReferencesReleasedFromBoundOnes(string $var_id): void
@@ -909,6 +914,7 @@ final class Context
     /**
      * Past a block, the variables every path through it released from each other are not even possibly bound
      *
+     * @internal
      * @param array<string, array{string, string}> $released_references those of every path that goes on after the block
      * @psalm-external-mutation-free
      */
@@ -927,6 +933,7 @@ final class Context
     }
 
     /**
+     * @internal
      * @param array<string, array{string, string}> $released_references
      * @param array<PhpParser\Node> $nodes
      * @return array<string, array{string, string}>
@@ -1126,6 +1133,7 @@ final class Context
      * What is known of the variable is forgotten, but it is still bound where the code goes on: the references to or
      * from it become possibly bound
      *
+     * @internal
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function forgetKeepingReferencesPossiblyBound(string $var_id): void
@@ -1476,6 +1484,7 @@ final class Context
     /**
      * Past a branch that can fall through, only the references it still knows to have been released were released
      *
+     * @internal
      * @psalm-external-mutation-free
      */
     public function intersectReleasedReferences(Context $branch): void
@@ -1536,6 +1545,7 @@ final class Context
      * The variable goes out of scope or is bound to something else: the references to it are still bound to each other,
      * and to the variable it was a reference to.
      *
+     * @internal
      * @psalm-external-mutation-free
      */
     public function detachReferencesTo(string $var_id): void
@@ -1755,6 +1765,7 @@ final class Context
      * The stamp of the latest change of a variable in any scope: what is recorded with it holds as long as
      * $parent_remove_vars has no later stamp for a variable it depends on
      *
+     * @internal
      * @psalm-capabilities read-globals
      */
     public static function getLatestRemovalStamp(): int
@@ -1767,6 +1778,7 @@ final class Context
      * ExpressionIdentifier::getFoundPropertyId()), and neither its object nor the variable that names it changed
      * since, nor was the property unset: here or, as $parent_remove_vars tells, in a scope nested in this one
      *
+     * @internal
      * @psalm-mutation-free
      */
     public function hasFoundProperty(string $property_var_id): bool
@@ -1796,7 +1808,7 @@ final class Context
             if (str_starts_with($changed_var_id, $unset_prefix)) {
                 $unset_name = substr($changed_var_id, strlen($unset_prefix));
 
-                if ($unset_name === $name || $unset_name[0] === '{' || $name[0] === '{') {
+                if ($unset_name === $name || str_starts_with($unset_name, '{') || str_starts_with($name, '{')) {
                     return false;
                 }
             } elseif (ExpressionIdentifier::dependsOnVar($found_id, $changed_var_id)) {
@@ -1811,6 +1823,7 @@ final class Context
      * Whether a check showed that $haystack_id contains the needle of $comparand (see
      * ExpressionIdentifier::getContainedComparand()), and neither changed since
      *
+     * @internal
      * @psalm-capabilities read-props
      */
     public function containsNeedle(string $haystack_id, string $comparand): bool
@@ -1862,6 +1875,8 @@ final class Context
      * The property was unset: `#unset <property id>` is a stamp in $parent_remove_vars, which the scopes around
      * this one get as they get the stamps of the variables it changed, so that hasFoundProperty() no longer holds
      * in them either
+     *
+     * @internal
      */
     public function forgetFoundProperty(string $property_var_id): void
     {
@@ -2111,6 +2126,7 @@ final class Context
      * stamps $parent_remove_vars were taken: it assigned their object or array. A property it only narrowed the object
      * of, which the narrowing dropped, is not forgotten.
      *
+     * @internal
      * @param array<string, int> $parent_remove_vars the stamps before the branch
      * @return list<string>
      * @psalm-mutation-free
@@ -2386,6 +2402,7 @@ final class Context
      * Calculates the negations of the clauses, as filterClauses() does with those it keeps: the ones it keeps from now
      * on are the same objects, which getClausesForNextOperand() tells from the new ones
      *
+     * @internal
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function calculateClauseNegations(): void
@@ -2401,6 +2418,7 @@ final class Context
      * but they don't hold for the operand evaluated next. calculateClauseNegations() is called before the clauses are
      * taken.
      *
+     * @internal
      * @param list<Clause> $previous_clauses
      * @param array<string, int> $previous_remove_vars
      * @return list<Clause>
@@ -3105,6 +3123,7 @@ final class Context
      * Whether the class whose initialised properties are collected never runs the code, e.g. after `is_callable($this)`
      * in the parent constructor of a final class without `__invoke()`
      *
+     * @internal
      * @psalm-mutation-free
      */
     public function isUnreachableForThis(): bool
