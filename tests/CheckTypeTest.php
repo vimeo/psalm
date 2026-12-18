@@ -45,6 +45,29 @@ final class CheckTypeTest extends TestCase
                 $_a = new stdClass();
                 /** @psalm-check-type-exact $_a = \stdClass */',
         ];
+        yield 'allowFloatIntForAnInexactCheckOfFloat' => [
+            'code' => '<?php
+                /** @param int|float $x */
+                function f($x): void {
+                    /** @psalm-check-type $x = float */;
+                }
+            ',
+        ];
+        yield 'allowExactFloatInt' => [
+            'code' => '<?php
+                /** @param int|float $x */
+                function f($x): void {
+                    /** @psalm-check-type-exact $x = float|int */;
+                }
+            ',
+        ];
+        yield 'allowExactFloat' => [
+            'code' => '<?php
+                function f(float $x): void {
+                    /** @psalm-check-type-exact $x = float */;
+                }
+            ',
+        ];
         yield 'allowType' => [
             'code' => '<?php
                 namespace X;
@@ -75,6 +98,32 @@ final class CheckTypeTest extends TestCase
                 $foo = 1;
             ',
             'error_message' => 'CheckType',
+        ];
+        yield 'checkTypeExactFloatForFloatInt' => [
+            'code' => '<?php
+                /** @param int|float $x */
+                function f($x): void {
+                    /** @psalm-check-type-exact $x = float */;
+                }
+            ',
+            'error_message' => 'Checked variable $x = float does not match $x = float|int',
+        ];
+        yield 'checkTypeExactFloatIntForFloat' => [
+            'code' => '<?php
+                function f(float $x): void {
+                    /** @psalm-check-type-exact $x = float|int */;
+                }
+            ',
+            'error_message' => 'Checked variable $x = float|int does not match $x = float',
+        ];
+        yield 'checkTypeExactIntForFloatInt' => [
+            'code' => '<?php
+                /** @param int|float $x */
+                function f($x): void {
+                    /** @psalm-check-type-exact $x = int */;
+                }
+            ',
+            'error_message' => 'Checked variable $x = int does not match $x = float|int',
         ];
         yield 'checkMultipleTypesFirstCorrect' => [
             'code' => '<?php
