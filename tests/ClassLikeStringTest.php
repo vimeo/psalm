@@ -1970,6 +1970,26 @@ final class ClassLikeStringTest extends TestCase
                     '$result===' => 'interface-string<Countable>|null',
                 ],
             ],
+            'interfaceStringOfAnInterfaceTakesTheNamesOfItsInterfaces' => [
+                'code' => '<?php
+                    interface Sized extends Countable {}
+
+                    /** @param interface-string<Countable> $name */
+                    function takes(string $name): void {}
+
+                    takes(Countable::class);
+                    takes(Sized::class);
+
+                    /** @return interface-string<Countable> */
+                    function name(): string {
+                        return Sized::class;
+                    }
+
+                    $name = name();',
+                'assertions' => [
+                    '$name===' => 'interface-string<Countable>',
+                ],
+            ],
             'literalNameOfAnEnumPassesClassExists' => [
                 'code' => '<?php
                     enum Suit {}
@@ -2966,6 +2986,19 @@ final class ClassLikeStringTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'classLiteralForInterfaceStringOfItsInterface' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @param interface-string<Payable> $name */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
             ],
             'enumLiteralForInterfaceString' => [
                 'code' => <<<'PHP'

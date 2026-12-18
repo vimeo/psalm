@@ -786,6 +786,39 @@ final class CallableTemplateTest extends TestCase
                         /** @psalm-check-type-exact $b = \\Closure(int, super): super */
                     }',
             ],
+            'classNamedLikeAKeywordBoundsATemplate' => [
+                'code' => '<?php
+                    namespace NS;
+                    final class super {}
+                    final class of {}
+                    /** @var callable<T of super>(T): T */
+                    $a = null;
+                    /** @var callable<T = super>(T): T */
+                    $b = null;
+                    /** @var callable<T of super = super >(T): T */
+                    $c = null;
+                    /** @var callable<T of of = of>(of): of */
+                    $d = null;',
+                'assertions' => [
+                    '$a===' => 'callable[impure]<T of NS\super>(T):T',
+                    '$b===' => 'callable[impure]<T = NS\super>(T):T',
+                    '$c===' => 'callable[impure]<T of NS\super = NS\super>(T):T',
+                    '$d===' => 'callable[impure]<T of NS\of = NS\of>(NS\of):NS\of',
+                ],
+            ],
+            'classNamedLikeAKeywordBoundsATemplateInTheGlobalNamespace' => [
+                'code' => '<?php
+                    final class super {}
+                    final class of {}
+                    /** @var callable<T of super>(T): T */
+                    $a = null;
+                    /** @var callable<T of of = of>(of): of */
+                    $b = null;',
+                'assertions' => [
+                    '$a===' => 'callable[impure]<T of super>(T):T',
+                    '$b===' => 'callable[impure]<T of of = of>(of):of',
+                ],
+            ],
             'genericCallableIsInstantiatedAtEachCall' => [
                 'code' => '<?php
                     /** @param non-empty-list<Closure<T>(T): T> $fs */
@@ -1097,6 +1130,13 @@ final class CallableTemplateTest extends TestCase
                     namespace N;
                     /** @param \Closure<T of int of string>(T): T $f */
                     function f(\Closure $f): void {}',
+                'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Invalid declaration of the template T',
+            ],
+            'limitAfterALimitInTheGlobalNamespace' => [
+                'code' => '<?php
+                    final class of {}
+                    /** @param Closure<T of of of string>(T): T $f */
+                    function f(Closure $f): void {}',
                 'error_message' => 'InvalidDocblock - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:32 - Invalid declaration of the template T',
             ],
             'nonGenericClosureIsNoGenericReturn' => [

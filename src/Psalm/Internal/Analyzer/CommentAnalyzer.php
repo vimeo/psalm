@@ -549,11 +549,12 @@ final class CommentAnalyzer
                 }
 
                 // a description may start with `<` or `[` too, so the space stays a break unless the brackets
-                // hold only type syntax and are followed by the end of the type or by the name of the parameter.
+                // hold only type syntax and are followed, after any more `[]` (`int [] []`), by the end of the type or
+                // by the name of the parameter.
                 // `<p>` at the end of a line is the tag of an HTML description if a later `</p>` closes it
                 if (($next_char === '<' || $next_char === '[')
                     && preg_match(
-                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])'
+                        '/(?:(<(?:[\w\\\\,|&?:*\- \[\]]++|(?1))*+>)|\[ ?\])(?: ?\[ ?\])*+'
                         . '(?: *(?:[|&]|\n|$)| +(?:&|\.\.\.)*\$\w+(?: |\n|$))/A',
                         $return_block,
                         $matches,
