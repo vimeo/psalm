@@ -2055,6 +2055,18 @@ final class FileDiffTest extends TestCase
                 [],
                 [],
             ],
+            'removeNamespaceWithConst' => [
+                '<?php
+                    namespace Foo;
+
+                    const X = 1;',
+                '<?php',
+                [],
+                [],
+                ['constant:Foo\\X'],
+                [],
+                [],
+            ],
             'removeNamespacedFunction' => [
                 '<?php
                     namespace Foo;
