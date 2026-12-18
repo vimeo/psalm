@@ -1823,6 +1823,49 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        // no autoloader finds the class of an unchanged file
+        yield 'addedFileUsingAClassOfAnUnchangedFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['src/C.php' => "<?php\nfinal class C {}\n"],
+                ],
+                [
+                    'files' => ['src/A.php' => "<?php\nfunction f(): void { new C(); }\n"],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
+
+        yield 'changedFileUsingAClassOfAnUnchangedFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => "<?php\nfunction f(): void { new C(); }\n",
+                        'src/C.php' => "<?php\nfinal class C {}\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/A.php' => "<?php\nfunction f(): void { new C(); echo 1; }\n"],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
+
+        yield 'addedFileUsingAClassWhoseParentIsInAnotherUnchangedFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'src/C.php' => "<?php\nfinal class C extends D {}\n",
+                        'src/D.php' => "<?php\nclass D {\n    public function d(): void {}\n}\n",
+                    ],
+                ],
+                [
+                    'files' => ['src/A.php' => "<?php\nfunction f(): void { (new C())->d(); }\n"],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
+
         $uses_b = <<<'PHP'
             <?php
             final class A {
@@ -1838,6 +1881,22 @@ final class CacheTest extends TestCase
                 [
                     'files' => ['src/A.php' => $uses_b],
                     'issues' => $b_is_missing,
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class B {}\n"],
+                    'analyzed_files' => ['src/A.php', 'src/B.php'],
+                ],
+            ],
+        ];
+
+        yield 'codeUsingAMissingClassAndAClassOfAnUnchangedFileIsAnalysedWhenAnAddedFileDeclaresTheMissingClass' => [
+            [
+                [
+                    'files' => [
+                        'src/A.php' => "<?php\nfunction f(): void { new B(); new C(); }\n",
+                        'src/C.php' => "<?php\nfinal class C {}\n",
+                    ],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named B does not exist']],
                 ],
                 [
                     'files' => ['src/B.php' => "<?php\nfinal class B {}\n"],
