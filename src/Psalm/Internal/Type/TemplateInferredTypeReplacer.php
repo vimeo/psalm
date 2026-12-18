@@ -1138,6 +1138,10 @@ final class TemplateInferredTypeReplacer
         if ($template_type) {
             // the condition is on what the result of a call holds
             $template_type = TypeVariableResolver::resolveTopLevel($template_type, $codebase, from_call: true);
+
+            // the condition is decided on the values the variables of an array hold so far, not on a variable that
+            // accepts any type
+            $template_type = TypeVariableResolver::resolveInArrays($template_type, $codebase);
         }
 
         $subject_type = $atomic_type->subject_type;
