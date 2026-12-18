@@ -1219,9 +1219,12 @@ final class LoopAnalyzer
                 is_left_after_an_iteration: $pre_conditions === [],
             );
 
-            // a loop entered at least once whose body always returns or throws never goes on after it
+            // a loop entered at least once whose body always returns or throws never goes on after it; a call of a
+            // function that never returns is only known to do so once the body was analysed
             if ($pre_conditions === []
-                && $final_actions === [ScopeAnalyzer::ACTION_END]
+                && ScopeAnalyzer::getControlActions($stmts, $statements_analyzer->node_data, []) === [
+                    ScopeAnalyzer::ACTION_END,
+                ]
                 && !ScopeAnalyzer::containsGoto($stmts)
             ) {
                 $loop_parent_context->has_returned = true;

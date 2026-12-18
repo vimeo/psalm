@@ -243,7 +243,7 @@ final class DoAnalyzer
                 ]
                 || ($is_only_left_by_break
                     && !in_array(ScopeAnalyzer::ACTION_BREAK, $loop_scope->final_actions, true)
-                    && !self::hasExitToTheLoop($stmt->stmts, 0)))
+                    && !self::hasExitToTheLoop($stmt->stmts, 0, leaves_the_loop: true)))
             && !ScopeAnalyzer::containsGoto($stmt->stmts)
         ) {
             $context->has_returned = true;
@@ -621,12 +621,22 @@ final class DoAnalyzer
      * @param array<PhpParser\Node> $nodes
      * @param int $depth the loops and switches between the statements and the loop
      * @param bool $to_the_next_iteration only a `continue` to the loop, or a `goto`, which may jump there
+     * @param bool $leaves_the_loop a `continue` of the loop itself goes on to its condition and is no exit: only a
+     *     `break` of more levels than $depth, or a `continue` of more than $depth + 1, is
      */
-    private static function hasExitToTheLoop(array $nodes, int $depth, bool $to_the_next_iteration = false): bool
-    {
+    private static function hasExitToTheLoop(
+        array $nodes,
+        int $depth,
+        bool $to_the_next_iteration = false,
+        bool $leaves_the_loop = false,
+    ): bool {
         foreach ($nodes as $node) {
             if ($node instanceof PhpParser\Node\Stmt\Break_ || $node instanceof PhpParser\Node\Stmt\Continue_) {
                 $levels = $node->num instanceof PhpParser\Node\Scalar\Int_ ? $node->num->value : 1;
+
+                if ($leaves_the_loop && $node instanceof PhpParser\Node\Stmt\Continue_) {
+                    $levels--;
+                }
 
                 if ($levels > $depth && (!$to_the_next_iteration || $node instanceof PhpParser\Node\Stmt\Continue_)) {
                     return true;
@@ -663,7 +673,7 @@ final class DoAnalyzer
                         }
                     }
 
-                    if (self::hasExitToTheLoop($children, $nested_depth, $to_the_next_iteration)) {
+                    if (self::hasExitToTheLoop($children, $nested_depth, $to_the_next_iteration, $leaves_the_loop)) {
                         return true;
                     }
                 }
