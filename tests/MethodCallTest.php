@@ -6783,6 +6783,20 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'assertions' => ['$r===' => 'int|string'],
             ],
+            'staticCallOfMethodsNamedByLiteralsOneOfThemEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                        public static function __callStatic(string $name, array $args): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    $r = Foo::$m();
+                PHP,
+                'assertions' => ['$r' => 'int|mixed'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'instanceCallOfAMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6807,6 +6821,29 @@ final class MethodCallTest extends TestCase
                     $r = (new Foo())->$m();
                 PHP,
                 'assertions' => ['$r===' => 'int|string'],
+            ],
+            'instanceCallOfAMethodNamedByAnEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public static function b(): int { return 0; }
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    function f(?Foo $foo, bool $known): void {
+                        $m = '';
+                        (new Foo())->$m();
+                        $foo?->$m();
+                        (new Foo())->$m(...);
+
+                        $m = $known ? 'a' : '';
+                        (new Foo())->$m();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callableOfStaticMethodsNamedByLiterals' => [
                 'code' => <<<'PHP'
@@ -6835,6 +6872,25 @@ final class MethodCallTest extends TestCase
                     $f = (new Foo())->$m(...);
                 PHP,
                 'assertions' => ['$f===' => 'Closure[impure]():int|Closure[impure]():string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfInstanceMethodsNamedByLiteralsOneOfThemEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public function __call(string $name, array $args): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    $f = (new Foo())->$m(...);
+
+                    function callableOf(Foo $foo, string $name): Closure {
+                        return $foo->$name(...);
+                    }
+                PHP,
+                'assertions' => ['$f===' => 'Closure[impure]|Closure[impure]():int'],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -9529,6 +9585,30 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'staticCallOfMethodsNamedByLiteralsOneOfThemEmptyChecksTheArgumentsOfTheOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    Foo::$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'instanceCallOfMethodsNamedByLiteralsOneOfThemEmptyChecksTheArgumentsOfTheOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    (new Foo())->$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
             'instanceCallOfAPrivateMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9584,6 +9664,17 @@ final class MethodCallTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'instanceCallOnAPossiblyNullReceiverOfAMethodNamedByAnEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+
+                    function f(?Foo $o): void {
+                        $o->{''}();
+                    }
+                PHP,
+                'error_message' => 'Cannot call method \'\' on possibly null value',
             ],
             'overrideOfAStubMethodWithATemplateStillChecksTheArgument' => [
                 'code' => <<<'PHP'
