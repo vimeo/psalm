@@ -163,9 +163,10 @@ final class Analyzer
     private array $changed_files = [];
 
     /**
-     * The files of a diff run that changed since the previous run, which still exist
+     * The files of a diff run that changed since the previous run, which still exist, and whether the parser cache
+     * holds the statements of the contents the previous run scanned
      *
-     * @var list<string>
+     * @var array<string, bool>
      */
     private array $files_changed_since_previous_run = [];
 
@@ -263,7 +264,7 @@ final class Analyzer
     }
 
     /**
-     * @param list<string> $file_paths
+     * @param array<string, bool> $file_paths see $files_changed_since_previous_run
      * @psalm-external-mutation-free
      */
     public function setFilesChangedSincePreviousRun(array $file_paths): void
@@ -864,12 +865,13 @@ final class Analyzer
         }
 
         // the members a changed file changed are known only from comparing its statements with those the previous run
-        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), and of none
-        // without the cache of the previous run: any of its members may have changed
+        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), of none
+        // without the cache of the previous run, and of other contents after another run: any of its members may have
+        // changed
         $diff_map = $statements_provider->getDiffMap();
 
-        foreach ($this->files_changed_since_previous_run as $changed_file) {
-            if (isset($diff_map[$changed_file])) {
+        foreach ($this->files_changed_since_previous_run as $changed_file => $has_previous_statements) {
+            if ($has_previous_statements && isset($diff_map[$changed_file])) {
                 continue;
             }
 
