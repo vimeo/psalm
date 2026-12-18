@@ -1334,6 +1334,7 @@ final class ArrayAssignmentAnalyzer
         bool $offset_already_existed,
         ?string $parent_var_id,
         bool $is_nested_write,
+        bool $is_string_offset_write,
     ): Union {
         if ($root_type->isString()) {
             return self::writeCharacterAtAnUnknownOffset($root_type, $current_type);
@@ -1357,6 +1358,7 @@ final class ArrayAssignmentAnalyzer
             $offset_already_existed,
             $parent_var_id,
             $is_nested_write,
+            $is_string_offset_write,
         );
     }
 
