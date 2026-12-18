@@ -1373,6 +1373,51 @@ final class AnnotationTest extends TestCase
                     '$k===' => "'base'",
                 ],
             ],
+            'parentConstantInReturnDocblockOfStaticTraitMethodOnSubclass' => [
+                'code' => '<?php
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public static function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                        public const KIND = "mid";
+                    }
+
+                    final class Child extends Mid {
+                        public static function viaSelf(): string {
+                            $k = self::traitKind();
+                            /** @psalm-check-type-exact $k = "base" */
+                            return $k;
+                        }
+
+                        public static function viaParent(): string {
+                            $k = parent::traitKind();
+                            /** @psalm-check-type-exact $k = "base" */
+                            return $k;
+                        }
+                    }
+
+                    $mid = Mid::traitKind();
+                    $child = Child::traitKind();
+                    $closure = Child::traitKind(...);
+                    $called = $closure();
+                    echo $mid, $child, $called;',
+                'assertions' => [
+                    '$mid===' => "'base'",
+                    '$child===' => "'base'",
+                    '$called===' => "'base'",
+                ],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
+            ],
             'psalmVarOverridesPhpstanVarOnProperty' => [
                 'code' => '<?php
                     class Foo {}

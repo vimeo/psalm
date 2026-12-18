@@ -2337,6 +2337,37 @@ final class MagicMethodAnnotationTest extends TestCase
                     consumeString(B::foo());
                     consumeInt(B::bar());',
             ],
+            'parentInAnInheritedStaticMethodTagIsTheParentOfTheClassWithTheTag' => [
+                'code' => '<?php
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    /**
+                     * @method static parent::KIND kind()
+                     */
+                    class Mid extends Base {
+                        public const KIND = "mid";
+
+                        public static function __callStatic(string $name, array $arguments): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Child extends Mid {}
+
+                    $mid = Mid::kind();
+                    $child = Child::kind();
+                    $closure = Child::kind(...);
+                    $called = $closure();',
+                'assertions' => [
+                    '$mid===' => "'base'",
+                    '$child===' => "'base'",
+                    '$called===' => "'base'",
+                ],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
+            ],
             'magicStaticMethodInheritanceWithoutCallStatic' => [
                 'code' => '<?php
                     /**
