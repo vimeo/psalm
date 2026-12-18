@@ -1292,10 +1292,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         int $given_param_count,
     ): void {
         $written_type_args = $storage->template_extended_offsets[strtolower($parent_storage->name)] ?? null;
+        [$type_args, $purity_args] = PurityArguments::split($written_type_args ?? []);
 
         $expected_param_count = $parent_storage->template_types === null
             ? 0
             : count($parent_storage->template_types);
+        $type_template_count = PurityArguments::countTypeTemplates($parent_storage);
 
         if ($parent_storage->getRequiredTemplateParamCount() > $given_param_count) {
             IssueBuffer::maybeAdd(
@@ -1306,13 +1308,20 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 ),
                 $storage->suppressed_issues + $this->getSuppressedIssues(),
             );
-        } elseif ($expected_param_count < $given_param_count
-            || ($written_type_args !== null && !PurityArguments::fit($written_type_args, $parent_storage))
-        ) {
+        } elseif (count($type_args) > $type_template_count) {
             IssueBuffer::maybeAdd(
                 new TooManyTemplateParams(
                     $storage->name . ' has too many template params when extending ' . $parent_storage->name
-                        . ', expecting ' . $expected_param_count,
+                        . ', expecting ' . $type_template_count,
+                    $code_location,
+                ),
+                $storage->suppressed_issues + $this->getSuppressedIssues(),
+            );
+        } elseif (count($purity_args) > $expected_param_count - $type_template_count) {
+            IssueBuffer::maybeAdd(
+                new TooManyTemplateParams(
+                    $storage->name . ' has too many purity params when extending ' . $parent_storage->name
+                        . ', expecting ' . ($expected_param_count - $type_template_count),
                     $code_location,
                 ),
                 $storage->suppressed_issues + $this->getSuppressedIssues(),
@@ -1349,8 +1358,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
             $i = 0;
 
             // the written arguments, but for the purity arguments, which come last
-            $written_type_arg_count = $given_param_count
-                - count(PurityArguments::split($written_type_args ?? [])[1]);
+            $written_type_arg_count = $given_param_count - count($purity_args);
 
             // a bound may name the template itself (`T of Comparable<T>`) or one after it
             $extended_types = [];
