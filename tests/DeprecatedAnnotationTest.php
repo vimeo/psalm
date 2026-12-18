@@ -625,6 +625,18 @@ final class DeprecatedAnnotationTest extends TestCase
                     Foo::barBar();',
                 'error_message' => 'DeprecatedMethod',
             ],
+            'deprecatedReadPreferenceHedgeMethod' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $manager->getReadPreference()->getHedge();',
+                'error_message' => 'DeprecatedMethod',
+            ],
+            'deprecatedReadPreferenceHedgeProperty' => [
+                'code' => '<?php
+                    $manager = new MongoDB\Driver\Manager("mongodb://localhost:27017");
+                    $hedge = $manager->getReadPreference()->hedge;',
+                'error_message' => 'DeprecatedProperty',
+            ],
             'deprecatedCloneMethodWithCall' => [
                 'code' => '<?php
                     class Foo {
