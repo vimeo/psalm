@@ -238,7 +238,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                             $statements_source,
                             $function_call_arg,
                             $mapping_function_ids,
-                            $assertions,
+                            $assertions ?? [],
                             $assertion_id,
                         ),
                         '$inner_type',
@@ -400,6 +400,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
      * @param list<string> $mapping_function_ids
      * @param list<array<string, array<array<int, Assertion>>>> $assertions
      * @return list<array<array<int, Assertion>>|null>
+     * @psalm-capabilities read-props
      */
     private static function getPredicateAssertions(
         StatementsAnalyzer $statements_source,
@@ -590,7 +591,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 $statements_source,
                 $function_call_arg,
                 $mapping_function_ids,
-                $mapping_assertions,
+                $mapping_assertions ?? [],
                 '$' . $fake_array_var_name . "[\$__fake_{$fake_var_discriminator}_offset_var__]",
             );
 
