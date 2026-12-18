@@ -7133,6 +7133,56 @@ final class FunctionTemplateTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'theItemsOfAnArrayLooselyEqualToAListOrAShapeKeepTheTemplateOfTheArray' => [
+                'code' => '<?php
+                    /** @param int|string $v */
+                    function takesIntOrString($v): void {}
+
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array<int, TFirst> $first
+                     * @param list<TSecond> $second
+                     */
+                    function arrayVsList(array $first, array $second): void {
+                        if ($first == $second) {
+                            /** @psalm-check-type $first = list<TFirst> */;
+                            foreach ($first as $item) {
+                                takesIntOrString($item);
+                                if (is_int($item)) {
+                                    takesIntOrString($item);
+                                }
+                            }
+                        }
+                    }
+
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param array<string, TFirst> $first
+                     * @param array{a: TSecond} $second
+                     */
+                    function arrayVsShape(array $first, array $second): void {
+                        if ($first == $second) {
+                            takesIntOrString($first["a"]);
+                        }
+                    }
+
+                    /**
+                     * @template TFirst of int|string
+                     * @template TSecond of string|bool
+                     * @param list<TFirst> $first
+                     * @param array<int, TSecond> $second
+                     */
+                    function listVsArray(array $first, array $second): void {
+                        if ($first == $second) {
+                            /** @psalm-check-type $second = list<TSecond> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valuesOfTwoTemplatesBoundByDisjointScalarsCanBeLooselyEqual' => [
                 'code' => '<?php
                     /**

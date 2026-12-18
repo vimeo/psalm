@@ -2259,6 +2259,7 @@ final class AssertionReconciler extends Reconciler
         TArray|TIterable $iterable,
         bool &$any_scalar_type_match_found,
         bool $is_loose_equality = false,
+        bool $is_iterable_narrowed = false,
     ): ?Atomic {
         [$iterable_key, $iterable_value] = $iterable->type_params;
         $generic_key = $keyed_array->getGenericKeyType();
@@ -2274,14 +2275,23 @@ final class AssertionReconciler extends Reconciler
 
         $type_1_properties = $keyed_array->properties;
         foreach ($type_1_properties as &$type_1_param) {
-            $filtered_param = self::filterTypeWithAnother(
-                $codebase,
-                $type_1_param,
-                $iterable_value,
-                $any_scalar_type_match_found,
-                false,
-                $is_loose_equality,
-            );
+            $filtered_param = $is_iterable_narrowed && $is_loose_equality
+                ? self::filterTypeWithAnother(
+                    $codebase,
+                    $iterable_value,
+                    $type_1_param,
+                    $any_scalar_type_match_found,
+                    false,
+                    $is_loose_equality,
+                )
+                : self::filterTypeWithAnother(
+                    $codebase,
+                    $type_1_param,
+                    $iterable_value,
+                    $any_scalar_type_match_found,
+                    false,
+                    $is_loose_equality,
+                );
 
             // no array has an item without a value
             if ($filtered_param === null || ($filtered_param->isNever() && !$type_1_param->possibly_undefined)) {
@@ -2298,14 +2308,23 @@ final class AssertionReconciler extends Reconciler
             $fallback_types = null;
         } else {
             [$fallback_key, $fallback_value] = $keyed_array->fallback_params;
-            $filtered_fallback = self::filterTypeWithAnother(
-                $codebase,
-                $fallback_value,
-                $iterable_value,
-                $any_scalar_type_match_found,
-                false,
-                $is_loose_equality,
-            );
+            $filtered_fallback = $is_iterable_narrowed && $is_loose_equality
+                ? self::filterTypeWithAnother(
+                    $codebase,
+                    $iterable_value,
+                    $fallback_value,
+                    $any_scalar_type_match_found,
+                    false,
+                    $is_loose_equality,
+                )
+                : self::filterTypeWithAnother(
+                    $codebase,
+                    $fallback_value,
+                    $iterable_value,
+                    $any_scalar_type_match_found,
+                    false,
+                    $is_loose_equality,
+                );
             // no value fits both types, so there can't be any extra entry
             $fallback_types = $filtered_fallback === null ? null : [$fallback_key, $filtered_fallback];
         }
@@ -3036,6 +3055,7 @@ final class AssertionReconciler extends Reconciler
                 $type_1_atomic,
                 $any_scalar_type_match_found,
                 $is_loose_equality,
+                true,
             );
 
             if ($matching_atomic_type === null) {
