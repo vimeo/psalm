@@ -734,6 +734,13 @@ final class AssignmentAnalyzer
 
             $context->inside_general_use = $was_inside_general_use;
 
+            // the value of an assignment to a property is what the property holds, which the targets before it get
+            if (self::chainStoresAConvertedValue($assign_value)
+                && ($converted_value_type = $statements_analyzer->node_data->getType($assign_value)) !== null
+            ) {
+                $assign_value_type = $converted_value_type->setProperties(self::NOT_FROM_A_PROPERTY);
+            }
+
             // the offsets an array union keeps are those still known once its right side has run
             /** @var string|null $union_var_id */
             $union_var_id = $assign_value->getAttribute('unionKeepsOffsetsOf');
@@ -1126,7 +1133,14 @@ final class AssignmentAnalyzer
 
         $context->inside_assignment = $was_in_assignment;
 
-        return $assign_value_type;
+        // PHP evaluates an assignment to a property to what the property holds: an int is a float there
+        /** @var Union|null $stored_value_type */
+        $stored_value_type = $assign_var instanceof PhpParser\Node\Expr\PropertyFetch
+            || $assign_var instanceof PhpParser\Node\Expr\StaticPropertyFetch
+            ? $assign_var->getAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE)
+            : null;
+
+        return $stored_value_type ?? $assign_value_type;
     }
 
     /**
@@ -1251,6 +1265,25 @@ final class AssignmentAnalyzer
             }
         }
         return null;
+    }
+
+    /**
+     * Whether an assignment of the chain `$a = $b->p = 1` is to a property PHP converts what is assigned to
+     */
+    private static function chainStoresAConvertedValue(PhpParser\Node\Expr $assign_value): bool
+    {
+        while ($assign_value instanceof PhpParser\Node\Expr\Assign) {
+            if (($assign_value->var instanceof PhpParser\Node\Expr\PropertyFetch
+                    || $assign_value->var instanceof PhpParser\Node\Expr\StaticPropertyFetch)
+                && $assign_value->var->getAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE) !== null
+            ) {
+                return true;
+            }
+
+            $assign_value = $assign_value->expr;
+        }
+
+        return false;
     }
 
     /**
@@ -1826,6 +1859,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         Context $context,
     ): bool {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         // the target is written, not read: StaticPropertyAssignmentAnalyzer charges the write and reports a
         // property that is not defined
         $assign_var->setAttribute(StaticPropertyFetchAnalyzer::ASSIGNMENT_TARGET_ATTRIBUTE, true);
@@ -3180,14 +3216,47 @@ final class AssignmentAnalyzer
         string|int|null $offset_value,
         bool &$can_be_empty,
     ): ?Union {
+        $location = new CodeLocation($statements_analyzer->getSource(), $item->value);
+
         if ($array instanceof TArray) {
             $can_be_empty = !$array instanceof TNonEmptyArray;
 
             // an empty array has no item
-            return $array->type_params[1]->isNever() ? null : $array->type_params[1];
-        }
+            if ($array->type_params[1]->isNever()) {
+                return null;
+            }
 
-        $location = new CodeLocation($statements_analyzer->getSource(), $item->value);
+            if ($offset_value !== null) {
+                $codebase = $statements_analyzer->getCodebase();
+                $expected_offset_type = $array->type_params[0]->hasMixed()
+                    ? Type::getArrayKey()
+                    : $array->type_params[0];
+                $offset_type = is_int($offset_value)
+                    ? Type::getInt(false, $offset_value)
+                    : Type::getString($offset_value);
+
+                if (UnionTypeComparator::isContainedBy($codebase, $offset_type, $expected_offset_type, true)) {
+                    $config = $codebase->config;
+
+                    if (is_string($offset_value)
+                        && $config->ensure_array_string_offsets_exist
+                        && (!$array instanceof TNonEmptyArray || !$array->type_params[0]->isSingleStringLiteral())
+                    ) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyUndefinedStringArrayOffset('Possibly undefined array key', $location),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    } elseif (is_int($offset_value) && $config->ensure_array_int_offsets_exist) {
+                        IssueBuffer::maybeAdd(
+                            new PossiblyUndefinedIntArrayOffset('Possibly undefined array key', $location),
+                            $statements_analyzer->getSuppressedIssues(),
+                        );
+                    }
+                }
+            }
+
+            return $array->type_params[1];
+        }
 
         if ($item->key && $offset_value !== null && isset($array->properties[$offset_value])) {
             $item_type = $array->properties[$offset_value];
@@ -3198,12 +3267,16 @@ final class AssignmentAnalyzer
                 return $item_type;
             }
 
-            IssueBuffer::maybeAdd(
+            $item_type = $item_type->setPossiblyUndefined(false);
+
+            // like a direct read of the key, a missing one gives null unless the issue is suppressed, or the
+            // array is a generic list, whose first item is read as its value type
+            return IssueBuffer::accepts(
                 new PossiblyUndefinedArrayOffset('Possibly undefined array key', $location),
                 $statements_analyzer->getSuppressedIssues(),
-            );
-
-            return $item_type->setPossiblyUndefined(false);
+            ) && !$array->isGenericList()
+                ? $item_type->getBuilder()->addType(new TNull)->freeze()
+                : $item_type;
         }
 
         $item_type = null;
@@ -3898,15 +3971,19 @@ final class AssignmentAnalyzer
                         );
 
                         if ($value_type->possibly_undefined) {
-                            IssueBuffer::maybeAdd(
+                            $value_type = $value_type->setPossiblyUndefined(false);
+
+                            // like a direct read of the key, a missing one gives null unless the issue is
+                            // suppressed, or the array is a generic list, whose first item is read as its value type
+                            if (IssueBuffer::accepts(
                                 new PossiblyUndefinedArrayOffset(
                                     'Possibly undefined array key',
                                     new CodeLocation($statements_analyzer->getSource(), $var),
                                 ),
                                 $statements_analyzer->getSuppressedIssues(),
-                            );
-
-                            $value_type = $value_type->setPossiblyUndefined(false);
+                            ) && !$assign_value_atomic_type->isGenericList()) {
+                                $value_type = $value_type->getBuilder()->addType(new TNull)->freeze();
+                            }
                         } else {
                             $can_be_empty = false;
                         }
@@ -4069,6 +4146,9 @@ final class AssignmentAnalyzer
         Union $assign_value_type,
         ?string $var_id,
     ): void {
+        // what a previous pass of a loop left is no longer the type of the value of the assignment
+        $assign_var->setAttribute(InstancePropertyAssignmentAnalyzer::STORED_VALUE_TYPE, null);
+
         if (!$assign_var->name instanceof PhpParser\Node\Identifier) {
             $was_inside_general_use = $context->inside_general_use;
             $context->inside_general_use = true;

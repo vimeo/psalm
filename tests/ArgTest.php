@@ -1300,6 +1300,71 @@ final class ArgTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'unpackedArrayThatMayBeEmptyIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param array<int> $extra */
+                    function length(string $s, array $extra = []): int {
+                        return strlen($s, ...$extra);
+                    }
+
+                    function lengthOfNone(string $s): int {
+                        $extra = [];
+
+                        return strlen($s, ...$extra);
+                    }
+
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function afterAnArgument(array $items): void {
+                        userFunction(1, ...$items);
+                    }',
+            ],
+            'unpackedUnionWithAnEmptyableArrayIsNotTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|array<int, int> $items */
+                    function fine(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+            ],
+            'unpackedArrayThatMayBeEmptyIsNotAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    /** @param array<int, int> $extra */
+                    function make(array $extra): void {
+                        new Foo(...$extra);
+                        new stdClass(...$extra);
+                    }',
+            ],
+            'unpackedListOfTwoItemsSelectsTheOverloadThatTakesTwo' => [
+                'code' => '<?php
+                    /**
+                     * @psalm-overload (string $a): string
+                     * @psalm-overload (string $a, string $b): string
+                     */
+                    function over(string $a, string $b = ""): string {
+                        return $a . $b;
+                    }
+
+                    /** @param list{string, string} $pair */
+                    function f(array $pair): string {
+                        return over(...$pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedListOfTwoItemsSelectsTheCallMapVariantThatTakesTwo' => [
+                'code' => '<?php
+                    /** @param list{class-string, non-empty-string} $pair */
+                    function f(array $pair): ReflectionMethod {
+                        return new ReflectionMethod(...$pair);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'unpackedListBeyondTheDeclaredParametersFitsTheVariadic' => [
                 'code' => '<?php
                     function test(int $a, int $b, int ...$rest): void {
@@ -1373,6 +1438,151 @@ final class ArgTest extends TestCase
 
                     echo add(...$list, b: 8);',
                 'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'templatesAreBoundByTheElementOfAnUnpackedShapeEachParameterTakes' => [
+                'code' => '<?php
+                    /**
+                     * @template A
+                     * @template B
+                     * @param A $a
+                     * @param B $b
+                     * @return array{A, B}
+                     */
+                    function pair(mixed $a, mixed $b): array {
+                        return [$a, $b];
+                    }
+
+                    /** @return list{int, string} */
+                    function intAndString(): array {
+                        return [1, "a"];
+                    }
+
+                    /** @return list{string} */
+                    function aString(): array {
+                        return ["a"];
+                    }
+
+                    /** @return array{b: string, a: int} */
+                    function byName(): array {
+                        return ["b" => "a", "a" => 1];
+                    }
+
+                    /** @return array{1: string, 0: int} */
+                    function inTheOrderOfTheShape(): array {
+                        return [1 => "a", 0 => 1];
+                    }
+
+                    /** @return list{int, ...<string>} */
+                    function unsealed(): array {
+                        return [1, "a"];
+                    }
+
+                    /**
+                     * @template B
+                     * @param mixed $a
+                     * @param B $b
+                     * @param mixed $c
+                     * @return B
+                     */
+                    function second(mixed $a, mixed $b, mixed $c = null): mixed {
+                        return $b;
+                    }
+
+                    /** @return list{string, bool} */
+                    function aStringAndABool(): array {
+                        return ["a", true];
+                    }
+
+                    /**
+                     * @template A
+                     * @param A $a
+                     * @param A $b
+                     * @return A
+                     */
+                    function same(mixed $a, mixed $b): mixed {
+                        return $a;
+                    }
+
+                    /** @return array{0: int, ...<int, string>} */
+                    function unsealedWithoutAnOrder(): array {
+                        return [0 => 1, 5 => "a"];
+                    }
+
+                    /** @return list{0?: bool} */
+                    function maybeOne(): array {
+                        return random_int(0, 1) ? [true] : [];
+                    }
+
+                    /** @var list<int> $prefix */
+                    $prefix = [];
+
+                    $list = pair(...intAndString());
+                    $after_an_argument = pair(5, ...aString());
+                    $named = pair(...byName());
+                    $int_keys = pair(...inTheOrderOfTheShape());
+                    $unsealed_list = pair(...unsealed());
+                    $after_a_list_of_unknown_length = second(...$prefix, ...aStringAndABool());
+                    $without_an_order = same(...unsealedWithoutAnOrder());
+                    $after_an_optional_element = pair(...maybeOne(), ...intAndString());',
+                'assertions' => [
+                    '$list===' => 'list{int, string}',
+                    '$after_an_argument===' => 'list{5, string}',
+                    '$named===' => 'list{int, string}',
+                    '$int_keys===' => 'list{string, int}',
+                    '$unsealed_list===' => 'list{int, string}',
+                    '$after_a_list_of_unknown_length===' => 'bool|int|string',
+                    '$without_an_order===' => 'int|string',
+                    '$after_an_optional_element===' => 'list{bool, int|string}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalReturnOnAParamAnUnpackedListOfUnknownLengthMayGiveKeepsBothBranches' => [
+                'code' => '<?php
+                    /**
+                     * @template TValue
+                     */
+                    final class Items {
+                        /**
+                         * @param (callable(self<TValue>): int)|int|null $number
+                         * @return ($number is null ? TValue : list<TValue>)
+                         */
+                        public function random($number = null): mixed {
+                            throw new RuntimeException();
+                        }
+
+                        /** @param list<mixed> $args */
+                        public function pick(array $args): void {
+                            $picked = $this->random(...$args);
+                            /** @psalm-check-type-exact $picked = TValue|list<TValue> */
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+                'php_version' => '8.0',
+            ],
+            'variadicTemplateIsBoundByAllTheElementsOfAnUnpackedShape' => [
+                'code' => '<?php
+                    /**
+                     * @template T
+                     * @param T ...$values
+                     * @return array<T>
+                     */
+                    function all(mixed ...$values): array {
+                        return $values;
+                    }
+
+                    /** @return list{int, string} */
+                    function intAndString(): array {
+                        return [1, "a"];
+                    }
+
+                    $all = all(...intAndString());',
+                'assertions' => [
+                    '$all===' => 'array<array-key, int|string>',
+                ],
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
@@ -1529,6 +1739,54 @@ final class ArgTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'unpackedNonEmptyListAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int> $extra */
+                    function lengthOfSome(string $s, array $extra): int {
+                        return strlen($s, ...$extra);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'unpackedUnionOfNonEmptyArraysAfterTheLastParameterIsTooManyArguments' => [
+                'code' => '<?php
+                    /** @param non-empty-list<int>|non-empty-array<int, int> $items */
+                    function tooMany(string $s, array $items): int {
+                        return strlen($s, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:32 - Too many arguments for strlen - expecting 1 but saw 2',
+            ],
+            'argumentsAfterTheParametersWithAnUnpackedArrayAreTooManyArguments' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    /** @param list<int> $items */
+                    function tooMany(array $items): void {
+                        userFunction(1, 2, ...$items);
+                    }',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:25 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfSeveralItemsIsSeveralArgumentsOfAUserFunction' => [
+                'code' => '<?php
+                    function userFunction(int $a): void {}
+
+                    userFunction(...[1, 2]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Too many arguments for userFunction - expecting 1 but saw 2',
+            ],
+            'unpackedListOfAnItemIsAnArgumentOfANewWithoutAConstructor' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo(...[1]);',
+                'error_message' => 'TooManyArguments - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:21 - Class Foo has no __construct, but arguments were passed',
+            ],
+            'argumentsOfANewWithoutAConstructorAreAnalyzed' => [
+                'code' => '<?php
+                    final class Foo {}
+
+                    new Foo($undefined);',
+                'error_message' => 'PossiblyUndefinedVariable',
+                'error_levels' => ['TooManyArguments'],
+            ],
             'unsealedShapeForAnUnsealedShapeWithAnOptionalKeyOfAnotherType' => [
                 'code' => '<?php
                     /** @param array{a: int, b?: int, ...<string, mixed>} $x */
@@ -2218,6 +2476,21 @@ final class ArgTest extends TestCase
                     write("Hi", args: "X", args: "Y");',
                 'error_message' => 'InvalidNamedArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:44',
                 'error_levels' => [],
+                'php_version' => '8.1',
+            ],
+            'unpackedArgumentOfABuiltinNamedByAnEmptyString' => [
+                'code' => '<?php
+                    echo strlen(...["" => "a"]);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['TooFewArguments'],
+                'php_version' => '8.1',
+            ],
+            'unpackedVariableArgumentOfABuiltinNamedByAnEmptyString' => [
+                'code' => '<?php
+                    $args = ["" => "a"];
+                    echo strlen(...$args);',
+                'error_message' => 'InvalidNamedArgument',
+                'error_levels' => ['TooFewArguments'],
                 'php_version' => '8.1',
             ],
             'unpackedKeyRepeatedByNamedVariadicParamName' => [

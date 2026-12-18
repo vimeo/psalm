@@ -466,6 +466,18 @@ final class AtomicTypeComparator
             return true;
         }
 
+        // a string may name a function
+        if ($container_type_part instanceof TCallable
+            && $input_type_part instanceof TString
+            && !$input_type_part instanceof TLiteralString
+        ) {
+            if ($atomic_comparison_result) {
+                $atomic_comparison_result->type_coerced = true;
+            }
+
+            return false;
+        }
+
         if ($input_type_part instanceof TCallableObject &&
             $container_type_part instanceof TObject &&
             !$container_type_part instanceof TObjectWithProperties

@@ -19,6 +19,7 @@ use Psalm\Internal\Analyzer\IssueData;
 use Psalm\Internal\Analyzer\ProjectAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\NullsafeAnalyzer;
 use Psalm\Internal\Crash\CrashContext;
+use Psalm\Internal\Diff\FileStatementsDiffer;
 use Psalm\Internal\FileChangedDuringRunException;
 use Psalm\Internal\FileManipulation\ClassDocblockManipulator;
 use Psalm\Internal\FileManipulation\FileManipulationBuffer;
@@ -163,6 +164,14 @@ final class Analyzer
     private array $changed_files = [];
 
     /**
+     * The files of a diff run that changed since the previous run, which still exist, and whether the parser cache
+     * holds the statements of the contents the previous run scanned
+     *
+     * @var array<string, bool>
+     */
+    private array $files_changed_since_previous_run = [];
+
+    /**
      * The contents that the files changed by a dry run have on disk
      *
      * @var array<string, string>
@@ -178,6 +187,13 @@ final class Analyzer
      * @var array<string, array<int, IssueData>>
      */
     private array $existing_issues = [];
+
+    /**
+     * The code use graph nodes whose cached analysis is out of date, besides those the changed members give
+     *
+     * @var array<string, true>
+     */
+    private array $invalidated_nodes = [];
 
     /**
      * @var array<string, array<int, array{0: int, 1: non-empty-string}>>
@@ -246,6 +262,15 @@ final class Analyzer
     public function addFilesToShowResults(array $files_to_analyze): void
     {
         $this->files_with_analysis_results += $files_to_analyze;
+    }
+
+    /**
+     * @param array<string, bool> $file_paths see $files_changed_since_previous_run
+     * @psalm-external-mutation-free
+     */
+    public function setFilesChangedSincePreviousRun(array $file_paths): void
+    {
+        $this->files_changed_since_previous_run = $file_paths;
     }
 
     /**
@@ -673,6 +698,15 @@ final class Analyzer
         );
     }
 
+    /**
+     * @param array<string, true> $node_ids
+     * @psalm-external-mutation-free
+     */
+    public function invalidateNodes(array $node_ids): void
+    {
+        $this->invalidated_nodes += $node_ids;
+    }
+
     public function loadCachedResults(ProjectAnalyzer $project_analyzer): void
     {
         $codebase = $project_analyzer->getCodebase();
@@ -783,9 +817,13 @@ final class Analyzer
             foreach ($file_changed_members as $member_id => $_) {
                 $newly_invalidated_methods[$member_id] = true;
 
-                if (isset($all_referencing_methods[$member_id])) {
+                $reference_member_id = str_starts_with($member_id, FileStatementsDiffer::CHANGED_CONSTANT_PREFIX)
+                    ? substr($member_id, strlen(FileStatementsDiffer::CHANGED_CONSTANT_PREFIX))
+                    : $member_id;
+
+                if (isset($all_referencing_methods[$reference_member_id])) {
                     $newly_invalidated_methods = array_merge(
-                        $all_referencing_methods[$member_id],
+                        $all_referencing_methods[$reference_member_id],
                         $newly_invalidated_methods,
                     );
                 }
@@ -829,6 +867,32 @@ final class Analyzer
             }
 
             $code_use_graph->removeReferencesFromFile($deleted_file);
+        }
+
+        // the members a changed file changed are known only from comparing its statements with those the previous run
+        // saw, which the parser cache keeps of no file in a vendor directory (an extra file can be one), of none
+        // without the cache of the previous run, and of other contents after another run: any of its members may have
+        // changed
+        $diff_map = $statements_provider->getDiffMap();
+
+        foreach ($this->files_changed_since_previous_run as $changed_file => $has_previous_statements) {
+            if ($has_previous_statements && isset($diff_map[$changed_file])) {
+                continue;
+            }
+
+            foreach ($project_analyzer->getReferencedFilesFromDiff([$changed_file]) as $dependent_file) {
+                foreach ($this->analyzed_methods[$dependent_file] ?? [] as $trait_safe_method_id => $_) {
+                    $newly_invalidated_methods[explode('&', $trait_safe_method_id)[0]] = true;
+                }
+            }
+        }
+
+        foreach ($this->invalidated_nodes as $node_id => $_) {
+            $function_like_id = CodeUseGraph::getFunctionLikeId($node_id);
+
+            if ($function_like_id !== null) {
+                $newly_invalidated_methods[$function_like_id] = true;
+            }
         }
 
         foreach ($newly_invalidated_methods as $method_id => $_) {

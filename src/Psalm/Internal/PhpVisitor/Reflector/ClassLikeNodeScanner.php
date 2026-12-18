@@ -30,13 +30,16 @@ use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\CommentAnalyzer;
 use Psalm\Internal\Analyzer\NamespaceAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Assignment\InstancePropertyAssignmentAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\BinaryOpAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -105,6 +108,7 @@ use function ltrim;
 use function pathinfo;
 use function preg_match;
 use function preg_quote;
+use function preg_replace;
 use function preg_split;
 use function sprintf;
 use function str_contains;
@@ -1954,7 +1958,7 @@ final class ClassLikeNodeScanner
             }
             $unresolved_node = null;
             if ($inferred_type
-                && !$this->hasConcatOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
+                && !$this->hasOperationOfUnknownParts($const->value, $existing_constants, $fq_classlike_name)
             ) {
                 $exists = true;
             } else {
@@ -2037,28 +2041,46 @@ final class ClassLikeNodeScanner
     }
 
     /**
-     * Whether a concat in the expression has a part the scanner can't infer, like a constant of another class: it's a
-     * string that isn't a literal here, but may be once the constants it uses are known
+     * Whether a concat or a comparison in the expression has a part the scanner can't infer, like a constant of
+     * another class: its result isn't a literal here, but may be once the constants it uses are known
      *
      * @param array<string, ClassConstantStorage> $existing_constants
      */
-    private function hasConcatOfUnknownParts(
+    private function hasOperationOfUnknownParts(
         PhpParser\Node\Expr $expr,
         array $existing_constants,
         string $fq_classlike_name,
     ): bool {
-        foreach ((new NodeFinder())->findInstanceOf($expr, Concat::class) as $concat) {
-            $concat_type = SimpleTypeInferer::infer(
+        $operations = (new NodeFinder())->find(
+            $expr,
+            static fn(PhpParser\Node $node): bool => $node instanceof Concat
+                || ($node instanceof PhpParser\Node\Expr && BinaryOpAnalyzer::isComparison($node)),
+        );
+
+        foreach ($operations as $operation) {
+            if (!$operation instanceof PhpParser\Node\Expr) {
+                continue;
+            }
+
+            $type = SimpleTypeInferer::infer(
                 $this->codebase,
                 new NodeDataProvider(),
-                $concat,
+                $operation,
                 $this->aliases,
                 null,
                 $existing_constants,
                 $fq_classlike_name,
             );
 
-            if (!$concat_type || !$concat_type->isSingleStringLiteral()) {
+            if (!$type) {
+                return true;
+            }
+
+            if ($operation instanceof Concat) {
+                if (!$type->isSingleStringLiteral()) {
+                    return true;
+                }
+            } elseif (!$type->isTrue() && !$type->isFalse()) {
                 return true;
             }
         }
@@ -2087,6 +2109,7 @@ final class ClassLikeNodeScanner
         }
 
         $enum_value = null;
+        $non_literal_value_type = null;
 
         $case_location = new CodeLocation($this->file_scanner, $stmt);
 
@@ -2117,6 +2140,10 @@ final class ClassLikeNodeScanner
                     $enum_value = $case_type->getSingleIntLiteral();
                 } elseif ($case_type->isSingleStringLiteral()) {
                     $enum_value = $case_type->getSingleStringLiteral();
+                } elseif ($case_type->isInt()) {
+                    $non_literal_value_type = 'int';
+                } elseif ($case_type->isString()) {
+                    $non_literal_value_type = 'string';
                 } else {
                     $this->file_storage->scan_issues[] = new InvalidEnumCaseValue(
                         'Case of a backed enum should have either string or int value',
@@ -2124,6 +2151,9 @@ final class ClassLikeNodeScanner
                         $fq_classlike_name,
                     );
                 }
+            } elseif (StatementsProvider::isNestedDeeperThan([$stmt->expr], ExpressionResolver::MAX_NESTING)) {
+                // the value is only known if all of the expression is
+                $enum_value = new TooDeepExpression();
             } else {
                 $enum_value = ExpressionResolver::getUnresolvedClassConstExpr(
                     $stmt->expr,
@@ -2180,6 +2210,7 @@ final class ClassLikeNodeScanner
                 $deprecated,
                 $attrs,
                 $taint_source_types,
+                $non_literal_value_type,
             );
         } else {
             $this->file_storage->scan_issues[] = new DuplicateEnumCase(
@@ -2797,6 +2828,17 @@ final class ClassLikeNodeScanner
                 $this->aliases,
             );
 
+            if (ltrim($declaring_fq_classlike_name, '\\') === '') {
+                $this->file_storage->docblock_issues[] = new InvalidTypeImport(
+                    'Invalid import in docblock for ' . $fq_classlike_name
+                    . ', expecting "<TypeName> from <ClassName>", got "'
+                    . implode(' ', [$imported_type_data[0], $imported_type_data[1], $imported_type_data[2]])
+                    . '" instead.',
+                    $location,
+                );
+                continue;
+            }
+
             $this->codebase->scanner->queueClassLikeForScanning($declaring_fq_classlike_name);
             $this->file_storage->referenced_classlikes[strtolower($declaring_fq_classlike_name)]
                 = $declaring_fq_classlike_name;
@@ -3002,8 +3044,8 @@ final class ClassLikeNodeScanner
             array_shift($var_line_parts);
         }
 
-        $type_string = implode('', $var_line_parts);
-        $type_string = ltrim($type_string, "* \n\r");
+        // the type may start on the next line, after its `*` margin, or with a wildcard: `*_SUFFIX`
+        $type_string = ltrim((string) preg_replace('/^\s*\n[ \t]*\*/', '', implode('', $var_line_parts)));
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {

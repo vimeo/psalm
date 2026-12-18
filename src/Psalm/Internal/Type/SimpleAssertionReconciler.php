@@ -10,6 +10,7 @@ use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Internal\Analyzer\ClassLikeAnalyzer;
 use Psalm\Internal\Analyzer\MethodAnalyzer;
+use Psalm\Internal\Analyzer\Statements\Expression\ArrayAnalyzer;
 use Psalm\Internal\Codebase\ClassConstantByWildcardResolver;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Perf;
@@ -732,6 +733,7 @@ final class SimpleAssertionReconciler extends Reconciler
         $existing_var_type->possibly_undefined = false;
         $existing_var_type->possibly_undefined_from_try = false;
         $existing_var_type->ignore_isset = false;
+        $existing_var_type->initialized = true;
 
         return $existing_var_type->freeze();
     }
@@ -2308,6 +2310,8 @@ final class SimpleAssertionReconciler extends Reconciler
      */
     public static function getTypeInArray(Codebase $codebase, Union $existing_var_type, Union $new_var_type): ?Union
     {
+        $new_var_type = ArrayAnalyzer::addHiddenIntKeyComparedWith($new_var_type, $existing_var_type);
+
         $intersection = Type::intersectUnionTypes(
             $new_var_type,
             $existing_var_type,
@@ -3323,7 +3327,7 @@ final class SimpleAssertionReconciler extends Reconciler
             if (!$types) {
                 throw new AssertionError("We must have some types here!");
             }
-            return $existing_var_type->setTypes($types);
+            return $existing_var_type->setTypes($types)->setProperties(['initialized' => true]);
         }
 
         if (isset($types['bool'])) {
@@ -3469,7 +3473,9 @@ final class SimpleAssertionReconciler extends Reconciler
             /** @psalm-suppress InaccessibleProperty We just created this type */
             $new->possibly_undefined_from_try = false;
         }
-        return $new;
+
+        // a property that is not empty has been set
+        return $new->setProperties(['initialized' => true]);
     }
 
     /**
@@ -3541,7 +3547,7 @@ final class SimpleAssertionReconciler extends Reconciler
             // For value-of<MyBackedEnum>, the assertion is meant to return *ANY* value of *ANY* enum case
             if ($enum_case_to_assert === null) {
                 foreach ($class_storage->enum_cases as $enum_case) {
-                    $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+                    $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
                 }
 
                 continue;
@@ -3552,7 +3558,7 @@ final class SimpleAssertionReconciler extends Reconciler
                 return null;
             }
 
-            $reconciled_types[] = $enum_case->getValue($codebase->classlikes) ?? new TMixed();
+            $reconciled_types[] = $enum_case->getValueType($codebase->classlikes);
         }
 
         if ($reconciled_types === []) {
