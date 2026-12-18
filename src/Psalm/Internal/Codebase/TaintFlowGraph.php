@@ -1455,12 +1455,26 @@ final class TaintFlowGraph extends DataFlowGraph
             unset($this->sinks[$id], $this->nodes[$id]);
         }
 
+        // a copy of the destinations of each node, as array_diff_key() makes, would take longer than finding the few
+        // nodes with a path to one of them
+        $from_ids = [];
+
         foreach ($this->forward_edges as $from_id => $destinations) {
-            $kept = array_diff_key($destinations, $this->stack_trace_sinks);
+            foreach ($destinations as $to_id => $_) {
+                if (isset($this->stack_trace_sinks[$to_id])) {
+                    $from_ids[] = $from_id;
+
+                    break;
+                }
+            }
+        }
+
+        foreach ($from_ids as $from_id) {
+            $kept = array_diff_key($this->forward_edges[$from_id], $this->stack_trace_sinks);
 
             if ($kept === []) {
                 unset($this->forward_edges[$from_id]);
-            } elseif (count($kept) !== count($destinations)) {
+            } else {
                 $this->forward_edges[$from_id] = $kept;
             }
         }
