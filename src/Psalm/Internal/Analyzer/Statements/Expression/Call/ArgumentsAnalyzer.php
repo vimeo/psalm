@@ -125,6 +125,12 @@ use const PHP_INT_MAX;
  */
 final class ArgumentsAnalyzer
 {
+    /**
+     * Marks the array call_user_func_array() unpacks before PHP 8, which passes its values by position whatever their
+     * keys
+     */
+    public const POSITIONAL_UNPACK_ATTRIBUTE = 'psalmPositionalUnpack';
+
     /** The methods creating a lazy ghost from their `$initializer` */
     private const LAZY_GHOST_METHODS = [
         'reflectionclass::newlazyghost' => true,
@@ -655,6 +661,10 @@ final class ArgumentsAnalyzer
             $context->inside_isset = $was_inside_isset;
             $context->inside_call = $was_inside_call;
 
+            if ($arg->unpack && $arg->value->getAttribute(self::POSITIONAL_UNPACK_ATTRIBUTE) === true) {
+                self::setPositionalUnpackType($statements_analyzer, $arg->value);
+            }
+
             if ($high_order_callable_info && $high_order_template_result) {
                 HighOrderFunctionArgHandler::enhanceCallableArgType(
                     $context,
@@ -797,6 +807,39 @@ final class ArgumentsAnalyzer
         ]);
 
         return new FunctionLikeParameter('function', false, $type, $type);
+    }
+
+    /**
+     * Gives an array whose keys the call ignores the type of the list of its values, which the call passes by position
+     */
+    private static function setPositionalUnpackType(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr $expr,
+    ): void {
+        $type = $statements_analyzer->node_data->getType($expr);
+
+        if ($type === null
+            || !$type->isSingleAtomic()
+            || !($shape = $type->getSingleAtomic()) instanceof TKeyedArray
+            || $shape->is_list
+            || $shape->fallback_params !== null
+        ) {
+            return;
+        }
+
+        $values = array_values($shape->properties);
+
+        // a list may only miss its last values: after a value that may be missing, the positions are not known
+        foreach ($values as $offset => $value) {
+            if ($offset > 0 && !$value->possibly_undefined && $values[$offset - 1]->possibly_undefined) {
+                return;
+            }
+        }
+
+        $statements_analyzer->node_data->setType(
+            $expr,
+            $type->setTypes([TKeyedArray::make($values, null, null, true)]),
+        );
     }
 
     /**

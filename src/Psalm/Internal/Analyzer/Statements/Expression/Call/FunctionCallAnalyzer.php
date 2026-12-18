@@ -309,6 +309,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                             || ($keys_ignored && $item->key !== null),
                     );
 
+                $list->setAttribute(ArgumentsAnalyzer::POSITIONAL_UNPACK_ATTRIBUTE, $keys_ignored);
+
                 $stmt = new VirtualFuncCall(
                     $function_name,
                     $passes_list_references
@@ -3330,8 +3332,6 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): void {
         $positional_count = 0;
         $names = [];
-        // call_user_func_array() ignores the keys of the arguments before PHP 8
-        $keys_ignored = $statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00;
 
         foreach ($stmt->getArgs() as $arg) {
             if (!$arg->unpack) {
@@ -3359,7 +3359,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     return;
                 }
 
-                if ($keys_ignored || is_int($key)) {
+                if (is_int($key)) {
                     ++$positional_count;
                 } else {
                     $names[$key] = true;

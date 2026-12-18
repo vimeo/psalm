@@ -43309,6 +43309,13 @@ final class TaintTest extends TestCase
                     sleep(call_user_func_array("intval", [$seconds]));',
                 'error_message' => 'TaintedSleep',
             ],
+            'sleepSurvivesIntvalOfAKeyedArrayInCallUserFuncArrayBeforePhp8' => [
+                'code' => '<?php // --taint-analysis
+                    $args = ["seconds" => (string) $_GET["seconds"]];
+                    sleep(call_user_func_array("intval", $args));',
+                'error_message' => 'TaintedSleep',
+                'php_version' => '7.4',
+            ],
             'taintThroughMbStrSplitInCallUserFuncArray' => [
                 'code' => '<?php // --taint-analysis
                     echo call_user_func_array("mb_str_split", [(string) $_GET["text"]])[1];',

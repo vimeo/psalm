@@ -110,8 +110,6 @@ final class MissingStrictParameterTest extends TestCase
                     function f(array $args): bool {
                         return call_user_func_array("in_array", $args);
                     }',
-                'assertions' => [],
-                'ignored_issues' => ['MixedArgument'],
             ],
             'callUserFuncArrayWithStrictByName' => [
                 'code' => '<?php

@@ -6306,6 +6306,17 @@ final class FunctionCallTest extends TestCase
                     '$items===' => 'array<array-key, int>',
                 ],
             ],
+            'callUserFuncArrayPassesTheValuesOfAShapeByPositionBeforePhp8' => [
+                'code' => '<?php
+                    function greet(string $name, int $times): string {
+                        return str_repeat($name, $times);
+                    }
+
+                    /** @param array{who: string, count: int} $args */
+                    function run(array $args): string {
+                        return call_user_func_array("greet", $args);
+                    }',
+            ],
             'callUserFuncArrayForgetsAVariableACallableMayTakeByReference' => [
                 'code' => '<?php
                     function emit(callable $listener): string
