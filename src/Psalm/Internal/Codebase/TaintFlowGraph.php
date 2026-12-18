@@ -1445,22 +1445,46 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Takes the sinks of the parameters stack traces print out of the graph
+     * Takes the sinks of the parameters stack traces print out of the graph, with their specialization links, which
+     * nothing leads to then
      *
-     * @psalm-capabilities read-props|write-this-props
+     * @param array<string, string|non-empty-list<string>> $specialization_links
+     * @param-out array<string, string|non-empty-list<string>> $specialization_links
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function removeStackTraceSinks(): void
+    private function removeStackTraceSinks(array &$specialization_links): void
     {
         foreach ($this->stack_trace_sinks as $id => $_) {
             unset($this->sinks[$id], $this->nodes[$id]);
+
+            // the unspecialized id of a stack trace sink is linked to stack trace sinks only
+            foreach ((array) ($specialization_links[$id] ?? []) as $linked_id) {
+                unset($specialization_links[$linked_id]);
+            }
+
+            unset($specialization_links[$id]);
         }
 
+        // a copy of the destinations of each node, as array_diff_key() makes, would take longer than finding the few
+        // nodes with a path to one of them
+        $from_ids = [];
+
         foreach ($this->forward_edges as $from_id => $destinations) {
-            $kept = array_diff_key($destinations, $this->stack_trace_sinks);
+            foreach ($destinations as $to_id => $_) {
+                if (isset($this->stack_trace_sinks[$to_id])) {
+                    $from_ids[] = $from_id;
+
+                    break;
+                }
+            }
+        }
+
+        foreach ($from_ids as $from_id) {
+            $kept = array_diff_key($this->forward_edges[$from_id], $this->stack_trace_sinks);
 
             if ($kept === []) {
                 unset($this->forward_edges[$from_id]);
-            } elseif (count($kept) !== count($destinations)) {
+            } else {
                 $this->forward_edges[$from_id] = $kept;
             }
         }
@@ -2691,6 +2715,16 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
+        // Both resolutions take them: building them walks the whole graph, however few nodes the sources of the stack
+        // trace sinks reach. An argument whose only path led to one of those sinks keeps its link, which leads nowhere
+        // once the sink is taken out.
+        $specialization_links = TaintFlowResolution::linkSpecializations(
+            $this->forward_edges,
+            $this->nodes,
+            $this->sources,
+            $this->table,
+        );
+
         if ($stack_trace_sources !== []) {
             (new TaintFlowResolution(
                 $this,
@@ -2704,13 +2738,14 @@ final class TaintFlowGraph extends DataFlowGraph
                 $this->impure_functions,
                 $this->shared_state,
                 $this->closures,
+                $specialization_links,
                 $this->table,
                 Config::getInstance(),
                 $project_analyzer,
                 $codebase,
             ))->resolve($progress);
 
-            $this->removeStackTraceSinks();
+            $this->removeStackTraceSinks($specialization_links);
             gc_mem_caches();
         }
 
@@ -2729,11 +2764,14 @@ final class TaintFlowGraph extends DataFlowGraph
             $this->impure_functions,
             $this->shared_state,
             $this->closures,
+            $specialization_links,
             $this->table,
             Config::getInstance(),
             $project_analyzer,
             $codebase,
         );
+
+        unset($specialization_links);
 
         // the resolution changes its own copy of the edges and of the specializations: kept here too, both would stay
         // in memory for the whole resolution
