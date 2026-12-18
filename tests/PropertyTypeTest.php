@@ -4686,6 +4686,195 @@ final class PropertyTypeTest extends TestCase
                         }
                     }',
             ],
+            'propertyInitialisedByAMethodCalledInFinallyOfInheritedConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                return;
+                            } finally {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfInheritedConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
+            'propertyInitialisedByFinallyOfInheritedConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public string $result;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->result = "set";
+                            }
+                        }
+                    }
+
+                    final class Plain extends Command {}',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorWithAConditionalReturn' => [
+                'code' => '<?php
+                    final class Conditional {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorThatReturnsInACatch' => [
+                'code' => '<?php
+                    final class InACatch {
+                        public string $p;
+
+                        public function __construct() {
+                            try {
+                                $this->risky();
+                            } catch (\Exception $e) {
+                                return;
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function risky(): void {}
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorThatReturnsInANestedTry' => [
+                'code' => '<?php
+                    final class Nested {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                try {
+                                    if ($b) {
+                                        return;
+                                    }
+                                } finally {
+                                    echo "inner";
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfAnAbstractParentConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class ParentWithFinally {
+                        public string $p;
+
+                        public function __construct(bool $b) {
+                            try {
+                                if ($b) {
+                                    return;
+                                }
+                            } finally {
+                                $this->init();
+                            }
+                        }
+
+                        private function init(): void {
+                            $this->p = "x";
+                        }
+                    }
+
+                    final class ChildOfParentWithFinally extends ParentWithFinally {}',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'propertyInitialisedByAMethodCalledInFinallyOfConstructorWithoutAReturn' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                echo "x";
+                            } finally {
+                                $this->setUp();
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+            ],
             'propertyCheckedWithIssetMayBeLeftUninitialisedByAReturnOfConstructor' => [
                 'code' => '<?php
                     final class Canary {}
@@ -9808,6 +9997,55 @@ final class PropertyTypeTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'propertyInitialisedByAMethodCalledInAConditionInFinallyOfConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                return;
+                            } finally {
+                                if (rand(0, 1)) {
+                                    $this->setUp();
+                                }
+                            }
+                        }
+
+                        abstract protected function setUp(): void;
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        #[Override]
+                        protected function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
+            'propertyNotInitialisedByTheMethodCalledInFinallyOfConstructorThatReturns' => [
+                'code' => '<?php
+                    abstract class Command {
+                        public function __construct() {
+                            try {
+                                return;
+                            } finally {
+                                $this->other();
+                            }
+                        }
+
+                        protected function other(): void {}
+                    }
+
+                    final class Plain extends Command {
+                        public string $result;
+
+                        public function setUp(): void {
+                            $this->result = "set";
+                        }
+                    }',
+                'error_message' => 'PropertyNotSetInConstructor',
+            ],
             'initializationCheckInAMethodCalledAfterTheConstructor' => [
                 'code' => '<?php
                     final class Some {
