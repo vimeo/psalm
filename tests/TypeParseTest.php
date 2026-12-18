@@ -251,6 +251,13 @@ final class TypeParseTest extends TestCase
         yield 'union with a callable' => ['int|callable(int'];
         yield 'union with a trailing comma' => ['int|array<int, string,'];
         yield 'nested in a generic' => ['array<int, list<string>'];
+        yield 'generic in an encapsulation' => ['(int|array<int)'];
+        yield 'generic with a trailing comma in an encapsulation' => ['(int|array<int,)'];
+        yield 'generic in a callable parameter' => ['callable(array<int): void'];
+        yield 'generic with a trailing comma in a callable parameter' => ['callable(array<int,): void'];
+        yield 'list before a callable parameter name' => ['callable(list<int $y): void'];
+        yield 'generic before a method parameter name' => ['bad(int|array<int $x)'];
+        yield 'shape before a method parameter name' => ['bad(array{a: int $x)'];
     }
 
     #[DataProvider('unterminatedBracketInsideAnotherTypeProvider')]
@@ -271,6 +278,8 @@ final class TypeParseTest extends TestCase
         yield 'nullable' => ['?array{a: int}', 'array{a: int}|null'];
         yield 'union with a callable' => ['int|callable(int): string', 'callable[impure](int):string|int'];
         yield 'nested in a generic' => ['array<int, list<string>>', 'array<int, list<string>>'];
+        yield 'generic in an encapsulation' => ['(int|array<int>)', 'array<array-key, int>|int'];
+        yield 'generic in a callable parameter' => ['callable(array<int>): void', 'callable[impure](array<array-key, int>):void'];
     }
 
     #[DataProvider('closedBracketInsideAnotherTypeProvider')]
@@ -843,10 +852,24 @@ final class TypeParseTest extends TestCase
         $this->assertSame("'1e3'", Type::parseString("('1e3'|'1E3')&lowercase-string&numeric-string")->getId());
     }
 
-    public function testIntersectionOfLiteralStringAndNonFalsyStringRejected(): void
+    public function testIntersectionOfLiteralStringAndNonFalsyString(): void
     {
-        $this->expectExceptionMessage('Psalm has no type for the intersection of literal-string and non-falsy-string');
-        Type::parseString('literal-string&non-falsy-string');
+        foreach ([
+            'literal-string&non-falsy-string',
+            'non-falsy-string&literal-string',
+            'non-empty-literal-string&non-falsy-string',
+            'literal-string&non-empty-string&non-falsy-string',
+        ] as $type) {
+            $this->assertSame('literal-string&non-falsy-string', Type::parseString($type)->getId(), $type);
+        }
+
+        $this->assertSame("'a'", Type::parseString("(''|'0'|'a')&literal-string&non-falsy-string")->getId());
+    }
+
+    public function testIntersectionOfLiteralStringAndLowercaseStringRejected(): void
+    {
+        $this->expectExceptionMessage('Psalm has no type for the intersection of literal-string and lowercase-string');
+        Type::parseString('literal-string&lowercase-string');
     }
 
     public function testIntersectionOfObjectAndScalarRejected(): void

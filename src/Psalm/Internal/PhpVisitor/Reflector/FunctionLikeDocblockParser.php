@@ -38,6 +38,7 @@ use function reset;
 use function str_contains;
 use function str_ends_with;
 use function str_starts_with;
+use function strcspn;
 use function stripos;
 use function strlen;
 use function strtolower;
@@ -396,20 +397,83 @@ final class FunctionLikeDocblockParser
      * Registers the taint a docblock names. What is wrong with it is added to the issues found while scanning.
      *
      * @param list<CodeIssue> $scan_issues
+     * @param bool $escaped whether the docblock escapes the taint (see Codebase::getOrRegisterEscapedTaint())
      */
     public static function registerTaint(
         Codebase $codebase,
         string $taint_type,
         CodeLocation $code_location,
         array &$scan_issues,
+        bool $escaped = false,
     ): ?int {
         try {
-            return $codebase->getOrRegisterTaint($taint_type);
+            return $escaped
+                ? $codebase->getOrRegisterEscapedTaint($taint_type)
+                : $codebase->getOrRegisterTaint($taint_type);
         } catch (RuntimeException $e) {
             $scan_issues[] = new InvalidDocblock($e->getMessage(), $code_location);
 
             return null;
         }
+    }
+
+    /**
+     * The first word of the text of a tag, which the lines of the docblock after the tag may follow
+     *
+     * @psalm-pure
+     */
+    private static function getFirstWord(string $text): string
+    {
+        $text = trim($text);
+
+        return substr($text, 0, strcspn($text, " \t\r\n"));
+    }
+
+    /**
+     * The taints of `@psalm-taint-source` in the docblock of a $declaration (a constant, a property, a parameter):
+     * what reading it is a source of. Null without the annotation, and 0 for `@psalm-taint-source none` where
+     * $allows_none (a property: none of the sources of the property it overrides or implements).
+     *
+     * @param list<CodeIssue> $docblock_issues
+     * @param list<CodeIssue> $scan_issues
+     */
+    public static function getDeclarationTaintSources(
+        Codebase $codebase,
+        ParsedDocblock $docblock,
+        CodeLocation $location,
+        string $declaration,
+        bool $allows_none,
+        array &$docblock_issues,
+        array &$scan_issues,
+    ): ?int {
+        $sources = $docblock->tags['psalm-taint-source'] ?? [];
+
+        if ($sources === []) {
+            return null;
+        }
+
+        $taints = 0;
+
+        foreach ($sources as $source) {
+            $taint_type = self::getFirstWord($source);
+
+            if ($allows_none && $taint_type === 'none' && count($sources) === 1) {
+                return 0;
+            }
+
+            if ($taint_type === '' || $taint_type[0] === '(') {
+                $docblock_issues[] = new InvalidDocblock(
+                    '@psalm-taint-source of a ' . $declaration . ' expects a taint',
+                    $location,
+                );
+
+                continue;
+            }
+
+            $taints |= self::registerTaint($codebase, $taint_type, $location, $scan_issues) ?? 0;
+        }
+
+        return $taints;
     }
 
     /**
@@ -457,7 +521,7 @@ final class FunctionLikeDocblockParser
                 if (self::isPhpSapiAssertionTarget($line_parts[1])) {
                     $param_name = self::PHP_SAPI_ASSERTION_TARGET;
                 } else {
-                    $param_name = $line_parts[1][0] === '$' ? substr($line_parts[1], 1) : $line_parts[1];
+                    $param_name = str_starts_with($line_parts[1], '$') ? substr($line_parts[1], 1) : $line_parts[1];
                 }
 
                 $assertions[] = [
@@ -534,11 +598,14 @@ final class FunctionLikeDocblockParser
             }
         }
 
+        $return_source_count = 0;
+
         if (isset($parsed_docblock->tags['psalm-taint-source'])) {
             foreach ($parsed_docblock->tags['psalm-taint-source'] as $param) {
                 if (str_starts_with(trim($param), '(')) {
                     $line_parts = CommentAnalyzer::splitDocLine(trim($param));
                     $info->conditional_taint_sources[] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
+                    ++$return_source_count;
 
                     continue;
                 }
@@ -547,6 +614,17 @@ final class FunctionLikeDocblockParser
                 if ($param_parts === false) {
                     throw new AssertionError(preg_last_error_msg());
                 }
+
+                if (isset($param_parts[1]) && str_starts_with($param_parts[1], '$')) {
+                    $t = self::registerTaint($codebase, $param_parts[0], $code_location, $info->scan_issues);
+                    if ($t !== null) {
+                        $info->taint_source_params[] = ['name' => $param_parts[1], 'taint' => $t];
+                    }
+
+                    continue;
+                }
+
+                ++$return_source_count;
 
                 if ($param_parts[0] === 'none' && !str_starts_with($param_parts[1] ?? '', 'return[')) {
                     $info->no_taint_source = true;
@@ -579,7 +657,7 @@ final class FunctionLikeDocblockParser
                 }
             }
 
-            if ($info->no_taint_source && count($parsed_docblock->tags['psalm-taint-source']) > 1) {
+            if ($info->no_taint_source && $return_source_count > 1) {
                 $info->docblock_issues[] = new InvalidDocblock(
                     '@psalm-taint-source none can\'t be combined with another source in docblock for '
                         . $cased_function_id,
@@ -587,7 +665,10 @@ final class FunctionLikeDocblockParser
                 );
                 $info->no_taint_source = false;
             }
-        } elseif (isset($parsed_docblock->tags['return-taint'])) {
+        }
+
+        // a `@psalm-taint-source` naming a parameter says nothing of what the function-like returns
+        if ($return_source_count === 0 && isset($parsed_docblock->tags['return-taint'])) {
             // support for MediaWiki taint plugin
             foreach ($parsed_docblock->tags['return-taint'] as $param) {
                 $param_parts = preg_split('/\s+/', trim($param));
@@ -754,7 +835,7 @@ final class FunctionLikeDocblockParser
 
         $line_parts[0] = CommentAnalyzer::sanitizeDocblockType($line_parts[0]);
 
-        if ($line_parts[1][0] === '$') {
+        if (str_starts_with($line_parts[1], '$')) {
             $param_name_parts = explode('->', $line_parts[1]);
 
             foreach ($param_name_parts as $i => $param_name_part) {
@@ -807,8 +888,8 @@ final class FunctionLikeDocblockParser
 
             $line_parts = CommentAnalyzer::splitDocLine($return_block);
 
-            if ($line_parts[0][0] !== '{') {
-                if ($line_parts[0][0] === '$'
+            if (!str_starts_with($line_parts[0], '{')) {
+                if (str_starts_with($line_parts[0], '$')
                     && !preg_match('/^\$this *(\||$)/', CommentAnalyzer::sanitizeDocblockType($line_parts[0]))
                 ) {
                     throw new IncorrectDocblockException('Misplaced variable');
