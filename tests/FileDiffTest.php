@@ -1134,7 +1134,7 @@ final class FileDiffTest extends TestCase
                     const X = 2;',
                 [],
                 [],
-                ['constant:Foo\\X', 'constant:Foo\\X'],
+                ['const:foo\\X', 'const:foo\\X'],
                 [],
                 [[62, 73]],
             ],
@@ -1145,7 +1145,7 @@ final class FileDiffTest extends TestCase
                     defined("X") || define("X", "a");',
                 [],
                 [],
-                ['constant:X', 'constant:X'],
+                ['const:X', 'const:X'],
                 [],
                 [[26, 56]],
             ],
@@ -1164,6 +1164,40 @@ final class FileDiffTest extends TestCase
                 [],
                 [[60, 66]],
             ],
+            'unchangedFunctionWithDefineWhenAnotherStatementChanges' => [
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }
+
+                    echo 1;',
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }
+
+                    echo 2;',
+                [],
+                [],
+                [],
+                [],
+                [[132, 138]],
+            ],
+            'changeDefineInsideFunction' => [
+                '<?php
+                    function foo(): void {
+                        define("X", 1);
+                    }',
+                '<?php
+                    function foo(): void {
+                        define("X", 2);
+                    }',
+                [],
+                [],
+                ['const:X', 'const:X'],
+                [],
+                [[26, 109]],
+            ],
             'addNamespacedConst' => [
                 '<?php
                     namespace Foo;',
@@ -1173,7 +1207,7 @@ final class FileDiffTest extends TestCase
                     const X = 1;',
                 [],
                 [],
-                ['constant:Foo\\X'],
+                ['const:foo\\X'],
                 [],
                 [],
             ],
@@ -1185,7 +1219,7 @@ final class FileDiffTest extends TestCase
                 '<?php',
                 [],
                 [],
-                ['constant:Foo\\X'],
+                ['const:foo\\X'],
                 [],
                 [],
             ],
