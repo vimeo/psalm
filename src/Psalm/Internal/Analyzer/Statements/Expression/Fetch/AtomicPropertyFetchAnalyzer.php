@@ -243,7 +243,7 @@ final class AtomicPropertyFetchAnalyzer
 
         $property_id = $fq_class_name . '::$' . $prop_name;
 
-        if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name))) {
+        if ($class_storage->is_enum || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)) {
             if ($prop_name === 'value' && !$class_storage->is_enum) {
                 $has_valid_fetch_type = true;
                 $statements_analyzer->node_data->setType(
@@ -671,7 +671,7 @@ final class AtomicPropertyFetchAnalyzer
             $unset_charged,
         );
 
-        $removed_taints = self::processTaints(
+        self::processTaints(
             $statements_analyzer,
             $stmt,
             $class_property_type,
@@ -690,7 +690,6 @@ final class AtomicPropertyFetchAnalyzer
                 $class_storage,
                 $prop_name,
                 $context,
-                $removed_taints,
             );
         }
 
@@ -1087,9 +1086,6 @@ final class AtomicPropertyFetchAnalyzer
         return $class_property_type;
     }
 
-    /**
-     * @return int the taints the plugins remove from what the read gives
-     */
     public static function processTaints(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\PropertyFetch $stmt,
@@ -1098,9 +1094,9 @@ final class AtomicPropertyFetchAnalyzer
         ClassLikeStorage $class_storage,
         bool $in_assignment,
         ?Context $context = null,
-    ): int {
+    ): void {
         if (!$statements_analyzer->data_flow_graph) {
-            return 0;
+            return;
         }
 
         $property_id = InheritedMethodTaints::getPropertyIdInBody(
@@ -1110,17 +1106,6 @@ final class AtomicPropertyFetchAnalyzer
             $property_id,
         );
 
-        $added_taints = 0;
-        $removed_taints = 0;
-
-        if ($context) {
-            $codebase = $statements_analyzer->getCodebase();
-            $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
-
-            $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
-            $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
-        }
-
         if (!$class_storage->specialize_instance) {
             if (!$statements_analyzer->taint_flow_graph || !NativeClassTaintAnalyzer::hasProperties($class_storage)) {
                 self::processUnspecialTaints(
@@ -1129,8 +1114,6 @@ final class AtomicPropertyFetchAnalyzer
                     $type,
                     $property_id,
                     $in_assignment,
-                    $added_taints,
-                    $removed_taints,
                 );
             }
 
@@ -1140,12 +1123,10 @@ final class AtomicPropertyFetchAnalyzer
                     $stmt,
                     $class_storage,
                     $type,
-                    $added_taints,
-                    $removed_taints,
                 );
             }
 
-            return $removed_taints;
+            return;
         }
 
         // The assignment node is keyed by location, so a temporary receiver needs only a label.
@@ -1168,7 +1149,7 @@ final class AtomicPropertyFetchAnalyzer
             if ($var_type) {
                 $statements_analyzer->node_data->setType($stmt->var, $var_type->setParentNodes([]));
             }
-            return $removed_taints;
+            return;
         }
 
         $var_location = new CodeLocation($statements_analyzer->getSource(), $stmt->var);
@@ -1199,38 +1180,69 @@ final class AtomicPropertyFetchAnalyzer
             $property_node,
             'property-fetch'
                 . ($stmt->name instanceof PhpParser\Node\Identifier ? '-' . $stmt->name : ''),
-            $added_taints,
-            $removed_taints,
         );
 
         if ($var_type && $var_type->parent_nodes) {
             foreach ($var_type->parent_nodes as $parent_node) {
-                $graph->addPath(
-                    $parent_node,
-                    $var_node,
-                    '=',
-                    $added_taints,
-                    $removed_taints,
-                );
+                $graph->addPath($parent_node, $var_node, '=');
             }
         }
 
         $type = $type->setParentNodes([$property_node->id => $property_node], true);
+    }
+
+    /**
+     * Gives the read $stmt of a property the taints the plugins add to and remove from it, on a node of the read: the
+     * type in scope stays without them, as the plugins may give the next read of the property others
+     */
+    public static function addPluginTaints(
+        StatementsAnalyzer $statements_analyzer,
+        PhpParser\Node\Expr\PropertyFetch|PhpParser\Node\Expr\StaticPropertyFetch $stmt,
+        Context $context,
+    ): void {
+        if (!$statements_analyzer->taint_flow_graph
+            || !($graph = $statements_analyzer->getDataFlowGraphWithSuppressed())
+            || !($type = $statements_analyzer->node_data->getType($stmt))
+        ) {
+            return;
+        }
+
+        $codebase = $statements_analyzer->getCodebase();
+        $event = new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase);
+
+        $added_taints = $codebase->config->eventDispatcher->dispatchAddTaints($event);
+        $removed_taints = $codebase->config->eventDispatcher->dispatchRemoveTaints($event);
+
+        if ($added_taints === 0 && $removed_taints === 0) {
+            return;
+        }
+
+        $var_property_id = ExpressionIdentifier::getExtendedVarId($stmt, null, $statements_analyzer) ?? 'property';
+
+        $read_node = DataFlowNode::getForAssignment(
+            $var_property_id . ' read',
+            new CodeLocation($statements_analyzer->getSource(), $stmt),
+            null,
+            self::getNodeLabel($statements_analyzer, $var_property_id),
+        );
+        $graph->addNode($read_node);
+
+        foreach ($type->parent_nodes as $parent_node) {
+            $graph->addPath($parent_node, $read_node, '=', $added_taints, $removed_taints);
+        }
 
         $taints = $added_taints & ~$removed_taints;
         if ($taints !== 0 && !$graph instanceof VariableUseGraph) {
-            $taint_source = $var_node->setTaints($taints);
-            $graph->addSource($taint_source);
+            $graph->addSource($read_node->setTaints($taints));
         }
 
-        return $removed_taints;
+        $statements_analyzer->node_data->setType($stmt, $type->setParentNodes([$read_node->id => $read_node]));
     }
 
     /**
      * Adds to what a read of the property $prop_name of an object of $class_storage gives the source of the taints the
      * property is a source of (see ClassLikeStorage::$property_taint_sources), in a taint analysis. Like any source,
-     * it has only the taints the native type of the property can hold, and none the plugins remove from the read:
-     * $removed_taints, or those they return for it if null.
+     * it has only the taints the native type of the property can hold.
      */
     public static function addDeclaredSource(
         StatementsAnalyzer $statements_analyzer,
@@ -1239,7 +1251,6 @@ final class AtomicPropertyFetchAnalyzer
         ?ClassLikeStorage $class_storage,
         string $prop_name,
         Context $context,
-        ?int $removed_taints,
     ): Union {
         $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
         if ($graph === null || $class_storage === null) {
@@ -1264,17 +1275,12 @@ final class AtomicPropertyFetchAnalyzer
             return $type;
         }
 
-        $removed_taints ??= $codebase->config->eventDispatcher->dispatchRemoveTaints(
-            new AddRemoveTaintsEvent($stmt, $context, $statements_analyzer, $codebase),
-        );
-
         $declaring_class = $class_storage->declaring_property_ids[$prop_name] ?? null;
         $property = $declaring_class !== null
             ? $codebase->classlikes->getStorageFor($declaring_class)->properties[$prop_name] ?? null
             : null;
 
         $taints = $source_taints
-            & ~$removed_taints
             & ~($property?->signature_type?->getTaintsToRemove($codebase->getInputTaints()) ?? 0);
         if ($taints === 0) {
             return $type;
@@ -1307,8 +1313,6 @@ final class AtomicPropertyFetchAnalyzer
         Union &$type,
         string $property_id,
         bool $in_assignment,
-        int $added_taints,
-        int $removed_taints,
     ): void {
         if (!$statements_analyzer->data_flow_graph) {
             return;
@@ -1343,21 +1347,9 @@ final class AtomicPropertyFetchAnalyzer
         $data_flow_graph->addNode($property_node);
 
         if ($in_assignment) {
-            $data_flow_graph->addPath(
-                $localized_property_node,
-                $property_node,
-                'property-assignment',
-                $added_taints,
-                $removed_taints,
-            );
+            $data_flow_graph->addPath($localized_property_node, $property_node, 'property-assignment');
         } else {
-            $data_flow_graph->addPath(
-                $property_node,
-                $localized_property_node,
-                'property-fetch',
-                $added_taints,
-                $removed_taints,
-            );
+            $data_flow_graph->addPath($property_node, $localized_property_node, 'property-fetch');
 
             if ($statements_analyzer->taint_flow_graph
                 && $stmt instanceof PropertyFetch
@@ -1381,8 +1373,6 @@ final class AtomicPropertyFetchAnalyzer
                         $inherited_property_node,
                         $inheriting_node,
                         $inheriting_node === $localized_property_node ? 'property-fetch' : 'property-assignment',
-                        $added_taints,
-                        $removed_taints,
                     );
 
                     $inheriting_node = $inherited_property_node;
@@ -1391,12 +1381,6 @@ final class AtomicPropertyFetchAnalyzer
         }
 
         $type = $type->setParentNodes([$localized_property_node->id => $localized_property_node], true);
-
-        $taints = $added_taints & ~$removed_taints;
-        if ($taints !== 0 && $statements_analyzer->taint_flow_graph) {
-            $taint_source = $localized_property_node->setTaints($taints);
-            $statements_analyzer->taint_flow_graph->addSource($taint_source);
-        }
     }
 
     private static function handleEnumName(
@@ -1699,7 +1683,7 @@ final class AtomicPropertyFetchAnalyzer
                 } elseif ($intersection_type instanceof TNamedObject
                     && (in_array($intersection_type->value, ['UnitEnum', 'BackedEnum'], true)
                         || ($codebase->interfaceExists($intersection_type->value)
-                            && in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value)))
+                            && in_array('UnitEnum', $codebase->getParentInterfaces($intersection_type->value), true))
                         || $codebase->classlikes->enumExists($intersection_type->value))
                 ) {
                     $intersects_with_enum = true;
@@ -1720,7 +1704,7 @@ final class AtomicPropertyFetchAnalyzer
 
             // In PHP Core enum interfaces have properties
             $is_enum_interface = in_array($fq_class_name, ['UnitEnum', 'BackedEnum'], true)
-                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name))
+                || in_array('UnitEnum', $codebase->getParentInterfaces($fq_class_name), true)
                 || $intersects_with_enum;
 
             if ($hook_interface !== null) {

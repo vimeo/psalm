@@ -281,6 +281,55 @@ final class FormulaGenerator
             }
         }
 
+        // `$a ? $b : $c` is `($a && $b) || (!$a && $c)`; the condition is evaluated once, so one that assigns is not
+        // expanded
+        if ($conditional instanceof PhpParser\Node\Expr\Ternary
+            && $conditional->if !== null
+            && !self::getAssignedVarIds($conditional->cond, $this_class_name, self::getNodeData($source))
+        ) {
+            $ternary_expr = new VirtualBooleanOr(
+                new VirtualBooleanAnd($conditional->cond, $conditional->if, $conditional->getAttributes()),
+                new VirtualBooleanAnd(
+                    new VirtualBooleanNot($conditional->cond, $conditional->cond->getAttributes()),
+                    $conditional->else,
+                    $conditional->getAttributes(),
+                ),
+                $conditional->getAttributes(),
+            );
+
+            // a long chain doubles the clauses with each operand: it then asserts nothing, as before
+            try {
+                $ternary_clauses = self::getFormula(
+                    $conditional_object_id,
+                    $conditional_object_id,
+                    $ternary_expr,
+                    $this_class_name,
+                    $source,
+                    $codebase,
+                    $inside_negation,
+                    false,
+                );
+            } catch (ComplicatedExpressionException) {
+                $ternary_clauses = null;
+            }
+
+            if ($ternary_clauses !== null) {
+                // the halves of the expansion are no conditions of their own
+                return array_map(
+                    static fn(Clause $clause): Clause => new Clause(
+                        $clause->possibilities,
+                        $clause->creating_conditional_id,
+                        $clause->creating_object_id,
+                        $clause->wedge,
+                        $clause->reconcilable,
+                        true,
+                        $clause->redefined_vars,
+                    ),
+                    $ternary_clauses,
+                );
+            }
+        }
+
         if ($conditional instanceof PhpParser\Node\Expr\BinaryOp\Identical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\NotIdentical
             || $conditional instanceof PhpParser\Node\Expr\BinaryOp\Equal
@@ -474,7 +523,7 @@ final class FormulaGenerator
                     foreach ($assertions as $var => $anded_types) {
                         $redefined = false;
 
-                        if ($var[0] === '=') {
+                        if (str_starts_with($var, '=')) {
                             $var = substr($var, 1);
                             $redefined = true;
                         }
@@ -1094,7 +1143,7 @@ final class FormulaGenerator
                 $operand,
                 $other_operand,
             ]) {
-                if (AssertionFinder::getReceiversOfNullsafeLinks($operand) === []) {
+                if (AssertionFinder::getReceiversOfNullsafeLinks(self::withoutAssignment($operand)) === []) {
                     continue;
                 }
 
@@ -1121,6 +1170,12 @@ final class FormulaGenerator
         $receiver_ids = [];
         // what is evaluated after a receiver is read, and may change it
         $evaluated_after = $conditional instanceof PhpParser\Node\Expr\Instanceof_ ? [$conditional->class] : [];
+
+        // `($x = $a?->p) !== null` checks the chain that is assigned, and the assignment may change a receiver
+        if ($chain instanceof PhpParser\Node\Expr\Assign) {
+            $evaluated_after[] = $chain;
+            $chain = self::withoutAssignment($chain);
+        }
 
         while ($chain instanceof PhpParser\Node\Expr\ArrayDimFetch
             || $chain instanceof PhpParser\Node\Expr\PropertyFetch
@@ -1163,6 +1218,20 @@ final class FormulaGenerator
         }
 
         return $receiver_ids;
+    }
+
+    /**
+     * The value an assignment gives, `$a?->p` for `$x = $a?->p`
+     *
+     * @psalm-capabilities read-props
+     */
+    private static function withoutAssignment(PhpParser\Node\Expr $expr): PhpParser\Node\Expr
+    {
+        while ($expr instanceof PhpParser\Node\Expr\Assign) {
+            $expr = $expr->expr;
+        }
+
+        return $expr;
     }
 
     /**
@@ -1693,7 +1762,7 @@ final class FormulaGenerator
             foreach ($assertions as $var => $anded_types) {
                 $redefined = false;
 
-                if ($var[0] === '=') {
+                if (str_starts_with($var, '=')) {
                     $var = substr($var, 1);
                     $redefined = true;
                 }

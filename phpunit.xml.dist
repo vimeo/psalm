@@ -8,7 +8,9 @@
          colors="true"
          executionOrder="random"
          failOnDeprecation="true"
+         failOnWarning="true"
          displayDetailsOnTestsThatTriggerDeprecations="true"
+         displayDetailsOnTestsThatTriggerWarnings="true"
 >
     <source>
         <include>

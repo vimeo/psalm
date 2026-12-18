@@ -1251,6 +1251,128 @@ final class AnnotationTest extends TestCase
                         }
                     }',
             ],
+            'parentConstantInReturnDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function kind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    $k = (new Child())->kind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInParamDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /**
+                         * @param parent::KIND $k
+                         * @return parent::KIND
+                         */
+                        public function takes(string $k): string {
+                            return $k;
+                        }
+                    }
+
+                    $k = (new Child())->takes(Base::KIND);
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInInlineVarDocblockOfNamespacedClass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    final class Child extends Base {
+                        /** @return parent::KIND */
+                        public function inlineVar(): string {
+                            /** @var parent::KIND $v */
+                            $v = parent::KIND;
+                            return $v;
+                        }
+                    }
+
+                    $v = (new Child())->inlineVar();
+                    echo $v;',
+                'assertions' => [
+                    '$v===' => "'base'",
+                ],
+                'ignored_issues' => ['UnnecessaryVarAnnotation'],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTrait' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    final class Child extends Base {
+                        use T;
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
+            'parentConstantInReturnDocblockOfNamespacedTraitOnSubclass' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    trait T {
+                        /** @return parent::KIND */
+                        public function traitKind(): string {
+                            return parent::KIND;
+                        }
+                    }
+
+                    class Mid extends Base {
+                        use T;
+                    }
+
+                    final class Child extends Mid {
+                    }
+
+                    $k = (new Child())->traitKind();
+                    echo $k;',
+                'assertions' => [
+                    '$k===' => "'base'",
+                ],
+            ],
             'psalmVarOverridesPhpstanVarOnProperty' => [
                 'code' => '<?php
                     class Foo {}
@@ -3212,6 +3334,72 @@ final class AnnotationTest extends TestCase
                     '$_r4' => 'int',
                     '$_r5' => 'Foo',
                     '$_r6' => 'string',
+                ],
+            ],
+            'htmlTagEndingTheLineOfATypeStartsTheDescription' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class G {}
+
+                    final class Char {
+                        /**
+                         * @var int <p>
+                         * The code point.
+                         * </p>
+                         */
+                        public $code = 1;
+                    }
+
+                    interface R {
+                        /**
+                         * @return int <p>
+                         * The code point.
+                         * </p>
+                         */
+                        public function r1();
+
+                        /**
+                         * @return Char <p>
+                         * A copy.
+                         * </p>
+                         */
+                        public function r2();
+
+                        /**
+                         * @return bool <P>
+                         * Whether it is a letter.</P>
+                         */
+                        public function r3();
+
+                        /**
+                         * @return int|null <p>
+                         * The digit, <p>if any</p>.
+                         * </p>
+                         */
+                        public function r4();
+
+                        /**
+                         * @return G <int>
+                         * the <b>generic</b> type
+                         */
+                        public function r5();
+                    }
+
+                    /** @var R $r */
+                    $r = json_decode(\'1\');
+                    $_r1 = $r->r1();
+                    $_r2 = $r->r2();
+                    $_r3 = $r->r3();
+                    $_r4 = $r->r4();
+                    $_r5 = $r->r5();
+                    $_code = $_r2->code;',
+                'assertions' => [
+                    '$_r1' => 'int',
+                    '$_r2' => 'Char',
+                    '$_r3' => 'bool',
+                    '$_r4' => 'int|null',
+                    '$_r5' => 'G<int>',
+                    '$_code' => 'int',
                 ],
             ],
             'thisUnionWithSpacesAroundPipe' => [
