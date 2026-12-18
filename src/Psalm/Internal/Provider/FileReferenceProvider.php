@@ -237,38 +237,45 @@ final class FileReferenceProvider
         $files = [];
 
         foreach ($nodes as $node_id => $_) {
-            $node_file = $this->getNodeFile($codebase, $node_id);
-
-            if ($node_file !== null) {
-                $files[$node_file] = $node_file;
-            }
+            $files += $this->getNodeFiles($codebase, $node_id);
         }
 
         return $files;
     }
 
     /**
+     * The file the code of a node is in and the file of its class-like: the code of a trait method is in the file of
+     * the trait, but runs when the class using the trait is analyzed
+     *
+     * @return array<string, string>
      * @psalm-capabilities read-props|write-this-props|write-props|read-globals|write-refs
      */
-    private function getNodeFile(Codebase $codebase, string $node_id): ?string
+    private function getNodeFiles(Codebase $codebase, string $node_id): array
     {
+        $files = [];
         $node_file = $this->code_use_graph->getNodeFile($node_id);
 
         if ($node_file !== null) {
-            return $node_file;
+            $files[$node_file] = $node_file;
         }
 
         $owner_class = CodeUseGraph::getOwnerClass($node_id);
 
         if ($owner_class === null) {
-            return null;
+            return $files;
         }
 
         try {
-            return $codebase->scanner->getClassLikeFilePath($owner_class);
+            $class_file = $codebase->scanner->getClassLikeFilePath($owner_class);
         } catch (UnexpectedValueException) {
-            return self::$classlike_files[$owner_class] ?? null;
+            $class_file = self::$classlike_files[$owner_class] ?? null;
         }
+
+        if ($class_file !== null) {
+            $files[$class_file] = $class_file;
+        }
+
+        return $files;
     }
 
     /**
@@ -307,15 +314,13 @@ final class FileReferenceProvider
 
         foreach ($file_classes as $fq_class_name_lc => $_) {
             foreach ($this->code_use_graph->getNodesReferencingClass(strtolower($fq_class_name_lc)) as $node_id => $_) {
-                $node_file = $this->getNodeFile($codebase, $node_id);
-
-                if ($node_file !== null && $node_file !== $file) {
-                    $referenced_files[$node_file] = true;
-                }
+                $referenced_files += $this->getNodeFiles($codebase, $node_id);
             }
         }
 
-        return array_keys($referenced_files);
+        unset($referenced_files[$file]);
+
+        return array_values($referenced_files);
     }
 
     /**

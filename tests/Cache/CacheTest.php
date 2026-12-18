@@ -1900,6 +1900,65 @@ final class CacheTest extends TestCase
             ],
         ];
 
+        yield 'classUsingATraitIsAnalysedWhenAClassTheTraitUsesChanges' => [
+            [
+                [
+                    'files' => [
+                        'src/T.php' => <<<'PHP'
+                            <?php
+                            trait T {
+                                public function g(): int {
+                                    return B::f();
+                                }
+                            }
+                            PHP,
+                        'src/A.php' => "<?php\nfinal class A {\n    use T;\n}\n",
+                        'src/B.php' => "<?php\nfinal class B {\n    public static function f(): int { return 1; }\n}\n",
+                    ],
+                ],
+                [
+                    'files' => [
+                        'src/B.php' => "<?php\nfinal class B {\n    public static function f(): string { return 'a'; }\n}\n",
+                    ],
+                    'issues' => [
+                        'src/T.php' => [
+                            'InvalidReturnType: The declared return type \'int\' for T::g is incorrect, got \'string\'',
+                        ],
+                    ],
+                    'analyzed_files' => ['src/A.php', 'src/B.php', 'src/T.php'],
+                ],
+            ],
+        ];
+
+        yield 'classUsingATraitIsAnalysedWhenAnAddedFileDeclaresAClassTheTraitUses' => [
+            [
+                [
+                    'files' => [
+                        'src/T.php' => <<<'PHP'
+                            <?php
+                            trait T {
+                                public function f(): void {
+                                    (new B())->noSuchMethod();
+                                }
+                            }
+                            PHP,
+                        'src/A.php' => "<?php\nfinal class A {\n    use T;\n}\n",
+                    ],
+                    'issues' => [
+                        'src/T.php' => [
+                            'UndefinedClass: Class, interface or enum named B does not exist',
+                            'MixedMethodCall: Cannot determine the type of the object on the left hand side of this expression',
+                        ],
+                    ],
+                ],
+                [
+                    'files' => ['src/B.php' => "<?php\nfinal class B {}\n"],
+                    'issues' => ['src/T.php' => ['UndefinedMethod: Method B::noSuchMethod does not exist']],
+                    'analyzed_files' => ['src/A.php', 'src/B.php', 'src/T.php'],
+                ],
+            ],
+        ];
+
         yield 'codeUsingAClassIsAnalysedWhenAChangedFileNoLongerDeclaresIt' => [
             [
                 [
