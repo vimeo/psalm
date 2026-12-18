@@ -8860,7 +8860,7 @@ final class ArrayFunctionCallTest extends TestCase
                      * @var array<int, string|int|float> $arg
                      */
                     array_filter($arg, "takesNumeric", 0);',
-                'error_message' => 'InvalidArgument',
+                'error_message' => 'ArgumentTypeCoercion',
             ],
             'arrayFilterKeyCallbackLiteral' => [
                 'code' => '<?php
