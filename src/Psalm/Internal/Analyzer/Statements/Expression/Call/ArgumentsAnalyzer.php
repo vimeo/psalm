@@ -2095,10 +2095,14 @@ final class ArgumentsAnalyzer
                     );
                 }
 
-                // PHP checks or coerces what a declared type takes: a string is no longer an int there
-                $param_storage->type = $param_storage->signature_type !== null && $newly_inferred_type->from_array_key
-                    ? $newly_inferred_type->setProperties(['from_array_key' => false])
-                    : $newly_inferred_type;
+                // PHP checks or coerces what a declared type takes: a string is no longer an int there, unless the
+                // declared type accepts ints
+                $param_storage->type = $newly_inferred_type->from_array_key
+                    && $param_storage->signature_type !== null
+                    && !$param_storage->signature_type->hasInt()
+                    && !$param_storage->signature_type->hasMixed()
+                        ? $newly_inferred_type->setProperties(['from_array_key' => false])
+                        : $newly_inferred_type;
                 $param_storage->type_inferred = true;
             }
 

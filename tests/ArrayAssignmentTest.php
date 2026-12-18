@@ -2477,6 +2477,53 @@ final class ArrayAssignmentTest extends TestCase
                         echo is_int(firstKey($a)) ? 1 : 2;
                     }',
             ],
+            'stringKeyGivenToACallbackParamThatAcceptsIntsMayBeAnInt' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $a
+                     * @return list<string>
+                     */
+                    function union(array $a): array {
+                        return array_map(fn(int|string $k): string => (string) $k, array_keys($a));
+                    }
+
+                    /**
+                     * @param array<string, int> $a
+                     * @return list<string>
+                     */
+                    function nullable(array $a): array {
+                        return array_map(fn(int|string|null $k): string => (string) $k, array_keys($a));
+                    }
+
+                    /**
+                     * @param array<string, int> $a
+                     * @return list<string>
+                     */
+                    function mixed(array $a): array {
+                        return array_map(fn(mixed $k): string => (string) $k, array_keys($a));
+                    }
+
+                    /** @return list<string> */
+                    function localArray(string $s): array {
+                        return array_map(fn(int|string $k): string => (string) $k, array_keys([$s => 1]));
+                    }
+
+                    /**
+                     * @param array<string, int> $a
+                     * @return array<string, int>
+                     */
+                    function filter(array $a): array {
+                        return array_filter($a, fn(int|string $k): bool => is_int($k), ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @param array<string, int> $a */
+                    function sortKeys(array $a): void {
+                        uksort($a, fn(int|string $x, int|string $y): int => strcmp((string) $x, (string) $y));
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'stringKeyReadTwiceMayBeAnInt' => [
                 'code' => '<?php
                     /** @param array<string, int> $a */
@@ -9049,6 +9096,24 @@ final class ArrayAssignmentTest extends TestCase
                         array_map(static function (string $k): void { echo (string) $k; }, array_keys($a));
                     }',
                 'error_message' => 'RedundantCastGivenDocblockType',
+            ],
+            'castOfANullableStringParamGivenKeysIsRedundant' => [
+                'code' => '<?php
+                    /** @param array<string, int> $a */
+                    function f(array $a): void {
+                        array_map(static function (?string $k): void { echo (string) $k; }, array_keys($a));
+                    }',
+                'error_message' => 'RedundantCastGivenDocblockType',
+            ],
+            'castOfAStringValueGivenToAParamThatAcceptsIntsIsRedundant' => [
+                'code' => '<?php
+                    /** @param list<string> $a */
+                    function f(array $a): void {
+                        array_map(static function (int|string $v): void { echo (string) $v; }, $a);
+                    }',
+                'error_message' => 'RedundantCastGivenDocblockType',
+                'error_levels' => [],
+                'php_version' => '8.0',
             ],
             'intKeyOfAnArrayWithStringKeysIsNotAString' => [
                 'code' => '<?php
