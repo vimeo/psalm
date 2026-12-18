@@ -223,7 +223,10 @@ final class StaticPropertyAssignmentAnalyzer
             }
 
             if ($class_property_type->hasMixed()) {
-                return null;
+                // a property of any type stores the value as it is
+                $stored_value_type = Type::combineUnionTypes($stored_value_type, $assignment_value_type, $codebase);
+
+                continue;
             }
 
             $class_property_type = TypeExpander::expandUnion(

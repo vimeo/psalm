@@ -1867,6 +1867,32 @@ final class PropertyTypeTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'valueOfAnAssignmentToAStaticPropertyOfEachClassOfAUnionIsCombinedWithAMixedOne' => [
+                'code' => '<?php
+                    final class Invoice {
+                        public static float $sum = 0.0;
+                    }
+
+                    final class Untyped {
+                        /** @var mixed */
+                        public static $sum = 0;
+                    }
+
+                    /** @param class-string<Invoice>|class-string<Untyped> $cls */
+                    function f(string $cls): void {
+                        $w = $cls::$sum = 5;
+                        /** @psalm-check-type-exact $w = 5|5.0 */;
+                    }
+
+                    /** @param class-string<Untyped>|class-string<Invoice> $cls */
+                    function g(string $cls): void {
+                        $w = $cls::$sum = 5;
+                        /** @psalm-check-type-exact $w = 5|5.0 */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'valueOfAnAssignmentToAStaticPropertyIsTheFloat' => [
                 'code' => '<?php
                     final class Invoice {
