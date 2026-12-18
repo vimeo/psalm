@@ -26,10 +26,12 @@ use Psalm\Plugin\EventHandler\Event\FunctionReturnTypeProviderEvent;
 use Psalm\Plugin\EventHandler\FunctionReturnTypeProviderInterface;
 use Psalm\Storage\Assertion\Truthy;
 use Psalm\Type;
+use Psalm\Type\Atomic;
 use Psalm\Type\Atomic\TArray;
 use Psalm\Type\Atomic\TInt;
 use Psalm\Type\Atomic\TKeyedArray;
 use Psalm\Type\Atomic\TLiteralInt;
+use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -299,15 +301,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
         $mode = $mode_type && $mode_type->isSingleIntLiteral() ? $mode_type->getSingleIntLiteral()->value : null;
 
         if ($mode === ARRAY_FILTER_USE_KEY) {
-            $key_type = self::narrowByPredicate(
-                $statements_source,
-                $context,
-                $call_args[1],
-                ArrayAnalyzer::getReadKeyType($key_type),
-                0,
-                true,
-                false,
-            );
+            $key_type = self::narrowKeyByPredicate($statements_source, $context, $call_args[1], $key_type, 0, true);
 
             // the values of the keys of a shape the callback rejects are not in the result
             if ($first_arg_array instanceof TKeyedArray && $first_arg_array->fallback_params === null) {
@@ -340,15 +334,7 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
                 false,
                 false,
             );
-            $key_type = self::narrowByPredicate(
-                $statements_source,
-                $context,
-                $callback,
-                ArrayAnalyzer::getReadKeyType($key_type),
-                1,
-                false,
-                false,
-            );
+            $key_type = self::narrowKeyByPredicate($statements_source, $context, $callback, $key_type, 1, false);
         }
 
         if ($inner_type->isUnionEmpty() || $inner_type->isNever() || $key_type->isNever()) {
@@ -415,7 +401,52 @@ final class ArrayFilterReturnTypeProvider implements FunctionReturnTypeProviderI
             );
         }
 
+        $receiver = null;
+
+        if ($function_call_arg->value instanceof PhpParser\Node\Expr\MethodCall) {
+            $receiver = $function_call_arg->value->var;
+        } elseif ($function_call_arg->value instanceof PhpParser\Node\Expr\Array_) {
+            $receiver = $function_call_arg->value->items[0]->value ?? null;
+        }
+
+        $receiver_type = $receiver ? $statements_source->node_data->getType($receiver) : null;
+
+        $receiver_types = $receiver_type
+            ? array_filter($receiver_type->getAtomicTypes(), static fn(Atomic $type): bool => !$type instanceof TNull)
+            : [];
+
+        // the method of a template or of an `object` has no id, so what it asserts is not known
+        if (count($mapping_function_ids) < count($receiver_types)) {
+            return [];
+        }
+
         return $mapping_function_ids;
+    }
+
+    /**
+     * The type of the keys narrowed to those for which the callback can return true. A string key type also stands for
+     * the ints it may hide: it is kept when the callback accepts them.
+     */
+    private static function narrowKeyByPredicate(
+        StatementsAnalyzer $statements_source,
+        Context $context,
+        PhpParser\Node\Arg $function_call_arg,
+        Union $key_type,
+        int $param_offset,
+        bool $allow_function_ids,
+    ): Union {
+        $read_key_type = ArrayAnalyzer::getReadKeyType($key_type);
+        $narrowed_type = self::narrowByPredicate(
+            $statements_source,
+            $context,
+            $function_call_arg,
+            $read_key_type,
+            $param_offset,
+            $allow_function_ids,
+            false,
+        );
+
+        return $read_key_type->from_array_key && $narrowed_type->hasInt() ? $key_type : $narrowed_type;
     }
 
     /**

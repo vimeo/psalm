@@ -2067,6 +2067,64 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'arrayFilterWithAPossiblePredicateOfATemplateKeepsTheType' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    class CheckA {
+                        /** @psalm-assert-if-true A $v */
+                        public function check(object $v): bool { return $v instanceof A; }
+                    }
+
+                    class CheckB {
+                        /** @psalm-assert-if-true B $v */
+                        public function check(object $v): bool { return $v instanceof B; }
+                    }
+
+                    /**
+                     * @template T of CheckB
+                     * @param array<string, A|B> $items
+                     * @param CheckA|T $checker
+                     */
+                    function filter(array $items, object $checker): void {
+                        $firstClass = array_filter($items, $checker->check(...));
+                        /** @psalm-check-type-exact $firstClass = array<string, A|B> */;
+                        $array = array_filter($items, [$checker, "check"]);
+                        /** @psalm-check-type-exact $array = array<string, A|B> */;
+                    }
+
+                    /** @param array<string, A|B> $items */
+                    function filterOne(array $items, CheckA $checker): void {
+                        $array = array_filter($items, [$checker, "check"]);
+                        /** @psalm-check-type-exact $array = array<string, A> */;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'arrayFilterPredicateAssertionsDoNotReachTheOtherPredicates' => [
+                'code' => '<?php
+                    final class A {}
+                    final class B {}
+
+                    /** @psalm-assert A $v */
+                    function assertA(object $v): bool { if (!$v instanceof A) { throw new Exception(); } return true; }
+
+                    /** @psalm-assert B $v */
+                    function assertB(object $v): bool { if (!$v instanceof B) { throw new Exception(); } return true; }
+
+                    function any(object $v): bool { return rand(0, 1) === 1; }
+
+                    /** @param array<string, A|B> $items */
+                    function filter(int $i, array $items): void {
+                        $two = $i === 1 ? "assertA" : "assertB";
+                        array_filter($items, $two);
+
+                        $three = $i === 1 ? "any" : ($i === 2 ? "assertA" : "assertB");
+                        array_filter($items, $three);
+                    }',
+            ],
             'arrayFilterOfACallWithThreePossiblePredicates' => [
                 'code' => '<?php
                     /** @return array<string, int|string|float|null> */
@@ -2326,14 +2384,53 @@ final class ArrayFunctionCallTest extends TestCase
                     $literal = array_filter($map, fn($k) => $k === "a", ARRAY_FILTER_USE_KEY);
                     $shape = array_filter(["a" => true], "is_int", ARRAY_FILTER_USE_KEY);',
                 'assertions' => [
-                    '$named===' => 'array<int, bool>',
-                    '$arrow===' => 'array<int, bool>',
-                    '$notString===' => 'array<int, bool>',
-                    '$both===' => 'array<int, true>',
+                    '$named===' => 'array<string, bool>',
+                    '$arrow===' => 'array<string, bool>',
+                    '$notString===' => 'array<string, bool>',
+                    '$both===' => 'array<string, true>',
                     '$string===' => 'array<string, bool>',
                     '$literal===' => 'array<\'a\', bool>',
                     '$shape===' => 'array<never, never>',
                 ],
+            ],
+            'arrayFilterOfStringKeysReturnsStringKeys' => [
+                'code' => '<?php
+                    /**
+                     * @param array<string, int> $map
+                     * @return array<string, int>
+                     */
+                    function either(array $map): array {
+                        return array_filter($map, fn($k) => is_int($k) || str_starts_with($k, "x"), ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /**
+                     * @param array<string, int> $map
+                     * @return array<string, int>
+                     */
+                    function literals(array $map): array {
+                        return array_filter($map, fn($k) => $k === 5 || $k === "a", ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /**
+                     * @param array<string, int> $map
+                     * @return array<string, int>
+                     */
+                    function several(bool $b, array $map): array {
+                        $predicate = $b ? "is_int" : "is_string";
+                        return array_filter($map, $predicate, ARRAY_FILTER_USE_KEY);
+                    }
+
+                    /** @param array<string, int> $map */
+                    function sum(array $map): int {
+                        $sum = 0;
+                        foreach (array_filter($map, "is_int", ARRAY_FILTER_USE_KEY) as $k => $_) {
+                            $sum += is_int($k) ? $k : 0;
+                        }
+                        return $sum;
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'arrayFilterUseKeyWithANamedCallbackReportsNothingOfItsOwn' => [
                 'code' => '<?php

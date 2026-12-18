@@ -1022,6 +1022,9 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                 $clean_context = true;
             }
 
+            // what a function asserts on its argument doesn't hold when another one is called instead
+            self::cleanContext($context, $fake_var_discriminator, 'offset_var__');
+
             foreach ($mapping_function_id_parts as $mapping_function_id_part) {
                 $fake_args = [];
 
@@ -1163,10 +1166,13 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
         return $receiver_types === [] ? $receiver_type : $receiver_type->setTypes($receiver_types);
     }
 
-    public static function cleanContext(Context $context, int $fake_var_discriminator): void
-    {
+    public static function cleanContext(
+        Context $context,
+        int $fake_var_discriminator,
+        string $fake_var_suffix = '',
+    ): void {
         foreach ($context->vars_in_scope as $var_in_scope => $_) {
-            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_")) {
+            if (str_contains($var_in_scope, "__fake_{$fake_var_discriminator}_{$fake_var_suffix}")) {
                 unset($context->vars_in_scope[$var_in_scope]);
             }
         }
