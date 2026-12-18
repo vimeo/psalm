@@ -9123,7 +9123,7 @@ final class TaintTest extends TestCase
                     function named(): array { return ["a" => (string) $_GET["a"], "b" => "safe"]; }
 
                     /** @psalm-taint-specialize */
-                    function first(string $a, string $b): string { return $a; }
+                    function first(string $a, string $b, string $c): string { return $a; }
 
                     /** @psalm-taint-specialize */
                     function second(string $a, string $b): string { return $b; }

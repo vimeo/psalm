@@ -4547,6 +4547,29 @@ final class ArgumentsAnalyzer
     }
 
     /**
+     * How many arguments a call passes at least: an unpacked array can give none at all
+     *
+     * @param array<int, PhpParser\Node\Arg> $args
+     * @psalm-capabilities read-props
+     */
+    public static function getLeastArgCount(array $args, NodeDataProvider $node_data): int
+    {
+        $least_args = 0;
+
+        foreach ($args as $arg) {
+            $unpacked_type = $arg->unpack ? $node_data->getType($arg->value) : null;
+
+            $least_args += !$arg->unpack
+                ? 1
+                : ($unpacked_type !== null
+                    ? min(array_map(self::getLeastUnpackedArgs(...), $unpacked_type->getAtomicTypes()))
+                    : 0);
+        }
+
+        return $least_args;
+    }
+
+    /**
      * @param   array<int, PhpParser\Node\Arg>  $args
      * @param   array<int,FunctionLikeParameter>        $function_params
      */
@@ -4576,8 +4599,10 @@ final class ArgumentsAnalyzer
             )) . ')';
         }
 
+        $least_args = self::getLeastArgCount($args, $statements_analyzer->node_data);
+
         if (!$is_variadic
-            && count($args) > count($function_params)
+            && $least_args > count($function_params)
             && (!count($function_params) || $function_params[count($function_params) - 1]->name !== '...=')
             && ($in_call_map
                 || !$function_storage instanceof MethodStorage
@@ -4588,7 +4613,7 @@ final class ArgumentsAnalyzer
             IssueBuffer::maybeAdd(
                 new TooManyArguments(
                     'Too many arguments for ' . $callee
-                    . ' - expecting ' . count($function_params) . ' but saw ' . count($args),
+                    . ' - expecting ' . count($function_params) . ' but saw ' . $least_args,
                     $code_location,
                     (string)$method_id,
                 ),
