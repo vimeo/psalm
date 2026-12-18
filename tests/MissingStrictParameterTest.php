@@ -97,6 +97,32 @@ final class MissingStrictParameterTest extends TestCase
                         return call_user_func_array("in_array", [$n, $h, true]);
                     }',
             ],
+            'callUserFuncArrayWithStrictUnderAnotherKeyBeforePhp8' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return call_user_func_array("in_array", ["needle" => $n, "haystack" => $h, "flag" => true]);
+                    }',
+            ],
+            'callUserFuncArrayOfAShapeWithStrictUnderAnotherKeyBeforePhp8' => [
+                'code' => '<?php
+                    /** @param array{needle: string, haystack: list<string>, flag: bool} $args */
+                    function f(array $args): bool {
+                        return call_user_func_array("in_array", $args);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => ['MixedArgument'],
+            ],
+            'callUserFuncArrayWithStrictByName' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return call_user_func_array("in_array", ["haystack" => $h, "needle" => $n, "strict" => true]);
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
             'closureOfInArrayCalledWithStrict' => [
                 'code' => '<?php
                     /** @param list<string> $h */
@@ -206,6 +232,14 @@ final class MissingStrictParameterTest extends TestCase
                     /** @param list<string> $h */
                     function f(string $n, array $h): bool {
                         return call_user_func_array("in_array", [$n, $h]);
+                    }',
+                'error_message' => 'MissingStrictParameter',
+            ],
+            'callUserFuncArrayWithoutStrictUnderOtherKeysBeforePhp8' => [
+                'code' => '<?php
+                    /** @param list<string> $h */
+                    function f(string $n, array $h): bool {
+                        return call_user_func_array("in_array", ["a" => $n, "b" => $h]);
                     }',
                 'error_message' => 'MissingStrictParameter',
             ],

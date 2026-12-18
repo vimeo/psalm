@@ -6290,6 +6290,22 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'callUserFuncArrayPassesKeyedItemsByPositionBeforePhp8' => [
+                'code' => '<?php
+                    /** @param array<int> $items */
+                    function add(array &$items, int $item): int {
+                        $items[] = $item;
+
+                        return count($items);
+                    }
+
+                    $items = [1];
+                    $count = call_user_func_array("add", ["list" => &$items, "value" => 2]);',
+                'assertions' => [
+                    '$count===' => 'int',
+                    '$items===' => 'array<array-key, int>',
+                ],
+            ],
             'callUserFuncArrayForgetsAVariableACallableMayTakeByReference' => [
                 'code' => '<?php
                     function emit(callable $listener): string

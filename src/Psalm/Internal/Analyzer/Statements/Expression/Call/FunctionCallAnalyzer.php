@@ -291,20 +291,27 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                 $list = $args[1]->value;
 
                 // a literal list with a reference (`[&$a, $b]`) is the call `f($a, $b)`: as an unpacked array the
-                // variable would be turned into mixed and its by-reference parameter would get no variable
-                $passes_list_references = $list instanceof PhpParser\Node\Expr\Array_
+                // variable would be turned into mixed and its by-reference parameter would get no variable. Before
+                // PHP 8 the keys of the array are ignored, so `['a' => $a, 'b' => $b]` is the call `f($a, $b)` too
+                $keys_ignored = $codebase->analysis_php_version_id < 8_00_00;
+                $passes_items = $list instanceof PhpParser\Node\Expr\Array_
                     && array_all(
                         $list->items,
-                        static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack && $item->key === null,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => !$item->unpack
+                            && ($item->key === null
+                                || ($keys_ignored
+                                    && ($item->key instanceof PhpParser\Node\Scalar\String_
+                                        || $item->key instanceof PhpParser\Node\Scalar\Int_))),
                     )
                     && array_any(
                         $list->items,
-                        static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef,
+                        static fn(PhpParser\Node\ArrayItem $item): bool => $item->byRef
+                            || ($keys_ignored && $item->key !== null),
                     );
 
                 $stmt = new VirtualFuncCall(
                     $function_name,
-                    $passes_list_references
+                    $passes_items
                         ? array_map(
                             static fn(PhpParser\Node\ArrayItem $item): VirtualArg => new VirtualArg(
                                 $item->value,
@@ -3323,6 +3330,8 @@ final class FunctionCallAnalyzer extends CallAnalyzer
     ): void {
         $positional_count = 0;
         $names = [];
+        // call_user_func_array() ignores the keys of the arguments before PHP 8
+        $keys_ignored = $statements_analyzer->getCodebase()->analysis_php_version_id < 8_00_00;
 
         foreach ($stmt->getArgs() as $arg) {
             if (!$arg->unpack) {
@@ -3350,7 +3359,7 @@ final class FunctionCallAnalyzer extends CallAnalyzer
                     return;
                 }
 
-                if (is_int($key)) {
+                if ($keys_ignored || is_int($key)) {
                     ++$positional_count;
                 } else {
                     $names[$key] = true;
