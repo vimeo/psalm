@@ -52,7 +52,7 @@ final class StringChecker implements AfterExpressionAnalysisInterface
             && $expr->left->class instanceof PhpParser\Node\Name
             && $expr->left->name instanceof PhpParser\Node\Identifier
             && strtolower($expr->left->name->name) === 'class'
-            && !in_array(strtolower($expr->left->class->getFirst()), ['self', 'static', 'parent'])
+            && !in_array(strtolower($expr->left->class->getFirst()), ['self', 'static', 'parent'], true)
             && $expr->right instanceof PhpParser\Node\Scalar\String_
             && preg_match('/^::[A-Za-z0-9]+$/', $expr->right->value)
         ) {
