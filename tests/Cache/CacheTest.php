@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Psalm\Tests\Cache;
 
+use Composer\Autoload\ClassLoader;
 use Fiber;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -238,6 +239,7 @@ final class CacheTest extends TestCase
     /**
      * @param list<array{
      *     files: array<string, string|null>,
+     *     directories?: list<string>,
      *     issues?: array<string, list<string>>,
      *     type_coverage?: array{int, int},
      *     cached_issue_files?: list<string>,
@@ -247,11 +249,14 @@ final class CacheTest extends TestCase
      *     new_storage_caches?: bool,
      * }> $interactions
      * @param bool $is_diff the diff mode, which the command line does not use, unless the interaction says otherwise
+     * @param list<string> $stub_files the stub files of the config, relative to its base directory
      */
     #[DataProvider('provideCacheInteractions')]
+    #[DataProvider('provideVendorAndStubCacheInteractions')]
     public function testCacheInteractions(
         array $interactions,
         bool $is_diff = true,
+        array $stub_files = [],
     ): void {
         $config = Config::loadFromXML(
             __DIR__ . DIRECTORY_SEPARATOR . 'test_base_dir',
@@ -269,6 +274,21 @@ final class CacheTest extends TestCase
         );
         $config->setIncludeCollector(new IncludeCollector());
 
+        // the classes of the files of a Composer package: neither project files nor extra files
+        $vendor_loader = new ClassLoader();
+        $vendor_dir = $config->base_dir . DIRECTORY_SEPARATOR . 'vendor' . DIRECTORY_SEPARATOR . 'acme'
+            . DIRECTORY_SEPARATOR;
+        $vendor_loader->addClassMap([
+            'V' => $vendor_dir . 'V.php',
+            'VP' => $vendor_dir . 'VP.php',
+            'VQ' => $vendor_dir . 'VQ.php',
+        ]);
+        $config->setComposerClassLoader([$vendor_loader]);
+
+        foreach ($stub_files as $stub_file) {
+            $config->addStubFile($config->base_dir . DIRECTORY_SEPARATOR . $stub_file);
+        }
+
         $file_provider = new FakeFileProvider();
         $parser_cache = new ParserCacheProvider($config, CacheMode::Memory);
         $file_storage_cache = new FileStorageCacheProvider($config, '', CacheMode::Memory);
@@ -285,6 +305,13 @@ final class CacheTest extends TestCase
                 } else {
                     $file_provider->registerFile($file_path, $file_contents);
                 }
+            }
+
+            // a directory takes the place of a file deleted by the same interaction
+            foreach ($interaction['directories'] ?? [] as $directory) {
+                $file_provider->fake_directories[
+                    $config->base_dir . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $directory)
+                ] = true;
             }
 
             // like `--no-file-cache`: the other caches still hold what the previous runs wrote
@@ -2217,5 +2244,265 @@ final class CacheTest extends TestCase
         ];
 
         yield 'renamedFileIsCountedOnceInTheTypeCoverage' => [$renamed_file_interactions, false];
+    }
+
+    /**
+     * The files that are neither project files nor extra files: those of Composer packages and stubs
+     *
+     * @return iterable<string, array{
+     *     0: list<array{
+     *         files: array<string, string|null>,
+     *         directories?: list<string>,
+     *         issues?: array<string, list<string>>,
+     *         analyzed_files?: list<string>,
+     *     }>,
+     *     1?: bool,
+     *     2?: list<string>,
+     * }>
+     * @psalm-pure
+     */
+    public static function provideVendorAndStubCacheInteractions(): iterable
+    {
+        $extra_class = <<<'PHP'
+            <?php
+            final class E {
+                public static function f(): int
+                {
+                    return 1;
+                }
+            }
+            PHP;
+        $extra_class_returning_string = str_replace(['int', 'return 1'], ['string', "return 'a'"], $extra_class);
+        $uses_extra_class = <<<'PHP'
+            <?php
+            final class A {
+                public function g(): int
+                {
+                    return E::f();
+                }
+            }
+            PHP;
+        $string_returned_issues = [
+            'src/A.php' => [
+                'InvalidReturnStatement: The inferred type \'string\' does not match the declared return type \'int\''
+                    . ' for A::g',
+                'InvalidReturnType: The declared return type \'int\' for A::g is incorrect, got \'string\'',
+            ],
+        ];
+        $untyped = <<<'PHP'
+            <?php
+            /** @param mixed $m */
+            function untyped($m): void {
+                echo $m;
+            }
+            PHP;
+        $mixed_argument = ['MixedArgument: Argument 1 of echo cannot be mixed, expecting string'];
+
+        $vendor_class = str_replace('class E', 'class V', $extra_class);
+        $vendor_class_returning_string = str_replace('class E', 'class V', $extra_class_returning_string);
+        $uses_vendor_class = str_replace('E::f()', 'V::f()', $uses_extra_class);
+
+        // a file of a Composer package can change without composer.lock: a path repository, an edit in vendor/
+        yield 'projectFileUsingAChangedVendorFileIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => ['vendor/acme/V.php' => $vendor_class, 'src/A.php' => $uses_vendor_class],
+                ],
+                [
+                    'files' => ['vendor/acme/V.php' => $vendor_class_returning_string],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => ['src/A.php'],
+                ],
+                [
+                    'files' => [],
+                    'issues' => $string_returned_issues,
+                    'analyzed_files' => [],
+                ],
+            ],
+        ];
+
+        yield 'subclassOfAClassInheritingAChangedVendorClassIsAnalysedInADiffRun' => [
+            [
+                [
+                    'files' => [
+                        'vendor/acme/VP.php' => <<<'PHP'
+                            <?php
+                            abstract class VP {
+                                abstract public function f(): int;
+                            }
+                            PHP,
+                        'vendor/acme/VQ.php' => <<<'PHP'
+                            <?php
+                            abstract class VQ extends VP {}
+                            PHP,
+                        'src/C.php' => <<<'PHP'
+                            <?php
+                            final class C extends VQ {
+                                #[Override]
+                                public function f(): int
+                                {
+                                    return 1;
+                                }
+                            }
+                            PHP,
+                    ],
+                ],
+                [
+                    'files' => [
+                        'vendor/acme/VP.php' => <<<'PHP'
+                            <?php
+                            abstract class VP {
+                                abstract public function f(): string;
+                            }
+                            PHP,
+                    ],
+                    'issues' => [
+                        'src/C.php' => [
+                            'MethodSignatureMismatch: Method C::f with return type \'int\' is different to return type'
+                                . ' \'string\' of inherited method VP::f',
+                        ],
+                    ],
+                ],
+            ],
+        ];
+
+        // the file is scanned again, so that the next run compares it with what it is now
+        yield 'changedVendorFileThatNoFileUsesAnyMoreIsNotAnalysedAgainInTheNextDiffRun' => [
+            [
+                [
+                    'files' => ['vendor/acme/V.php' => $vendor_class, 'src/A.php' => $uses_vendor_class],
+                ],
+                [
+                    'files' => [
+                        'vendor/acme/V.php' => $vendor_class_returning_string,
+                        'src/A.php' => str_replace('return V::f();', 'return 1;', $uses_vendor_class),
+                    ],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+                [
+                    'files' => [],
+                    'analyzed_files' => [],
+                ],
+            ],
+        ];
+
+        $stub_class = str_replace('class E', 'class S', $extra_class);
+        $uses_stub_class = str_replace('E::f()', 'S::f()', $uses_extra_class);
+        $untyped_file = ['src/Untyped.php' => $untyped];
+        $untyped_issues = ['src/Untyped.php' => $mixed_argument];
+
+        // a stub can change what any code means, through a function as well as through a class: a full run
+        yield 'changedStubFileMakesADiffRunAFullRun' => [
+            [
+                [
+                    'files' => ['stubs/S.phpstub' => $stub_class, 'src/A.php' => $uses_stub_class] + $untyped_file,
+                    'issues' => $untyped_issues,
+                ],
+                [
+                    'files' => ['stubs/S.phpstub' => str_replace('class E', 'class S', $extra_class_returning_string)],
+                    'issues' => $string_returned_issues + $untyped_issues,
+                    'analyzed_files' => ['src/A.php', 'src/Untyped.php', 'stubs/S.phpstub'],
+                ],
+                // the parser cache of the test is in memory, which a run without diff empties: every file is new to it
+                [
+                    'files' => [],
+                    'issues' => $string_returned_issues + $untyped_issues,
+                ],
+                // the stub is not compared with what it was before the full run, which would make a full run again
+                [
+                    'files' => [],
+                    'issues' => $string_returned_issues + $untyped_issues,
+                    'analyzed_files' => [],
+                ],
+            ],
+            true,
+            ['stubs/S.phpstub'],
+        ];
+
+        // like a new file of a <stubs> directory, or a new .phpstorm.meta.php: the config is the same
+        yield 'newStubFileMakesADiffRunAFullRun' => [
+            [
+                [
+                    'files' => ['src/A.php' => $uses_stub_class] + $untyped_file,
+                    'issues' => [
+                        'src/A.php' => ['UndefinedClass: Class, interface or enum named S does not exist'],
+                    ] + $untyped_issues,
+                ],
+                [
+                    'files' => ['stubs/S.phpstub' => str_replace('class E', 'class S', $extra_class_returning_string)],
+                    'issues' => $string_returned_issues + $untyped_issues,
+                    'analyzed_files' => ['src/A.php', 'src/Untyped.php', 'stubs/S.phpstub'],
+                ],
+            ],
+            true,
+            ['stubs/S.phpstub'],
+        ];
+
+        // the references don't record the uses of a function
+        yield 'deletedStubFileMakesADiffRunAFullRun' => [
+            [
+                [
+                    'files' => [
+                        'stubs/S.phpstub' => "<?php\nfunction s(): int {}\n",
+                        'src/A.php' => str_replace('E::f()', 's()', $uses_extra_class),
+                    ] + $untyped_file,
+                    'issues' => $untyped_issues,
+                ],
+                [
+                    'files' => ['stubs/S.phpstub' => null],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedFunction: Function s does not exist, consider enabling the allFunctionsGlobal'
+                                . ' config option if scanning legacy codebases',
+                            'MixedReturnStatement: Could not infer a return type',
+                        ],
+                    ] + $untyped_issues,
+                    'analyzed_files' => ['src/A.php', 'src/Untyped.php'],
+                ],
+            ],
+            true,
+            ['stubs/S.phpstub'],
+        ];
+
+        // a directory is no file to scan: the path is deleted for the run, as it is for the scanner
+        yield 'stubFileReplacedByADirectoryMakesADiffRunAFullRun' => [
+            [
+                [
+                    'files' => [
+                        'stubs/S.phpstub' => "<?php\nfunction s(): int {}\n",
+                        'src/A.php' => str_replace('E::f()', 's()', $uses_extra_class),
+                    ] + $untyped_file,
+                    'issues' => $untyped_issues,
+                ],
+                [
+                    'files' => ['stubs/S.phpstub' => null],
+                    'directories' => ['stubs/S.phpstub'],
+                    'issues' => [
+                        'src/A.php' => [
+                            'UndefinedFunction: Function s does not exist, consider enabling the allFunctionsGlobal'
+                                . ' config option if scanning legacy codebases',
+                            'MixedReturnStatement: Could not infer a return type',
+                        ],
+                    ] + $untyped_issues,
+                    'analyzed_files' => ['src/A.php', 'src/Untyped.php'],
+                ],
+            ],
+            true,
+            ['stubs/S.phpstub'],
+        ];
+
+        yield 'extraFileReplacedByADirectoryIsAnalysedAgainWithItsDependentsInADiffRun' => [
+            [
+                [
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                ],
+                [
+                    'files' => ['ext/E.php' => null],
+                    'directories' => ['ext/E.php'],
+                    'issues' => ['src/A.php' => ['UndefinedClass: Class, interface or enum named E does not exist']],
+                    'analyzed_files' => ['src/A.php'],
+                ],
+            ],
+        ];
     }
 }

@@ -47,10 +47,10 @@ final class FileReferenceProvider
     private static ?array $deleted_files = null;
 
     /**
-     * A lookup table used for getting all the files referenced by a file, and the hash of the contents it was scanned
-     * with
+     * A lookup table used for getting all the files referenced by a file, the hash of the contents it was scanned
+     * with, and whether it was scanned as a stub
      *
-     * @var array<string, array{a:array<int, string>, i:array<int, string>, h?:string}>
+     * @var array<string, array{a:array<int, string>, i:array<int, string>, h?:string, s?:true}>
      */
     private static array $file_references = [];
 
@@ -112,6 +112,9 @@ final class FileReferenceProvider
     }
 
     /**
+     * The files that the runs recording the references scanned, which are no longer files: a directory took the place
+     * of one, as the scanner does not scan a directory either
+     *
      * @return array<int, string>
      */
     public function getDeletedReferencedFiles(): array
@@ -119,11 +122,16 @@ final class FileReferenceProvider
         if (self::$deleted_files === null) {
             self::$deleted_files = array_filter(
                 array_keys(self::$file_references),
-                fn(string $file_name): bool => !$this->file_provider->fileExists($file_name),
+                fn(string $file_name): bool => !$this->isFile($file_name),
             );
         }
 
         return self::$deleted_files;
+    }
+
+    private function isFile(string $file_path): bool
+    {
+        return $this->file_provider->fileExists($file_path) && !$this->file_provider->isDirectory($file_path);
     }
 
     /**
@@ -366,6 +374,17 @@ final class FileReferenceProvider
     }
 
     /**
+     * The files that the runs recording the references scanned, deleted files too
+     *
+     * @return list<string>
+     * @psalm-capabilities read-globals
+     */
+    public function getFiles(): array
+    {
+        return array_keys(self::$file_references);
+    }
+
+    /**
      * The xxh128 hash of the contents of the file that the run recording the references scanned
      *
      * @psalm-capabilities read-globals
@@ -373,6 +392,29 @@ final class FileReferenceProvider
     public function getScannedFileHash(string $file): ?string
     {
         return self::$file_references[$file]['h'] ?? null;
+    }
+
+    /**
+     * Records that a run took the contents of a file with this hash into account without scanning the file: a diff
+     * run analyses again the files that depend on a changed file, and scans it only if one of them still uses it
+     *
+     * @psalm-capabilities read-globals|write-globals
+     */
+    public function setScannedFileHash(string $file, string $hash): void
+    {
+        if (isset(self::$file_references[$file])) {
+            self::$file_references[$file]['h'] = $hash;
+        }
+    }
+
+    /**
+     * Whether the run recording the references scanned the file as a stub
+     *
+     * @psalm-capabilities read-globals
+     */
+    public function isStubFile(string $file): bool
+    {
+        return isset(self::$file_references[$file]['s']);
     }
 
     /**
@@ -494,7 +536,7 @@ final class FileReferenceProvider
             // the counts of a file deleted or renamed since the cache was written are never replaced
             self::$mixed_counts = array_filter(
                 $mixed_counts,
-                $this->file_provider->fileExists(...),
+                $this->isFile(...),
                 ARRAY_FILTER_USE_KEY,
             );
 
@@ -514,6 +556,17 @@ final class FileReferenceProvider
         }
 
         return false;
+    }
+
+    /**
+     * Forgets what loadReferenceCache() loaded, for a run that reuses nothing of the previous one
+     *
+     * @psalm-capabilities read-props|write-this-props|write-props|write-globals|write-refs
+     */
+    public function unloadReferenceCache(): void
+    {
+        self::clearCache();
+        $this->code_use_graph->clear();
     }
 
     /**
@@ -547,6 +600,10 @@ final class FileReferenceProvider
 
                 if ($hash !== null) {
                     self::$file_references[$file]['h'] = $hash;
+                }
+
+                if ($codebase->scanner->isStubFile($file)) {
+                    self::$file_references[$file]['s'] = true;
                 }
             }
         }

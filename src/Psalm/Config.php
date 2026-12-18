@@ -3631,24 +3631,7 @@ final class Config
             }
         }
 
-        $stub_files = array_merge($this->internal_stubs, $this->stub_files);
-
-        if ($this->use_phpstorm_meta_path) {
-            $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
-
-            if (is_file($phpstorm_meta_path)) {
-                $stub_files[] = $phpstorm_meta_path;
-            } elseif (is_dir($phpstorm_meta_path)) {
-                $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
-                $phpstorm_meta_files = glob($phpstorm_meta_path . '/*.meta.php', GLOB_NOSORT);
-
-                foreach ($phpstorm_meta_files ?: [] as $glob) {
-                    if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
-                        $stub_files[] = $glob;
-                    }
-                }
-            }
-        }
+        $stub_files = array_merge($this->internal_stubs, $this->stub_files, $this->getPhpStormMetaFiles());
 
         $user_stub_paths = [];
         $this->extension_stub_paths = [];
@@ -3677,6 +3660,42 @@ final class Config
         $codebase->register_stub_files = false;
 
         self::reportStubDocblockIssues($codebase, $user_stub_paths);
+    }
+
+    /**
+     * The `.phpstorm.meta.php` file of the project, or the `*.meta.php` files of its `.phpstorm.meta.php` directory,
+     * which are scanned as stubs
+     *
+     * @internal
+     * @return list<string>
+     */
+    public function getPhpStormMetaFiles(): array
+    {
+        if (!$this->use_phpstorm_meta_path) {
+            return [];
+        }
+
+        $phpstorm_meta_path = $this->base_dir . DIRECTORY_SEPARATOR . '.phpstorm.meta.php';
+
+        if (is_file($phpstorm_meta_path)) {
+            return [$phpstorm_meta_path];
+        }
+
+        if (!is_dir($phpstorm_meta_path)) {
+            return [];
+        }
+
+        $phpstorm_meta_path = (string) realpath($phpstorm_meta_path);
+        $globbed = glob($phpstorm_meta_path . '/*.meta.php', GLOB_NOSORT);
+        $phpstorm_meta_files = [];
+
+        foreach ($globbed === false ? [] : $globbed as $glob) {
+            if (is_file($glob) && realpath(dirname($glob)) === $phpstorm_meta_path) {
+                $phpstorm_meta_files[] = $glob;
+            }
+        }
+
+        return $phpstorm_meta_files;
     }
 
     /**
