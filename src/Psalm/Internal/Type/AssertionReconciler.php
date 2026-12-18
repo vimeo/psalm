@@ -128,6 +128,7 @@ use function is_int;
 use function is_numeric;
 use function is_string;
 use function ltrim;
+use function preg_match;
 use function reset;
 use function rtrim;
 use function str_starts_with;
@@ -3998,8 +3999,8 @@ final class AssertionReconciler extends Reconciler
     }
 
     /**
-     * `$a == $b` for the PHP version analysed: before PHP 8, a string compared to a number is cast to a number, even
-     * when it isn't numeric (`'abc' == 0`, `'5a' == 5`)
+     * `$a == $b` for the PHP version analysed: before PHP 8, a string compared to a number is converted to a number,
+     * even when it isn't numeric (`'abc' == 0`, `'5a' == 5`)
      *
      * @psalm-pure
      */
@@ -4017,7 +4018,9 @@ final class AssertionReconciler extends Reconciler
         }
 
         if ($analysis_php_version_id < 8_00_00 && (is_string($a) || is_string($b))) {
-            return (float) $a === (float) $b;
+            /** @psalm-suppress LooseEqualityComparison compares two numbers as == does */
+            return (is_string($a) ? self::convertToNumberBeforePhp8($a) : $a)
+                == (is_string($b) ? self::convertToNumberBeforePhp8($b) : $b);
         }
 
         if (is_float($a) && is_infinite($a) && is_string($b)) {
@@ -4032,6 +4035,27 @@ final class AssertionReconciler extends Reconciler
 
         /** @psalm-suppress LooseEqualityComparison compares a number and a number or a string as == does */
         return $a == $b;
+    }
+
+    /**
+     * The number PHP 7 converts a string to when it compares the string to a number: the integer the string starts
+     * with if it fits an int and no decimal point or exponent follows it (`'9007199254740993abc'`), otherwise the float
+     * it starts with, which is 0 if there is none
+     *
+     * @psalm-pure
+     */
+    private static function convertToNumberBeforePhp8(string $value): int|float
+    {
+        if (preg_match('/^[ \t\n\r\v\f]*([+-]?)0*(\d++)(?!\.|[eE][+-]?\d)/', $value, $matches)) {
+            $integer = $matches[1] === '-' && $matches[2] !== '0' ? '-' . $matches[2] : $matches[2];
+
+            // a cast saturates at PHP_INT_MAX and PHP_INT_MIN, but PHP 7 converts an integer out of range to a float
+            if ((string) (int) $integer === $integer) {
+                return (int) $integer;
+            }
+        }
+
+        return (float) $value;
     }
 
     /**
