@@ -12,6 +12,7 @@ use function array_values;
 use function end;
 use function max;
 use function preg_match;
+use function spl_object_id;
 use function substr;
 
 /**
@@ -41,18 +42,26 @@ final class FileStatementsDiffer extends AstDiffer
         string $b_code,
         string $namespace = '',
     ): array {
+        $a_constant_declarations = self::getConstantDeclarationMap($a);
+        $b_constant_declarations = self::getConstantDeclarationMap($b);
+
         [$trace, $x, $y, $bc] = self::calculateTrace(
             static function (
                 PhpParser\Node\Stmt $a,
                 PhpParser\Node\Stmt $b,
                 string $a_code,
                 string $b_code,
+            ) use (
+                $a_constant_declarations,
+                $b_constant_declarations,
             ): bool {
                 if ($a::class !== $b::class) {
                     return false;
                 }
 
-                if (self::isConstantDeclarationStatement($a) && self::isConstantDeclarationStatement($b)) {
+                if (isset($a_constant_declarations[spl_object_id($a)])
+                    && isset($b_constant_declarations[spl_object_id($b)])
+                ) {
                     return self::getStatementCode($a, $a_code) === self::getStatementCode($b, $b_code);
                 }
 
@@ -105,6 +114,13 @@ final class FileStatementsDiffer extends AstDiffer
 
         foreach ($diff as $diff_elem) {
             if ($diff_elem->type === DiffElem::TYPE_KEEP) {
+                if ($diff_elem->old instanceof PhpParser\Node\Stmt
+                    && ($diff_elem->old instanceof PhpParser\Node\Stmt\Function_
+                        || isset($a_constant_declarations[spl_object_id($diff_elem->old)]))
+                ) {
+                    $deletion_ranges[] = self::getDeletionRange($diff_elem->old);
+                }
+
                 if ($diff_elem->old instanceof PhpParser\Node\Stmt\Namespace_
                         && $diff_elem->new instanceof PhpParser\Node\Stmt\Namespace_
                 ) {
@@ -169,16 +185,7 @@ final class FileStatementsDiffer extends AstDiffer
                 } elseif ($diff_elem->old instanceof PhpParser\Node
                     && !$diff_elem->old instanceof PhpParser\Node\Stmt\Namespace_
                 ) {
-                    if ($doc = $diff_elem->old->getDocComment()) {
-                        $start = $doc->getStartFilePos();
-                    } else {
-                        $start = (int)$diff_elem->old->getAttribute('startFilePos');
-                    }
-
-                    $deletion_ranges[] = [
-                        $start,
-                        (int)$diff_elem->old->getAttribute('endFilePos'),
-                    ];
+                    $deletion_ranges[] = self::getDeletionRange($diff_elem->old);
                 }
             } elseif ($diff_elem->type === DiffElem::TYPE_ADD) {
                 if ($diff_elem->new instanceof PhpParser\Node\Stmt) {
@@ -203,6 +210,40 @@ final class FileStatementsDiffer extends AstDiffer
         }
 
         return [$keep, $keep_signature, $add_or_delete, $diff_map, $deletion_ranges];
+    }
+
+    /**
+     * @param array<int, PhpParser\Node\Stmt> $statements
+     * @return array<int, true>
+     */
+    private static function getConstantDeclarationMap(array $statements): array
+    {
+        $constant_declarations = [];
+
+        foreach ($statements as $statement) {
+            if (self::isConstantDeclarationStatement($statement)) {
+                $constant_declarations[spl_object_id($statement)] = true;
+            }
+        }
+
+        return $constant_declarations;
+    }
+
+    /**
+     * @return array{int, int}
+     */
+    private static function getDeletionRange(PhpParser\Node $node): array
+    {
+        if ($doc = $node->getDocComment()) {
+            $start = $doc->getStartFilePos();
+        } else {
+            $start = (int)$node->getAttribute('startFilePos');
+        }
+
+        return [
+            $start,
+            (int)$node->getAttribute('endFilePos'),
+        ];
     }
 
     /**
