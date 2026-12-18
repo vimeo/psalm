@@ -5099,6 +5099,35 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'UndefinedMagicMethod'],
             ],
+            'parentInTheSignatureOfAnInheritedStaticMethodIsTheParentOfTheClassDeclaringIt' => [
+                'code' => '<?php
+                    class P {}
+
+                    class Q extends P {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+
+                        public static function eat(parent $p): void {
+                            echo $p::class;
+                        }
+                    }
+
+                    class R extends Q {}
+
+                    /** @param callable(P): void $c */
+                    function feed(callable $c): void {
+                        $c(new P());
+                    }
+
+                    $made = R::make();
+                    feed(R::eat(...));',
+                'assertions' => [
+                    '$made===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticForwardingCallOfAnOverriddenInstanceMethodFromAnInheritedConstructor' => [
                 'code' => <<<'PHP'
                     <?php

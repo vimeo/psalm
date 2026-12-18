@@ -2475,6 +2475,61 @@ final class MagicMethodAnnotationTest extends TestCase
                     consumeString(B::foo());
                     consumeInt(B::bar());',
             ],
+            'parentInAnInheritedStaticMethodTagIsTheParentOfTheClassWithTheTag' => [
+                'code' => '<?php
+                    namespace App;
+
+                    class Base {
+                        public const KIND = "base";
+                    }
+
+                    /**
+                     * @method static parent::KIND kind()
+                     * @method static parent make()
+                     * @method static void take(parent $base)
+                     */
+                    class Mid extends Base {
+                        public const KIND = "mid";
+
+                        public static function __callStatic(string $name, array $arguments): mixed {
+                            return $name === "kind" ? parent::KIND : new parent();
+                        }
+                    }
+
+                    class Child extends Mid {}
+
+                    $mid = Mid::kind();
+                    $child = Child::kind();
+                    $closure = Child::kind(...);
+                    $called = $closure();
+                    $made = Child::make();
+                    Child::take(new Base());',
+                'assertions' => [
+                    '$mid===' => "'base'",
+                    '$child===' => "'base'",
+                    '$called===' => "'base'",
+                    '$made===' => 'App\Base',
+                ],
+                'ignored_issues' => ['InvalidClassConstantType'],
+                'php_version' => '8.1',
+            ],
+            'parentParamOfAnInheritedStaticMethodTagOfATemplatedClass' => [
+                'code' => '<?php
+                    class Base {}
+
+                    /**
+                     * @template V
+                     * @method static void take(parent $base)
+                     */
+                    class Mid extends Base {
+                        public static function __callStatic(string $name, array $arguments): void {}
+                    }
+
+                    /** @extends Mid<int> */
+                    class Child extends Mid {}
+
+                    Child::take(new Base());',
+            ],
             'magicStaticMethodInheritanceWithoutCallStatic' => [
                 'code' => '<?php
                     /**
