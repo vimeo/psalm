@@ -3612,6 +3612,43 @@ final class ArrayFunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'conditionalReturnTypeOnAnArrayReadFromACollectionIsDecidedOnEachCall' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    /**
+                     * @param array<mixed> $array
+                     * @return ($array is array<int|bool|null> ? int : int|float)
+                     */
+                    function mysum(array $array): int|float {
+                        return 0;
+                    }
+
+                    $c = new Collection([1, 2]);
+                    $first = mysum($c->toArray());
+                    $c->add(1.5);
+                    $second = mysum($c->toArray());',
+                'assertions' => [
+                    '$first===' => 'int',
+                    '$second===' => 'float|int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'arraySumAndProductWithAnObjectAndAFloat' => [
                 'code' => '<?php
                     $sum = array_sum([gmp_init(42), 2.5]);
@@ -9138,6 +9175,34 @@ final class ArrayFunctionCallTest extends TestCase
                 'code' => '<?php
                     array_product([[]]);',
                 'error_message' => 'InvalidArgument',
+            ],
+            'arraySumOfAnArrayReadFromACollectionCountsWhatIsAddedToTheCollectionAfterTheRead' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Collection {
+                        /** @param non-empty-list<T> $values */
+                        public function __construct(private array $values) {}
+
+                        /** @return non-empty-list<T> */
+                        public function toArray(): array {
+                            return $this->values;
+                        }
+
+                        /** @param T $value */
+                        public function add(mixed $value): void {
+                            $this->values[] = $value;
+                        }
+                    }
+
+                    function takesInt(int $_i): void {}
+
+                    $c = new Collection([1, 2]);
+                    $a = $c->toArray();
+                    $c->add(1.5);
+                    takesInt(array_sum($a));',
+                'error_message' => 'InvalidScalarArgument',
+                'error_levels' => [],
+                'php_version' => '8.1',
             ],
             'arraySumOfANonNumericString' => [
                 'code' => '<?php
