@@ -2184,6 +2184,45 @@ final class AnnotationTest extends TestCase
 
                     acceptsLiteral(returnsLiteral());',
             ],
+            'quotedLiteralKeepsItsSpacesAndCommas' => [
+                'code' => '<?php
+                    /** @return \'a  b\' */
+                    function a(): string {
+                        return "a  b";
+                    }
+
+                    /** @return \'a, }\' */
+                    function b(): string {
+                        return "a, }";
+                    }
+
+                    /** @return "a  b" */
+                    function c(): string {
+                        return "a  b";
+                    }
+
+                    /**
+                     * @return array{
+                     *     \'x  y\': int,
+                     *     "a, }": int,
+                     * }
+                     */
+                    function d(): array {
+                        return ["x  y" => 1, "a, }" => 2];
+                    }
+
+                    $a = a();
+                    $b = b();
+                    $c = c();
+                    $d = d();
+                    echo $a, $b, $c, count($d);',
+                'assertions' => [
+                    '$a===' => "'a  b'",
+                    '$b===' => "'a, }'",
+                    '$c===' => "'a  b'",
+                    '$d===' => "array{'a, }': int, 'x  y': int}",
+                ],
+            ],
             'typeAliasBeforeClass' => [
                 'code' => '<?php
                     /**
