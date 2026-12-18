@@ -310,6 +310,7 @@ class Reconciler
 
             $has_negation = false;
             $has_isset = false;
+            $has_int_or_string_array_access = false;
             $has_inverted_isset = false;
             $has_inverted_key_exists = false;
             $has_truthy_or_falsy_or_empty = false;
@@ -350,6 +351,8 @@ class Reconciler
                         || $new_type_part_part instanceof IsEqualIsset
                         || $new_type_part_part instanceof ArrayKeyExists
                         || $new_type_part_part instanceof HasStringArrayAccess;
+                    $has_int_or_string_array_access = $has_int_or_string_array_access
+                        || $new_type_part_part instanceof HasIntOrStringArrayAccess;
 
                     $has_empty = $has_empty || $new_type_part_part instanceof Empty_;
 
@@ -394,6 +397,7 @@ class Reconciler
                 $new_types,
                 $code_location,
                 $has_isset,
+                $has_int_or_string_array_access,
                 $has_inverted_isset,
                 $has_inverted_key_exists,
                 $has_empty,
@@ -2406,6 +2410,7 @@ class Reconciler
         array $new_assertions,
         ?CodeLocation $code_location,
         bool $has_isset,
+        bool $has_int_or_string_array_access,
         bool $has_inverted_isset,
         bool $has_inverted_key_exists,
         bool $has_empty,
@@ -2623,7 +2628,8 @@ class Reconciler
 
                             return null;
                         } elseif ($existing_key_type_part instanceof TNamedObject
-                            && ($has_isset || $has_inverted_isset || $has_inverted_key_exists)
+                            && ($has_isset || $has_inverted_isset || $has_inverted_key_exists
+                                || $has_int_or_string_array_access)
                         ) {
                             // an object that isn't known to be an ArrayAccess may not take the offset at all: nothing
                             // is known of it, as the read of the offset has to find out

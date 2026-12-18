@@ -6600,6 +6600,32 @@ final class ArrayAccessTest extends TestCase
                 'assertions' => ['$x===' => 'int'],
                 'ignored_issues' => ['PossiblyInvalidArrayAccess'],
             ],
+            'coalescedNestedOffsetOfArrayAccessKeepsItsValueType' => [
+                'code' => '<?php
+                    /** @var ArrayAccess<int, string[]> $s */
+                    $c = $s[0][1] ?? null;',
+                'assertions' => ['$c===' => 'null|string'],
+            ],
+            'coalescedNestedOffsetOfArrayObjectKeepsItsValueType' => [
+                'code' => '<?php
+                    /** @var ArrayObject<int, string[]> $s */
+                    $c = $s[0][1] ?? null;',
+                'assertions' => ['$c===' => 'null|string'],
+            ],
+            'coalescedNestedOffsetOfCustomArrayAccessKeepsItsValueType' => [
+                'code' => '<?php
+                    /** @implements ArrayAccess<int, string[]> */
+                    final class Bag implements ArrayAccess {
+                        public function offsetExists(int $offset): bool { return true; }
+                        public function offsetGet(int $offset): array { return []; }
+                        public function offsetSet(int $offset, array $value): void {}
+                        public function offsetUnset(int $offset): void {}
+                    }
+                    function f(Bag $s): void {
+                        $c = $s[0][1] ?? null;
+                    }',
+                'assertions' => ['$c===' => 'null|string'],
+            ],
             'coalescedOffsetOfStringOrIterableHasTheIterableValue' => [
                 'code' => '<?php
                     /** @var string|iterable<int, int> $b */
