@@ -580,7 +580,7 @@ final class ClassLikeStringTest extends TestCase
                 'expected_types' => [
                     '$a' => 'App\VeryLongClassNameForTesting::class',
                     '$b' => 'App\VeryLongClassNameForTesting',
-                    '$c' => 'non-empty-literal-string',
+                    '$c' => 'literal-string&non-falsy-string',
                 ],
             ],
             'docblockType' => [
@@ -1925,6 +1925,17 @@ final class ClassLikeStringTest extends TestCase
                         return is_a($collectionClass, $type, true);
                     }',
             ],
+            'interfaceStringOfACallableObjectTakesAnInvokableInterface' => [
+                'code' => '<?php
+                    interface Handler {
+                        public function __invoke(): void;
+                    }
+
+                    /** @param interface-string<callable-object> $name */
+                    function takes(string $name): void {}
+
+                    takes(Handler::class);',
+            ],
             'interfaceStringStaysWhenInterfaceExistsNegated' => [
                 'code' => '<?php
                     /** @return interface-string */
@@ -1957,6 +1968,26 @@ final class ClassLikeStringTest extends TestCase
                     $result = interface_exists($name) ? $name : null;',
                 'assertions' => [
                     '$result===' => 'interface-string<Countable>|null',
+                ],
+            ],
+            'interfaceStringOfAnInterfaceTakesTheNamesOfItsInterfaces' => [
+                'code' => '<?php
+                    interface Sized extends Countable {}
+
+                    /** @param interface-string<Countable> $name */
+                    function takes(string $name): void {}
+
+                    takes(Countable::class);
+                    takes(Sized::class);
+
+                    /** @return interface-string<Countable> */
+                    function name(): string {
+                        return Sized::class;
+                    }
+
+                    $name = name();',
+                'assertions' => [
+                    '$name===' => 'interface-string<Countable>',
                 ],
             ],
             'literalNameOfAnEnumPassesClassExists' => [
@@ -2956,6 +2987,48 @@ final class ClassLikeStringTest extends TestCase
                 'error_levels' => [],
                 'php_version' => '8.1',
             ],
+            'classLiteralForInterfaceStringOfItsInterface' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /** @param interface-string<Payable> $name */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'classLiteralForInterfaceStringIntersectedWithAClassStringOfATemplate' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+                    final class Invoice implements Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string&class-string<T> $name
+                     */
+                    function takes(string $name): void {}
+
+                    takes(Invoice::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string<Payable>, but Invoice::class provided',
+            ],
+            'interfaceStringOfATemplateIntersectedWithAnEnumString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    interface Payable {}
+
+                    /**
+                     * @template T of Payable
+                     * @param interface-string<T>&enum-string<T> $name
+                     */
+                    function takes(string $name): void {}
+                    PHP,
+                'error_message' => 'No value has all the types of the intersection',
+            ],
             'enumLiteralForInterfaceString' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3003,6 +3076,40 @@ final class ClassLikeStringTest extends TestCase
                 'error_message' => 'InvalidArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'classLiteralForInterfaceStringOfACallableObject' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Handler {
+                        public function __invoke(): void {}
+                    }
+
+                    /** @param interface-string<callable-object> $name */
+                    function takes(string $name): void {}
+
+                    takes(Handler::class);
+                    PHP,
+                'error_message' => 'Argument 1 of takes expects interface-string, but Handler::class provided',
+            ],
+            'classLiteralForInterfaceStringOfACallableObjectWithAClassConstant' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Handler {
+                        public function __invoke(): int {
+                            return 1;
+                        }
+                    }
+
+                    final class Registry {
+                        const LIMIT = 1;
+
+                        /** @param interface-string<callable-object():self::LIMIT> $name */
+                        public static function take(string $name): void {}
+                    }
+
+                    Registry::take(Handler::class);
+                    PHP,
+                'error_message' => 'Argument 1 of Registry::take expects interface-string, but Handler::class provided',
             ],
             'classLiteralForEnumStringOfAnInterface' => [
                 'code' => <<<'PHP'
