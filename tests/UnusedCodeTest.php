@@ -3089,6 +3089,36 @@ final class UnusedCodeTest extends TestCase
                     $handler = Command::handler();
                     $handler();',
             ],
+            'privateMethodNamedByAConcatenatedCallableString' => [
+                'code' => '<?php
+                    final class Command {
+                        public static function handler(): string {
+                            return "Command" . "::" . "handle";
+                        }
+
+                        private static function handle(): void {}
+                    }
+
+                    $handler = Command::handler();
+                    $handler();',
+            ],
+            'privateMethodNamedByACallableStringPassedInAnOperandOfAConcatenation' => [
+                'code' => '<?php
+                    final class Command {
+                        public static function handler(): string {
+                            return self::register("Command::handle") . "";
+                        }
+
+                        private static function register(string $handler): string {
+                            return $handler;
+                        }
+
+                        private static function handle(): void {}
+                    }
+
+                    $handler = Command::handler();
+                    $handler();',
+            ],
             'privateMethodNamedByACallableStringForATemplatedCallableParam' => [
                 'code' => '<?php
                     final class Sorter {
@@ -4968,6 +4998,32 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     new A();',
+                'error_message' => 'UnusedMethod',
+            ],
+            'privateMethodNamedOnlyByAPartOfAConcatenation' => [
+                'code' => '<?php
+                    final class A {
+                        private function run(): void {}
+
+                        public function error(): string {
+                            return "A" . "::run" . " failed";
+                        }
+                    }
+
+                    echo (new A)->error();',
+                'error_message' => 'UnusedMethod',
+            ],
+            'privateMethodNamedOnlyByAStringOperandOfAConcatenation' => [
+                'code' => '<?php
+                    final class A {
+                        private function run(): void {}
+
+                        public function error(): string {
+                            return "A::run" . " failed";
+                        }
+                    }
+
+                    echo (new A)->error();',
                 'error_message' => 'UnusedMethod',
             ],
             'unevaluatedCode' => [

@@ -81,6 +81,11 @@ final class BinaryOpAnalyzer
      */
     public const NESTING_ATTRIBUTE = 'psalm-binary-op-nesting';
 
+    /**
+     * Marks an operand of a concatenation, whose value only escapes as part of the longer string
+     */
+    public const CONCAT_OPERAND_ATTRIBUTE = 'psalmConcatOperand';
+
     public static function analyze(
         StatementsAnalyzer $statements_analyzer,
         PhpParser\Node\Expr\BinaryOp $stmt,
@@ -162,6 +167,11 @@ final class BinaryOpAnalyzer
         // concatenations it is part of is kept on it
         if ($stmt->left instanceof PhpParser\Node\Expr\BinaryOp) {
             $stmt->left->setAttribute(self::NESTING_ATTRIBUTE, $nesting + 1);
+        }
+
+        if ($stmt instanceof PhpParser\Node\Expr\BinaryOp\Concat) {
+            $stmt->left->setAttribute(self::CONCAT_OPERAND_ATTRIBUTE, true);
+            $stmt->right->setAttribute(self::CONCAT_OPERAND_ATTRIBUTE, true);
         }
 
         $was_inside_negation = $context->inside_negation;
