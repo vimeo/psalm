@@ -4265,6 +4265,68 @@ final class FunctionCallTest extends TestCase
                     '$with_bounds===' => 'int<-5, 5>',
                 ],
             ],
+            'stringFunctionsKeepANonEmptyString' => [
+                'code' => '<?php
+                    /** @param non-empty-string $s */
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $lcfirst = lcfirst($s);
+                        $ucwords = ucwords($s);
+                        $strrev = strrev($s);
+                        $rot13 = str_rot13($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = non-empty-string */;
+                        /** @psalm-check-type-exact $lcfirst = non-empty-string */;
+                        /** @psalm-check-type-exact $ucwords = non-empty-string */;
+                        /** @psalm-check-type-exact $strrev = non-empty-string */;
+                        /** @psalm-check-type-exact $rot13 = non-empty-string */;
+                        /** @psalm-check-type-exact $slashes = non-empty-string */;
+                        /** @psalm-check-type-exact $br = non-empty-string */;
+                    }
+                    $literal = ucfirst("abc");',
+                'assertions' => [
+                    '$literal===' => '\'Abc\'',
+                ],
+            ],
+            'stringFunctionsOfAPossiblyEmptyStringStayStrings' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $strrev = strrev($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = string */;
+                        /** @psalm-check-type-exact $strrev = string */;
+                        /** @psalm-check-type-exact $slashes = string */;
+                        /** @psalm-check-type-exact $br = string */;
+                    }
+                    $empty = ucfirst("");',
+                'assertions' => [
+                    '$empty===' => '\'\'',
+                ],
+            ],
+            'stringFunctionsKeepANonFalsyString' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $lcfirst = lcfirst($s);
+                        $ucwords = ucwords($s);
+                        $strrev = strrev($s);
+                        $rot13 = str_rot13($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = non-falsy-string */;
+                        /** @psalm-check-type-exact $lcfirst = non-falsy-string */;
+                        /** @psalm-check-type-exact $ucwords = non-falsy-string */;
+                        /** @psalm-check-type-exact $strrev = non-falsy-string */;
+                        /** @psalm-check-type-exact $rot13 = non-falsy-string */;
+                        /** @psalm-check-type-exact $slashes = non-falsy-string */;
+                        /** @psalm-check-type-exact $br = non-falsy-string */;
+                    }',
+                'assertions' => [],
+            ],
             'strlenOfALiteralStringIsItsLength' => [
                 'code' => '<?php
                     $n = strlen("abc");
@@ -5559,6 +5621,54 @@ final class FunctionCallTest extends TestCase
                     if (is_countable($iterableObject)) {
                        if (count($iterableObject) === 0) {}
                     }',
+            ],
+            'unpackedShapeOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return array{string, array<string, int>} */
+                    function replacements(): array {
+                        return ["a", ["a" => 1]];
+                    }
+
+                    /** @return list{string, 0} */
+                    function modeOfCount(): array {
+                        return ["a", 0];
+                    }
+
+                    $pairs = strtr(...replacements());
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$pairs===' => 'string',
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedListWithAnOptionalElementOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return list{0: string, 1?: 0} */
+                    function modeOfCount(): array {
+                        return ["a"];
+                    }
+
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedShapesOfAnOverloadedBuiltinAreBoundFromTheParametersTheEarlierOnesTake' => [
+                'code' => '<?php
+                    /** @return array{string, string} */
+                    function stringAndFrom(): array {
+                        return ["a", "b"];
+                    }
+
+                    /** @return array{string} */
+                    function to(): array {
+                        return ["c"];
+                    }
+
+                    $replaced = strtr(...stringAndFrom(), ...to());',
+                'assertions' => [
+                    '$replaced===' => 'string',
+                ],
             ],
             'isIterableOfANonFinalClassOrAnInterfaceThatIsNotTraversable' => [
                 'code' => '<?php
@@ -8665,6 +8775,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'unpackedShapeOfAnOverloadedBuiltinWithAnElementOfNoOverloadIsStillReported' => [
+                'code' => '<?php
+                    /** @return array{string, int} */
+                    function pair(): array {
+                        return ["a", 1];
+                    }
+
+                    echo strtr(...pair());',
+                'error_message' => 'InvalidArgument',
             ],
             'isIterableOfAFinalClassThatIsNotTraversableIsImpossible' => [
                 'code' => '<?php

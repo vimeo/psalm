@@ -440,6 +440,116 @@ final class MethodCallTest extends TestCase
         );
     }
 
+    public function testSelfOrParentWithoutAClassOrAParentStopsAlsoInALoop(): void
+    {
+        $this->testConfig->throw_exception = false;
+        $file_path = self::$src_dir_path . 'somefile.php';
+        $this->addFile(
+            $file_path,
+            '<?php
+                function fSelf(): void {
+                    $x = self::x();
+                }
+
+                function gSelf(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::x();
+                    }
+                }
+
+                function fStatic(): void {
+                    $x = static::x(...);
+                }
+
+                function gStatic(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = static::x(...);
+                    }
+                }
+
+                function fConst(): void {
+                    $x = self::C;
+                }
+
+                function gConst(array $arr): void {
+                    foreach ($arr as $_) {
+                        $x = self::C;
+                    }
+                }
+
+                function fSuppressed(): void {
+                    /** @psalm-suppress NonStaticSelfCall */
+                    $x = self::C;
+                }
+
+                function gSuppressed(array $arr): void {
+                    foreach ($arr as $_) {
+                        /** @psalm-suppress NonStaticSelfCall */
+                        $x = self::C;
+                    }
+                }
+
+                final class A {
+                    public function f(): void {
+                        $x = parent::x();
+                    }
+
+                    public function g(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = parent::x();
+                        }
+                    }
+
+                    public function fConst(): void {
+                        $x = parent::C;
+                    }
+
+                    public function gConst(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = parent::C;
+                        }
+                    }
+
+                    public function fProperty(): void {
+                        $x = parent::$p;
+                    }
+
+                    public function gProperty(array $arr): void {
+                        foreach ($arr as $_) {
+                            $x = parent::$p;
+                        }
+                    }
+                }',
+        );
+
+        $this->project_analyzer->setPhpVersion('8.1', 'tests');
+        $this->analyzeFile($file_path, new Context(), false);
+
+        // as outside a loop, a reported issue stops the analysis of the expression: no MixedAssignment follows it
+        self::assertSame(
+            [
+                'NonStaticSelfCall:3',
+                'NonStaticSelfCall:8',
+                'NonStaticSelfCall:13',
+                'NonStaticSelfCall:18',
+                'NonStaticSelfCall:23',
+                'NonStaticSelfCall:28',
+                'MixedAssignment:34',
+                'MixedAssignment:40',
+                'ParentNotFound:46',
+                'ParentNotFound:51',
+                'ParentNotFound:56',
+                'ParentNotFound:61',
+                'ParentNotFound:66',
+                'ParentNotFound:71',
+            ],
+            array_map(
+                static fn(IssueData $issue): string => $issue->type . ':' . $issue->line_from,
+                IssueBuffer::getIssuesDataForFile($file_path),
+            ),
+        );
+    }
+
     public function testMethodCallMemoize(): void
     {
         $this->project_analyzer->getConfig()->memoize_method_calls = true;
@@ -4989,6 +5099,35 @@ final class MethodCallTest extends TestCase
                 'assertions' => [],
                 'ignored_issues' => ['MixedMethodCall', 'MixedAssignment', 'UndefinedMagicMethod'],
             ],
+            'parentInTheSignatureOfAnInheritedStaticMethodIsTheParentOfTheClassDeclaringIt' => [
+                'code' => '<?php
+                    class P {}
+
+                    class Q extends P {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+
+                        public static function eat(parent $p): void {
+                            echo $p::class;
+                        }
+                    }
+
+                    class R extends Q {}
+
+                    /** @param callable(P): void $c */
+                    function feed(callable $c): void {
+                        $c(new P());
+                    }
+
+                    $made = R::make();
+                    feed(R::eat(...));',
+                'assertions' => [
+                    '$made===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticForwardingCallOfAnOverriddenInstanceMethodFromAnInheritedConstructor' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6783,6 +6922,20 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'assertions' => ['$r===' => 'int|string'],
             ],
+            'staticCallOfMethodsNamedByLiteralsOneOfThemEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(): int { return 0; }
+                        public static function __callStatic(string $name, array $args): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    $r = Foo::$m();
+                PHP,
+                'assertions' => ['$r' => 'int|mixed'],
+                'ignored_issues' => ['MixedAssignment'],
+            ],
             'instanceCallOfAMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -6807,6 +6960,29 @@ final class MethodCallTest extends TestCase
                     $r = (new Foo())->$m();
                 PHP,
                 'assertions' => ['$r===' => 'int|string'],
+            ],
+            'instanceCallOfAMethodNamedByAnEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public static function b(): int { return 0; }
+                        public function __call(string $name, array $args): int { return 0; }
+                    }
+
+                    function f(?Foo $foo, bool $known): void {
+                        $m = '';
+                        (new Foo())->$m();
+                        $foo?->$m();
+                        (new Foo())->$m(...);
+
+                        $m = $known ? 'a' : '';
+                        (new Foo())->$m();
+                    }
+                PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
             ],
             'callableOfStaticMethodsNamedByLiterals' => [
                 'code' => <<<'PHP'
@@ -6835,6 +7011,25 @@ final class MethodCallTest extends TestCase
                     $f = (new Foo())->$m(...);
                 PHP,
                 'assertions' => ['$f===' => 'Closure[impure]():int|Closure[impure]():string'],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callableOfInstanceMethodsNamedByLiteralsOneOfThemEmpty' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(): int { return 0; }
+                        public function __call(string $name, array $args): string { return ""; }
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    $f = (new Foo())->$m(...);
+
+                    function callableOf(Foo $foo, string $name): Closure {
+                        return $foo->$name(...);
+                    }
+                PHP,
+                'assertions' => ['$f===' => 'Closure[impure]|Closure[impure]():int'],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
@@ -9529,6 +9724,30 @@ final class MethodCallTest extends TestCase
                 PHP,
                 'error_message' => 'InvalidScalarArgument',
             ],
+            'staticCallOfMethodsNamedByLiteralsOneOfThemEmptyChecksTheArgumentsOfTheOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public static function a(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    Foo::$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'instanceCallOfMethodsNamedByLiteralsOneOfThemEmptyChecksTheArgumentsOfTheOther' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {
+                        public function a(int $i): void {}
+                    }
+
+                    $m = random_int(0, 1) ? 'a' : '';
+                    (new Foo())->$m("x");
+                PHP,
+                'error_message' => 'InvalidScalarArgument',
+            ],
             'instanceCallOfAPrivateMethodNamedByALiteral' => [
                 'code' => <<<'PHP'
                     <?php
@@ -9584,6 +9803,17 @@ final class MethodCallTest extends TestCase
                     }
                 PHP,
                 'error_message' => 'PossiblyNullReference',
+            ],
+            'instanceCallOnAPossiblyNullReceiverOfAMethodNamedByAnEmptyString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    final class Foo {}
+
+                    function f(?Foo $o): void {
+                        $o->{''}();
+                    }
+                PHP,
+                'error_message' => 'Cannot call method \'\' on possibly null value',
             ],
             'overrideOfAStubMethodWithATemplateStillChecksTheArgument' => [
                 'code' => <<<'PHP'

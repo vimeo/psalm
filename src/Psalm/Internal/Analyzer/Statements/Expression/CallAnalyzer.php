@@ -1125,7 +1125,10 @@ abstract class CallAnalyzer
         $class_arg = $callable_arg->items[0]->value;
         $method_name_arg = $callable_arg->items[1]->value;
 
-        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_) {
+        // no identifier holds an empty name, and the ids are split on `::` and `&`
+        if (!$method_name_arg instanceof PhpParser\Node\Scalar\String_
+            || preg_match('/^$|::|&/D', $method_name_arg->value)
+        ) {
             return [];
         }
 
@@ -2992,9 +2995,10 @@ abstract class CallAnalyzer
 
     /**
      * The methods a call names with an expression (`$object->$name()`, `A::$name()`) whose value is one of known
-     * strings, as the names a call of each of them would have; null when the name isn't such an expression.
+     * strings, as the names a call of each of them would have; null when the name isn't such an expression. An empty
+     * string, which no identifier can hold, stays the expression.
      *
-     * @return non-empty-list<Identifier>|null
+     * @return non-empty-list<Identifier|PhpParser\Node\Expr>|null
      */
     public static function getLiteralMethodNames(
         StatementsAnalyzer $statements_analyzer,
@@ -3017,7 +3021,9 @@ abstract class CallAnalyzer
                 return null;
             }
 
-            $names[] = new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
+            $names[] = $atomic->value === ''
+                ? $stmt->name
+                : new VirtualIdentifier($atomic->value, $stmt->name->getAttributes());
         }
 
         return $names;

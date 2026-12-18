@@ -9123,7 +9123,7 @@ final class TaintTest extends TestCase
                     function named(): array { return ["a" => (string) $_GET["a"], "b" => "safe"]; }
 
                     /** @psalm-taint-specialize */
-                    function first(string $a, string $b): string { return $a; }
+                    function first(string $a, string $b, string $c): string { return $a; }
 
                     /** @psalm-taint-specialize */
                     function second(string $a, string $b): string { return $b; }
@@ -13437,6 +13437,22 @@ final class TaintTest extends TestCase
                     $o = new Loader((string) $_GET["x"]);
                     $m = [$o, "name"];
                     echo $m();',
+            ],
+            'callableArrayAndStringNamingAnEmptyMethod' => [
+                'code' => '<?php // --taint-analysis
+                    final class Loader {
+                        public function name(): string { return "safe"; }
+                    }
+
+                    $m = [new Loader(), ""];
+                    $m((string) $_GET["x"]);
+                    $s = "Loader::";
+                    $s((string) $_GET["x"]);',
+            ],
+            'callableStringNamingAnEmptyClass' => [
+                'code' => '<?php // --taint-analysis
+                    $s = "\\\\::foo";
+                    $s((string) $_GET["x"]);',
             ],
             'dontTaintAFirstClassCallableOfATaintSpecializedObjectGivenToACallableSink' => [
                 'code' => '<?php // --taint-analysis
@@ -19754,6 +19770,17 @@ final class TaintTest extends TestCase
                     [$printer, "show"]((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
+            'taintedArgumentOfACallableArrayNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Printer {
+                        public function __call(string $name, array $args): void {
+                            echo (string) $args[0];
+                        }
+                    }
+
+                    [new Printer(), ""]((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
             'taintedArgumentOfAVariableCallableArray' => [
                 'code' => '<?php
                     final class Printer {
@@ -19850,6 +19877,18 @@ final class TaintTest extends TestCase
                     $printer = new Printer();
                     $callable = "Printer::print";
                     $callable((string) $_GET["x"]);',
+                'error_message' => 'TaintedHtml',
+            ],
+            'taintedArgumentOfAStaticMethodStringNamingAnEmptyMethod' => [
+                'code' => '<?php
+                    final class Printer {
+                        public static function __callStatic(string $name, array $args): void {
+                            echo (string) $args[0];
+                        }
+                    }
+
+                    $print = "Printer::";
+                    $print((string) $_GET["x"]);',
                 'error_message' => 'TaintedHtml',
             ],
             'taintedPropertyOfAnObjectThatMayBeOfAClassWithoutIt' => [
@@ -22151,6 +22190,24 @@ final class TaintTest extends TestCase
                     $o = new Loader("safe");
                     /** @psalm-suppress MixedArgument */
                     echo call_user_func([$o, (string) $_GET["m"]]);',
+                'error_message' => 'TaintedCallable',
+            ],
+            'dynamicMethodNameBuiltFromUcfirstOfATaintedInputIsTaintedCallable' => [
+                'code' => '<?php // --taint-analysis
+                    final class Grammar
+                    {
+                        public function compileIndex(): string
+                        {
+                            return "index";
+                        }
+
+                        public function compile(string $name): string
+                        {
+                            return $this->{"compile" . ucfirst($name)}();
+                        }
+                    }
+
+                    echo (new Grammar())->compile((string) $_GET["name"]);',
                 'error_message' => 'TaintedCallable',
             ],
             'taintOfAnArrayBoundByReferenceToAPropertyAHelperOfACallWritesItemsOf' => [
@@ -24493,6 +24550,104 @@ final class TaintTest extends TestCase
                         }
                     }',
                 'error_message' => 'TaintedHtml',
+            ],
+            'storedRowFetchedFromPreparedStatementIsUnserialized' => [
+                'code' => '<?php
+                    function store(PDO $pdo, string $body): void {
+                        $pdo->prepare("INSERT INTO cache (id, value) VALUES (?, ?)")->execute([1, $body]);
+                    }
+
+                    function load(PDO $pdo): mixed {
+                        $stmt = $pdo->prepare("SELECT id, value FROM cache WHERE id = ?");
+                        $stmt->bindValue(1, 1, PDO::PARAM_INT);
+                        $stmt->execute();
+                        $stmt->setFetchMode(PDO::FETCH_NUM);
+                        foreach ($stmt as $row) {
+                            return unserialize($row[1]);
+                        }
+                        return null;
+                    }
+
+                    function run(PDO $pdo): void {
+                        store($pdo, $_GET["body"]);
+                        load($pdo);
+                    }',
+                'error_message' => 'TaintedUnserialize',
+            ],
+            'storedRowFetchedInGeneratorWithInterfaceMarshallerIsUnserialized' => [
+                'code' => '<?php
+                    interface MarshallerInterface {
+                        public function unmarshall(string $value): mixed;
+                    }
+
+                    final class DefaultMarshaller implements MarshallerInterface {
+                        public function unmarshall(string $value): mixed {
+                            if ("b:0;" === $value) {
+                                return false;
+                            }
+                            return unserialize($value);
+                        }
+                    }
+
+                    final class PdoCache {
+                        private MarshallerInterface $marshaller;
+
+                        private PDO|Closure|null $connection = null;
+
+                        public function __construct() {
+                            $this->marshaller = new DefaultMarshaller();
+                        }
+
+                        private function getConnection(): PDO {
+                            if (null === $this->connection) {
+                                $this->connection = new PDO("sqlite::memory:");
+                            }
+                            if ($this->connection instanceof Closure) {
+                                $this->connection = ($this->connection)();
+                            }
+                            return $this->connection;
+                        }
+
+                        public function save(string $id, string $data): void {
+                            $stmt = $this->getConnection()->prepare("INSERT INTO cache (id, value) VALUES (?, ?)");
+                            $stmt->bindValue(1, $id);
+                            $stmt->bindValue(2, $data);
+                            $stmt->execute();
+                        }
+
+                        /**
+                         * @param list<string> $ids
+                         * @return iterable<string, mixed>
+                         */
+                        protected function doFetch(array $ids): iterable {
+                            $sql = "SELECT id, value FROM cache WHERE id IN (?)";
+                            $stmt = $this->getConnection()->prepare($sql);
+                            foreach ($ids as $i => $id) {
+                                $stmt->bindValue(1 + $i, $id);
+                            }
+                            try {
+                                $stmt->execute();
+                            } catch (PDOException $e) {
+                                return;
+                            }
+                            $stmt->setFetchMode(PDO::FETCH_NUM);
+
+                            foreach ($stmt as $result) {
+                                yield $result[0] => $this->marshaller->unmarshall($result[1]);
+                            }
+                        }
+
+                        public function fetchAll(array $ids): void {
+                            foreach ($this->doFetch($ids) as $value) {
+                                echo "";
+                            }
+                        }
+                    }
+
+                    $cache = new PdoCache();
+                    $cache->save("a", (string) $_GET["body"]);
+                    $cache->fetchAll(["a"]);',
+                'error_message' => 'TaintedUnserialize',
             ],
             'storedRowReadThroughParentIsTainted' => [
                 'code' => '<?php
@@ -40777,6 +40932,38 @@ final class TaintTest extends TestCase
                         $a[] = (string) $_GET["b"];
                         $r = [...$a, "k" => (string) $_GET["c"]];
                         echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    function f(string $safe): void {
+                        $r = [...["named" => $safe, 5 => (string) $_GET["b"], 3 => "x"]];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfUnsealedNonListShapeWithNamedAndIntKeys' => [
+                'code' => '<?php
+                    /** @param array<int, string> $more */
+                    function f(array $more, string $safe): void {
+                        $a = ["named" => $safe, 5 => (string) $_GET["b"], ...$more];
+                        $r = [...$a];
+                        echo $r[0];
+                    }',
+                'error_message' => 'TaintedHtml',
+                'php_version' => '8.1',
+            ],
+            'taintThroughSpreadOfDisjointNonListShapesAbsorbingIntKey' => [
+                'code' => '<?php
+                    function f(bool $cond, bool $cond2, string $safe): void {
+                        $s1 = ["a" => "ok", 1 => (string) $_GET["x"]];
+                        $s2 = $cond2 ? ["b" => "ok", 1 => $safe] : ["b" => "ok"];
+                        $u = $cond ? $s1 : $s2;
+                        $b = [...$u];
+                        echo $b[0];
                     }',
                 'error_message' => 'TaintedHtml',
                 'php_version' => '8.1',
