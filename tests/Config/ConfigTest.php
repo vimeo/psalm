@@ -56,11 +56,13 @@ use RuntimeException;
 use Throwable;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_pop;
+use function array_values;
 use function basename;
 use function chmod;
 use function class_exists;
@@ -95,6 +97,7 @@ use function set_exception_handler;
 use function sort;
 use function sprintf;
 use function str_replace;
+use function str_starts_with;
 use function substr;
 use function symlink;
 use function sys_get_temp_dir;
@@ -446,14 +449,14 @@ final class ConfigTest extends DeferredAnalyzerTestCase
         $last_error = error_get_last();
         $check_symlink_error =
             !is_array($last_error) ||
-            !in_array($last_error['message'], $no_symlinking_error);
+            !in_array($last_error['message'], $no_symlinking_error, true);
 
         @symlink(dirname(__DIR__, 1) . '/fixtures/symlinktest/a', dirname(__DIR__, 1) . '/fixtures/symlinktest/ignored/b');
 
         if ($check_symlink_error) {
             $last_error = error_get_last();
 
-            if (is_array($last_error) && in_array($last_error['message'], $no_symlinking_error)) {
+            if (is_array($last_error) && in_array($last_error['message'], $no_symlinking_error, true)) {
                 $this->markTestSkipped($last_error['message']);
             }
         }
@@ -3699,6 +3702,10 @@ final class ConfigTest extends DeferredAnalyzerTestCase
     {
         return [
             'the name of a built-in taint' => ['<taint name="html" />', 'has the name of a built-in taint'],
+            'pii added to an alias' => [
+                '<taint name="pii"><alias name="input" /></taint>',
+                'has the name of a built-in taint',
+            ],
             'no taint' => ['<taint name="none" />', 'can\'t be named "none"'],
             'not a word' => ['<taint name="~html" />', 'Invalid custom taint name'],
             'declared twice' => ['<taint name="a" /><taint name="a" />', 'is declared twice'],
@@ -3726,6 +3733,38 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                     <taints>' . $taints . '</taints>
                 </taintAnalysis>
             </psalm>',
+        );
+    }
+
+    public function testCustomTaintsOfTheConfigThatBecameBuiltInGiveWarnings(): void
+    {
+        $config = Config::loadFromXML(
+            dirname(__DIR__, 2),
+            '<?xml version="1.0"?>
+            <psalm>
+                <projectFiles>
+                    <directory name="src" />
+                </projectFiles>
+                <taintAnalysis>
+                    <taints>
+                        <taint name="pii" />
+                        <taint name="log" />
+                        <taint name="tenant_id" />
+                    </taints>
+                </taintAnalysis>
+            </psalm>',
+        );
+
+        $this->assertSame(['tenant_id' => []], $config->custom_taints);
+        $this->assertSame(
+            [
+                'The taint "pii" is built-in: remove its declaration from <taintAnalysis><taints> in the config',
+                'The taint "log" is built-in: remove its declaration from <taintAnalysis><taints> in the config',
+            ],
+            array_values(array_filter(
+                $config->config_warnings,
+                static fn(string $warning): bool => str_starts_with($warning, 'The taint '),
+            )),
         );
     }
 
@@ -4944,6 +4983,79 @@ final class ConfigTest extends DeferredAnalyzerTestCase
                 </universalObjectCrates>
             </psalm>',
         );
+    }
+
+    public function testClassesComparedByValueAreComparedWithoutAnIssue(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <classesComparedByValue>
+                        <class name="\App\Money" />
+                        <class name="App\NotAutoloadable" />
+                    </classesComparedByValue>
+                    <issueHandlers>
+                        <LooseEqualityComparison errorLevel="error" />
+                    </issueHandlers>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                namespace App;
+                class Money {}
+                final class Euro extends Money {}
+                function f(Money $a, Euro $b): bool { return $a == $b; }
+                function g(Euro $a): bool { return $a == null; }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^LooseEqualityComparison - .*somefile\.php:6:/');
+
+        $this->analyzeFile($file_path, new Context());
+    }
+
+    public function testUnsuppressibleLooseEqualityComparisonIsReportedWhateverItsHandler(): void
+    {
+        $this->project_analyzer = $this->getProjectAnalyzerWithConfig(
+            TestConfig::loadFromXML(
+                dirname(__DIR__, 2),
+                '<?xml version="1.0"?>
+                <psalm>
+                    <projectFiles>
+                        <directory name="src" />
+                    </projectFiles>
+                    <issueHandlers>
+                        <LooseEqualityComparison errorLevel="suppress" />
+                    </issueHandlers>
+                    <unsuppressibleIssues>
+                        <issue name="LooseEqualityComparison" />
+                    </unsuppressibleIssues>
+                </psalm>',
+            ),
+        );
+
+        $file_path = (string) getcwd() . '/src/somefile.php';
+
+        $this->addFile(
+            $file_path,
+            '<?php
+                function f(int $a): bool { return $a == 1; }',
+        );
+
+        $this->expectException(CodeException::class);
+        $this->expectExceptionMessageMatches('/^LooseEqualityComparison - .*somefile\.php:2:/');
+
+        $this->analyzeFile($file_path, new Context());
     }
 
     public function testInferPropertyTypesFromConstructorIsRead(): void
