@@ -2478,18 +2478,19 @@ final class InstancePropertyAssignmentAnalyzer
      *
      * @psalm-capabilities read-props
      */
-    private static function canReanalyzeAssignmentValue(Expr $expr): bool
+    private static function canReanalyzeAssignmentValue(Expr $expr, bool $is_root = true): bool
     {
         if ($expr instanceof Expr\BinaryOp\Concat) {
-            return self::canReanalyzeAssignmentValue($expr->left) && self::canReanalyzeAssignmentValue($expr->right);
+            return self::canReanalyzeAssignmentValue($expr->left, false)
+                && self::canReanalyzeAssignmentValue($expr->right, false);
         }
 
         if ($expr instanceof Expr\Array_) {
             foreach ($expr->items as $item) {
                 if ($item->unpack
                     || $item->byRef
-                    || ($item->key !== null && !self::canReanalyzeAssignmentValue($item->key))
-                    || !self::canReanalyzeAssignmentValue($item->value)
+                    || ($item->key !== null && !self::canReanalyzeAssignmentValue($item->key, false))
+                    || !self::canReanalyzeAssignmentValue($item->value, false)
                 ) {
                     return false;
                 }
@@ -2498,9 +2499,9 @@ final class InstancePropertyAssignmentAnalyzer
             return true;
         }
 
-        return ($expr instanceof Expr\Variable && is_string($expr->name))
-            || $expr instanceof Expr\Closure
-            || $expr instanceof Expr\ArrowFunction
+        return ($is_root && $expr instanceof Expr\Variable && is_string($expr->name))
+            || ($is_root && $expr instanceof Expr\Closure)
+            || ($is_root && $expr instanceof Expr\ArrowFunction)
             || $expr instanceof PhpParser\Node\Scalar\String_
             || $expr instanceof PhpParser\Node\Scalar\Int_
             || $expr instanceof PhpParser\Node\Scalar\Float_

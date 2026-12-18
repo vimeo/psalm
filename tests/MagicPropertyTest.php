@@ -605,6 +605,23 @@ final class MagicPropertyTest extends TestCase
                         /** @psalm-check-type-exact $i = 0 */
                     }',
             ],
+            'magicSetterDoesNotApplyNestedByReferenceClosureEffectsUntilInvocation' => [
+                'code' => '<?php
+                    final class S {
+                        /** @param array{Closure(): int} $v */
+                        public function __set(string $n, array $v): void {}
+                    }
+
+                    /** @psalm-suppress UndefinedMagicPropertyAssignment */
+                    function f(S $s): void {
+                        $i = 0;
+                        $callback = function () use (&$i): int { return ++$i; };
+                        $s->h = [$callback];
+                        /** @psalm-check-type-exact $i = 0 */
+                        $callback();
+                        /** @psalm-check-type-exact $i = 1 */
+                    }',
+            ],
             'magicPropertyOfACallResultIsAssignedAValueOfItsType' => [
                 'code' => '<?php
                     /**
