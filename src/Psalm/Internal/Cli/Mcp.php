@@ -147,14 +147,13 @@ final class Mcp
 
         $include_collector = new IncludeCollector();
 
-        // only the worker needs the project's autoloader: without one the server says so when a tool is called
-        $autoloaders = CliUtils::loadAutoloaders(
-            $include_collector,
-            $current_dir,
-            isset($options['r']),
-            $vendor_dir,
-            $is_worker,
-        );
+        // Only the worker analyses, so only it loads the project's autoloader: without one, it says so when a tool is
+        // called. The server loads Psalm's alone, since Composer keys the files of the autoload by package and path:
+        // the project's copy of a package that Psalm also uses would stand in for Psalm's, in another version (an
+        // older amphp/ipc, whose connect() has no $serializer).
+        $autoloaders = $is_worker
+            ? CliUtils::loadAutoloaders($include_collector, $current_dir, isset($options['r']), $vendor_dir)
+            : CliUtils::requireAutoloaders(dirname(__DIR__, 4), false, 'vendor', false);
 
         if (array_key_exists('v', $options)) {
             echo 'Psalm ' . PSALM_VERSION . PHP_EOL;
