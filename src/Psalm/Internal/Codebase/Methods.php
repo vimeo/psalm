@@ -1203,6 +1203,29 @@ final class Methods
     }
 
     /**
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     *
+     * @psalm-mutation-free
+     */
+    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
+
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
+    }
+
+    /**
      * @return array<string, MethodIdentifier>
      * @psalm-mutation-free
      */

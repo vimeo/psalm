@@ -6,13 +6,21 @@ namespace Psalm\Tests\Cache;
 
 use Composer\Autoload\ClassLoader;
 use Override;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Psalm\Config;
+use Psalm\Internal\Analyzer\ProjectAnalyzer;
+use Psalm\Internal\Cli\Psalm;
+use Psalm\Internal\Provider\Providers;
+use Psalm\Plugin\Shepherd;
+use Psalm\Tests\Internal\Provider\FakeParserCacheProvider;
 use Psalm\Tests\TestCase;
 
 use function clearstatcache;
 use function dirname;
 use function file_put_contents;
+use function getenv;
 use function mkdir;
+use function putenv;
 use function symlink;
 use function sys_get_temp_dir;
 use function time;
@@ -92,6 +100,46 @@ final class PluginCacheDependenciesTest extends TestCase
         $config->addPluginPath($this->project_dir . '/file_plugin.php');
 
         $this->assertSame($config->getPluginCacheDependencies(), $config->getPluginCacheDependencies());
+    }
+
+    /**
+     * @return iterable<string, array{array<string, mixed>, ?string}>
+     * @psalm-pure
+     */
+    public static function provideShepherdSettings(): iterable
+    {
+        yield '--shepherd' => [['shepherd' => false], null];
+        yield '--shepherd=<endpoint>' => [['shepherd' => 'http://127.0.0.1:9/'], null];
+        yield 'PSALM_SHEPHERD' => [[], 'http://127.0.0.1:9/'];
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    #[DataProvider('provideShepherdSettings')]
+    public function testShepherdReadsTheResultsWithoutBeingAPlugin(array $options, ?string $environment_variable): void
+    {
+        $config = $this->newConfig([]);
+
+        $outer_environment_variable = getenv('PSALM_SHEPHERD');
+        putenv($environment_variable === null ? 'PSALM_SHEPHERD' : 'PSALM_SHEPHERD=' . $environment_variable);
+        try {
+            Psalm::configureShepherd($config, $options);
+        } finally {
+            putenv(
+                $outer_environment_variable === false
+                    ? 'PSALM_SHEPHERD'
+                    : 'PSALM_SHEPHERD=' . $outer_environment_variable,
+            );
+        }
+
+        $this->assertSame([], $config->getPluginCacheDependencies());
+
+        $config->initializePlugins(
+            new ProjectAnalyzer($config, new Providers($this->file_provider, new FakeParserCacheProvider())),
+        );
+
+        $this->assertSame([Shepherd::class], $config->eventDispatcher->after_analysis);
     }
 
     public function testAChangedHookFileOfAPluginClassChangesTheDependencies(): void

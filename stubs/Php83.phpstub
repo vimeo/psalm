@@ -8,4 +8,13 @@ namespace {
          */
         public static function createFromDateString(string $datetime = ''): DateInterval {}
     }
+
+    class DateTimeImmutable implements DateTimeInterface
+    {
+        /**
+         * @psalm-mutation-free
+         * @return static
+         */
+        public function modify(string $modifier) {}
+    }
 }
