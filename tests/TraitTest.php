@@ -936,6 +936,73 @@ final class TraitTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.3',
             ],
+            'parentInTheSignatureOfAStaticTraitMethodIsTheParentOfTheClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    trait T {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+
+                        public static function eat(parent $p): void {
+                            echo $p::class;
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+                    }
+
+                    class R extends Q {}
+
+                    /** @param callable(P): void $c */
+                    function feed(callable $c): void {
+                        $c(new P());
+                    }
+
+                    $made = R::make();
+                    $makeClosure = R::make(...);
+                    $madeByClosure = $makeClosure();
+                    feed(R::eat(...));
+                    PHP,
+                'assertions' => [
+                    '$made===' => 'P',
+                    '$madeByClosure===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'parentReturnOfTheCallStaticOfATraitIsTheParentOfTheClassUsingTheTrait' => [
+                'code' => <<<'PHP'
+                    <?php
+                    class P {}
+
+                    trait T {
+                        public static function __callStatic(string $name, array $args): parent {
+                            return new parent();
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+
+                        protected static function hidden(): int {
+                            return 1;
+                        }
+                    }
+
+                    class R extends Q {}
+
+                    $made = R::hidden();
+                    PHP,
+                'assertions' => [
+                    '$made===' => 'P',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'nullableStaticReturnOfTraitMethodOverriddenByChild' => [
                 'code' => <<<'PHP'
                     <?php
@@ -3329,6 +3396,28 @@ final class TraitTest extends TestCase
                     }',
                 'error_message' => 'ParentNotFound - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:36 - Cannot fetch a class'
                     . ' constant on parent as this class does not extend another',
+            ],
+            'methodOfTheUsingClassOnTheParentAStaticTraitMethodReturns' => [
+                'code' => '<?php
+                    class P {}
+
+                    trait T {
+                        public static function make(): parent {
+                            return new parent();
+                        }
+                    }
+
+                    class Q extends P {
+                        use T;
+
+                        public function onQ(): void {}
+                    }
+
+                    class R extends Q {}
+
+                    R::make()->onQ();',
+                'error_message' => 'UndefinedMethod - src' . DIRECTORY_SEPARATOR . 'somefile.php:18:32 - Method P::onQ'
+                    . ' does not exist',
             ],
             'parentStaticPropertyOfATraitUsedByAClassWithoutParent' => [
                 'code' => '<?php

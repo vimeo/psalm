@@ -875,7 +875,7 @@ final class AtomicStaticCallAnalyzer
                                 $callstatic_return_type,
                                 $callstatic_self_class ?? $fq_class_name,
                                 $fq_class_name,
-                                $class_storage->parent_class,
+                                $codebase->methods->getParentClassInSignature($callstatic_id),
                             ),
                         );
 
@@ -1532,7 +1532,7 @@ final class AtomicStaticCallAnalyzer
             $method_template_types,
             $self_fq_class_name,
             $static_type,
-            $class_storage->parent_class,
+            $codebase->methods->getParentClassInSignature($method_id),
             $final,
         );
     }
