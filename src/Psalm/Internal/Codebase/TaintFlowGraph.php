@@ -1445,14 +1445,24 @@ final class TaintFlowGraph extends DataFlowGraph
     }
 
     /**
-     * Takes the sinks of the parameters stack traces print out of the graph
+     * Takes the sinks of the parameters stack traces print out of the graph, with their specialization links, which
+     * nothing leads to then
      *
-     * @psalm-capabilities read-props|write-this-props
+     * @param array<string, string|non-empty-list<string>> $specialization_links
+     * @param-out array<string, string|non-empty-list<string>> $specialization_links
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
-    private function removeStackTraceSinks(): void
+    private function removeStackTraceSinks(array &$specialization_links): void
     {
         foreach ($this->stack_trace_sinks as $id => $_) {
             unset($this->sinks[$id], $this->nodes[$id]);
+
+            // the unspecialized id of a stack trace sink is linked to stack trace sinks only
+            foreach ((array) ($specialization_links[$id] ?? []) as $linked_id) {
+                unset($specialization_links[$linked_id]);
+            }
+
+            unset($specialization_links[$id]);
         }
 
         // a copy of the destinations of each node, as array_diff_key() makes, would take longer than finding the few
@@ -2697,9 +2707,9 @@ final class TaintFlowGraph extends DataFlowGraph
             count($this->specializations),
         );
 
-        // Both resolutions take them: they take a walk of the whole graph, however few nodes the sources of the stack
-        // trace sinks reach. Those sinks aren't specialized: the paths to them only add the link of an argument with no
-        // other path to or from it, which leads nowhere once they are taken out.
+        // Both resolutions take them: building them walks the whole graph, however few nodes the sources of the stack
+        // trace sinks reach. An argument whose only path led to one of those sinks keeps its link, which leads nowhere
+        // once the sink is taken out.
         $specialization_links = TaintFlowResolution::linkSpecializations(
             $this->forward_edges,
             $this->nodes,
@@ -2727,7 +2737,7 @@ final class TaintFlowGraph extends DataFlowGraph
                 $codebase,
             ))->resolve($progress);
 
-            $this->removeStackTraceSinks();
+            $this->removeStackTraceSinks($specialization_links);
             gc_mem_caches();
         }
 
