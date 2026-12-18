@@ -16,9 +16,7 @@ use Psalm\CodeLocation;
 use Psalm\Codebase;
 use Psalm\Config;
 use Psalm\Context;
-use Psalm\DocComment;
 use Psalm\Exception\CircularReferenceException;
-use Psalm\Exception\DocblockParseException;
 use Psalm\FileManipulation;
 use Psalm\Internal\Analyzer\FunctionLike\ReturnTypeAnalyzer;
 use Psalm\Internal\Analyzer\Statements\Expression\Call\ClassTemplateParamCollector;
@@ -30,6 +28,7 @@ use Psalm\Internal\FileManipulation\FileManipulationBuffer;
 use Psalm\Internal\FileManipulation\PropertyDocblockManipulator;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\Type\Comparator\GenericTypeComparator;
@@ -129,6 +128,7 @@ use function count;
 use function explode;
 use function implode;
 use function in_array;
+use function is_int;
 use function is_string;
 use function preg_match;
 use function preg_quote;
@@ -471,7 +471,6 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             $class_context,
             $this->fq_class_name,
             $this->parent_fq_class_name,
-            $class->stmts,
         );
 
         // the constructor has to be analysed again when what such a closure uses changes: only analysing the closure as
@@ -1004,13 +1003,42 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         return $ids;
     }
 
+    /**
+     * @param ClassLikeStorage $declaring_storage the class or trait that declares the property
+     * @param ClassLikeStorage $storage the class analyzed
+     * @return array<array-key, string>
+     */
+    private static function getSuppressedIssuesOfProperty(
+        PropertyStorage $property_storage,
+        ClassLikeStorage $declaring_storage,
+        ClassLikeStorage $storage,
+        StatementsSource $statements_source,
+    ): array {
+        $suppressed_issues = $property_storage->suppressed_issues + $declaring_storage->suppressed_issues;
+        $class_suppressed_issues = $storage->suppressed_issues + $statements_source->getSuppressedIssues();
+
+        if ($declaring_storage->location?->file_path === $storage->location?->file_path) {
+            return $suppressed_issues + $class_suppressed_issues;
+        }
+
+        // an int key is an offset in a file: one of the other file could be the offset of another suppression here
+        foreach ($class_suppressed_issues as $offset => $suppressed_issue) {
+            if (is_int($offset)) {
+                $suppressed_issues[] = $suppressed_issue;
+            } else {
+                $suppressed_issues[$offset] = $suppressed_issue;
+            }
+        }
+
+        return $suppressed_issues;
+    }
+
     public static function addContextProperties(
         StatementsSource $statements_source,
         ClassLikeStorage $storage,
         Context $class_context,
         string $fq_class_name,
         ?string $parent_fq_class_name,
-        array $stmts = [],
     ): void {
         $codebase = $statements_source->getCodebase();
 
@@ -1408,27 +1436,12 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                     || $property_storage->type?->getId() !== $property_storage->signature_type->getId());
 
             if ($property_type_location && (!$fleshed_out_type->isMixed() || $has_docblock_over_signature)) {
-                $stmt = array_filter(
-                    $stmts,
-                    static fn($stmt): bool => $stmt instanceof PhpParser\Node\Stmt\Property
-                        && isset($stmt->props[0]->name->name)
-                        && $stmt->props[0]->name->name === $property_name,
+                $suppressed_issues = self::getSuppressedIssuesOfProperty(
+                    $property_storage,
+                    $property_class_storage,
+                    $storage,
+                    $statements_source,
                 );
-
-                $suppressed = [];
-                if (count($stmt) > 0) {
-                    $stmt = array_pop($stmt);
-
-                    $docComment = $stmt->getDocComment();
-                    if ($docComment) {
-                        try {
-                            $docBlock = DocComment::parsePreservingLength($docComment);
-                            $suppressed = $docBlock->tags['psalm-suppress'] ?? [];
-                        } catch (DocblockParseException) {
-                            // do nothing to keep original behavior
-                        }
-                    }
-                }
 
                 if (!$property_storage->inherited_type) {
                     // expanding the type below replaces the class constants of an intersection; a property of a
@@ -1439,17 +1452,18 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             $property_type,
                             $statements_source,
                             $property_type_location,
-                            $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                            $suppressed_issues,
                         );
                     }
 
                     (new TypeChecker(
                         $statements_source,
                         $property_type_location,
-                        $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                        $suppressed_issues,
                         [],
                         false,
-                        false,
+                        // a deprecated class is reported where the property appears, not in the child classes
+                        explode('::$', $appearing_property_id)[0] !== $fq_class_name,
                         // a property of a parent class is checked there, one of a trait in the class that uses it
                         $property_class_storage === $storage || $property_class_storage->is_trait
                             ? self::getPropertyTypePosition($storage, $property_storage)
@@ -1488,6 +1502,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                                     '\', should be \'' . $signature_type->getId() . '\'',
                                 $property_type_location,
                             ),
+                            $suppressed_issues,
                         );
                     }
 
@@ -1504,7 +1519,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                             (new Union($signature_classes))->check(
                                 $statements_source,
                                 $property_storage->signature_type_location,
-                                $storage->suppressed_issues + $statements_source->getSuppressedIssues() + $suppressed,
+                                $suppressed_issues,
                                 [],
                                 false,
                             );
@@ -1643,13 +1658,19 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer $constructor_analyzer = null,
     ): void {
-        if (!$config->reportIssueInFile('PropertyNotSetInConstructor', $this->getFilePath())) {
+        $reports_property_not_set = $config->reportIssueInFile(
+            'PropertyNotSetInConstructor',
+            $this->getFilePath(),
+        );
+
+        if ((!$reports_property_not_set || !isset($storage->declaring_method_ids['__construct']))
+            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
+        ) {
             return;
         }
 
-        if (!isset($storage->declaring_method_ids['__construct'])
-            && !$config->reportIssueInFile('MissingConstructor', $this->getFilePath())
-        ) {
+        // a class with a constructor runs the initialisation pass only when PropertyNotSetInConstructor is reported
+        if ($constructor_analyzer && !$reports_property_not_set) {
             return;
         }
 
@@ -1807,6 +1828,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 && !$constructor_class_storage->stubbed
                 && isset($constructor_class_storage->methods['__construct'])
             ) {
+                if (!$reports_property_not_set) {
+                    return;
+                }
+
                 $constructor_storage = $constructor_class_storage->methods['__construct'];
 
                 $fake_constructor_params = array_map(
@@ -2240,6 +2265,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
     }
 
     /**
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      * @return false|null
      */
     private function analyzeTraitUse(
@@ -2251,6 +2277,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
         ?Context $global_context = null,
         ?MethodAnalyzer &$constructor_analyzer = null,
         ?TraitAnalyzer $previous_trait_analyzer = null,
+        array $using_traits = [],
     ): ?bool {
         $codebase = $this->getCodebase();
 
@@ -2298,6 +2325,13 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
             }
 
             $fq_trait_name_resolved = $codebase->classlikes->getUnAliasedName($fq_trait_name);
+            $fq_trait_name_lc = strtolower($fq_trait_name_resolved);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])) {
+                continue;
+            }
+
             $trait_storage = $codebase->classlike_storage_provider->get($fq_trait_name_resolved);
 
             $trait_storage->trait_used = true;
@@ -2319,7 +2353,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                 $extension_requirement = $codebase->classlikes->getUnAliasedName(
                     $trait_storage->extension_requirement,
                 );
-                $extensionRequirementMet = in_array($extension_requirement, $storage->parent_classes)
+                $extensionRequirementMet = in_array($extension_requirement, $storage->parent_classes, true)
                     && self::requirementTypeArgumentsAreMet(
                         $codebase,
                         $storage,
@@ -2341,7 +2375,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
 
             foreach ($trait_storage->implementation_requirements as $declared_requirement) {
                 $implementation_requirement = $codebase->classlikes->getUnAliasedName($declared_requirement);
-                $implementationRequirementMet = in_array($implementation_requirement, $storage->class_implements)
+                $implementationRequirementMet = in_array($implementation_requirement, $storage->class_implements, true)
                     && self::requirementTypeArgumentsAreMet(
                         $codebase,
                         $storage,
@@ -2413,6 +2447,7 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $global_context,
                         $constructor_analyzer,
                         $trait_analyzer,
+                        $using_traits + [$fq_trait_name_lc => true],
                     ) === false) {
                         return false;
                     }
@@ -3710,7 +3745,10 @@ final class ClassAnalyzer extends ClassLikeAnalyzer
                         $storage->name,
                     ),
                 );
-            } elseif ($case_value === null && $storage->enum_type !== null) {
+            } elseif ($case_value === null
+                && $storage->enum_type !== null
+                && !$case_storage->value instanceof TooDeepExpression
+            ) {
                 IssueBuffer::maybeAdd(
                     new InvalidEnumCaseValue(
                         $case_storage->value instanceof UnresolvedConstantComponent

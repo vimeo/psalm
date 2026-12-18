@@ -31857,14 +31857,14 @@ return array (
         0 => 'float',
         'number' => 'float|int',
         'precision=' => 'int',
-        'mode=' => 'int<0, max>',
+        'mode=' => 'int<1, 4>',
       ),
       'new' => 
       array (
         0 => 'float',
         'num' => 'float|int',
         'precision=' => 'int',
-        'mode=' => 'int<0, max>',
+        'mode=' => 'int<1, 4>',
       ),
     ),
     'rsort' => 

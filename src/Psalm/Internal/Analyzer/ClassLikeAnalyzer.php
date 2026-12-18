@@ -257,6 +257,8 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
 
     /**
      * Collects the mutations of a method defined by a trait used in the class, or by a trait that trait uses
+     *
+     * @param array<lowercase-string, true> $using_traits the traits whose `use` statements led to this one
      */
     private function getTraitUseMethodMutations(
         PhpParser\Node\Stmt\TraitUse $stmt,
@@ -264,6 +266,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
         string $method_name,
         ?MethodIdentifier $called_method_id,
         Context $context,
+        array $using_traits = [],
     ): void {
         $project_analyzer = $this->getFileAnalyzer()->project_analyzer;
         $codebase = $project_analyzer->getCodebase();
@@ -273,7 +276,12 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                 self::getFQCLNFromNameObject($trait, $aliases),
             );
 
-            if (!$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)) {
+            $fq_trait_name_lc = strtolower($fq_trait_name);
+
+            // a trait that uses itself, which the Populator reports as a CircularReference
+            if (isset($using_traits[$fq_trait_name_lc])
+                || !$codebase->classlikes->hasFullyQualifiedTraitName($fq_trait_name)
+            ) {
                 continue;
             }
 
@@ -303,6 +311,7 @@ abstract class ClassLikeAnalyzer extends SourceAnalyzer
                         $method_name,
                         $called_method_id,
                         $context,
+                        $using_traits + [$fq_trait_name_lc => true],
                     );
                 } elseif ($trait_stmt instanceof PhpParser\Node\Stmt\ClassMethod &&
                     strtolower($trait_stmt->name->name) === strtolower($method_name)

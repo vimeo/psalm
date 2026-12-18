@@ -1409,6 +1409,7 @@ final class Populator
                             if (in_array(
                                 $storage->documenting_method_ids[$method_name]->fq_class_name,
                                 $declaring_class_storage->parent_interfaces,
+                                true,
                             )) {
                                 $storage->documenting_method_ids[$method_name] = $declaring_method_id;
                                 $inherited_return_type = true;
@@ -1419,6 +1420,7 @@ final class Populator
                                 if (!in_array(
                                     $declaring_class,
                                     $documenting_class_storage->parent_interfaces,
+                                    true,
                                 ) && $documenting_class_storage->is_interface
                                     && !self::documentSameSignature(
                                         $declaring_method_storage,

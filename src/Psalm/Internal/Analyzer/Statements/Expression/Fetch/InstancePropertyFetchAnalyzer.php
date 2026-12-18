@@ -170,6 +170,11 @@ final class InstancePropertyFetchAnalyzer
                 $in_assignment,
             );
 
+            // the target of an assignment is written, and a `$object::$property` read is StaticPropertyFetchAnalyzer's
+            if (!$in_assignment && !$is_static_access) {
+                AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
+            }
+
             return true;
         }
 
@@ -459,6 +464,10 @@ final class InstancePropertyFetchAnalyzer
                     && self::isUndeclaredInterfaceProperty($codebase, $stmt_var_type, $stmt->name->name)))
         ) {
             $context->vars_in_scope[$var_id] = $statements_analyzer->node_data->getType($stmt) ?? Type::getMixed();
+        }
+
+        if (!$in_assignment && !$is_static_access) {
+            AtomicPropertyFetchAnalyzer::addPluginTaints($statements_analyzer, $stmt, $context);
         }
 
         return true;
@@ -1030,7 +1039,6 @@ final class InstancePropertyFetchAnalyzer
                 continue;
             }
 
-            // the plugins have yet to see the read
             $stmt_type = AtomicPropertyFetchAnalyzer::addDeclaredSource(
                 $statements_analyzer,
                 $stmt,
@@ -1038,7 +1046,6 @@ final class InstancePropertyFetchAnalyzer
                 $class_storage,
                 $prop_name,
                 $context,
-                null,
             );
         }
 

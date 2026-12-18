@@ -1570,7 +1570,7 @@ final class ArrayFunctionArgumentsAnalyzer
         }
 
         return [
-            TypeCombiner::combine($element_types[0], $codebase),
+            ArrayAnalyzer::getReadKeyType(TypeCombiner::combine($element_types[0], $codebase)),
             TypeCombiner::combine($element_types[1], $codebase),
         ];
     }

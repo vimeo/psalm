@@ -1278,30 +1278,20 @@ final class TaintFlowResolution
     }
 
     /**
-     * Restricts the resolution to the nodes from which a sink is reachable, and computes what it needs to
+     * Restricts the resolution to the nodes between a source and a sink, and computes what it needs to
      * know of the graph beforehand.
      *
-     * @return array<string, true> the nodes from which a sink is reachable
+     * @return array<string, true> the nodes a source reaches and from which a sink is reachable
      * @psalm-capabilities read-props|write-this-props|write-refs
      */
     private function prepareGraph(): array
     {
-        /** @var array<string, string|list<string>> $reverse */
-        $reverse = [];
         $links = [];
 
         foreach ($this->forward_edges as $from_id => $destinations) {
             self::linkSpecialization($links, $from_id);
 
             foreach ($destinations as $to_id => $_) {
-                // A single predecessor needs no array. Promote it only when a second edge arrives.
-                if (!isset($reverse[$to_id])) {
-                    $reverse[$to_id] = $from_id;
-                } elseif (is_array($reverse[$to_id])) {
-                    $reverse[$to_id][] = $from_id;
-                } else {
-                    $reverse[$to_id] = [$reverse[$to_id], $from_id];
-                }
                 self::linkSpecialization($links, $to_id);
             }
         }
@@ -1332,16 +1322,58 @@ final class TaintFlowResolution
 
         unset($links, $ids);
 
-        // The search runs backwards from the sinks over the forward edges, treating specialization links
-        // as bidirectional so that a node whose specialized or de-specialized form can reach a sink is
-        // itself kept (the resolution walk maps freely between the two).
-        $sink_reachable = [];
+        // Both searches treat specialization links as bidirectional so that a node whose specialized or
+        // de-specialized form is reached is itself kept (the resolution walk maps freely between the two).
+        // The first one runs forwards from the sources.
+        $source_reachable = [];
         $queue = [];
 
-        foreach ($this->sinks as $id => $_) {
-            $sink_reachable[$id] = true;
+        foreach ($this->sources as $id => $_) {
+            $source_reachable[$id] = true;
             $queue[] = $id;
         }
+
+        /** @var array<string, string|list<string>> $reverse the edges between the nodes a source reaches */
+        $reverse = [];
+
+        while ($queue) {
+            $id = array_pop($queue);
+
+            foreach ($this->forward_edges[$id] ?? [] as $to_id => $_) {
+                // A single predecessor needs no array. Promote it only when a second edge arrives.
+                if (!isset($reverse[$to_id])) {
+                    $reverse[$to_id] = $id;
+                } elseif (is_array($reverse[$to_id])) {
+                    $reverse[$to_id][] = $id;
+                } else {
+                    $reverse[$to_id] = [$reverse[$to_id], $id];
+                }
+
+                if (!isset($source_reachable[$to_id])) {
+                    $source_reachable[$to_id] = true;
+                    $queue[] = $to_id;
+                }
+            }
+
+            foreach ((array) ($this->specialization_links[$id] ?? []) as $linked_id) {
+                if (!isset($source_reachable[$linked_id])) {
+                    $source_reachable[$linked_id] = true;
+                    $queue[] = $linked_id;
+                }
+            }
+        }
+
+        // The second one runs backwards from the sinks found, over the edges the first one took.
+        $sink_reachable = [];
+
+        foreach ($this->sinks as $id => $_) {
+            if (isset($source_reachable[$id])) {
+                $sink_reachable[$id] = true;
+                $queue[] = $id;
+            }
+        }
+
+        unset($source_reachable);
 
         while ($queue) {
             $id = array_pop($queue);
