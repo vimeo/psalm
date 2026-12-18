@@ -2202,15 +2202,18 @@ final class CacheTest extends TestCase
         yield 'methodOfAFileAddedAgainAfterItsDeletionIsAnalysedInADiffRun' => [
             [
                 [
-                    'files' => ['src/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
+                    'files' => ['ext/E.php' => $extra_class, 'src/A.php' => $uses_extra_class],
                 ],
                 [
                     'files' => ['src/A.php' => null],
                 ],
                 [
-                    'files' => ['src/E.php' => $extra_class_returning_string, 'src/A.php' => $uses_extra_class],
+                    'files' => ['ext/E.php' => $extra_class_returning_string],
+                ],
+                [
+                    'files' => ['src/A.php' => $uses_extra_class],
                     'issues' => $string_returned_issues,
-                    'analyzed_files' => ['src/A.php', 'src/E.php'],
+                    'analyzed_files' => ['src/A.php'],
                 ],
             ],
         ];
