@@ -80,6 +80,7 @@ use function count;
 use function is_numeric;
 use function max;
 use function str_contains;
+use function str_starts_with;
 use function strpbrk;
 use function strtolower;
 
@@ -111,7 +112,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             if ($existing_var_type->possibly_undefined) {
                 // a variable that is not set reads as null (and may still be undefined), an offset or a property
                 // that is not set has no value unless it can hold an explicit null
-                return $key !== null && $key[0] === '$' && strpbrk($key, '[-:') === false
+                return $key !== null && str_starts_with($key, '$') && strpbrk($key, '[-:') === false
                     ? Type::getNull()->setPossiblyUndefined(true)
                     : ($existing_var_type->hasNull()
                         ? Type::getNull()->setPossiblyUndefined(true)
@@ -298,7 +299,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
 
         $assertion_type = $assertion->getAtomicType();
 
-        if ($assertion_type instanceof TObject && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TObject::class && !$existing_var_type->hasMixed()) {
             return self::reconcileObject(
                 $assertion,
                 $existing_var_type,
@@ -311,7 +312,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TScalar && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TScalar::class && !$existing_var_type->hasMixed()) {
             return self::reconcileScalar(
                 $assertion,
                 $existing_var_type,
@@ -350,7 +351,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TNumeric && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TNumeric::class && !$existing_var_type->hasMixed()) {
             return self::reconcileNumeric(
                 $assertion,
                 $existing_var_type,
@@ -363,7 +364,7 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TFloat && !$existing_var_type->hasMixed()) {
+        if ($assertion_type && $assertion_type::class === TFloat::class && !$existing_var_type->hasMixed()) {
             return self::reconcileFloat(
                 $assertion,
                 $existing_var_type,
@@ -403,7 +404,8 @@ final class SimpleNegatedAssertionReconciler extends Reconciler
             );
         }
 
-        if ($assertion_type instanceof TArray
+        if ($assertion_type
+            && $assertion_type::class === TArray::class
             && !$existing_var_type->hasMixed()
             && $assertion_type->type_params[0]->isArrayKey()
             && $assertion_type->type_params[1]->isMixed()

@@ -760,7 +760,7 @@ final class TypeCombinationTest extends TestCase
                     $key = "";
                     if (random_int(0, 1)) {
                         $key = "{$instance}_{$provider}";
-                        /** @psalm-check-type-exact $key=non-empty-literal-string */;
+                        /** @psalm-check-type-exact $key=literal-string&non-falsy-string */;
                     }
                     /** @psalm-check-type-exact $key=literal-string */;
 
@@ -2582,6 +2582,83 @@ final class TypeCombinationTest extends TestCase
                 [
                     'literal-string',
                     'non-empty-literal-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonFalsyLiteral' => [
+                'literal-string&non-falsy-string',
+                [
+                    'literal-string&non-falsy-string',
+                    "'abc'",
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithFalsyLiteral' => [
+                'non-empty-literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    "'0'",
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithEmptyLiteral' => [
+                'literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    "''",
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonEmptyLiteralString' => [
+                'non-empty-literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'non-empty-literal-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithLiteralString' => [
+                'literal-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'literal-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonFalsyString' => [
+                'non-falsy-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'non-falsy-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonFalsyLowercaseString' => [
+                'non-falsy-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'lowercase-string&non-falsy-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNonEmptyString' => [
+                'non-empty-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'non-empty-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithNumericString' => [
+                'non-empty-string',
+                [
+                    'literal-string&non-falsy-string',
+                    'numeric-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithLowercaseString' => [
+                'string',
+                [
+                    'literal-string&non-falsy-string',
+                    'lowercase-string',
+                ],
+            ],
+            'combineNonFalsyLiteralStringWithString' => [
+                'string',
+                [
+                    'string',
+                    'literal-string&non-falsy-string',
                 ],
             ],
             'classStringMapAndArrayReplaceTheMapTemplateByItsBound' => [
