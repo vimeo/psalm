@@ -4530,6 +4530,8 @@ final class AssertionReconciler extends Reconciler
                         $refined_bound->value,
                         $refined_bound,
                         $existing_type_part->defining_class,
+                        is_interface: $existing_type_part->is_interface,
+                        is_enum: $existing_type_part->is_enum,
                     );
                 }
 

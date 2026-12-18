@@ -3499,6 +3499,19 @@ final class TypeParseTest extends TestCase
         }
     }
 
+    public function testClassStringOfATemplateKeepsItsKind(): void
+    {
+        $template_type_map = ['T' => ['fn-foo' => Type::getObject()]];
+
+        $interface_string = Type::parseString('interface-string<T>', null, $template_type_map);
+        self::assertSame('interface-string<T:fn-foo as object>', $interface_string->getId());
+        self::assertSame('interface-string<T>', $interface_string->toNamespacedString(null, [], null, true));
+
+        $enum_string = Type::parseString('enum-string<T>', null, $template_type_map);
+        self::assertSame('enum-string<T:fn-foo as object>', $enum_string->getId());
+        self::assertSame('enum-string<T>', $enum_string->toNamespacedString(null, [], null, true));
+    }
+
     /**
      * @return iterable<string, array{string, string}>
      * @psalm-pure

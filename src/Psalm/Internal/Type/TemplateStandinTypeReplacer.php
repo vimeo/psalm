@@ -441,7 +441,12 @@ final class TemplateStandinTypeReplacer
         TemplateResult $template_result,
     ): array {
         return self::getBoundClassStrings($atomic_type, $template_result)
-            ?? [new TClassString($atomic_type->as, $atomic_type->as_type)];
+            ?? [new TClassString(
+                $atomic_type->as,
+                $atomic_type->as_type,
+                is_interface: $atomic_type->is_interface,
+                is_enum: $atomic_type->is_enum,
+            )];
     }
 
     /**
@@ -474,9 +479,17 @@ final class TemplateStandinTypeReplacer
             }
 
             if ($bound_atomic_type instanceof TNamedObject) {
-                $class_strings[] = new TClassString($bound_atomic_type->value, $bound_atomic_type);
+                $class_strings[] = new TClassString(
+                    $bound_atomic_type->value,
+                    $bound_atomic_type,
+                    is_interface: $atomic_type->is_interface,
+                    is_enum: $atomic_type->is_enum,
+                );
             } elseif ($bound_atomic_type instanceof TObject) {
-                $class_strings[] = new TClassString();
+                $class_strings[] = new TClassString(
+                    is_interface: $atomic_type->is_interface,
+                    is_enum: $atomic_type->is_enum,
+                );
             } elseif (!$bound_atomic_type instanceof TNull) {
                 return null;
             }
@@ -2654,31 +2667,10 @@ final class TemplateStandinTypeReplacer
                 }
             }
         } else {
-            $template_type = $template_result->template_types
-                [$atomic_type->param_name]
-                [$atomic_type->defining_class];
-
-            foreach ($template_type->getAtomicTypes() as $template_atomic_type) {
-                if ($template_atomic_type instanceof TNamedObject) {
-                    $atomic_types[] = new TClassString(
-                        $template_atomic_type->value,
-                        $template_atomic_type,
-                    );
-                } elseif ($template_atomic_type instanceof TObject) {
-                    $atomic_types[] = new TClassString();
-                } elseif ($template_atomic_type instanceof TTemplateParam) {
-                    // bound to a template (`T` on `$this`, the caller's `T` on a `Factory<T>`): the class-string of
-                    // that template, as TemplateInferredTypeReplacer gives it
-                    $first_atomic_type = $template_atomic_type->as->getSingleAtomic();
-
-                    $atomic_types[] = new TTemplateParamClass(
-                        $template_atomic_type->param_name,
-                        $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
-                        $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
-                        $template_atomic_type->defining_class,
-                    );
-                }
-            }
+            $atomic_types = self::getClassStringsOfTemplateType(
+                $atomic_type,
+                $template_result->template_types[$atomic_type->param_name][$atomic_type->defining_class],
+            );
         }
 
         if (!$atomic_types
@@ -2692,15 +2684,62 @@ final class TemplateStandinTypeReplacer
             );
 
             if ($bound_classes) {
-                $atomic_types = self::getClassStringsOfClasses($bound_classes);
+                $atomic_types = self::getClassStringsOfClasses($bound_classes, $atomic_type);
             }
         }
 
         if (!$atomic_types) {
-            $atomic_types[] = new TClassString($atomic_type->as, $as_type);
+            $atomic_types[] = new TClassString(
+                $atomic_type->as,
+                $as_type,
+                is_interface: $atomic_type->is_interface,
+                is_enum: $atomic_type->is_enum,
+            );
         }
 
         return $atomic_types;
+    }
+
+    /**
+     * The class-strings, of the kind of `class-string<T>`, of what `T` stands for
+     *
+     * @return list<TClassString>
+     * @psalm-pure
+     */
+    private static function getClassStringsOfTemplateType(TTemplateParamClass $atomic_type, Union $template_type): array
+    {
+        $class_strings = [];
+
+        foreach ($template_type->getAtomicTypes() as $template_atomic_type) {
+            if ($template_atomic_type instanceof TNamedObject) {
+                $class_strings[] = new TClassString(
+                    $template_atomic_type->value,
+                    $template_atomic_type,
+                    is_interface: $atomic_type->is_interface,
+                    is_enum: $atomic_type->is_enum,
+                );
+            } elseif ($template_atomic_type instanceof TObject) {
+                $class_strings[] = new TClassString(
+                    is_interface: $atomic_type->is_interface,
+                    is_enum: $atomic_type->is_enum,
+                );
+            } elseif ($template_atomic_type instanceof TTemplateParam) {
+                // bound to a template (`T` on `$this`, the caller's `T` on a `Factory<T>`): the class-string of
+                // that template, as TemplateInferredTypeReplacer gives it
+                $first_atomic_type = $template_atomic_type->as->getSingleAtomic();
+
+                $class_strings[] = new TTemplateParamClass(
+                    $template_atomic_type->param_name,
+                    $template_atomic_type->as->hasMixed() ? 'object' : $template_atomic_type->as->getId(),
+                    $first_atomic_type instanceof TNamedObject ? $first_atomic_type : null,
+                    $template_atomic_type->defining_class,
+                    is_interface: $atomic_type->is_interface,
+                    is_enum: $atomic_type->is_enum,
+                );
+            }
+        }
+
+        return $class_strings;
     }
 
     /**
@@ -2734,7 +2773,7 @@ final class TemplateStandinTypeReplacer
             $type,
             $depth,
             $input_arg_offset,
-        ));
+        ), $template_class);
     }
 
     /**
@@ -2764,10 +2803,10 @@ final class TemplateStandinTypeReplacer
     }
 
     /**
-     * @return list<TClassString> none if the type is not only made of classes
+     * @return list<TClassString> none if the type is not only made of classes, of the kind of the given class-string
      * @psalm-pure
      */
-    private static function getClassStringsOfClasses(Union $type): array
+    private static function getClassStringsOfClasses(Union $type, TClassString $kind): array
     {
         $class_strings = [];
 
@@ -2776,7 +2815,12 @@ final class TemplateStandinTypeReplacer
                 return [];
             }
 
-            $class_strings[] = new TClassString($bound_atomic_type->value, $bound_atomic_type);
+            $class_strings[] = new TClassString(
+                $bound_atomic_type->value,
+                $bound_atomic_type,
+                is_interface: $kind->is_interface,
+                is_enum: $kind->is_enum,
+            );
         }
 
         return $class_strings;

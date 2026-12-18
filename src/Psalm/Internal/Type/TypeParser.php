@@ -750,6 +750,8 @@ final class TypeParser
         Union &$as,
         string $defining_class,
         bool $from_docblock = false,
+        bool $is_interface = false,
+        bool $is_enum = false,
     ): TTemplateParamClass {
         if ($as->hasMixed()) {
             return new TTemplateParamClass(
@@ -758,6 +760,8 @@ final class TypeParser
                 null,
                 $defining_class,
                 $from_docblock,
+                $is_interface,
+                $is_enum,
             );
         }
 
@@ -769,6 +773,8 @@ final class TypeParser
                     null,
                     $defining_class,
                     $from_docblock,
+                    $is_interface,
+                    $is_enum,
                 );
             }
 
@@ -790,6 +796,8 @@ final class TypeParser
                     $traversable,
                     $defining_class,
                     $from_docblock,
+                    $is_interface,
+                    $is_enum,
                 );
             }
 
@@ -806,6 +814,8 @@ final class TypeParser
                     $t_atomic_type,
                     $t->defining_class,
                     $from_docblock,
+                    $is_interface,
+                    $is_enum,
                 );
             }
 
@@ -819,6 +829,8 @@ final class TypeParser
                 $t,
                 $defining_class,
                 $from_docblock,
+                $is_interface,
+                $is_enum,
             );
         }
 
@@ -1286,6 +1298,8 @@ final class TypeParser
                     $template_type_map[$class_name][$first_class],
                     $first_class,
                     $from_docblock,
+                    $generic_type_value === 'interface-string',
+                    $generic_type_value === 'enum-string',
                 );
             }
 
@@ -1304,7 +1318,13 @@ final class TypeParser
                 }
 
                 if ($type instanceof TCallableObject) {
-                    $types[] = new TUnknownClassString($type, false, $from_docblock);
+                    $types[] = new TUnknownClassString(
+                        $type,
+                        false,
+                        $from_docblock,
+                        $generic_type_value === 'interface-string',
+                        $generic_type_value === 'enum-string',
+                    );
                     continue;
                 }
 
