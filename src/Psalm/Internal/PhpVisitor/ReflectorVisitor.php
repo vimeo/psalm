@@ -81,7 +81,7 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     private readonly bool $scan_deep;
 
     /**
-     * @var array<FunctionLikeNodeScanner>
+     * @var list<FunctionLikeNodeScanner>
      */
     private array $functionlike_node_scanners = [];
 
@@ -396,9 +396,12 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
 
             $functionlike_types = [];
 
-            foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
-                $functionlike_storage = $functionlike_node_scanner->storage;
-                $functionlike_types += $functionlike_storage->template_types ?? [];
+            // a named function is declared globally, whatever function-like it is written in
+            if (!$node instanceof PhpParser\Node\Stmt\Function_) {
+                foreach ($this->getVisibleFunctionLikeNodeScanners() as $functionlike_node_scanner) {
+                    $functionlike_storage = $functionlike_node_scanner->storage;
+                    $functionlike_types += $functionlike_storage->template_types ?? [];
+                }
             }
 
             $functionlike_node_scanner = new FunctionLikeNodeScanner(
@@ -817,7 +820,8 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
     }
 
     /**
-     * @return array<FunctionLikeNodeScanner> the function-likes whose templates can be used at this point
+     * @return array<FunctionLikeNodeScanner> the function-likes whose templates can be used at this point: those
+     *     inside the innermost named class and named function
      * @psalm-mutation-free
      */
     private function getVisibleFunctionLikeNodeScanners(): array
@@ -825,6 +829,15 @@ final class ReflectorVisitor extends PhpParser\NodeVisitorAbstract implements Fi
         $hidden_count = $this->hidden_functionlike_counts
             ? $this->hidden_functionlike_counts[array_key_last($this->hidden_functionlike_counts)]
             : 0;
+
+        for ($offset = count($this->functionlike_node_scanners) - 1; $offset > $hidden_count; $offset--) {
+            $storage = $this->functionlike_node_scanners[$offset]->storage;
+
+            if ($storage instanceof FunctionStorage && $storage->cased_name !== null) {
+                $hidden_count = $offset;
+                break;
+            }
+        }
 
         return array_slice($this->functionlike_node_scanners, $hidden_count);
     }

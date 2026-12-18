@@ -70,7 +70,7 @@ When an analysis would cost too much, Psalm cuts it short and knows less. Each `
 |`array_assignment.key_values`, `property_names.literals`|an assignment has more than 8 possible keys, or a fetch more than 8 property names|
 |`variable_use_graph.depth`|a variable's uses are more than 200 assignments away|
 |`taint.*`|the taint resolution merges flows it would otherwise tell apart (`MAX_*` and `CONVERGENCE_LEVELS` in `TaintFlowResolution`)|
-|`diff.too_many_files`, `parser.partial_reparse_size`, `parser.partial_reparse_changes`|`--diff` sees more than 200 changed files, or a changed file is reparsed whole|
+|`parser.partial_reparse_size`, `parser.partial_reparse_changes`|the language server sees a changed file with an edit of 5,000 characters or more, or 10 or more changes: the file is reparsed whole|
 
 ## Privacy
 

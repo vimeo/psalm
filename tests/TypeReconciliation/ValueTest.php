@@ -53,7 +53,7 @@ final class ValueTest extends TestCase
             'looseComparisonOfAnObjectOrAStringWithAStringKeepsTheObject' => [
                 'code' => <<<'PHP'
                     <?php
-                    class Plain {}
+                    final class Plain {}
 
                     function anObject(object|string $x): void {
                         if ($x == 'a') {
@@ -141,6 +141,265 @@ final class ValueTest extends TestCase
                 'assertions' => [
                     '$result' => 'A|null|string',
                 ],
+            ],
+            'looseEqualityWithALiteralKeepsTheOtherTypesThatCanBeEqual' => [
+                'code' => '<?php
+                    /**
+                     * @var int|string $a
+                     * @var int|float $b
+                     * @var int|string|null $c
+                     * @var int<0, 10>|string $d
+                     * @var int|string $e
+                     * @var float|string $f
+                     * @var 1|"05"|"5abc"|"abc"|5.0 $g
+                     * @var 0|1|""|"abc"|"0.0" $h
+                     */
+                    $a_result = $a == 5 ? $a : null;
+                    $b_result = $b == 5 ? $b : null;
+                    $c_result = $c == 0 ? $c : false;
+                    $d_result = $d == 5 ? $d : null;
+                    $e_result = $e == "5" ? $e : null;
+                    $f_result = $f == 5.0 ? $f : null;
+                    $g_result = $g == 5 ? $g : null;
+                    $h_result = $h == 0 ? $h : null;',
+                'assertions' => [
+                    '$a_result===' => '5|null|string',
+                    '$b_result===' => '5|float|null',
+                    '$c_result===' => '0|false|null|string',
+                    '$d_result===' => '5|null|string',
+                    '$e_result===' => 'int|null|numeric-string',
+                    '$f_result===' => 'float(5)|null|string',
+                    '$g_result===' => '\'05\'|\'5abc\'|float(5)|null',
+                    '$h_result===' => '\'\'|\'0.0\'|\'abc\'|0|null',
+                ],
+            ],
+            'looseEqualityWithAnIntComparesAnIntegerStringAsAnIntBeforePhp8' => [
+                'code' => '<?php
+                    /**
+                     * @var "9007199254740992"|"9007199254740993"|"9007199254740993abc"|" 9007199254740993"|"9007199254740993.0" $a
+                     * @var 9007199254740992|9007199254740993 $b
+                     */
+                    $a_result = $a == 9007199254740992 ? $a : null;
+                    $b_result = $b == "9007199254740993abc" ? $b : null;
+                    $float_result = $a == 9007199254740992.0 ? $a : null;',
+                'assertions' => [
+                    '$a_result===' => '\'9007199254740992\'|\'9007199254740993.0\'|null',
+                    '$b_result===' => '9007199254740993|null',
+                    '$float_result===' => '\' 9007199254740993\'|\'9007199254740992\'|\'9007199254740993\'|\'9007199254740993.0\'|\'9007199254740993abc\'|null',
+                ],
+            ],
+            'looseEqualityNarrowsAnIntOrFloatOffsetOfDisjointShapes' => [
+                'code' => '<?php
+                    /** @var int|float|false $f */
+                    $s = rand(0, 1) ? ["flags" => $f, "mean" => "x"] : ["flags" => $f, "name" => 1];
+                    $result = $s["flags"] == 0 ? $s : null;',
+                'assertions' => [
+                    '$result===' => 'array{flags: 0|false|float, mean: \'x\'}|array{flags: 0|false|float, name: 1}|null',
+                ],
+            ],
+            'looseEqualityWithANumericStringKeepsItsOtherSpellings' => [
+                'code' => '<?php
+                    /**
+                     * @var string $a
+                     * @var non-empty-string $b
+                     * @var lowercase-string $c
+                     * @var "05"|"x" $d
+                     * @var string|null $e
+                     */
+                    $a_result = $a == "5" ? $a : null;
+                    $b_result = $b == "5" ? $b : null;
+                    $c_result = $c == "5" ? $c : null;
+                    $d_result = $d == "5" ? $d : null;
+                    $e_result = $e == "0" ? $e : null;
+                    $not_numeric_result = $a == "abc" ? $a : null;
+                    $trailing_whitespace_result = $a == "5 " ? $a : null;',
+                'assertions' => [
+                    '$a_result===' => 'null|numeric-string',
+                    '$b_result===' => 'null|numeric-string',
+                    '$c_result===' => 'lowercase-string|null',
+                    '$d_result===' => '\'05\'|null',
+                    '$e_result===' => 'null|numeric-string',
+                    '$not_numeric_result===' => '\'abc\'|null',
+                    '$trailing_whitespace_result===' => '\'5 \'|null',
+                ],
+            ],
+            'looseEqualityWithALiteralKeepsTheObjectsThatCanBeEqual' => [
+                'code' => '<?php
+                    enum Suit {
+                        case Hearts;
+                    }
+
+                    final class Plain {}
+
+                    /**
+                     * @var GMP|string $a
+                     * @var Plain|int $b
+                     * @var Suit|int $c
+                     * @var GMP|Plain|string $d
+                     */
+                    $a_result = $a == 1 ? $a : null;
+                    $b_result = $b == 1 ? $b : null;
+                    $c_result = $c == 1 ? $c : null;
+                    $d_result = $d == "1" ? $d : null;',
+                'assertions' => [
+                    '$a_result===' => 'GMP|null|numeric-string',
+                    '$b_result===' => '1|Plain|null',
+                    '$c_result===' => '1|null',
+                    '$d_result===' => 'GMP|null|numeric-string',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'looseEqualityWithAStringKeepsObjectsOfAClassThatCanBeStringable' => [
+                'code' => '<?php
+                    class Base {}
+
+                    class Child extends Base {
+                        public function __toString(): string {
+                            return "x";
+                        }
+                    }
+
+                    interface Marker {}
+
+                    final class Plain {}
+
+                    /**
+                     * @var Base|string $a
+                     * @var Marker|string $b
+                     * @var Plain|string $c
+                     */
+                    $a_result = $a == "x" ? $a : null;
+                    $b_result = $b == "x" ? $b : null;
+                    $c_result = $c == "x" ? $c : null;',
+                'assertions' => [
+                    '$a_result===' => '\'x\'|Base|null',
+                    '$b_result===' => '\'x\'|Marker|null',
+                    '$c_result===' => '\'x\'|null',
+                ],
+            ],
+            'looseEqualityWithAStringKeepsAnObjectOfAnUnknownClass' => [
+                'code' => '<?php
+                    /**
+                     * @var Vendor\Money|string $x
+                     */
+                    $result = $x == "x" ? $x : null;',
+                'assertions' => [
+                    '$result===' => '\'x\'|Vendor\Money|null',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
+            'looseEqualityWithAStringDropsAnIntersectionWithAFinalClassWithoutToString' => [
+                'code' => '<?php
+                    interface Marker {}
+
+                    final class Plain implements Marker {}
+
+                    /**
+                     * @var (Marker&Plain)|string $a
+                     * @var (Vendor\Money&Plain)|string $b
+                     */
+                    $a_result = $a == "x" ? $a : null;
+                    $b_result = $b == "x" ? $b : null;',
+                'assertions' => [
+                    '$a_result===' => '\'x\'|null',
+                    '$b_result===' => '\'x\'|null',
+                ],
+                'ignored_issues' => ['UndefinedDocblockClass'],
+            ],
+            'looseEqualityWithALiteralKeepsResourcesAndOtherTypesThatCanBeEqual' => [
+                'code' => '<?php
+                    /**
+                     * @var int|resource $a
+                     * @var string|closed-resource $b
+                     * @var int|resource $c
+                     * @var int|callable $d
+                     * @var int|iterable $e
+                     * @var string|object{a: int} $f
+                     * @var numeric|array $g
+                     */
+                    $a_result = $a == 1 ? $a : null;
+                    $b_result = $b == "1" ? $b : null;
+                    $c_result = $c == "2abc" ? $c : null;
+                    $d_result = $d == 1 ? $d : null;
+                    $e_result = $e == 1 ? $e : null;
+                    $f_result = $f == "a" ? $f : null;
+                    $g_result = $g == "abc" ? $g : null;
+                    $zero_result = $c == 0 ? $c : null;',
+                'assertions' => [
+                    '$a_result===' => '1|null|resource',
+                    '$b_result===' => 'closed-resource|null|numeric-string',
+                    '$c_result===' => 'int|null|resource',
+                    '$zero_result===' => '0|null',
+                    '$d_result===' => '1|callable[impure]|null',
+                    '$e_result===' => '1|iterable<mixed, mixed>|null',
+                    '$f_result===' => '\'a\'|null|object{a:int}',
+                    '$g_result===' => 'null|numeric',
+                ],
+            ],
+            'looseEqualityWithALiteralKeepsOnlyNumericStringsInPhp8' => [
+                'code' => '<?php
+                    /**
+                     * @var 1|"05"|"5abc"|"abc"|5.0 $g
+                     * @var 0|1|""|"abc"|"0.0" $h
+                     * @var string $s
+                     * @var string|resource $r
+                     * @var numeric|array $n
+                     * @var int|string $u
+                     * @var int|float|array $w
+                     * @var float|string $fs
+                     */
+                    $inf = rand(0, 1) ? INF : "x";
+                    $inf_or_cut_negative = rand(0, 1) ? INF : "-IN";
+                    $g_result = $g == 5 ? $g : null;
+                    $h_result = $h == 0 ? $h : null;
+                    $trailing_whitespace_result = $s == "5 " ? $s : null;
+                    $not_numeric_result = $r == "abc" ? $r : null;
+                    $infinity_result = $n == "INF" ? $n : null;
+                    $negative_infinity_result = $n == "-INF" ? $n : null;
+                    $cut_infinity_result = $n == "I" ? $n : null;
+                    $cut_negative_infinity_result = $n == "-" ? $n : null;
+                    $not_infinity_result = $fs == "N" ? $fs : null;
+                    $infinite_literal_result = $inf == "IN" ? $inf : null;
+                    $other_sign_result = $inf_or_cut_negative == "-IN" ? $inf_or_cut_negative : null;
+                    $equal_to_an_int_result = $u == 5 ? $u : null;
+                    $equal_to_a_float_result = $u == 5.5 ? $u : null;
+                    $not_numeric_string_result = $u == "a" ? $u : null;
+                    $infinite_float_result = $w == "INF" ? $w : null;',
+                'assertions' => [
+                    '$g_result===' => '\'05\'|float(5)|null',
+                    '$h_result===' => '\'0.0\'|0|null',
+                    '$trailing_whitespace_result===' => 'null|numeric-string',
+                    '$not_numeric_result===' => '\'abc\'|null',
+                    '$infinity_result===' => 'null|numeric',
+                    '$negative_infinity_result===' => 'null|numeric',
+                    '$cut_infinity_result===' => 'null|numeric',
+                    '$cut_negative_infinity_result===' => 'null|numeric',
+                    '$not_infinity_result===' => '\'N\'|null',
+                    '$infinite_literal_result===' => 'float(INF)|null',
+                    '$other_sign_result===' => '\'-IN\'|null',
+                    '$equal_to_an_int_result===' => '5|null|numeric-string',
+                    '$equal_to_a_float_result===' => 'int|null|numeric-string',
+                    '$not_numeric_string_result===' => '\'a\'|null',
+                    '$infinite_float_result===' => 'float|null',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'looseEqualityWithAnIntKeepsAStringEqualToIt' => [
+                'code' => '<?php
+                    function f(int|string $x): string {
+                        if ($x == 5) {
+                            if ($x === "5") {
+                                return "string five";
+                            }
+                        }
+
+                        return "x";
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
             ],
             'strictEqualityWithAStringDropsAStringableObject' => [
                 'code' => '<?php
@@ -1362,7 +1621,7 @@ final class ValueTest extends TestCase
                         if ($a !== $b) {
                             return;
                         }
-                        /** @psalm-check-type-exact $a = non-empty-literal-string */
+                        /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
                         /** @psalm-check-type-exact $b = non-falsy-string */
                     }
                     /**
@@ -1381,7 +1640,7 @@ final class ValueTest extends TestCase
                      */
                     function nonFalsyLowercase(string $a, string $b): void {
                         if ($a === $b) {
-                            /** @psalm-check-type-exact $a = non-empty-literal-string */
+                            /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
                             /** @psalm-check-type-exact $b = lowercase-string&non-falsy-string */
                         }
                     }
@@ -1391,8 +1650,8 @@ final class ValueTest extends TestCase
                      */
                     function nullable(string $a, ?string $b): void {
                         if ($a === $b) {
-                            /** @psalm-check-type-exact $a = non-empty-literal-string */
-                            /** @psalm-check-type-exact $b = non-falsy-string */
+                            /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                            /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
                         }
                     }
                     /** @param literal-string $a */
@@ -1425,6 +1684,89 @@ final class ValueTest extends TestCase
                         if ($a === $b) {
                             /** @psalm-check-type-exact $a = non-empty-literal-string */
                             /** @psalm-check-type-exact $b = non-empty-lowercase-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'truthyLiteralStringIsANonFalsyLiteralString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string $a
+                     * @param non-empty-literal-string $b
+                     * @param non-empty-literal-string $c
+                     * @param literal-string $d
+                     */
+                    function f(string $a, string $b, string $c, string $d): void {
+                        if ($a) {
+                            /** @psalm-check-type-exact $a = literal-string&non-falsy-string */
+                        } else {
+                            /** @psalm-check-type-exact $a = ''|'0' */
+                        }
+                        if ($b) {
+                            /** @psalm-check-type-exact $b = literal-string&non-falsy-string */
+                        } else {
+                            /** @psalm-check-type-exact $b = '0' */
+                        }
+                        if ($c !== '0') {
+                            /** @psalm-check-type-exact $c = literal-string&non-falsy-string */
+                        }
+                        if ($d !== '0') {
+                            /** @psalm-check-type-exact $d = literal-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'nonEmptyStringThatIsNotZeroIsNonFalsy' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param non-empty-string $a
+                     * @param non-empty-lowercase-string $b
+                     * @param numeric-string $c
+                     * @param lowercase-string&numeric-string $d
+                     * @param lowercase-string $e
+                     * @param non-empty-string|int $f
+                     */
+                    function f(string $a, string $b, string $c, string $d, string $e, $f): void {
+                        if ($a !== '0') {
+                            /** @psalm-check-type-exact $a = non-falsy-string */
+                        }
+                        if ($b !== '0') {
+                            /** @psalm-check-type-exact $b = lowercase-string&non-falsy-string */
+                        }
+                        if ($c !== '0') {
+                            /** @psalm-check-type-exact $c = non-falsy-string&numeric-string */
+                        }
+                        if ($d !== '0') {
+                            /** @psalm-check-type-exact $d = lowercase-string&non-falsy-string&numeric-string */
+                        }
+                        if ($e !== '0') {
+                            /** @psalm-check-type-exact $e = lowercase-string */
+                        }
+                        if ($f !== '0') {
+                            /** @psalm-check-type-exact $f = int|non-falsy-string */
+                        }
+                    }
+                    PHP,
+            ],
+            'numericNonFalsyLiteralStringIsANonFalsyNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /**
+                     * @param literal-string&non-falsy-string $a
+                     * @param non-empty-literal-string $b
+                     * @param literal-string $c
+                     */
+                    function f(string $a, string $b, string $c): void {
+                        if (is_numeric($a)) {
+                            /** @psalm-check-type-exact $a = non-falsy-string&numeric-string */
+                        }
+                        if (is_numeric($b)) {
+                            /** @psalm-check-type-exact $b = numeric-string */
+                        }
+                        if (is_numeric($c)) {
+                            /** @psalm-check-type-exact $c = numeric-string */
                         }
                     }
                     PHP,
