@@ -1885,7 +1885,11 @@ final class ForeachAnalyzer
                 }
 
                 $value_type = Type::combineUnionTypes($value_type, $intersection_value_type);
-                $key_type = Type::combineUnionTypes($key_type, $intersection_key_type);
+                // an iterable may be an array
+                $key_type = Type::combineUnionTypes(
+                    $key_type,
+                    ArrayAnalyzer::getReadKeyType($intersection_key_type),
+                );
 
                 ArrayFetchAnalyzer::taintArrayFetch(
                     $statements_analyzer,
@@ -2337,7 +2341,7 @@ final class ForeachAnalyzer
             $atomic_types[] = $atomic_type;
         }
 
-        return $changed ? $key_type->setTypes($atomic_types) : $key_type;
+        return ArrayAnalyzer::getReadKeyType($changed ? $key_type->setTypes($atomic_types) : $key_type);
     }
 
     /**

@@ -49,6 +49,15 @@ use const PHP_INT_MAX;
 final class SimpleTypeInferer
 {
     /**
+     * The storages hold the types of constants and default values, and serializing deeper ones can exhaust the stack
+     * (#11967)
+     */
+    private const MAX_ARRAY_NESTING = 128;
+
+    /** How many arrays are being inferred, one in another */
+    private static int $array_nesting = 0;
+
+    /**
      * The type {@see self::infer()} gives $stmt or, if none, the type of the constant $stmt fetches
      */
     public static function inferWithConstFallback(
@@ -137,7 +146,7 @@ final class SimpleTypeInferer
 
             if (BinaryOpAnalyzer::isComparison($stmt) || $stmt instanceof PhpParser\Node\Expr\BinaryOp\Spaceship) {
                 return BinaryOpAnalyzer::getComparisonType(
-                    $stmt,
+                    $stmt::class,
                     self::infer(
                         $codebase,
                         $nodes,
@@ -457,15 +466,25 @@ final class SimpleTypeInferer
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Array_) {
-            return self::inferArrayType(
-                $codebase,
-                $nodes,
-                $stmt,
-                $aliases,
-                $file_source,
-                $existing_class_constants,
-                $fq_classlike_name,
-            );
+            if (self::$array_nesting === self::MAX_ARRAY_NESTING) {
+                return Type::getArray();
+            }
+
+            self::$array_nesting++;
+
+            try {
+                return self::inferArrayType(
+                    $codebase,
+                    $nodes,
+                    $stmt,
+                    $aliases,
+                    $file_source,
+                    $existing_class_constants,
+                    $fq_classlike_name,
+                );
+            } finally {
+                self::$array_nesting--;
+            }
         }
 
         if ($stmt instanceof PhpParser\Node\Expr\Cast\Int_) {
@@ -862,19 +881,25 @@ final class SimpleTypeInferer
                     $all_non_empty = false;
                 }
 
+                [$shape_int_offsets_unknown, $combined_int_value] = $array_creation_info->int_offset_known
+                    ? ArrayAnalyzer::getUnpackedShapeIntKeyInfo($unpacked_atomic_type)
+                    : [false, null];
+
                 foreach ($unpacked_atomic_type->properties as $key => $property_value) {
                     if (is_string($key)) {
                         $new_offset = $key;
                         $array_creation_info->item_key_atomic_types[] = Type::getAtomicStringFromLiteral($new_offset);
                         $array_creation_info->all_list = false;
+                        $array_creation_info->addItemValueTypes($property_value);
                     } else {
                         if ($array_creation_info->int_offset === PHP_INT_MAX) {
                             return false;
                         }
                         $array_creation_info->int_key_seen = true;
 
-                        // an optional item may be missing, so the length is unknown
-                        if ($property_value->possibly_undefined) {
+                        // an optional item may be missing, or a non-list shape's int keys may have unknown order and
+                        // count, so the length is unknown
+                        if ($property_value->possibly_undefined || $shape_int_offsets_unknown) {
                             $array_creation_info->int_offset_known = false;
                             $array_creation_info->can_create_objectlike = false;
                         }
@@ -888,14 +913,16 @@ final class SimpleTypeInferer
 
                         $new_offset = ++$array_creation_info->int_offset;
                         $array_creation_info->item_key_atomic_types[] = new TLiteralInt($new_offset);
+                        $array_creation_info->addItemValueTypes($property_value);
+                        $property_value = $combined_int_value ?? $property_value;
                     }
-
-                    $array_creation_info->addItemValueTypes($property_value);
 
                     $array_creation_info->array_keys[$new_offset] = true;
                     $array_creation_info->property_types[$new_offset] = $property_value;
                 }
-                if ($unpacked_atomic_type->fallback_params !== null) {
+                if ($unpacked_atomic_type->fallback_params !== null
+                    && !$unpacked_atomic_type->fallback_params[0]->isNever()
+                ) {
                     $array_creation_info->can_create_objectlike = false;
 
                     if ($unpacked_atomic_type->fallback_params[0]->hasString()) {
@@ -903,7 +930,7 @@ final class SimpleTypeInferer
                         $array_creation_info->all_list = false;
                     }
 
-                    if ($unpacked_atomic_type->fallback_params[0]->hasInt()) {
+                    if (ArrayAnalyzer::canHoldAnInt($unpacked_atomic_type->fallback_params[0])) {
                         $array_creation_info->item_key_atomic_types[] = new TInt();
                         $array_creation_info->int_offset_known = false;
                         $array_creation_info->int_key_seen = true;
