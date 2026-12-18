@@ -92,7 +92,7 @@ final class AndAnalyzer
         // a nested `&&` leaves what holds after it, without what it assigns where it is true
         $vars_assigned_in_left = self::getVarsAssignedInAnd($stmt->left, $left_context);
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->left, $left_context);
 
         $codebase = $statements_analyzer->getCodebase();
 
@@ -140,16 +140,22 @@ final class AndAnalyzer
             ...array_fill_keys(array_keys($vars_assigned_in_left), 0),
         ];
 
-        $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_assigned_var_ids);
-
         // the left side always runs, so what its assignments made stale is stale after it too
         $left_removed_vars = array_diff_assoc($left_context->parent_remove_vars, $context->parent_remove_vars);
+        $left_changed_var_ids = [...$left_assigned_var_ids, ...$left_removed_vars];
 
-        self::forgetWhatAssignmentsMadeStale(
-            $context,
-            $left_context->vars_in_scope,
-            [...$left_assigned_var_ids, ...$left_removed_vars],
-        );
+        $left_referenced_var_ids = self::removeAssignedVarIds($left_referenced_var_ids, $left_changed_var_ids);
+
+        self::forgetWhatAssignmentsMadeStale($context, $left_context->vars_in_scope, $left_changed_var_ids);
+
+        // what the left side only assigns on some paths (in an arm of a ternary) may have changed too
+        foreach ($left_removed_vars as $var_id => $_) {
+            if (isset($context->vars_in_scope[$var_id], $left_context->vars_in_scope[$var_id])
+                && !isset($vars_assigned_in_left[$var_id])
+            ) {
+                $context->vars_in_scope[$var_id] = $left_context->vars_in_scope[$var_id];
+            }
+        }
 
         $context_clauses = array_merge($left_context->clauses, $left_clauses);
 
@@ -197,7 +203,7 @@ final class AndAnalyzer
                 Reconciler::reconcileKeyedTypes(
                     $left_type_assertions,
                     // the types of the variables the condition assigns already assume the part before it
-                    self::removeAssignedVarIds($active_left_assertions, $left_assigned_var_ids),
+                    self::removeAssignedVarIds($active_left_assertions, $left_changed_var_ids),
                     $right_context->vars_in_scope,
                     $context->references_in_scope,
                     $changed_var_ids,
@@ -244,7 +250,7 @@ final class AndAnalyzer
             return false;
         }
 
-        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right);
+        IfConditionalAnalyzer::handleParadoxicalCondition($statements_analyzer, $stmt->right, $right_context);
 
         $context->intersectNullArrayOffsets($right_context);
         $context->intersectReleasedReferences($right_context);

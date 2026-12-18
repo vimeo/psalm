@@ -1480,6 +1480,41 @@ final class UnusedCodeTest extends TestCase
     public static function providerValidCodeParse(): array
     {
         return [
+            'globalBoundInAGeneratorAndReadAfterAYieldIsUsed' => [
+                'code' => '<?php
+                    /** @return Generator<int, int, mixed, void> */
+                    function load(): Generator {
+                        /** @var ?string $last */
+                        global $last;
+                        if ($last !== null) {
+                            return;
+                        }
+                        yield 1;
+                        echo (string) $last;
+                    }
+
+                    iterator_to_array(load());',
+                'ignored_issues' => [],
+            ],
+            'globalBoundBeforeACallThatWritesItIsUsedByTheReadAfterTheCall' => [
+                'code' => '<?php
+                    function write(): void {
+                        /** @var int $x */
+                        global $x;
+                        $x = 2;
+                    }
+
+                    function read(): void {
+                        /** @var int $x */
+                        global $x;
+                        write();
+                        write();
+                        echo $x;
+                    }
+
+                    read();',
+                'ignored_issues' => [],
+            ],
             'assignmentCapturedByAClosureBeforeItIsPossiblyUndefinedIsUsed' => [
                 'code' => '<?php
                     /** @param list<string> $tokens */
@@ -2058,6 +2093,26 @@ final class UnusedCodeTest extends TestCase
                     }
 
                     (new A)->foo()->bar()->foo();',
+            ],
+            'classInTheParamTypeOfAMethodAnUnusedClassOverridesFirst' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @psalm-suppress UnusedClass */
+                    final class Child extends Base {
+                        public function add($item): void {
+                            echo $item === null ? 1 : 2;
+                        }
+                    }
+
+                    class Base {
+                        /** @param Item|null $item */
+                        public function add($item): void {
+                            echo $item === null ? 3 : 4;
+                        }
+                    }
+
+                    (new Base)->add(null);',
             ],
             'traitMethodReferencesAreAttributedToUsingClass' => [
                 'code' => '<?php
@@ -2688,6 +2743,18 @@ final class UnusedCodeTest extends TestCase
                     $a = [1, 2, 3];
 
                     array_map(function($i) { echo $i;}, $a);',
+            ],
+            'windowsConsoleFunctionsCalledAsAStatementAreNotUnused' => [
+                'code' => '<?php
+                    function install(callable $handler): void {
+                        sapi_windows_set_ctrl_handler($handler);
+                        sapi_windows_generate_ctrl_event(PHP_WINDOWS_EVENT_CTRL_C);
+                    }
+
+                    install(static function (int $event): void {
+                        echo $event;
+                    });',
+                'ignored_issues' => [],
             ],
             'builtinFunctionsWithSideEffectsAreNotUnused' => [
                 'code' => '<?php
@@ -4299,6 +4366,23 @@ final class UnusedCodeTest extends TestCase
     public static function providerInvalidCodeParse(): array
     {
         return [
+            'globalBoundBeforeACallThatWritesItIsUnusedWithoutAReadAfterTheCall' => [
+                'code' => '<?php
+                    function write(): void {
+                        /** @var int $x */
+                        global $x;
+                        $x = 2;
+                    }
+
+                    function read(): void {
+                        /** @var int $x */
+                        global $x;
+                        write();
+                    }
+
+                    read();',
+                'error_message' => 'UnusedVariable - src' . DIRECTORY_SEPARATOR . 'somefile.php:10:32',
+            ],
             'unusedPrivateConstructorWithABody' => [ // #10075
                 'code' => '<?php
                     final class Events {
@@ -4666,6 +4750,18 @@ final class UnusedCodeTest extends TestCase
                 'code' => '<?php
                     final class A { }',
                 'error_message' => 'UnusedClass',
+            ],
+            'classOnlyInTheParamTypeOfAnUnusedClass' => [
+                'code' => '<?php
+                    final class Item {}
+
+                    /** @psalm-suppress UnusedClass */
+                    final class Box {
+                        public function add(?Item $item): void {
+                            echo $item === null ? 1 : 2;
+                        }
+                    }',
+                'error_message' => 'UnusedClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:2:33',
             ],
             'suppressedUnusedClassIsNotAnEntryPoint' => [
                 'code' => '<?php

@@ -98,6 +98,7 @@ final class TryAnalyzer
         $outer_try_scope = $context->try_scope;
         $try_scope = new TryScope($old_context);
         $try_scope->outer = $outer_try_scope;
+        $try_scope->has_finally = $stmt->finally !== null;
 
         /** @var int $catch_i */
         foreach ($stmt->catches as $catch_i => $catch) {
@@ -117,7 +118,7 @@ final class TryAnalyzer
         // a try nested in the body leaves through the finally of this one too
         $outer_finally_scope = $context->finally_scope;
 
-        if ($outer_finally_scope === null) {
+        if ($outer_finally_scope === null && $outer_try_scope === null) {
             $context->types_assigned_in_try = [];
         }
 
@@ -168,7 +169,7 @@ final class TryAnalyzer
         foreach ($context->vars_in_scope as $var_id => $type) {
             if (!isset($try_context->vars_in_scope[$var_id])) {
                 $try_context->vars_in_scope[$var_id] = $type;
-                $is_check = $var_id[0] === '#';
+                $is_check = ($var_id[0] ?? '') === '#';
 
                 if ($is_check && !$type->possibly_undefined) {
                     $checks_of_try[$var_id] = true;
@@ -188,8 +189,24 @@ final class TryAnalyzer
             }
         }
 
+        // what the try forgot by assigning its object or array isn't known where an exception leaves it either
+        foreach ($old_context->getItemsForgottenIn($context, $old_context->parent_remove_vars) as $forgotten_var_id) {
+            $try_context->remove($forgotten_var_id, false);
+
+            if ($try_context->finally_scope) {
+                unset($try_context->finally_scope->vars_in_scope[$forgotten_var_id]);
+            }
+        }
+
         if ($try_context->finally_scope) {
             foreach ($context->vars_in_scope as $var_id => $type) {
+                // what an item or a property held before the try is not known, so what the end of the body gives it
+                // is not all it may hold: the type of what it belongs to tells
+                if (!isset($try_context->finally_scope->vars_in_scope[$var_id])
+                    && FinallyScope::isUnknownBeforeTry($var_id)) {
+                    continue;
+                }
+
                 $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
                     $try_context->finally_scope->vars_in_scope[$var_id] ?? null,
                     $type,
@@ -325,6 +342,21 @@ final class TryAnalyzer
                 }
             }
 
+            // what the variables hold where the body may throw, also when it assigns them again later
+            foreach ($try_scope->thrown_types as $var_id => $type) {
+                if (isset($catch_context->vars_in_scope[$var_id])) {
+                    $catch_context->vars_in_scope[$var_id] = Type::combineUnionTypes(
+                        $catch_context->vars_in_scope[$var_id],
+                        $type,
+                        $codebase,
+                    );
+                } elseif (preg_match('/^\$[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]*$/', $var_id) === 1) {
+                    // a variable the body assigns only in a branch that returns
+                    $catch_context->vars_in_scope[$var_id] = $type->setPossiblyUndefined(true, true);
+                    $catch_context->vars_possibly_in_scope[$var_id] = true;
+                }
+            }
+
             $earlier_catch_classes = [...$earlier_catch_classes, ...$try_scope->catch_classes_by_catch[$i]];
 
             // an exception this catch throws takes them to the catches around the try
@@ -332,7 +364,7 @@ final class TryAnalyzer
 
             foreach ($catch_context->vars_in_scope as $var_id => $type) {
                 if (!isset($old_context->vars_in_scope[$var_id])
-                    && $var_id[0] !== '#'
+                    && ($var_id[0] ?? '') !== '#'
                     && (strpos($var_id, '->') !== false || strpos($var_id, '::$') !== false)
                     && strpos($var_id, '[') === false
                 ) {
@@ -617,6 +649,14 @@ final class TryAnalyzer
                     }
                 }
 
+                // what a catch that goes on forgot by assigning its object or array isn't known after the try
+                foreach ($context->getItemsForgottenIn(
+                    $catch_context,
+                    $original_context->parent_remove_vars,
+                ) as $forgotten_var_id) {
+                    $context->remove($forgotten_var_id, false);
+                }
+
                 $context->vars_possibly_in_scope = array_merge(
                     $catch_context->vars_possibly_in_scope,
                     $context->vars_possibly_in_scope,
@@ -641,23 +681,9 @@ final class TryAnalyzer
             }
 
             if ($try_context->finally_scope) {
-                foreach ($catch_context->vars_in_scope as $var_id => &$type) {
-                    if (isset($try_context->finally_scope->vars_in_scope[$var_id])) {
-                        if ($try_context->finally_scope->vars_in_scope[$var_id] !== $type) {
-                            $try_context->finally_scope->vars_in_scope[$var_id] = Type::combineUnionTypes(
-                                $try_context->finally_scope->vars_in_scope[$var_id],
-                                $type,
-                                $statements_analyzer->getCodebase(),
-                            );
-                        }
-                    } else {
-                        $try_context->finally_scope->vars_in_scope[$var_id] = $type->setPossiblyUndefined(
-                            true,
-                            true,
-                        );
-                    }
+                foreach ($catch_context->vars_in_scope as $var_id => $type) {
+                    $try_context->finally_scope->addVarAtExit($var_id, $type, $statements_analyzer->getCodebase());
                 }
-                unset($type);
             }
         }
 
@@ -820,7 +846,7 @@ final class TryAnalyzer
         Context $context,
         bool $after_loop = false,
     ): void {
-        if ($context->finally_scope === null) {
+        if ($context->finally_scope === null && $context->try_scope === null) {
             return;
         }
 
@@ -841,13 +867,44 @@ final class TryAnalyzer
             $type = $context->vars_in_scope[$var_id] ?? null;
 
             if ($type !== null) {
-                self::addTypeToFinally(
-                    $context,
-                    $var_id,
-                    // a union keeps what a branch narrows mixed to next to it: `mixed|string`
-                    $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type,
-                    $statements_analyzer->getCodebase(),
+                // a union keeps what a branch narrows mixed to next to it: `mixed|string`
+                $type = $assigned_type->hasMixed() && !$type->hasMixed() ? $assigned_type : $type;
+
+                // the catches that take what a throw throws are known from its type
+                if (!($stmt instanceof PhpParser\Node\Stmt\Expression
+                    && $stmt->expr instanceof PhpParser\Node\Expr\Throw_)
+                ) {
+                    self::addTypeToCatches($context, $var_id, $type, $statements_analyzer->getCodebase());
+                }
+
+                self::addTypeToFinally($context, $var_id, $type, $statements_analyzer->getCodebase());
+            }
+        }
+    }
+
+    /**
+     * Adds what a variable holds where an exception may be thrown to the tries around, up to the first one whose
+     * catches take every exception
+     */
+    private static function addTypeToCatches(Context $context, string $var_id, Union $type, Codebase $codebase): void
+    {
+        for ($try_scope = $context->try_scope; $try_scope !== null; $try_scope = $try_scope->outer) {
+            // the catches of a try are analysed after its body: what its catch bodies throw goes to the tries around
+            if ($try_scope->catch_classes !== []) {
+                $try_scope->thrown_types[$var_id] = Type::combineUnionTypes(
+                    $try_scope->thrown_types[$var_id] ?? null,
+                    $type,
+                    $codebase,
                 );
+
+                if (TryScope::areCatchingEveryException($try_scope->catch_classes)) {
+                    return;
+                }
+            }
+
+            // what the finally assigns is not known where the exception is thrown
+            if ($try_scope->has_finally) {
+                return;
             }
         }
     }

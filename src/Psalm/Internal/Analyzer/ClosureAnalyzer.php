@@ -16,6 +16,7 @@ use Psalm\Internal\PhpVisitor\ShortClosureVisitor;
 use Psalm\Internal\Scope\FinallyScope;
 use Psalm\Internal\Type\CallableTemplates;
 use Psalm\Internal\TypeVisitor\CapturedValueVisitor;
+use Psalm\Internal\TypeVisitor\ContainsTypeVariableVisitor;
 use Psalm\Issue\DuplicateParam;
 use Psalm\Issue\ImpureByReferenceAssignment;
 use Psalm\Issue\PossiblyUndefinedVariable;
@@ -23,6 +24,7 @@ use Psalm\Issue\UndefinedVariable;
 use Psalm\IssueBuffer;
 use Psalm\StatementsSource;
 use Psalm\Storage\Capabilities;
+use Psalm\Storage\FunctionLikeStorage;
 use Psalm\Storage\FunctionStorage;
 use Psalm\Storage\UnserializeMemoryUsageSuppressionTrait;
 use Psalm\Type;
@@ -45,6 +47,7 @@ use Psalm\Type\Atomic\TNonEmptyMixed;
 use Psalm\Type\Atomic\TNull;
 use Psalm\Type\Atomic\TString;
 use Psalm\Type\Atomic\TTrue;
+use Psalm\Type\TaintKind;
 use Psalm\Type\Union;
 
 use function array_diff;
@@ -56,6 +59,7 @@ use function preg_match;
 use function preg_match_all;
 use function preg_replace;
 use function spl_object_id;
+use function str_ends_with;
 use function str_starts_with;
 use function strcspn;
 use function strlen;
@@ -704,6 +708,82 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
     }
 
     /**
+     * The function-likes whose bodies a closure is created in (see TaintFlowGraph::addClosure())
+     *
+     * @return list<string>
+     * @psalm-capabilities read-props
+     */
+    private static function getCreators(StatementsAnalyzer $statements_analyzer): array
+    {
+        $creators = [];
+        $source = $statements_analyzer->getSource();
+
+        while ($source instanceof FunctionLikeAnalyzer) {
+            if ($source->body_taint_id !== null) {
+                $creators[] = (string) DataFlowNode::getFunctionLikeOfArgument(
+                    DataFlowNode::getForMethodArgument($source->body_taint_id, 0, $source->getStorage())->id,
+                );
+            }
+
+            $source = $source instanceof ClosureAnalyzer ? $source->getSource() : null;
+
+            if ($source instanceof StatementsAnalyzer) {
+                $source = $source->getSource();
+            }
+        }
+
+        return $creators;
+    }
+
+    /**
+     * Drops parameter types and templates inferred from an earlier call, leaving what the closure declares.
+     *
+     * @psalm-capabilities read-props|write-props
+     */
+    public static function resetInferredParamTypes(FunctionLikeStorage $closure_storage): void
+    {
+        foreach ($closure_storage->params as $param_storage) {
+            if ($param_storage->type_inferred) {
+                $param_storage->type = $param_storage->signature_type;
+                $param_storage->type_inferred = false;
+            }
+        }
+
+        if ($closure_storage->template_types_inferred) {
+            $closure_storage->template_types = null;
+            $closure_storage->template_defaults = [];
+            $closure_storage->template_types_inferred = false;
+        }
+    }
+
+    /**
+     * Trait closures share one storage across every class that uses the trait: drop parameter types
+     * and templates inferred while analyzing another using class before analyzing closures in this range again.
+     */
+    public static function resetInferredParamTypesInRange(
+        Codebase $codebase,
+        string $file_path,
+        int $start,
+        int $end,
+    ): void {
+        if ($start < 0 || $end < $start || !$codebase->file_storage_provider->has($file_path)) {
+            return;
+        }
+
+        $file_storage = $codebase->file_storage_provider->get($file_path);
+
+        foreach ($file_storage->functions as $closure_id => $closure_storage) {
+            if (str_ends_with($closure_id, ':-:closure')
+                && $closure_storage->stmt_location !== null
+                && $closure_storage->stmt_location->raw_file_start >= $start
+                && $closure_storage->stmt_location->raw_file_end <= $end
+            ) {
+                self::resetInferredParamTypes($closure_storage);
+            }
+        }
+    }
+
+    /**
      * @param PhpParser\Node\Expr\Closure|PhpParser\Node\Expr\ArrowFunction $stmt
      */
     public static function analyzeExpression(
@@ -723,6 +803,26 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
         $bound_self = $bound_atomic?->value;
 
         $closure_analyzer = new ClosureAnalyzer($stmt, $statements_analyzer, $bound_self);
+
+        // Apart from what it captures, a closure sees the properties as they are declared, not as the constructor
+        // leaves them: the pass that collects initialisations would analyse it as the regular analysis of the method
+        // did. The type of an argument depends on the call, which gives its parameters their types.
+        $analysed_closures = $stmt instanceof PhpParser\Node\Expr\Closure
+            && $stmt->uses === []
+            && !$context->inside_call
+                ? $context->analysed_closures
+                : null;
+
+        if ($context->collect_initializations
+            && isset($analysed_closures->types[$closure_analyzer->getClosureId()])
+        ) {
+            $statements_analyzer->node_data->setType(
+                $stmt,
+                $analysed_closures->types[$closure_analyzer->getClosureId()],
+            );
+
+            return true;
+        }
 
         $use_context = new Context($bound_self ?? $context->self);
 
@@ -985,9 +1085,38 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
             $closure_analyzer->getMutationNodeId(),
         );
 
-        if (!$statements_analyzer->node_data->getType($stmt)) {
-            $statements_analyzer->node_data->setType($stmt, Type::getClosure());
+        $closure_type = $statements_analyzer->node_data->getType($stmt) ?? Type::getClosure();
+
+        if ($analysed_closures !== null && !$context->collect_initializations) {
+            $type_variable_visitor = new ContainsTypeVariableVisitor();
+            $type_variable_visitor->traverse($closure_type);
+
+            // the names of type variables only mean something in the analysis that made them
+            if (!$type_variable_visitor->matches()) {
+                $analysed_closures->types[$closure_analyzer->getClosureId()] = $closure_type;
+            }
         }
+
+        $graph = $statements_analyzer->getTaintFlowGraphWithSuppressed();
+
+        if ($graph !== null) {
+            // the closure holds what calling it gives, for the calls that don't know which closure they call, e.g.
+            // of one a function-like returns (see FunctionCallAnalyzer::taintCallOfUnknownCallable()). That isn't
+            // what is called: the code of the closure isn't user input.
+            $closure_return_node = DataFlowNode::getForMethodReturn(
+                $closure_analyzer->getClosureId(),
+                $closure_analyzer->storage,
+            );
+            $closure_node = DataFlowNode::getForAssignment('closure', new CodeLocation($statements_analyzer, $stmt));
+            $graph->addNode($closure_return_node);
+            $graph->addNode($closure_node);
+            $graph->addClosure($closure_node, self::getCreators($statements_analyzer));
+            $statements_analyzer->variable_use_graph?->addTaintOnlySource($closure_node);
+            $graph->addPath($closure_return_node, $closure_node, 'closure', 0, TaintKind::INPUT_CALLABLE);
+            $closure_type = $closure_type->addParentNodes([$closure_node->id => $closure_node]);
+        }
+
+        $statements_analyzer->node_data->setType($stmt, $closure_type);
 
         return true;
     }
@@ -1170,7 +1299,7 @@ final class ClosureAnalyzer extends FunctionLikeAnalyzer
 
             $use_var_id = '$' . $use->var->name;
 
-            if (in_array($use->var->name, $param_names)) {
+            if (in_array($use->var->name, $param_names, true)) {
                 if (IssueBuffer::accepts(
                     new DuplicateParam(
                         'Closure use duplicates param name ' . $use_var_id,

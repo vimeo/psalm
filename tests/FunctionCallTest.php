@@ -263,6 +263,20 @@ final class FunctionCallTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.0',
             ],
+            'sodiumSecretstreamPushTagIsAnIntBelowPhp80' => [
+                'code' => '<?php
+                    function f(string $state): string {
+                        return sodium_crypto_secretstream_xchacha20poly1305_push(
+                            $state,
+                            "m",
+                            "",
+                            3,
+                        );
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '7.4',
+            ],
             'fscanfWithOutputVariablesReturnsTheCountPhp74' => [
                 'code' => '<?php
                     $file = fopen("php://memory", "r+");
@@ -892,12 +906,12 @@ final class FunctionCallTest extends TestCase
 
                     $a = fooBar();
                     $b = \\Foo\\fooBar();
-                    $c = strlen("foo");
-                    $d = \\strlen("foo");
+                    $c = ucfirst("foo");
+                    $d = \\ucfirst("foo");
                     runThis("Foo\\\\fooBar");',
                 'assertions' => [
                     '$a===' => 'int',
-                    '$c===' => 'int<1, max>',
+                    '$c===' => "'Foo'",
                 ],
             ],
             'psalmOverloadIsChosenByTheTypeOfTheArgument' => [
@@ -1544,6 +1558,46 @@ final class FunctionCallTest extends TestCase
                         /** @psalm-check-type-exact $full = string */
                         /** @psalm-check-type-exact $full_numeric = numeric-string */
                         /** @psalm-check-type-exact $special = non-empty-string */
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'filterVarSanitizingAFloatMayGiveANonNumericString' => [
+                'code' => <<<'PHP'
+                    <?php
+                    /** @param numeric $n */
+                    function f(float $f, int $i, $n): void {
+                        $float = filter_var($f, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $default = filter_var($f);
+                        $encoded = filter_var($f, FILTER_SANITIZE_ENCODED);
+                        $email = filter_var($f, FILTER_SANITIZE_EMAIL);
+                        $url = filter_var($f, FILTER_SANITIZE_URL);
+                        $numeric = filter_var($n, FILTER_SANITIZE_ADD_SLASHES);
+                        $int = filter_var($i, FILTER_SANITIZE_FULL_SPECIAL_CHARS);
+                        $literal = filter_var(1.5, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $literal_email = filter_var(1.5, FILTER_SANITIZE_EMAIL);
+                        $infinite = filter_var(1e400, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number = filter_var(NAN, FILTER_SANITIZE_SPECIAL_CHARS);
+                        $not_a_number_email = filter_var(NAN, FILTER_SANITIZE_EMAIL);
+                        $exponent = filter_var(1e25, FILTER_SANITIZE_ENCODED);
+                        $exponent_special = filter_var(1e25, FILTER_SANITIZE_SPECIAL_CHARS);
+
+                        /** @psalm-check-type-exact $float = non-empty-string */
+                        /** @psalm-check-type-exact $default = non-empty-string */
+                        /** @psalm-check-type-exact $encoded = non-empty-string */
+                        /** @psalm-check-type-exact $email = non-empty-string */
+                        /** @psalm-check-type-exact $url = non-empty-string */
+                        /** @psalm-check-type-exact $numeric = non-empty-string */
+                        /** @psalm-check-type-exact $int = numeric-string */
+                        /** @psalm-check-type-exact $literal = numeric-string */
+                        /** @psalm-check-type-exact $literal_email = numeric-string */
+                        /** @psalm-check-type-exact $infinite = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number = non-empty-string */
+                        /** @psalm-check-type-exact $not_a_number_email = non-empty-string */
+                        /** @psalm-check-type-exact $exponent = non-empty-string */
+                        /** @psalm-check-type-exact $exponent_special = numeric-string */
                     }
                     PHP,
                 'assertions' => [],
@@ -4211,6 +4265,129 @@ final class FunctionCallTest extends TestCase
                     '$with_bounds===' => 'int<-5, 5>',
                 ],
             ],
+            'stringFunctionsKeepANonEmptyString' => [
+                'code' => '<?php
+                    /** @param non-empty-string $s */
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $lcfirst = lcfirst($s);
+                        $ucwords = ucwords($s);
+                        $strrev = strrev($s);
+                        $rot13 = str_rot13($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = non-empty-string */;
+                        /** @psalm-check-type-exact $lcfirst = non-empty-string */;
+                        /** @psalm-check-type-exact $ucwords = non-empty-string */;
+                        /** @psalm-check-type-exact $strrev = non-empty-string */;
+                        /** @psalm-check-type-exact $rot13 = non-empty-string */;
+                        /** @psalm-check-type-exact $slashes = non-empty-string */;
+                        /** @psalm-check-type-exact $br = non-empty-string */;
+                    }
+                    $literal = ucfirst("abc");',
+                'assertions' => [
+                    '$literal===' => '\'Abc\'',
+                ],
+            ],
+            'stringFunctionsOfAPossiblyEmptyStringStayStrings' => [
+                'code' => '<?php
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $strrev = strrev($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = string */;
+                        /** @psalm-check-type-exact $strrev = string */;
+                        /** @psalm-check-type-exact $slashes = string */;
+                        /** @psalm-check-type-exact $br = string */;
+                    }
+                    $empty = ucfirst("");',
+                'assertions' => [
+                    '$empty===' => '\'\'',
+                ],
+            ],
+            'stringFunctionsKeepANonFalsyString' => [
+                'code' => '<?php
+                    /** @param non-falsy-string $s */
+                    function f(string $s): void {
+                        $ucfirst = ucfirst($s);
+                        $lcfirst = lcfirst($s);
+                        $ucwords = ucwords($s);
+                        $strrev = strrev($s);
+                        $rot13 = str_rot13($s);
+                        $slashes = addslashes($s);
+                        $br = nl2br($s);
+                        /** @psalm-check-type-exact $ucfirst = non-falsy-string */;
+                        /** @psalm-check-type-exact $lcfirst = non-falsy-string */;
+                        /** @psalm-check-type-exact $ucwords = non-falsy-string */;
+                        /** @psalm-check-type-exact $strrev = non-falsy-string */;
+                        /** @psalm-check-type-exact $rot13 = non-falsy-string */;
+                        /** @psalm-check-type-exact $slashes = non-falsy-string */;
+                        /** @psalm-check-type-exact $br = non-falsy-string */;
+                    }',
+                'assertions' => [],
+            ],
+            'strlenOfALiteralStringIsItsLength' => [
+                'code' => '<?php
+                    $n = strlen("abc");
+                    $empty = strlen("");
+                    $bytes = strlen("é");
+                    $last = "abc"[strlen("abc") - 1];',
+                'assertions' => [
+                    '$n===' => '3',
+                    '$empty===' => '0',
+                    '$bytes===' => '2',
+                ],
+            ],
+            'strlenOfSeveralLiteralStringsIsOneOfTheirLengths' => [
+                'code' => '<?php
+                    $s = rand(0, 1) ? "a" : "bcd";
+                    $n = strlen($s);',
+                'assertions' => [
+                    '$n===' => '1|3',
+                ],
+            ],
+            'strlenOfANonLiteralStringIsStillARange' => [
+                'code' => '<?php
+                    function f(string $s, string $t): void {
+                        $a = strlen($s);
+                        /** @psalm-check-type-exact $a = int<0, max> */;
+                        if ($t !== "") {
+                            $b = strlen($t);
+                            /** @psalm-check-type-exact $b = int<1, max> */;
+                        }
+                    }',
+                'assertions' => [],
+            ],
+            'strlenOfALiteralStringInALoopIsNotNegative' => [
+                'code' => '<?php
+                    /** @param int<0, max> $n */
+                    function takesNonNegative(int $n): void {}
+
+                    foreach (["a", "bcd", "efgh"] as $op) {
+                        takesNonNegative(strlen($op) - 1);
+                    }',
+            ],
+            'strlenOfALiteralStringSummedInALoopStaysNonNegative' => [
+                'code' => '<?php
+                    /** @return int<0, max> */
+                    function accumulate(): int {
+                        $total = 0;
+                        foreach (["ab", "cde"] as $w) {
+                            $total += strlen($w);
+                        }
+                        return $total;
+                    }',
+            ],
+            'strlenOfALiteralAndANonLiteralStringStaysARange' => [
+                'code' => '<?php
+                    function f(string $s, bool $b): void {
+                        $u = $b ? "a" : $s;
+                        $n = strlen($u);
+                        /** @psalm-check-type-exact $n = int<0, max> */;
+                    }',
+                'assertions' => [],
+            ],
             'parseUrlArray' => [
                 'code' => '<?php
                     function foo(string $s) : string {
@@ -5445,6 +5622,54 @@ final class FunctionCallTest extends TestCase
                        if (count($iterableObject) === 0) {}
                     }',
             ],
+            'unpackedShapeOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return array{string, array<string, int>} */
+                    function replacements(): array {
+                        return ["a", ["a" => 1]];
+                    }
+
+                    /** @return list{string, 0} */
+                    function modeOfCount(): array {
+                        return ["a", 0];
+                    }
+
+                    $pairs = strtr(...replacements());
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$pairs===' => 'string',
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedListWithAnOptionalElementOfAnOverloadedBuiltinSelectsTheOverloadByItsElements' => [
+                'code' => '<?php
+                    /** @return list{0: string, 1?: 0} */
+                    function modeOfCount(): array {
+                        return ["a"];
+                    }
+
+                    $counts = count_chars(...modeOfCount());',
+                'assertions' => [
+                    '$counts===' => 'array<int, int>|false',
+                ],
+            ],
+            'unpackedShapesOfAnOverloadedBuiltinAreBoundFromTheParametersTheEarlierOnesTake' => [
+                'code' => '<?php
+                    /** @return array{string, string} */
+                    function stringAndFrom(): array {
+                        return ["a", "b"];
+                    }
+
+                    /** @return array{string} */
+                    function to(): array {
+                        return ["c"];
+                    }
+
+                    $replaced = strtr(...stringAndFrom(), ...to());',
+                'assertions' => [
+                    '$replaced===' => 'string',
+                ],
+            ],
             'isIterableOfANonFinalClassOrAnInterfaceThatIsNotTraversable' => [
                 'code' => '<?php
                     class Command {}
@@ -5988,6 +6213,43 @@ final class FunctionCallTest extends TestCase
                     '$a' => 'int',
                 ],
             ],
+            'callUserFuncOfTheNamespaceIsNotTheBuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    $a = call_user_func("strlen", []);
+                    $b = call_user_func_array("strlen", 1);
+                    $c = namespace\call_user_func("strlen", []);
+
+                    /** @param list<int> $values */
+                    function call_user_func(string $name, array $values): string {
+                        return $name . count($values);
+                    }
+
+                    function call_user_func_array(string $name, int $value): string {
+                        return $name . $value;
+                    }',
+                'assertions' => [
+                    '$a' => 'string',
+                    '$b' => 'string',
+                    '$c' => 'string',
+                ],
+            ],
+            'callUserFuncImportedFromAnotherNamespaceIsNotTheBuiltin' => [
+                'code' => '<?php
+                    namespace Lib {
+                        /** @param list<int> $values */
+                        function run(string $name, array $values): string {
+                            return $name . count($values);
+                        }
+                    }
+
+                    namespace App {
+                        use function Lib\run as call_user_func;
+
+                        echo call_user_func("strlen", []);
+                    }',
+            ],
             'callUserFuncArrayPassesAReferenceOfAListWithAReference' => [
                 'code' => '<?php
                     /** @param array<int> $items */
@@ -6024,6 +6286,101 @@ final class FunctionCallTest extends TestCase
                     call_user_func_array("add", [&$items, 2]);',
                 'assertions' => [
                     '$items===' => 'array<array-key, int>',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayForgetsAVariableACallableMayTakeByReference' => [
+                'code' => '<?php
+                    function emit(callable $listener): string
+                    {
+                        $stopped = false;
+                        call_user_func_array($listener, [\'event\', &$stopped]);
+
+                        return $stopped ? \'stopped\' : \'done\';
+                    }
+
+                    emit(static function (string $_event, bool &$stopped): void {
+                        $stopped = true;
+                    });',
+            ],
+            'callUserFuncArrayForgetsAVariableItPassesByReferenceToAByValueCallableParam' => [
+                'code' => '<?php
+                    /** @return callable(string, int): void */
+                    function getCallback(): callable {
+                        return static function (string $_event, int $_i): void {};
+                    }
+
+                    $event = "event";
+                    $n = 1;
+                    call_user_func_array(getCallback(), [$event, &$n]);',
+                'assertions' => [
+                    '$n===' => 'mixed',
+                    '$event===' => '\'event\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayForgetsAnArrayItemItPassesByReferenceToACallable' => [
+                'code' => '<?php
+                    /** @return callable(bool): void */
+                    function getCallback(): callable {
+                        return static function (bool $_b): void {};
+                    }
+
+                    $items = [false];
+                    call_user_func_array(getCallback(), [&$items[0]]);',
+                'assertions' => [
+                    '$items===' => 'list{mixed}',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceCallableParam' => [
+                'code' => '<?php
+                    /** @return callable(int&): void */
+                    function getCallback(): callable {
+                        return static function (int &$i): void {
+                            $i++;
+                        };
+                    }
+
+                    $n = 1;
+                    call_user_func_array(getCallback(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayKeepsTheTypeOfAVariableAFunctionTakesByValue' => [
+                'code' => '<?php
+                    function takesInt(int $_i): void {}
+
+                    $n = 1;
+                    call_user_func_array("takesInt", [&$n]);
+
+                    $s = "x";
+                    call_user_func_array("ord", [&$s]);',
+                'assertions' => [
+                    '$n===' => '1',
+                    '$s===' => '\'x\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
+            'callUserFuncArrayTypesAVariableItPassesToAByReferenceParamOfInvoke' => [
+                'code' => '<?php
+                    final class Counter {
+                        public function __invoke(int &$n): void {
+                            ++$n;
+                        }
+                    }
+
+                    $n = 1;
+                    call_user_func_array(new Counter(), [&$n]);',
+                'assertions' => [
+                    '$n===' => 'int',
                 ],
                 'ignored_issues' => [],
                 'php_version' => '8.1',
@@ -6924,6 +7281,23 @@ final class FunctionCallTest extends TestCase
                     '$b===' => 'float',
                     '$c===' => 'float(2)',
                 ],
+                'ignored_issues' => ['InvalidArgument'],
+            ],
+            'roundWithEachRoundingMode' => [
+                'code' => '<?php
+                    /** @param int<1, 4> $mode */
+                    function f(float $f, int $mode): float {
+                        return round($f, 0, $mode)
+                            + round($f, 0, PHP_ROUND_HALF_UP)
+                            + round($f, 0, PHP_ROUND_HALF_DOWN)
+                            + round($f, 0, PHP_ROUND_HALF_EVEN)
+                            + round($f, 0, PHP_ROUND_HALF_ODD)
+                            + round($f, 0, RoundingMode::TowardsZero);
+                    }
+                ',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.4',
             ],
             'randWithAUnionOfIntLiteralsAsMinimum' => [
                 'code' => '<?php
@@ -8200,6 +8574,15 @@ final class FunctionCallTest extends TestCase
     public static function providerInvalidCodeParse(): iterable
     {
         return [
+            'pgFieldPrtlenRejectsANullRowBeforePhp83' => [
+                'code' => '<?php
+                    function f(PgSql\Result $result, int $i): int|false {
+                        return pg_field_prtlen($result, null, $i);
+                    }',
+                'error_message' => 'NullArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:57',
+                'error_levels' => [],
+                'php_version' => '8.2',
+            ],
             'strReplaceSubjectOfAFloatIsInvalidScalarArgument' => [
                 'code' => '<?php
                     function f(float $price): string { return (string) str_replace(".", ",", $price); }',
@@ -8221,6 +8604,34 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'InvalidScalarArgument',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'roundWithAModeThatIsNotARoundingMode' => [
+                'code' => '<?php
+                    function f(float $f): float {
+                        return round($f, 0, 99);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:45',
+                'error_levels' => [],
+                'php_version' => '8.4',
+            ],
+            'roundWithModeZeroBeforePhp84' => [
+                'code' => '<?php
+                    function f(float $f): float {
+                        return round($f, 0, 0);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:45',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'roundWithAnyNonNegativeMode' => [
+                'code' => '<?php
+                    /** @param positive-int|0 $mode */
+                    function f(float $f, int $mode): float {
+                        return round($f, 0, $mode);
+                    }',
+                'error_message' => 'InvalidArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:4:45',
+                'error_levels' => [],
+                'php_version' => '8.4',
             ],
             'strReplaceSubjectOfAnObjectIsInvalidArgument' => [
                 'code' => '<?php
@@ -8364,6 +8775,16 @@ final class FunctionCallTest extends TestCase
                 'error_message' => 'DocblockTypeContradiction - src' . DIRECTORY_SEPARATOR . 'somefile.php:7:30',
                 'error_levels' => [],
                 'php_version' => '8.1',
+            ],
+            'unpackedShapeOfAnOverloadedBuiltinWithAnElementOfNoOverloadIsStillReported' => [
+                'code' => '<?php
+                    /** @return array{string, int} */
+                    function pair(): array {
+                        return ["a", 1];
+                    }
+
+                    echo strtr(...pair());',
+                'error_message' => 'InvalidArgument',
             ],
             'isIterableOfAFinalClassThatIsNotTraversableIsImpossible' => [
                 'code' => '<?php
@@ -8537,6 +8958,24 @@ final class FunctionCallTest extends TestCase
 
                     echo Call_User_Func_Array(\'takesInt\', [\'x\']);',
                 'error_message' => 'InvalidScalarArgument - src' . DIRECTORY_SEPARATOR . 'somefile.php:6:59',
+            ],
+            'fullyQualifiedCallUserFuncIsTheBuiltinInANamespaceWithItsOwn' => [
+                'code' => '<?php
+                    namespace App;
+
+                    function call_user_func(string $name): string {
+                        return $name;
+                    }
+
+                    echo \call_user_func(fn(int $i): string => (string) $i, "x");',
+                'error_message' => 'InvalidScalarArgument',
+            ],
+            'callUserFuncInANamespaceWithoutItsOwnIsTheBuiltin' => [
+                'code' => '<?php
+                    namespace App;
+
+                    echo call_user_func(fn(int $i): string => (string) $i, "x");',
+                'error_message' => 'InvalidScalarArgument',
             ],
             'aliasOfAUserFunctionImportedWithAnotherCasingIsReported' => [
                 'code' => '<?php
