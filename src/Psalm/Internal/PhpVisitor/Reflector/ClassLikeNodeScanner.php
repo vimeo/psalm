@@ -34,9 +34,11 @@ use Psalm\Internal\Analyzer\Statements\Expression\SimpleTypeInferer;
 use Psalm\Internal\Codebase\PropertyMap;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\Provider\NodeDataProvider;
+use Psalm\Internal\Provider\StatementsProvider;
 use Psalm\Internal\Scanner\ClassLikeDocblockComment;
 use Psalm\Internal\Scanner\FileScanner;
 use Psalm\Internal\Scanner\ParsedDocblock;
+use Psalm\Internal\Scanner\UnresolvedConstant\TooDeepExpression;
 use Psalm\Internal\Scanner\UnresolvedConstantComponent;
 use Psalm\Internal\Type\TemplateDefaults;
 use Psalm\Internal\Type\TemplateInferredTypeReplacer;
@@ -105,6 +107,7 @@ use function ltrim;
 use function pathinfo;
 use function preg_match;
 use function preg_quote;
+use function preg_replace;
 use function preg_split;
 use function sprintf;
 use function str_contains;
@@ -2124,6 +2127,9 @@ final class ClassLikeNodeScanner
                         $fq_classlike_name,
                     );
                 }
+            } elseif (StatementsProvider::isNestedDeeperThan([$stmt->expr], ExpressionResolver::MAX_NESTING)) {
+                // the value is only known if all of the expression is
+                $enum_value = new TooDeepExpression();
             } else {
                 $enum_value = ExpressionResolver::getUnresolvedClassConstExpr(
                     $stmt->expr,
@@ -2797,6 +2803,17 @@ final class ClassLikeNodeScanner
                 $this->aliases,
             );
 
+            if (ltrim($declaring_fq_classlike_name, '\\') === '') {
+                $this->file_storage->docblock_issues[] = new InvalidTypeImport(
+                    'Invalid import in docblock for ' . $fq_classlike_name
+                    . ', expecting "<TypeName> from <ClassName>", got "'
+                    . implode(' ', [$imported_type_data[0], $imported_type_data[1], $imported_type_data[2]])
+                    . '" instead.',
+                    $location,
+                );
+                continue;
+            }
+
             $this->codebase->scanner->queueClassLikeForScanning($declaring_fq_classlike_name);
             $this->file_storage->referenced_classlikes[strtolower($declaring_fq_classlike_name)]
                 = $declaring_fq_classlike_name;
@@ -3002,8 +3019,8 @@ final class ClassLikeNodeScanner
             array_shift($var_line_parts);
         }
 
-        $type_string = implode('', $var_line_parts);
-        $type_string = ltrim($type_string, "* \n\r");
+        // the type may start on the next line, after its `*` margin, or with a wildcard: `*_SUFFIX`
+        $type_string = ltrim((string) preg_replace('/^\s*\n[ \t]*\*/', '', implode('', $var_line_parts)));
         try {
             $type_string = CommentAnalyzer::splitDocLine($type_string)[0];
         } catch (DocblockParseException $e) {
