@@ -14,6 +14,7 @@ use Psalm\Internal\Analyzer\Statements\Expression\ExpressionIdentifier;
 use Psalm\Internal\Analyzer\Statements\ExpressionAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\Scope\SwitchScope;
+use Psalm\Internal\Type\Comparator\UnionTypeComparator;
 use Psalm\Type;
 use Psalm\Type\Reconciler;
 use Psalm\Type\Union;
@@ -134,7 +135,7 @@ final class SwitchAnalyzer
 
             /** @var string */
             $case_exit_type = $case_exit_types[$i];
-            if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'leave') {
+            if ($case_exit_type !== 'return_throw' && $case_exit_type !== 'leave' && $case_exit_type !== 'continue') {
                 $all_options_returned = false;
             }
 
@@ -163,6 +164,7 @@ final class SwitchAnalyzer
         }
 
         $all_options_matched = $has_default;
+        $switch_var_exhausted = false;
 
         if (!$has_default && ($switch_scope->negated_clauses || $switch_scope->switch_var_negations)) {
             $entry_clauses = Algebra::simplifyCNF([
@@ -200,7 +202,11 @@ final class SwitchAnalyzer
                         && !self::mayBeChangedByTheConditions($var_id, $assigned_var_ids, $has_call)
                     ) {
                         $all_options_matched = true;
-                        break;
+
+                        if ($var_id === $switch_var_id) {
+                            $switch_var_exhausted = true;
+                            break;
+                        }
                     }
                 }
 
@@ -340,8 +346,9 @@ final class SwitchAnalyzer
             unset($context->vars_in_scope[$temporary_switch_var_id]);
         }
 
-        //a switch can't return in all options without a default
-        $context->has_returned = $all_options_returned && $has_default;
+        // a switch returns in every option only when a case always matches: a default, or every value of what it
+        // switches on
+        $context->has_returned = $all_options_returned && ($has_default || $switch_var_exhausted);
 
         if ($context->has_returned && $context->case_scope && in_array('leave', $case_exit_types->toArray(), true)) {
             $context->case_scope->has_nested_switch_leaving_it = true;
@@ -358,7 +365,16 @@ final class SwitchAnalyzer
         Union $case_type,
         Union $type,
     ): Union {
-        if (IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
+        if ($case_type === $type) {
+            return $type;
+        }
+
+        // a case that only checked the variable leaves it what it was: a narrowed `ArrayObject::class` does not
+        // widen a `class-string<T>` to `ArrayObject::class|class-string<T>`
+        if ((IfAnalyzer::isNarrowedMixed($statements_analyzer->getCodebase(), $case_type, $type)
+                || (!$case_type->possibly_undefined
+                    && !$type->possibly_undefined
+                    && UnionTypeComparator::isContainedBy($statements_analyzer->getCodebase(), $case_type, $type)))
             && !IfAnalyzer::mayAssignAsAWhole($stmt->cases, $var_id, $statements_analyzer)
         ) {
             return $type->addParentNodes($case_type->parent_nodes);

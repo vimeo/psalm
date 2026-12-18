@@ -161,6 +161,10 @@ trait UnionTrait
             $properties['from_calculation'] = true;
         }
 
+        if ($this->from_array_key) {
+            $properties['from_array_key'] = true;
+        }
+
         if ($this->int_mask_bits !== null) {
             $properties['int_mask_bits'] = $this->int_mask_bits;
         }

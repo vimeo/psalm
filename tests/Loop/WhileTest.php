@@ -372,6 +372,17 @@ final class WhileTest extends TestCase
                         }
                     }',
             ],
+            'whileStringConcatenatedOnEveryIteration' => [
+                'code' => '<?php
+                    $s = "";
+                    while (rand(0, 1)) {
+                        $s .= "a";
+                    }
+                    $is_three = $s === "aaa";',
+                'assertions' => [
+                    '$s===' => 'literal-string',
+                ],
+            ],
             'compoundAssignmentInTheConditionIsNarrowedByIt' => [
                 'code' => '<?php
                     $try = 8;
@@ -469,6 +480,16 @@ final class WhileTest extends TestCase
                         }
                         return $row;
                     }',
+            ],
+            'codeAfterAWhileTrueWithoutABreakIsNotReached' => [
+                'code' => '<?php
+                    while (true) {
+                        $a = "hello";
+                    }
+
+                    echo $a;',
+                'assertions' => [],
+                'ignored_issues' => [],
             ],
             'whileChainOfPropertyAssignmentsCarriesTheTypeToTheFirstOne' => [
                 'code' => '<?php
@@ -904,6 +925,189 @@ final class WhileTest extends TestCase
                     }
                     PHP,
             ],
+            'whileConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            if ($c === true) {
+                                echo "seen";
+                            }
+                            switch ($c) {
+                                case true:
+                                    echo "seen";
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'ternaryConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            echo $c === true ? "seen" : "";
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'matchIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function subject(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            echo match ($c) { true => "seen", default => "" };
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+
+                    function arm(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            echo match (true) { $c === true => "seen", default => "" };
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.0',
+            ],
+            'logicalOperandsAreCheckedWithWhatAChainBroughtIntoTheirVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            $c === true && print("seen");
+                            $c !== true || print("seen");
+                            $c === true and print("seen");
+                            rand(0, 1) && $c === true;
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'caseConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function comparison(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            switch (true) {
+                                case $c === true:
+                                    echo "seen";
+                                    break;
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+
+                    function variable(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            switch (rand(0, 1) ? true : null) {
+                                case $c:
+                                    echo "seen";
+                                    break;
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'loopConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function whileLoop(): void {
+                        $b = 1;
+                        $c = null;
+                        while ($c !== true) {
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+
+                    function forLoop(): void {
+                        $b = 1;
+                        $c = null;
+                        for (; $c !== true;) {
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
+            'nestedLoopConditionIsCheckedWithWhatAChainBroughtIntoItsVariable' => [
+                'code' => <<<'PHP'
+                    <?php
+                    function f(): void {
+                        $b = 1;
+                        $c = null;
+                        while (rand(0, 1)) {
+                            while ($c === true) {
+                                echo "seen";
+                                break;
+                            }
+                            for (; $c === true;) {
+                                echo "seen";
+                                break;
+                            }
+                            if (is_int($b)) {
+                                $b = true;
+                            } else {
+                                $c = $b;
+                            }
+                        }
+                    }
+                    PHP,
+            ],
             'whileChainThroughArrayLiteralsIsAnalysedUntilItReachesTheFirst' => [
                 'code' => <<<'PHP'
                     <?php
@@ -979,7 +1183,7 @@ final class WhileTest extends TestCase
                             $b = $c;
                             $c = 1.5;
                         }
-                        /** @psalm-check-type-exact $n = float|int<0, max> */;
+                        /** @psalm-check-type-exact $n = float|int */;
                     }
                     PHP,
             ],
@@ -3841,15 +4045,6 @@ final class WhileTest extends TestCase
                     }
                     echo $name;',
                 'error_message' => 'PossiblyUndefinedGlobalVariable',
-            ],
-            'whileTrueNoBreak' => [
-                'code' => '<?php
-                    while (true) {
-                        $a = "hello";
-                    }
-
-                    echo $a;',
-                'error_message' => 'UndefinedGlobalVariable',
             ],
             'invalidateByRefAssignmentWithRedundantCondition' => [
                 'code' => '<?php

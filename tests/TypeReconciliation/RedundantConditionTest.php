@@ -4057,6 +4057,25 @@ final class RedundantConditionTest extends TestCase
                     }',
                 'error_message' => 'RedundantConditionGivenDocblockType',
             ],
+            'instanceofOfATemplateParamBoundedByUnionAlreadyNarrowedToTheInterface' => [
+                'code' => '<?php
+                    interface Node {}
+                    class Leaf {}
+                    final class Branch implements Node {}
+
+                    /**
+                     * @template T as Leaf|Branch
+                     * @param T $node
+                     */
+                    function visit($node): void {
+                        if ($node instanceof Node) {
+                            if ($node instanceof Node) {
+                                echo "node";
+                            }
+                        }
+                    }',
+                'error_message' => 'RedundantConditionGivenDocblockType',
+            ],
             'ifFalse' => [
                 'code' => '<?php
                     $y = false;
