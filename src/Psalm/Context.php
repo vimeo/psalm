@@ -1411,6 +1411,8 @@ final class Context
      * `isset($foo->bar)` on an `object{bar?: string}` makes `$foo` an `object{bar: string}`. What is known of
      * `$foo->bar` is gone after an unset, an assignment or a call that makes the context forget properties,
      * and so is the narrowed property of the shape.
+     *
+     * @psalm-capabilities read-props|write-this-props|write-refs
      */
     public function forgetNarrowedShapeProperty(string $property_var_id): void
     {
