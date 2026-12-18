@@ -691,16 +691,42 @@ final class Methods
                     null,
                 );
                 $types = [];
+
+                // two cases never have the same value: a case whose value isn't known is not the one of a literal
+                // that another case has
+                $literal_case_values = [];
+                foreach ($original_class_storage->enum_cases as $case_storage) {
+                    $case_value = $case_storage->getValueType($this->classlikes);
+
+                    if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString) {
+                        $literal_case_values[$case_value->value] = true;
+                    }
+                }
+
+                $is_arg_a_literal_case_value = true;
+                foreach ($first_arg_type->getAtomicTypes() as $arg_atomic_type) {
+                    if (!($arg_atomic_type instanceof TLiteralInt || $arg_atomic_type instanceof TLiteralString)
+                        || !isset($literal_case_values[$arg_atomic_type->value])
+                    ) {
+                        $is_arg_a_literal_case_value = false;
+                        break;
+                    }
+                }
+
                 foreach ($original_class_storage->enum_cases as $case_name => $case_storage) {
                     $case_value = $case_storage->getValueType($this->classlikes);
 
                     $case_value_type = new Union([$case_value instanceof TMixed ? new TString() : $case_value]);
 
+                    $is_case_value_literal = $case_value instanceof TLiteralInt
+                        || $case_value instanceof TLiteralString
+                        || $case_value instanceof TMixed;
+
                     // a value whose content isn't known is kept when the argument can be it
-                    if ($case_value instanceof TLiteralInt || $case_value instanceof TLiteralString
-                        || $case_value instanceof TMixed
-                            ? UnionTypeComparator::isContainedBy($codebase, $case_value_type, $first_arg_type)
-                            : UnionTypeComparator::canExpressionTypesBeIdentical(
+                    if ($is_case_value_literal
+                        ? UnionTypeComparator::isContainedBy($codebase, $case_value_type, $first_arg_type)
+                        : !$is_arg_a_literal_case_value
+                            && UnionTypeComparator::canExpressionTypesBeIdentical(
                                 $codebase,
                                 $first_arg_type,
                                 $case_value_type,
@@ -1209,6 +1235,29 @@ final class Methods
         $method_name = $method_id->method_name;
 
         return $class_storage->appearing_method_ids[$method_name] ?? null;
+    }
+
+    /**
+     * The class `parent` names in the signature of a method: in a trait, the parent of the class using it
+     *
+     * @psalm-mutation-free
+     */
+    public function getParentClassInSignature(MethodIdentifier $method_id): ?string
+    {
+        $declaring_method_id = $this->getDeclaringMethodId($method_id) ?? $method_id;
+        $class_storage = $this->classlike_storage_provider->get(
+            $this->classlikes->getUnAliasedName($declaring_method_id->fq_class_name),
+        );
+
+        if ($class_storage->is_trait) {
+            $appearing_method_id = $this->getAppearingMethodId($method_id);
+
+            if ($appearing_method_id !== null) {
+                $class_storage = $this->classlike_storage_provider->get($appearing_method_id->fq_class_name);
+            }
+        }
+
+        return $class_storage->parent_class;
     }
 
     /**

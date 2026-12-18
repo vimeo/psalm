@@ -243,6 +243,39 @@ final class EnumTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.2',
             ],
+            'enumFromOfTheValueOfALiteralCaseIsNotAlsoTheCaseWithAConstantOfANonLiteralType' => [
+                'code' => <<<'PHP'
+                    <?php
+                    enum Size: int {
+                        case Bytes = PHP_INT_SIZE;
+                        case One = 1;
+                    }
+
+                    enum Separator: string {
+                        case System = DIRECTORY_SEPARATOR;
+                        case Slash = '/';
+                    }
+
+                    $a = Size::from(1);
+                    $b = Size::from(8);
+                    $c = Size::tryFrom(1);
+                    $d = Separator::from('/');
+                    $e = Separator::from('-');
+                    $f = match (Size::from(1)) {
+                        Size::One => 'one',
+                    };
+                    PHP,
+                'assertions' => [
+                    '$a===' => 'enum(Size::One)',
+                    '$b===' => 'enum(Size::Bytes)',
+                    '$c===' => 'enum(Size::One)|null',
+                    '$d===' => 'enum(Separator::Slash)',
+                    '$e===' => 'enum(Separator::System)',
+                    '$f===' => '\'one\'',
+                ],
+                'ignored_issues' => [],
+                'php_version' => '8.2',
+            ],
             'getObjectVarsOfACaseWithAConstantOfANonLiteralTypeHasItsValue' => [
                 'code' => <<<'PHP'
                     <?php

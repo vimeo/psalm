@@ -11,6 +11,7 @@ use PhpParser\Node\Expr\MethodCall;
 use PhpParser\Node\Expr\StaticCall;
 use Psalm\Codebase;
 use Psalm\Context;
+use Psalm\Internal\Analyzer\ClosureAnalyzer;
 use Psalm\Internal\Analyzer\StatementsAnalyzer;
 use Psalm\Internal\MethodIdentifier;
 use Psalm\Internal\PhpVisitor\NodeCleanerVisitor;
@@ -291,12 +292,7 @@ final class UnionReceiverAssertions
                 continue;
             }
 
-            foreach ($closure_storage->params as $param_storage) {
-                if ($param_storage->type_inferred) {
-                    $param_storage->type = $param_storage->signature_type;
-                    $param_storage->type_inferred = false;
-                }
-            }
+            ClosureAnalyzer::resetInferredParamTypes($closure_storage);
         }
     }
 

@@ -1160,7 +1160,7 @@ final class UnionTypeComparator
     /**
      * Used for comparing signature typehints, uses PHP's light contravariance rules
      *
-     * @psalm-capabilities read-props|write-this-props|write-props|write-refs
+     * @psalm-pure
      */
     public static function isContainedByInPhp(
         ?Union $input_type,

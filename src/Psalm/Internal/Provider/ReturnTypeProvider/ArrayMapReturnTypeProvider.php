@@ -303,6 +303,7 @@ final class ArrayMapReturnTypeProvider implements FunctionReturnTypeProviderInte
                     && isset($function_call_arg->value->items[0])
                     && isset($function_call_arg->value->items[1])
                     && $function_call_arg->value->items[1]->value instanceof PhpParser\Node\Scalar\String_
+                    && $function_call_arg->value->items[1]->value->value !== ''
                     && $function_call_arg->value->items[0]->value instanceof PhpParser\Node\Expr\Variable
                     && ($variable_type
                         = $statements_source->node_data->getType($function_call_arg->value->items[0]->value))

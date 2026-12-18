@@ -2327,6 +2327,50 @@ final class AssertAnnotationTest extends TestCase
                 'ignored_issues' => [],
                 'php_version' => '8.1',
             ],
+            'staticWithTemplateArgumentsInAnAssertion' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    final class Box {
+                        /** @param T $value */
+                        public function __construct(public int $value) {}
+
+                        /** @psalm-assert-if-true static<T> $other */
+                        public function same(object $other): bool {
+                            return $other instanceof static && $other->value === $this->value;
+                        }
+                    }
+
+                    /** @template T of int */
+                    trait Sameness {
+                        /** @psalm-assert-if-true static<T> $other */
+                        public function sameAs(object $other): bool {
+                            return $other instanceof static;
+                        }
+                    }
+
+                    /** @template T of int */
+                    final class Counter {
+                        /** @use Sameness<T> */
+                        use Sameness;
+                    }
+
+                    /** @param Box<1> $box */
+                    function checkBox(Box $box, object $other): void {
+                        if ($box->same($other)) {
+                            /** @psalm-check-type-exact $other = Box<1> */;
+                        }
+                    }
+
+                    /** @param Counter<1> $counter */
+                    function checkCounter(Counter $counter, object $other): void {
+                        if ($counter->sameAs($other)) {
+                            /** @psalm-check-type-exact $other = Counter<1> */;
+                        }
+                    }',
+                'assertions' => [],
+                'ignored_issues' => [],
+                'php_version' => '8.1',
+            ],
             'staticInAnAssertionOfAStaticCallIsTheClassItNames' => [
                 'code' => '<?php
                     abstract class Model {
@@ -8333,6 +8377,72 @@ final class AssertAnnotationTest extends TestCase
                         return is_object($value);
                     }',
                 'error_message' => 'UndefinedDocblockClass - src' . DIRECTORY_SEPARATOR . 'somefile.php:3:30',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfStaticWithTooManyTemplateParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    final class Box {
+                        /** @psalm-assert static<int, string> $other */
+                        public function assertSame(object $other): void {}
+                    }',
+                'error_message' => 'Box<int, string>&static has too many template params, expecting 1',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'conditionalAssertionOfStaticWithMissingTemplateParams' => [
+                'code' => '<?php
+                    /**
+                     * @template TKey
+                     * @template TValue
+                     */
+                    final class Map {
+                        /** @psalm-assert-if-true static<int> $other */
+                        public function isSame(object $other): bool {
+                            return $other instanceof static;
+                        }
+                    }',
+                'error_message' => 'Map has missing template params, expecting 2',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfStaticWithATemplateParamOutsideItsBound' => [
+                'code' => '<?php
+                    /** @template T of int */
+                    final class Box {
+                        /** @psalm-assert static<string> $other */
+                        public function assertSame(object $other): void {}
+                    }',
+                'error_message' => 'Extended template param T of Box<string>&static expects type int, type string given',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfStaticInATraitHasTheTemplateParamsOfTheClassUsingIt' => [
+                'code' => '<?php
+                    trait Sameness {
+                        /** @psalm-assert static<int> $other */
+                        public function assertSame(object $other): void {}
+                    }
+
+                    final class Counter {
+                        use Sameness;
+                    }',
+                'error_message' => 'Counter<int>&static has too many template params, expecting 0',
+                'error_levels' => [],
+                'php_version' => '8.0',
+            ],
+            'assertionOfParentWithTooManyTemplateParams' => [
+                'code' => '<?php
+                    /** @template T */
+                    abstract class Base {}
+
+                    /** @extends Base<int> */
+                    final class Child extends Base {
+                        /** @psalm-assert parent<int, string> $other */
+                        public function assertBase(object $other): void {}
+                    }',
+                'error_message' => 'Base<int, string> has too many template params, expecting 1',
                 'error_levels' => [],
                 'php_version' => '8.0',
             ],
